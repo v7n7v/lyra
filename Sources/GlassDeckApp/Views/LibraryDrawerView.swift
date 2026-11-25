@@ -44,25 +44,24 @@ public final class SharedYTMusicWebStore: ObservableObject {
           style.textContent = `
             .gd-pill {
               margin-left: 6px;
-              padding: 3px 10px;
+              padding: 4px 11px;
               border-radius: 999px;
-              font: 800 11px/1 system-ui, -apple-system, sans-serif;
-              letter-spacing: 0.4px;
-              color: #fff;
+              font: 600 11px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+              letter-spacing: 0.2px;
+              color: rgba(255,255,255,0.95);
               cursor: pointer;
-              backdrop-filter: blur(10px);
-              transition: transform 0.12s ease, box-shadow 0.15s ease;
+              backdrop-filter: blur(14px);
+              -webkit-backdrop-filter: blur(14px);
+              transition: transform 0.12s ease, background 0.15s ease;
             }
-            .gd-pill:hover { transform: scale(1.08); }
+            .gd-pill:hover { transform: scale(1.05); }
             .gd-pill-a {
-              border: 1.5px solid #00E5FF;
-              background: linear-gradient(135deg, rgba(0,229,255,0.42), rgba(37,99,235,0.45));
-              box-shadow: 0 0 10px rgba(0,229,255,0.65);
+              border: 1px solid rgba(122, 184, 250, 0.55);
+              background: rgba(122, 184, 250, 0.20);
             }
             .gd-pill-b {
-              border: 1.5px solid #FF2E93;
-              background: linear-gradient(135deg, rgba(255,46,147,0.42), rgba(255,107,44,0.45));
-              box-shadow: 0 0 10px rgba(255,46,147,0.65);
+              border: 1px solid rgba(235, 184, 122, 0.55);
+              background: rgba(235, 184, 122, 0.20);
             }
             #gd-floating-bar {
               position: fixed;
@@ -74,19 +73,20 @@ public final class SharedYTMusicWebStore: ObservableObject {
               gap: 8px;
               padding: 7px 12px;
               border-radius: 999px;
-              background: rgba(12, 14, 24, 0.82);
-              border: 1px solid rgba(255,255,255,0.22);
-              backdrop-filter: blur(18px);
-              box-shadow: 0 8px 28px rgba(0,0,0,0.55), 0 0 18px rgba(0,229,255,0.22);
+              background: rgba(22, 24, 30, 0.78);
+              border: 1px solid rgba(255,255,255,0.20);
+              backdrop-filter: blur(20px);
+              -webkit-backdrop-filter: blur(20px);
+              box-shadow: 0 8px 24px rgba(0,0,0,0.35);
               color: #fff;
-              font: 700 11px system-ui, -apple-system, sans-serif;
+              font: 600 11.5px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
             }
             #gd-floating-title {
               max-width: 190px;
               overflow: hidden;
               text-overflow: ellipsis;
               white-space: nowrap;
-              opacity: 0.9;
+              opacity: 0.88;
             }
           `;
           (document.head || document.documentElement).appendChild(style);
@@ -135,7 +135,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
             for (const deck of ['A','B']) {
               const b = document.createElement('button');
               b.className = deck === 'A' ? 'gd-pill gd-pill-a' : 'gd-pill gd-pill-b';
-              b.textContent = deck;
+              b.textContent = 'Deck ' + deck;
               b.title = 'Load on Deck ' + deck;
               b.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -161,11 +161,11 @@ public final class SharedYTMusicWebStore: ObservableObject {
               label.id = 'gd-floating-title';
               const btnA = document.createElement('button');
               btnA.className = 'gd-pill gd-pill-a';
-              btnA.textContent = 'Load → A';
+              btnA.textContent = 'Load → Deck A';
               btnA.onclick = (e) => { e.preventDefault(); e.stopPropagation(); triggerLoad('A', null); };
               const btnB = document.createElement('button');
               btnB.className = 'gd-pill gd-pill-b';
-              btnB.textContent = 'Load → B';
+              btnB.textContent = 'Load → Deck B';
               btnB.onclick = (e) => { e.preventDefault(); e.stopPropagation(); triggerLoad('B', null); };
               bar.appendChild(label);
               bar.appendChild(btnA);
@@ -235,7 +235,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
     }
 }
 
-/// Collapsible bottom Liquid Glass library drawer or full-height YouTube Music Sign-In overlay.
+/// Slim bottom Liquid Glass crate dock, expandable drawer, or full-height YouTube Music Sign-In sheet.
 @MainActor
 public struct LibraryDrawerView: View {
     @ObservedObject public var viewModel: StudioViewModel
@@ -253,10 +253,9 @@ public struct LibraryDrawerView: View {
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
     public var body: some View {
-        VStack(spacing: 8) {
-            headerBar
-
+        VStack(spacing: 10) {
             if isFullOverlay || viewModel.isLibraryExpanded {
+                expandedHeader
                 Group {
                     switch viewModel.selectedLibraryTab {
                     case .youtubeMusic: youTubeTab
@@ -266,46 +265,111 @@ public struct LibraryDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else {
+                collapsedDock
             }
         }
-        .padding(10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, isFullOverlay || viewModel.isLibraryExpanded ? 12 : 9)
         .liquidGlassCard(
-            tint: (isFullOverlay ? theme.deckA : Color.white).opacity(isFullOverlay ? 0.14 : 0.08),
-            cornerRadius: isFullOverlay ? 24 : 20,
-            glowIntensity: isFullOverlay ? 0.30 : 0.18
+            tint: nil,
+            cornerRadius: isFullOverlay ? 26 : 22,
+            glowIntensity: 0.08
         )
-        .animation(.spring(response: 0.4, dampingFraction: 0.86), value: viewModel.isLibraryExpanded)
+        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: viewModel.isLibraryExpanded)
     }
 
-    // MARK: - Header
+    // MARK: - Slim Floating Bottom Dock (Collapsed State)
 
-    private var headerBar: some View {
+    private var collapsedDock: some View {
         HStack(spacing: 10) {
-            if isFullOverlay {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.rectangle.fill")
-                        .foregroundStyle(theme.deckB)
-                    Text("YOUTUBE MUSIC & CRATE STUDIO")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .tracking(0.8)
+            Button {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    viewModel.isLibraryExpanded = true
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .liquidGlassPill(tint: theme.deckB.opacity(0.32), interactive: false)
+            } label: {
+                Label("Library", systemImage: "chevron.up")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+            }
+            .buttonStyle(.plain)
+            .liquidGlassPill(tint: nil, interactive: true)
+
+            HStack(spacing: 6) {
+                dockTabButton(.youtubeMusic, title: "YouTube Music", systemImage: "music.note.tv")
+                dockTabButton(.localFiles, title: "Local Files", systemImage: "folder")
+                dockTabButton(.history, title: "Mix History", systemImage: "clock.arrow.circlepath")
+            }
+
+            Spacer()
+
+            Text(crateSummary)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                    viewModel.showFullLibrarySheet = true
+                }
+            } label: {
+                Label("Open Full Crate", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+            }
+            .buttonStyle(.plain)
+            .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
+        }
+    }
+
+    private func dockTabButton(_ tab: LibraryTab, title: String, systemImage: String) -> some View {
+        let isSelected = viewModel.selectedLibraryTab == tab
+        return Button {
+            viewModel.selectedLibraryTab = tab
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                viewModel.isLibraryExpanded = true
+            }
+        } label: {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+        }
+        .buttonStyle(.plain)
+        .liquidGlassPill(tint: isSelected ? Color.white.opacity(0.14) : nil, interactive: true)
+    }
+
+    private var crateSummary: String {
+        let localCount = viewModel.localLibraryFiles.count
+        let historyCount = viewModel.history.count
+        return "\(localCount) Local • \(historyCount) History"
+    }
+
+    // MARK: - Expanded / Full Overlay Header
+
+    private var expandedHeader: some View {
+        HStack(spacing: 12) {
+            if isFullOverlay {
+                Label("Music Crate & YouTube Sign-In", systemImage: "music.note.list")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .liquidGlassPill(tint: nil, interactive: false)
             } else {
                 Button {
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
-                        viewModel.isLibraryExpanded.toggle()
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        viewModel.isLibraryExpanded = false
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: viewModel.isLibraryExpanded ? "chevron.down" : "chevron.up")
-                        Text("LIBRARY").font(.system(size: 11, weight: .black))
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .liquidGlassPill(tint: theme.deckA.opacity(0.22), interactive: true)
+                    Label("Collapse", systemImage: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.plain)
+                .liquidGlassPill(tint: nil, interactive: true)
             }
 
             Picker("Library Tab", selection: $viewModel.selectedLibraryTab) {
@@ -315,7 +379,7 @@ public struct LibraryDrawerView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 400)
+            .frame(maxWidth: 420)
 
             Spacer()
 
@@ -327,14 +391,13 @@ public struct LibraryDrawerView: View {
                         viewModel.showFullLibrarySheet = false
                     }
                 } label: {
-                    Label("Done & Sync Login to Decks", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 11, weight: .black))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.55), interactive: true)
+                    Label("Done & Sync Login to Decks", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.plain)
-                .shadow(color: GlassPalette.emerald.opacity(0.55), radius: 7)
+                .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.28), interactive: true)
             } else {
                 Button {
                     viewModel.selectedLibraryTab = .youtubeMusic
@@ -342,14 +405,13 @@ public struct LibraryDrawerView: View {
                         viewModel.showFullLibrarySheet = true
                     }
                 } label: {
-                    Label("Expand / Sign In", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10.5, weight: .black))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .liquidGlassPill(tint: theme.deckB.opacity(0.45), interactive: true)
+                    Label("Sign In / Expand", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.plain)
-                .shadow(color: theme.deckB.opacity(0.4), radius: 5)
+                .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
             }
         }
     }
@@ -357,8 +419,8 @@ public struct LibraryDrawerView: View {
     // MARK: - YouTube Music
 
     private var youTubeTab: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
                 navButton("chevron.left") { webCommand = .back }
                 navButton("chevron.right") { webCommand = .forward }
                 navButton("house") { webCommand = .home }
@@ -372,48 +434,54 @@ public struct LibraryDrawerView: View {
                     viewModel.statusMessage = "Synced YouTube Music login cookies to decks"
                 } label: {
                     Label("Sync Login to Decks", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 10, weight: .bold))
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.40), interactive: true)
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.plain)
+                .liquidGlassPill(tint: nil, interactive: true)
             }
 
             if !isFullOverlay && viewModel.showFullLibrarySheet {
                 VStack(spacing: 8) {
-                    Image(systemName: "person.badge.key.fill")
+                    Image(systemName: "person.badge.key")
                         .font(.system(size: 24))
-                        .foregroundStyle(theme.deckA)
-                    Text("YouTube Music expanded in full-height Sign-In Studio")
-                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("YouTube Music is open in the full-height crate sheet")
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16))
             } else {
                 YTMusicBrowserWebView(viewModel: viewModel, command: $webCommand)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .strokeBorder(theme.deckA.opacity(0.25), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                     )
             }
         }
     }
 
     private func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 26, height: 24) }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: .white.opacity(0.10), interactive: true)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 34, height: 34)
+        }
+        .buttonStyle(.plain)
+        .liquidGlassPill(tint: nil, interactive: true)
     }
 
     private func loadButton(_ title: String, deck: DeckID) -> some View {
         let accent = theme.accent(for: deck)
         return Button(title) { loadPasted(deck) }
-            .font(.system(size: 10, weight: .black))
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .liquidGlassPill(tint: accent.opacity(0.45), interactive: true)
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .liquidGlassPill(tint: accent.opacity(0.18), interactive: true)
             .buttonStyle(.plain)
             .disabled(Self.videoID(from: pasteText) == nil)
     }
@@ -442,8 +510,8 @@ public struct LibraryDrawerView: View {
     // MARK: - Local Files
 
     private var localTab: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
                 Button {
                     let panel = NSOpenPanel()
                     panel.allowsMultipleSelection = true
@@ -453,16 +521,19 @@ public struct LibraryDrawerView: View {
                     if panel.runModal() == .OK { viewModel.addLocalFiles(panel.urls) }
                 } label: {
                     Label("Add Folder / Files", systemImage: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .liquidGlassPill(tint: theme.deckA.opacity(0.40), interactive: true)
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
                 }
                 .buttonStyle(.plain)
+                .liquidGlassPill(tint: nil, interactive: true)
+
                 TextField("Search local tracks…", text: $searchText)
                     .textFieldStyle(.roundedBorder)
                 Spacer()
                 Text("\(filteredLocalFiles.count) tracks")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
 
             if filteredLocalFiles.isEmpty {
@@ -474,18 +545,20 @@ public struct LibraryDrawerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(filteredLocalFiles, id: \.self) { url in
-                    HStack(spacing: 10) {
-                        Image(systemName: "waveform").foregroundStyle(theme.deckA)
-                        VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(theme.deckA)
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(url.deletingPathExtension().lastPathComponent)
-                                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                            Text(url.path).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(url.path)
+                                .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
-                        localLoadPill("→ A", deck: .a, url: url)
-                        localLoadPill("→ B", deck: .b, url: url)
+                        localLoadPill("→ Deck A", deck: .a, url: url)
+                        localLoadPill("→ Deck B", deck: .b, url: url)
                     }
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Color.white.opacity(0.03))
                 }
                 .scrollContentBackground(.hidden)
             }
@@ -503,9 +576,10 @@ public struct LibraryDrawerView: View {
 
     private func localLoadPill(_ title: String, deck: DeckID, url: URL) -> some View {
         Button(title) { viewModel.loadLocalFile(deck: deck, url: url) }
-            .font(.system(size: 10, weight: .black))
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .liquidGlassPill(tint: theme.accent(for: deck).opacity(0.45), interactive: true)
+            .font(.system(size: 11.5, weight: .semibold))
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .liquidGlassPill(tint: theme.accent(for: deck).opacity(0.16), interactive: true)
             .buttonStyle(.plain)
     }
 
@@ -538,26 +612,28 @@ public struct LibraryDrawerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(viewModel.history) { entry in
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         Text(entry.deck.rawValue)
-                            .font(.system(size: 10, weight: .black))
-                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 9)
+                            .frame(height: 26)
                             .liquidGlassPill(
-                                tint: theme.accent(for: entry.deck).opacity(0.45),
+                                tint: theme.accent(for: entry.deck).opacity(0.16),
                                 interactive: false
                             )
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(entry.track.title.isEmpty ? "Unknown Track" : entry.track.title)
-                                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                            Text(entry.track.artist).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(entry.track.artist)
+                                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
                         Text(entry.playedAt, style: .time)
-                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                        localHistoryPill("→ A", deck: .a, entry: entry)
-                        localHistoryPill("→ B", deck: .b, entry: entry)
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        localHistoryPill("→ Deck A", deck: .a, entry: entry)
+                        localHistoryPill("→ Deck B", deck: .b, entry: entry)
                     }
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Color.white.opacity(0.03))
                 }
                 .scrollContentBackground(.hidden)
             }
@@ -566,9 +642,10 @@ public struct LibraryDrawerView: View {
 
     private func localHistoryPill(_ title: String, deck: DeckID, entry: MixHistoryEntry) -> some View {
         Button(title) { reload(entry, to: deck) }
-            .font(.system(size: 10, weight: .black))
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .liquidGlassPill(tint: theme.accent(for: deck).opacity(0.45), interactive: true)
+            .font(.system(size: 11.5, weight: .semibold))
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .liquidGlassPill(tint: theme.accent(for: deck).opacity(0.16), interactive: true)
             .buttonStyle(.plain)
     }
 

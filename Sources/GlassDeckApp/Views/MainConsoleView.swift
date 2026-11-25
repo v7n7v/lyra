@@ -2,8 +2,8 @@ import SwiftUI
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Root DJ console: viewport-bounded top bar, compact waveform stage, decks + mixer, dynamic library drawer,
-/// and dedicated full-height YouTube Music Sign-In overlay.
+/// Root DJ console: clean macOS 27 Liquid Glass top bar, waveform stage,
+/// proportional decks + 404pt mixer, slim bottom crate dock, and full-height YT Music Sign-In sheet.
 @MainActor
 public struct MainConsoleView: View {
     @ObservedObject public var viewModel: StudioViewModel
@@ -55,20 +55,23 @@ public struct MainConsoleView: View {
                         .layoutPriority(2)
                     }
 
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .center, spacing: 14) {
                         DeckView(deck: .a, viewModel: viewModel)
+                            .frame(maxWidth: .infinity)
                         MixerCenterView(viewModel: viewModel)
-                            .frame(width: 344)
+                            .frame(width: 404)
                         DeckView(deck: .b, viewModel: viewModel)
+                            .frame(maxWidth: .infinity)
                     }
-                    .layoutPriority(2)
+                    .frame(maxHeight: viewModel.isLibraryExpanded ? nil : .infinity, alignment: .center)
+                    .layoutPriority(1)
 
                     LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
-                        .frame(maxHeight: viewModel.isLibraryExpanded ? .infinity : nil)
-                        .layoutPriority(0)
+                        .frame(maxHeight: viewModel.isLibraryExpanded ? .infinity : 54)
+                        .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
                 }
-                .padding(.top, 28)
-                .padding(.horizontal, 12)
+                .padding(.top, 26)
+                .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
 
@@ -77,18 +80,18 @@ public struct MainConsoleView: View {
                 }
             }
         }
-        .frame(minWidth: 1240, minHeight: 780)
+        .frame(minWidth: 1320, minHeight: 820)
         .background(shortcutButtons)
     }
 
     // MARK: - Full-Height YT Music Sign-In & Crate Sheet
 
     private func fullLibraryOverlay(in size: CGSize) -> some View {
-        let sheetWidth = max(920, size.width * 0.92)
-        let sheetHeight = min(size.height - 24, max(640, size.height * 0.88))
+        let sheetWidth = max(960, size.width * 0.92)
+        let sheetHeight = min(size.height - 28, max(640, size.height * 0.88))
 
         return ZStack {
-            Color.black.opacity(0.62)
+            Color.black.opacity(0.55)
                 .ignoresSafeArea()
                 .onTapGesture {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
@@ -98,68 +101,53 @@ public struct MainConsoleView: View {
 
             LibraryDrawerView(viewModel: viewModel, isFullOverlay: true)
                 .frame(width: sheetWidth, height: sheetHeight)
-                .shadow(color: theme.deckA.opacity(0.28), radius: 28)
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
+                .shadow(color: .black.opacity(0.45), radius: 28, y: 8)
+                .transition(.scale(scale: 0.97).combined(with: .opacity))
         }
         .zIndex(50)
     }
 
-    // MARK: - Top bar
+    // MARK: - Top Bar (Clean Apple macOS 27 Liquid Glass, 50pt tall)
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: "rainbow")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [theme.deckA, theme.deckB],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .shadow(color: theme.deckA.opacity(0.85), radius: 6)
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "opticaldisc")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.90))
                 Text("GlassDeck")
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [.white, theme.deckA.opacity(0.85)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
             }
 
             if let stunt = viewModel.activeStuntLabel {
                 Text(stunt)
-                    .font(.system(size: 10, weight: .black))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .liquidGlassPill(tint: theme.deckB.opacity(0.75), interactive: false)
-                    .shadow(color: theme.deckB.opacity(0.8), radius: 7)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .liquidGlassPill(tint: theme.fxAccent.opacity(0.24), interactive: false)
             } else {
                 Text(viewModel.statusMessage)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .liquidGlassPill(tint: .white.opacity(0.08), interactive: false)
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
+                    .liquidGlassPill(tint: nil, interactive: false)
             }
 
-            Spacer(minLength: 8)
-
-            themeSwitcherPill
+            Spacer(minLength: 10)
 
             GlassVUMeter(
                 leftLevel: viewModel.masterPeakLeft,
                 rightLevel: viewModel.masterPeakRight,
-                segmentCount: 16,
-                accentColor: theme.deckA
+                segmentCount: 18,
+                accentColor: theme.deckA,
+                isHorizontal: true
             )
-            .frame(width: 96, height: 18)
+            .frame(width: 112, height: 14)
 
             Button {
                 viewModel.selectedLibraryTab = .youtubeMusic
@@ -167,23 +155,22 @@ public struct MainConsoleView: View {
                     viewModel.showFullLibrarySheet = true
                 }
             } label: {
-                Label("YT Music / Sign In", systemImage: "person.crop.circle.badge.checkmark")
-                    .font(.system(size: 10.5, weight: .black))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .liquidGlassPill(tint: theme.deckB.opacity(0.50), interactive: true)
+                Label("YouTube Music", systemImage: "music.note.tv")
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
             }
             .buttonStyle(.plain)
-            .shadow(color: theme.deckB.opacity(0.45), radius: 6)
+            .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
 
             Button { showRouting.toggle() } label: {
                 Label("Routing", systemImage: "slider.horizontal.3")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .liquidGlassPill(tint: .white.opacity(0.10), interactive: true)
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
             }
             .buttonStyle(.plain)
+            .liquidGlassPill(tint: nil, interactive: true)
             .popover(isPresented: $showRouting, arrowEdge: .top) {
                 AudioRoutingPopover(viewModel: viewModel)
             }
@@ -199,92 +186,34 @@ public struct MainConsoleView: View {
                     viewModel.isCompactMode ? "Full" : "Compact",
                     systemImage: viewModel.isCompactMode ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
                 )
-                .font(.system(size: 10.5, weight: .bold))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .liquidGlassPill(
-                    tint: (viewModel.isCompactMode ? theme.fxAccent : Color.white).opacity(viewModel.isCompactMode ? 0.40 : 0.10),
-                    interactive: true
-                )
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 12)
+                .frame(height: 36)
             }
             .buttonStyle(.plain)
-
-            Button {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
-                    viewModel.isLibraryExpanded.toggle()
-                }
-            } label: {
-                Label("Library", systemImage: "music.note.list")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .liquidGlassPill(
-                        tint: (viewModel.isLibraryExpanded ? theme.deckA : Color.white).opacity(viewModel.isLibraryExpanded ? 0.35 : 0.10),
-                        interactive: true
-                    )
-            }
-            .buttonStyle(.plain)
+            .liquidGlassPill(tint: viewModel.isCompactMode ? Color.white.opacity(0.14) : nil, interactive: true)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .liquidGlassCard(tint: theme.deckA.opacity(0.08), cornerRadius: 18, glowIntensity: 0.20)
-    }
-
-    private var themeSwitcherPill: some View {
-        HStack(spacing: 4) {
-            ForEach(StudioColorTheme.allCases) { option in
-                let isSelected = viewModel.colorTheme == option
-                Button {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        viewModel.colorTheme = option
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        HStack(spacing: -3) {
-                            Circle().fill(option.deckA).frame(width: 8, height: 8)
-                            Circle().fill(option.deckB).frame(width: 8, height: 8)
-                        }
-                        if isSelected {
-                            Text(option.rawValue)
-                                .font(.system(size: 9.5, weight: .black))
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, isSelected ? 8 : 6)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule().fill(isSelected ? option.deckA.opacity(0.24) : Color.clear)
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(isSelected ? option.deckA.opacity(0.7) : .white.opacity(0.12), lineWidth: 0.8)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("Theme: \(option.rawValue)")
-            }
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 3)
-        .liquidGlassPill(tint: theme.fxAccent.opacity(0.14), interactive: true)
+        .padding(.horizontal, 14)
+        .frame(height: 50)
+        .liquidGlassCard(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
     }
 
     private var recordButton: some View {
         Button { viewModel.toggleRecording() } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Circle()
-                    .fill(.red)
+                    .fill(GlassPalette.crimson)
                     .frame(width: 8, height: 8)
-                    .shadow(color: .red.opacity(viewModel.isRecording ? 0.9 : 0), radius: viewModel.isRecording ? 7 : 0)
                 Text(viewModel.isRecording ? Self.format(viewModel.recordingDuration) : "Record")
-                    .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                    .font(.system(size: 13, weight: .semibold, design: viewModel.isRecording ? .monospaced : .default))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
         }
         .buttonStyle(.plain)
-        .glassEffect(
-            .regular.tint(.red.opacity(viewModel.isRecording ? 0.55 : 0.16)).interactive(),
-            in: Capsule()
+        .liquidGlassPill(
+            tint: viewModel.isRecording ? GlassPalette.crimson.opacity(0.32) : nil,
+            interactive: true
         )
         .help(viewModel.isRecording ? "Stop Recording" : "Record Mix (Cmd+R)")
     }
@@ -304,7 +233,7 @@ public struct MainConsoleView: View {
             Button("") { viewModel.toggleRecording() }
                 .keyboardShortcut("r", modifiers: [.command])
             Button("") {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     viewModel.isLibraryExpanded.toggle()
                 }
             }

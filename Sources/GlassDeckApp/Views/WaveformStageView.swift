@@ -58,7 +58,7 @@ public struct WaveformStageView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 4) {
             DeckWaveformLane(
                 deckLabel: "DECK A",
                 name: deckAName,
@@ -71,18 +71,12 @@ public struct WaveformStageView: View {
                 isTapActive: isTapActiveA,
                 lowColor: theme.deckASecondary,
                 midColor: theme.deckA,
-                emphasis: 1 - Double(max(crossfader, 0)) * 0.30,
+                emphasis: 1 - Double(max(crossfader, 0)) * 0.25,
                 onSeek: onSeekA
             )
             Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [theme.deckA.opacity(0.35), Color.white.opacity(0.14), theme.deckB.opacity(0.35)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(height: 1)
+                .fill(Color.white.opacity(0.09))
+                .frame(height: 0.75)
             DeckWaveformLane(
                 deckLabel: "DECK B",
                 name: deckBName,
@@ -95,13 +89,13 @@ public struct WaveformStageView: View {
                 isTapActive: isTapActiveB,
                 lowColor: theme.deckBSecondary,
                 midColor: theme.deckB,
-                emphasis: 1 - Double(max(-crossfader, 0)) * 0.30,
+                emphasis: 1 - Double(max(-crossfader, 0)) * 0.25,
                 onSeek: onSeekB
             )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        .liquidGlassCard(tint: theme.fxAccent.opacity(0.18), cornerRadius: 20, glowIntensity: 0.22)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .liquidGlassCard(tint: nil, cornerRadius: 22)
     }
 }
 
@@ -129,58 +123,58 @@ private struct DeckWaveformLane: View {
     }
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 2) {
             header
-                .frame(height: 11)
+                .frame(height: 16)
             waveformCanvas
-                .frame(height: 30)
-                .opacity(0.62 + emphasis * 0.38)
+                .frame(height: 28)
+                .opacity(0.68 + emphasis * 0.32)
             scrubber
-                .frame(height: 14)
+                .frame(height: 11)
         }
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Circle()
-                .fill(midColor)
-                .frame(width: 5.5, height: 5.5)
-                .shadow(color: midColor.opacity(isPlaying ? 0.95 : 0.4), radius: isPlaying ? 5 : 2)
+                .fill(midColor.opacity(isPlaying ? 0.95 : 0.65))
+                .frame(width: 6, height: 6)
             Text(deckLabel)
-                .font(.system(size: 8.5, weight: .black))
-                .tracking(1.0)
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.8)
                 .foregroundStyle(midColor)
             Text(name.isEmpty ? "No track loaded" : name)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.94))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer()
             if isTapActive {
                 Text("TAP")
-                    .font(.system(size: 6.5, weight: .black))
-                    .tracking(0.8)
-                    .foregroundStyle(GlassPalette.amber)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(.white.opacity(0.82))
             }
-            Text(isLocal ? "HI-RES" : "STREAM TAP")
-                .font(.system(size: 6.5, weight: .black))
-                .tracking(0.7)
-                .foregroundStyle(isLocal ? GlassPalette.emerald : GlassPalette.amber)
-                .padding(.horizontal, 5)
+            Text(isLocal ? "HI-RES" : "STREAM")
+                .font(.system(size: 8.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.white.opacity(0.82))
+                .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .liquidGlassPill(tint: isLocal ? GlassPalette.emerald : GlassPalette.amber, interactive: false)
-            Text(timeString(currentTime))
-                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.78))
-            Text("/")
-                .font(.system(size: 8.5))
-                .foregroundStyle(.white.opacity(0.35))
-            Text(timeString(effectiveDuration))
-                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.55))
-            Text("-\(timeString(max(effectiveDuration - currentTime, 0)))")
-                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(midColor)
+                .liquidGlassPill(interactive: false)
+            HStack(spacing: 3) {
+                Text(timeString(currentTime))
+                    .foregroundStyle(.white.opacity(0.86))
+                Text("/")
+                    .foregroundStyle(.white.opacity(0.35))
+                Text(timeString(effectiveDuration))
+                    .foregroundStyle(.white.opacity(0.55))
+                Text("-\(timeString(max(effectiveDuration - currentTime, 0)))")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(midColor)
+                    .padding(.leading, 4)
+            }
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
         }
     }
 
@@ -188,17 +182,10 @@ private struct DeckWaveformLane: View {
         Canvas { context, size in
             drawWaveform(context: context, size: size)
         }
-        .background(
-            LinearGradient(
-                colors: [lowColor.opacity(0.14), Color.black.opacity(0.34), midColor.opacity(0.12)],
-                startPoint: .leading,
-                endPoint: .trailing
-            ),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(midColor.opacity(0.28), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
         .clipped()
@@ -211,43 +198,28 @@ private struct DeckWaveformLane: View {
         var baseline = Path()
         baseline.move(to: CGPoint(x: 0, y: midY))
         baseline.addLine(to: CGPoint(x: size.width, y: midY))
-        context.stroke(baseline, with: .color(midColor.opacity(0.28)), lineWidth: 0.75)
+        context.stroke(baseline, with: .color(.white.opacity(0.12)), lineWidth: 0.75)
 
         let columnWidth = size.width / CGFloat(slices.count)
-        let barWidth = max(columnWidth * 0.74, 1)
+        let barWidth = max(columnWidth * 0.72, 1)
         for (index, slice) in slices.enumerated() {
             let x = CGFloat(index) * columnWidth + (columnWidth - barWidth) / 2
             let low = CGFloat(min(max(slice.low, 0), 1))
             let mid = CGFloat(min(max(slice.mid, 0), 1))
             let high = CGFloat(min(max(slice.high, 0), 1))
-            let peak = CGFloat(min(max(slice.peak, 0), 1))
 
-            if peak > 0.70 {
-                drawBar(
-                    context: context,
-                    x: x - 0.5,
-                    width: barWidth + 1,
-                    midY: midY,
-                    halfHeight: peak * size.height * 0.50,
-                    color: midColor.opacity(0.30)
-                )
-            }
-            drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: low * size.height * 0.48, color: lowColor.opacity(0.88))
-            drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: mid * size.height * 0.42, color: midColor.opacity(0.95))
-            drawBar(context: context, x: x, width: max(barWidth * 0.52, 0.8), midY: midY, halfHeight: high * size.height * 0.30, color: .white.opacity(0.95))
+            // Refined Logic Pro / Serato dark glass frequency layering.
+            drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: low * size.height * 0.48, color: lowColor.opacity(0.72))
+            drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: mid * size.height * 0.40, color: midColor.opacity(0.84))
+            drawBar(context: context, x: x, width: max(barWidth * 0.50, 0.75), midY: midY, halfHeight: high * size.height * 0.28, color: .white.opacity(0.88))
         }
 
-        // Crisp central playhead beam.
+        // Precision hairline playhead.
         let playheadX = isLocal ? size.width / 2 : size.width * CGFloat(progress)
-        var glowBeam = Path()
-        glowBeam.move(to: CGPoint(x: playheadX, y: 1))
-        glowBeam.addLine(to: CGPoint(x: playheadX, y: size.height - 1))
-        context.stroke(glowBeam, with: .color(midColor.opacity(0.50)), lineWidth: 4.0)
-
         var playhead = Path()
-        playhead.move(to: CGPoint(x: playheadX, y: 1))
-        playhead.addLine(to: CGPoint(x: playheadX, y: size.height - 1))
-        context.stroke(playhead, with: .color(.white.opacity(0.98)), lineWidth: 1.5)
+        playhead.move(to: CGPoint(x: playheadX, y: 1.5))
+        playhead.addLine(to: CGPoint(x: playheadX, y: size.height - 1.5))
+        context.stroke(playhead, with: .color(.white.opacity(0.95)), lineWidth: 1.5)
     }
 
     private func drawBar(context: GraphicsContext, x: CGFloat, width: CGFloat, midY: CGFloat, halfHeight: CGFloat, color: Color) {
@@ -271,40 +243,33 @@ private struct DeckWaveformLane: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.black.opacity(0.42))
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.black.opacity(0.32))
                 if let overview, !overview.slices.isEmpty {
                     Canvas { context, size in drawOverview(context: context, size: size, slices: overview.slices) }
-                        .opacity(0.95)
+                        .opacity(0.90)
                 } else {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(LinearGradient(colors: [midColor.opacity(0.18), lowColor.opacity(0.08), .clear], startPoint: .leading, endPoint: .trailing))
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(LinearGradient(colors: [midColor.opacity(0.10), .clear], startPoint: .leading, endPoint: .trailing))
                 }
                 Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [lowColor.opacity(0.28), midColor.opacity(0.38)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(midColor.opacity(0.22))
                     .frame(width: width * CGFloat(progress), height: proxy.size.height)
                 Rectangle()
-                    .fill(.white.opacity(0.98))
-                    .frame(width: 2, height: proxy.size.height)
-                    .offset(x: max(0, min(width - 2, width * CGFloat(progress))))
-                    .shadow(color: midColor.opacity(0.95), radius: 4)
+                    .fill(.white.opacity(0.95))
+                    .frame(width: 1.5, height: proxy.size.height)
+                    .offset(x: max(0, min(width - 1.5, width * CGFloat(progress))))
                 ForEach(hotCues.values.sorted(by: { $0.slot < $1.slot })) { cue in
                     if effectiveDuration > 0 {
                         HotCuePin(cue: cue)
-                            .position(x: width * CGFloat(min(max(cue.positionSeconds / effectiveDuration, 0), 1)), y: 6)
+                            .position(x: width * CGFloat(min(max(cue.positionSeconds / effectiveDuration, 0), 1)), y: 5.5)
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(midColor.opacity(0.22), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -331,9 +296,9 @@ private struct DeckWaveformLane: View {
             let lowH = CGFloat(min(max(slice.low, 0), 1)) * size.height * 0.48
             let midH = CGFloat(min(max(slice.mid, 0), 1)) * size.height * 0.40
             let highH = CGFloat(min(max(slice.high, 0), 1)) * size.height * 0.28
-            context.fill(Path(CGRect(x: x, y: midY - lowH, width: barWidth, height: lowH * 2)), with: .color(lowColor.opacity(0.85)))
-            context.fill(Path(CGRect(x: x, y: midY - midH, width: barWidth, height: midH * 2)), with: .color(midColor.opacity(0.92)))
-            context.fill(Path(CGRect(x: x, y: midY - highH, width: max(barWidth * 0.5, 0.75), height: highH * 2)), with: .color(.white.opacity(0.90)))
+            context.fill(Path(CGRect(x: x, y: midY - lowH, width: barWidth, height: lowH * 2)), with: .color(lowColor.opacity(0.70)))
+            context.fill(Path(CGRect(x: x, y: midY - midH, width: barWidth, height: midH * 2)), with: .color(midColor.opacity(0.80)))
+            context.fill(Path(CGRect(x: x, y: midY - highH, width: max(barWidth * 0.5, 0.75), height: highH * 2)), with: .color(.white.opacity(0.84)))
         }
     }
 
@@ -351,19 +316,18 @@ private struct HotCuePin: View {
         let pinColor = Color(hexString: cue.colorHex)
         VStack(spacing: 0) {
             Text("\(cue.slot + 1)")
-                .font(.system(size: 5.5, weight: .black, design: .monospaced))
+                .font(.system(size: 5.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white)
-                .frame(width: 10, height: 8)
+                .frame(width: 9, height: 7.5)
                 .background(pinColor, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
-                .shadow(color: pinColor.opacity(0.95), radius: 4)
             Path { path in
                 path.move(to: CGPoint(x: 0, y: 0))
                 path.addLine(to: CGPoint(x: 5, y: 0))
-                path.addLine(to: CGPoint(x: 2.5, y: 3))
+                path.addLine(to: CGPoint(x: 2.5, y: 2.5))
                 path.closeSubpath()
             }
             .fill(pinColor)
-            .frame(width: 5, height: 3)
+            .frame(width: 5, height: 2.5)
         }
         .help(cue.label)
         .accessibilityLabel("Hot cue \(cue.slot + 1), \(cue.label)")
@@ -381,7 +345,7 @@ private extension Color {
             green = Double((value >> 8) & 0xFF) / 255
             blue = Double(value & 0xFF) / 255
         } else {
-            red = 0.0; green = 0.90; blue = 1.0
+            red = 0.48; green = 0.72; blue = 0.98
         }
         self.init(red: red, green: green, blue: blue)
     }

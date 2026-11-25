@@ -36,27 +36,27 @@ public struct GlassVUMeter: View {
                     horizontalChannel(level: leftLevel, peak: peakLeft)
                     horizontalChannel(level: rightLevel, peak: peakRight)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
             } else {
                 HStack(spacing: 3) {
                     verticalChannel(level: leftLevel, peak: peakLeft)
                     verticalChannel(level: rightLevel, peak: peakRight)
                 }
                 .padding(.horizontal, 5)
-                .padding(.vertical, 5)
+                .padding(.vertical, 6)
             }
         }
-        .glassEffect(.regular.tint(accentColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(0.55), accentColor.opacity(0.28), .white.opacity(0.10)],
+                        colors: [.white.opacity(0.42), .white.opacity(0.12), .white.opacity(0.05)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.85
+                    lineWidth: 0.75
                 )
                 .allowsHitTesting(false)
         }
@@ -100,7 +100,7 @@ public struct GlassVUMeter: View {
         return HStack(spacing: 2) {
             ForEach(0..<segmentCount, id: \.self) { index in
                 segmentView(index: index, clampedLevel: clampedLevel, rawLevel: level, peakIndex: peakIdx)
-                    .frame(maxWidth: .infinity, minHeight: 4, maxHeight: 5)
+                    .frame(maxWidth: .infinity, minHeight: 3, maxHeight: 4)
             }
         }
     }
@@ -111,20 +111,14 @@ public struct GlassVUMeter: View {
         let isPeak = peakIndex == index && peakIndex != nil
         let clipping = rawLevel > 1 && index >= segmentCount - 1
         let baseColor = segmentColor(fraction: fraction)
-        let fillColor = isPeak && !active ? Color.white.opacity(0.92) : baseColor
-        let opacity: Double = active ? 1.0 : (isPeak ? 0.95 : 0.16)
+        let fillColor = isPeak && !active ? Color.white.opacity(0.88) : baseColor
+        let opacity: Double = active ? 0.94 : (isPeak ? 0.90 : 0.12)
 
         return RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .fill(fillColor.opacity(opacity))
-            .overlay {
-                if active || isPeak {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Color.white.opacity(isPeak ? 0.45 : 0.18))
-                }
-            }
             .shadow(
-                color: baseColor.opacity((active || isPeak) ? (clipping ? 1.0 : 0.72) : 0),
-                radius: clipping ? 5.5 : (isPeak ? 4.5 : 3)
+                color: clipping ? GlassPalette.crimson.opacity(0.65) : .clear,
+                radius: clipping ? 3 : 0
             )
     }
 
@@ -136,8 +130,7 @@ public struct GlassVUMeter: View {
 
     private func segmentColor(fraction: Double) -> Color {
         switch fraction {
-        case ..<0.55: return GlassPalette.emerald
-        case ..<0.74: return accentColor == GlassPalette.amber ? GlassPalette.deckA : accentColor
+        case ..<0.68: return GlassPalette.emerald
         case ..<0.88: return GlassPalette.amber
         default: return GlassPalette.crimson
         }

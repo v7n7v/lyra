@@ -78,7 +78,7 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isRecording: Bool = false
     @Published public var recordingDuration: Double = 0
     @Published public var lastRecordingURL: URL?
-    @Published public var isLibraryExpanded: Bool = true
+    @Published public var isLibraryExpanded: Bool = false
     @Published public var selectedLibraryTab: LibraryTab = .youtubeMusic
     @Published public var isCompactMode: Bool = false
     @Published public var isAutoTransitioning: Bool = false
@@ -703,8 +703,8 @@ public final class StudioViewModel: ObservableObject {
         let original = deckState(deck).params
         let buildDuration = 1.6
 
-        activeStuntLabel = "🔥 DROP \(deck.rawValue)"
-        statusMessage = "🔥 Bass Drop building on Deck \(deck.rawValue)..."
+        activeStuntLabel = "DROP • DECK \(deck.rawValue)"
+        statusMessage = "Bass Drop building on Deck \(deck.rawValue)..."
 
         stuntRestoreAction = { [weak self] in
             self?.updateDeckParams(deck) { params in
@@ -744,8 +744,8 @@ public final class StudioViewModel: ObservableObject {
                 params.eqLow = max(original.eqLow, 1.0)
             }
             self.stuntRestoreAction = nil
-            self.activeStuntLabel = "🔥 DROP \(deck.rawValue) HIT!"
-            self.statusMessage = "🔥 Bass Drop landed on Deck \(deck.rawValue)!"
+            self.activeStuntLabel = "DROP • DECK \(deck.rawValue)"
+            self.statusMessage = "Bass Drop landed on Deck \(deck.rawValue)"
 
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
@@ -761,8 +761,8 @@ public final class StudioViewModel: ObservableObject {
         let floatDuration = 1.15
         let restoreDuration = 0.45
 
-        activeStuntLabel = "🌀 ECHO \(deck.rawValue)"
-        statusMessage = "🌀 Echo Freeze floating on Deck \(deck.rawValue)..."
+        activeStuntLabel = "ECHO • DECK \(deck.rawValue)"
+        statusMessage = "Echo Freeze floating on Deck \(deck.rawValue)..."
 
         updateDeckParams(deck) { params in
             params.fxMode = .echoOut
@@ -836,7 +836,7 @@ public final class StudioViewModel: ObservableObject {
             self.stuntRestoreAction = nil
             self.activeStuntLabel = nil
             self.stuntTask = nil
-            self.statusMessage = "🌀 Echo Freeze restored on Deck \(deck.rawValue)"
+            self.statusMessage = "Echo Freeze restored on Deck \(deck.rawValue)"
         }
     }
 
@@ -845,8 +845,8 @@ public final class StudioViewModel: ObservableObject {
         let startRate = deckState(deck).playbackRate
         let brakeDuration = 1.2
 
-        activeStuntLabel = "⚡ BRAKE \(deck.rawValue)"
-        statusMessage = "⚡ Vinyl Brake on Deck \(deck.rawValue)..."
+        activeStuntLabel = "BRAKE • DECK \(deck.rawValue)"
+        statusMessage = "Vinyl Brake on Deck \(deck.rawValue)..."
 
         stuntRestoreAction = { [weak self] in
             self?.setPlaybackRate(deck, rate: 1.0)
@@ -886,7 +886,7 @@ public final class StudioViewModel: ObservableObject {
             self.stuntRestoreAction = nil
             self.activeStuntLabel = nil
             self.stuntTask = nil
-            self.statusMessage = "⚡ Vinyl Brake complete on Deck \(deck.rawValue)"
+            self.statusMessage = "Vinyl Brake complete on Deck \(deck.rawValue)"
         }
     }
 

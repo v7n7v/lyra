@@ -10,41 +10,41 @@ public enum StudioColorTheme: String, CaseIterable, Identifiable, Sendable {
 
     public var deckA: Color {
         switch self {
-        case .prismNeon: return Color(red: 0.0, green: 0.898, blue: 1.0)      // Hyper Cyan #00E5FF
-        case .cyberSunset: return Color(red: 1.0, green: 0.722, blue: 0.0)    // Electric Gold #FFB800
-        case .emeraldPulse: return Color(red: 0.0, green: 0.961, blue: 0.627) // Acid Mint #00F5A0
+        case .prismNeon: return Color(red: 0.48, green: 0.72, blue: 0.98)     // Frosted Apple Sky-Silver
+        case .cyberSunset: return Color(red: 0.86, green: 0.76, blue: 0.58)   // Warm Champagne Silver
+        case .emeraldPulse: return Color(red: 0.54, green: 0.82, blue: 0.72)  // Frosted Sage Silver
         }
     }
 
     public var deckASecondary: Color {
         switch self {
-        case .prismNeon: return Color(red: 0.145, green: 0.388, blue: 0.922)   // Cobalt #2563EB
-        case .cyberSunset: return Color(red: 1.0, green: 0.420, blue: 0.0)     // Tangerine #FF6B00
-        case .emeraldPulse: return Color(red: 0.055, green: 0.647, blue: 0.914) // Teal #0EA5E9
+        case .prismNeon: return Color(red: 0.32, green: 0.50, blue: 0.76)     // Studio Slate Blue
+        case .cyberSunset: return Color(red: 0.62, green: 0.52, blue: 0.38)   // Brushed Bronze
+        case .emeraldPulse: return Color(red: 0.34, green: 0.58, blue: 0.52)  // Deep Slate Sage
         }
     }
 
     public var deckB: Color {
         switch self {
-        case .prismNeon: return Color(red: 1.0, green: 0.180, blue: 0.576)    // Neon Magenta #FF2E93
-        case .cyberSunset: return Color(red: 0.659, green: 0.333, blue: 0.969) // Ultraviolet #A855F7
-        case .emeraldPulse: return Color(red: 1.0, green: 0.200, blue: 0.400) // Crimson Rose #FF3366
+        case .prismNeon: return Color(red: 0.92, green: 0.72, blue: 0.48)     // Frosted Titanium-Sand
+        case .cyberSunset: return Color(red: 0.68, green: 0.64, blue: 0.86)   // Frosted Twilight Slate
+        case .emeraldPulse: return Color(red: 0.86, green: 0.64, blue: 0.62)  // Frosted Rose Titanium
         }
     }
 
     public var deckBSecondary: Color {
         switch self {
-        case .prismNeon: return Color(red: 1.0, green: 0.420, blue: 0.173)    // Solar Coral #FF6B2C
-        case .cyberSunset: return Color(red: 0.925, green: 0.282, blue: 0.600) // Hot Pink #EC4899
-        case .emeraldPulse: return Color(red: 0.961, green: 0.620, blue: 0.043) // Amber #F59E0B
+        case .prismNeon: return Color(red: 0.68, green: 0.52, blue: 0.36)     // Warm Brushed Sand
+        case .cyberSunset: return Color(red: 0.48, green: 0.46, blue: 0.66)   // Muted Slate Violet
+        case .emeraldPulse: return Color(red: 0.64, green: 0.46, blue: 0.46)  // Warm Quartz
         }
     }
 
     public var fxAccent: Color {
         switch self {
-        case .prismNeon: return Color(red: 0.545, green: 0.361, blue: 0.965)   // Electric Violet #8B5CF6
-        case .cyberSunset: return Color(red: 0.024, green: 0.714, blue: 0.831) // Laser Cyan #06B6D4
-        case .emeraldPulse: return Color(red: 0.639, green: 0.902, blue: 0.208) // Volt Lime #A3E635
+        case .prismNeon: return Color(red: 0.74, green: 0.76, blue: 0.88)     // Frosted Platinum-Indigo
+        case .cyberSunset: return Color(red: 0.78, green: 0.78, blue: 0.84)   // Brushed Platinum
+        case .emeraldPulse: return Color(red: 0.72, green: 0.78, blue: 0.84)  // Cool Silver Mist
         }
     }
 
@@ -64,15 +64,15 @@ public enum StudioColorTheme: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum GlassPalette {
-    public static let obsidian = Color(red: 0.03, green: 0.03, blue: 0.08)
-    public static let deckA = Color(red: 0.0, green: 0.90, blue: 1.0)
-    public static let deckASoft = Color(red: 0.14, green: 0.40, blue: 0.94)
-    public static let deckB = Color(red: 1.0, green: 0.18, blue: 0.58)
-    public static let deckBSoft = Color(red: 0.82, green: 0.20, blue: 0.78)
-    public static let amber = Color(red: 1.0, green: 0.74, blue: 0.14)
-    public static let emerald = Color(red: 0.05, green: 0.96, blue: 0.62)
-    public static let crimson = Color(red: 1.0, green: 0.20, blue: 0.36)
-    public static let violet = Color(red: 0.66, green: 0.33, blue: 0.97)
+    public static let obsidian = Color(red: 0.047, green: 0.051, blue: 0.063) // #0C0D10
+    public static let deckA = Color(red: 0.48, green: 0.72, blue: 0.98)
+    public static let deckASoft = Color(red: 0.32, green: 0.50, blue: 0.76)
+    public static let deckB = Color(red: 0.92, green: 0.72, blue: 0.48)
+    public static let deckBSoft = Color(red: 0.68, green: 0.52, blue: 0.36)
+    public static let amber = Color(red: 0.92, green: 0.72, blue: 0.36)
+    public static let emerald = Color(red: 0.24, green: 0.82, blue: 0.56)
+    public static let crimson = Color(red: 0.94, green: 0.32, blue: 0.36)
+    public static let violet = Color(red: 0.66, green: 0.68, blue: 0.84)
 
     public static func accent(for deck: DeckID) -> Color {
         switch deck {
@@ -112,123 +112,70 @@ public struct AmbientGlassBackdrop: View {
     private var energyB: Double { Double(min(max(bassEnergyB, 0), 1)) }
 
     public var body: some View {
-        let aBias = 1.0 - mix * 0.55
-        let bBias = 0.45 + mix * 0.55
-        let aX = 0.10 + mix * 0.24
-        let bX = 0.90 - (1 - mix) * 0.24
-        let aGlow = ((isPlayingA ? 0.52 : 0.30) + energyA * 0.42) * aBias
-        let bGlow = ((isPlayingB ? 0.52 : 0.30) + energyB * 0.42) * bBias
-        let centerGlow = 0.24 + (energyA + energyB) * 0.16
+        let baseDark = Color(red: 0.047, green: 0.051, blue: 0.063)   // #0C0D10
+        let baseSlate = Color(red: 0.078, green: 0.086, blue: 0.106)  // #14161B
+        let studioLightA = (isPlayingA ? 0.10 : 0.06) + energyA * 0.05
+        let studioLightB = (isPlayingB ? 0.10 : 0.06) + energyB * 0.05
+        let centerX = Float(0.35 + mix * 0.30)
 
         ZStack {
-            Color(red: 0.03, green: 0.03, blue: 0.09)
+            baseDark
 
+            // Calm, architectural macOS dark frosted wallpaper MeshGradient.
             MeshGradient(
                 width: 3,
                 height: 3,
                 points: [
                     .init(0, 0), .init(0.5, 0), .init(1, 0),
-                    .init(0, 0.5), .init(Float(0.25 + mix * 0.50), Float(0.46 + (energyB - energyA) * 0.08)), .init(1, 0.5),
+                    .init(0, 0.5), .init(centerX, 0.48), .init(1, 0.5),
                     .init(0, 1), .init(0.5, 1), .init(1, 1)
                 ],
                 colors: [
-                    theme.deckASecondary.opacity(0.38 * aBias),
-                    theme.fxAccent.opacity(0.28),
-                    theme.deckBSecondary.opacity(0.38 * bBias),
-                    theme.deckA.opacity(aGlow * 0.88),
-                    theme.fxAccent.opacity(centerGlow),
-                    theme.deckB.opacity(bGlow * 0.88),
-                    theme.deckASecondary.opacity(0.32 + energyA * 0.26),
-                    Color(red: 0.06, green: 0.05, blue: 0.16),
-                    theme.deckBSecondary.opacity(0.32 + energyB * 0.26)
+                    baseDark,
+                    Color(red: 0.086, green: 0.094, blue: 0.118),
+                    baseDark,
+                    theme.deckA.opacity(studioLightA),
+                    baseSlate,
+                    theme.deckB.opacity(studioLightB),
+                    baseDark,
+                    Color(red: 0.065, green: 0.071, blue: 0.088),
+                    baseDark
                 ]
             )
 
-            // Saturated aurora orbs + bass-reactive chromatic rings.
+            // Ultra-subtle studio silver-white light diffusion that shifts gracefully with crossfader.
             GeometryReader { proxy in
                 let w = proxy.size.width
                 let h = proxy.size.height
+                let diffX = 0.25 + mix * 0.50
+
                 ZStack {
-                    // Deck A primary & secondary aurora plumes
                     Circle()
-                        .fill(theme.deckASecondary.opacity(0.40 * aBias + energyA * 0.20))
-                        .frame(width: w * 0.56, height: w * 0.56)
-                        .blur(radius: 105)
-                        .position(x: w * (aX - 0.04), y: h * 0.24)
-                    Circle()
-                        .fill(theme.deckA.opacity(aGlow * 0.78))
-                        .frame(width: w * (0.42 + energyA * 0.14), height: w * (0.42 + energyA * 0.14))
-                        .blur(radius: 82)
-                        .position(x: w * aX, y: h * 0.36)
+                        .fill(Color.white.opacity(0.08 + (energyA + energyB) * 0.03))
+                        .frame(width: w * 0.52, height: w * 0.52)
+                        .blur(radius: 130)
+                        .position(x: w * diffX, y: h * 0.28)
 
-                    // Deck B primary & secondary aurora plumes
                     Circle()
-                        .fill(theme.deckBSecondary.opacity(0.40 * bBias + energyB * 0.20))
-                        .frame(width: w * 0.56, height: w * 0.56)
-                        .blur(radius: 105)
-                        .position(x: w * (bX + 0.04), y: h * 0.74)
-                    Circle()
-                        .fill(theme.deckB.opacity(bGlow * 0.78))
-                        .frame(width: w * (0.42 + energyB * 0.14), height: w * (0.42 + energyB * 0.14))
-                        .blur(radius: 82)
-                        .position(x: w * bX, y: h * 0.62)
-
-                    // Center FX bridge glow
-                    Circle()
-                        .fill(theme.fxAccent.opacity(0.22 + (energyA + energyB) * 0.14))
-                        .frame(width: w * 0.36, height: w * 0.36)
-                        .blur(radius: 90)
-                        .position(x: w * (0.35 + mix * 0.30), y: h * 0.50)
-
-                    // Expanding bass-reactive chromatic glow rings
-                    if isPlayingA || energyA > 0.22 {
-                        let ringScaleA = 0.24 + energyA * 0.34
-                        Circle()
-                            .strokeBorder(
-                                AngularGradient(
-                                    colors: [theme.deckA, theme.deckASecondary, theme.fxAccent, theme.deckA],
-                                    center: .center
-                                ),
-                                lineWidth: 2.5 + energyA * 3.5
-                            )
-                            .frame(width: w * ringScaleA, height: w * ringScaleA)
-                            .opacity(min(0.18 + energyA * 0.62, 0.78))
-                            .blur(radius: 10 + energyA * 8)
-                            .position(x: w * aX, y: h * 0.36)
-                    }
-
-                    if isPlayingB || energyB > 0.22 {
-                        let ringScaleB = 0.24 + energyB * 0.34
-                        Circle()
-                            .strokeBorder(
-                                AngularGradient(
-                                    colors: [theme.deckB, theme.deckBSecondary, theme.fxAccent, theme.deckB],
-                                    center: .center
-                                ),
-                                lineWidth: 2.5 + energyB * 3.5
-                            )
-                            .frame(width: w * ringScaleB, height: w * ringScaleB)
-                            .opacity(min(0.18 + energyB * 0.62, 0.78))
-                            .blur(radius: 10 + energyB * 8)
-                            .position(x: w * bX, y: h * 0.62)
-                    }
+                        .fill(theme.fxAccent.opacity(0.07))
+                        .frame(width: w * 0.44, height: w * 0.44)
+                        .blur(radius: 120)
+                        .position(x: w * (1.0 - diffX * 0.45), y: h * 0.72)
                 }
             }
 
-            // Contrast-preserving vignette so text and controls remain crisp.
-            LinearGradient(
-                colors: [.black.opacity(0.24), .clear, .black.opacity(0.36)],
-                startPoint: .top, endPoint: .bottom
-            )
+            // Soft vignette for crisp glass contrast and legibility.
             RadialGradient(
-                colors: [.clear, .black.opacity(0.32)],
-                center: .center, startRadius: 280, endRadius: 960
+                colors: [.clear, Color.black.opacity(0.36)],
+                center: .center,
+                startRadius: 280,
+                endRadius: 980
             )
         }
-        .animation(.easeOut(duration: 0.16), value: energyA)
-        .animation(.easeOut(duration: 0.16), value: energyB)
         .animation(.easeOut(duration: 0.22), value: mix)
-        .animation(.easeInOut(duration: 0.35), value: theme)
+        .animation(.easeOut(duration: 0.18), value: energyA)
+        .animation(.easeOut(duration: 0.18), value: energyB)
+        .animation(.easeInOut(duration: 0.30), value: theme)
         .ignoresSafeArea()
     }
 }
@@ -240,78 +187,54 @@ public extension View {
         glowIntensity: Double = 0.24
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let rimLead = tint ?? GlassPalette.deckA
-        let rimTrail = tint ?? GlassPalette.deckB
+        let whisperTint = tint.map { Glass.regular.tint($0.opacity(0.05)) } ?? .regular
 
         return self
-            .glassEffect(
-                tint.map { Glass.regular.tint($0.opacity(0.55)) } ?? .regular,
-                in: shape
-            )
-            .overlay {
-                if let tint {
-                    shape
-                        .fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.16), .clear, tint.opacity(0.08)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
+            .glassEffect(whisperTint, in: shape)
             .overlay {
                 shape
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                .white.opacity(0.68),
-                                rimLead.opacity(0.45),
-                                rimTrail.opacity(0.25),
-                                .white.opacity(0.14)
+                                .white.opacity(0.45),
+                                .white.opacity(0.14),
+                                .white.opacity(0.04),
+                                .white.opacity(0.10)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 1.0
+                        lineWidth: 0.75
                     )
                     .allowsHitTesting(false)
             }
             .shadow(
-                color: (tint ?? .black).opacity(tint == nil ? 0.32 : glowIntensity),
-                radius: tint == nil ? 12 : 16,
-                y: 4
+                color: Color.black.opacity(max(0.26, min(0.36, glowIntensity + 0.08))),
+                radius: 14,
+                y: 6
             )
     }
 
     func liquidGlassPill(tint: Color? = nil, interactive: Bool = true) -> some View {
-        let rimAccent = tint ?? .white
+        let glass = (tint.map { Glass.regular.tint($0.opacity(0.16)) } ?? .regular).interactive(interactive)
+
         return self
-            .glassEffect(
-                (tint.map { Glass.regular.tint($0.opacity(0.58)) } ?? .regular).interactive(interactive),
-                in: Capsule()
-            )
+            .glassEffect(glass, in: Capsule())
             .overlay {
                 Capsule()
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                .white.opacity(0.65),
-                                rimAccent.opacity(0.42),
-                                .white.opacity(0.14)
+                                .white.opacity(0.44),
+                                .white.opacity(0.12),
+                                .white.opacity(0.05)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 0.9
+                        lineWidth: 0.75
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(
-                color: tint?.opacity(0.30) ?? .clear,
-                radius: tint == nil ? 0 : 8,
-                y: 2
-            )
     }
 }

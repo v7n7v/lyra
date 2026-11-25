@@ -32,7 +32,7 @@ struct GlassDeckApp: App {
     var body: some Scene {
         WindowGroup {
             MainConsoleView(viewModel: viewModel)
-                .frame(minWidth: 1240, minHeight: 780)
+                .frame(minWidth: 1320, minHeight: 820)
                 .preferredColorScheme(.dark)
                 .onAppear {
                     appDelegate.viewModel = viewModel
@@ -40,7 +40,7 @@ struct GlassDeckApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1480, height: 940)
+        .defaultSize(width: 1520, height: 940)
         .commands {
             CommandMenu("Deck A") {
                 Button("Play / Pause Deck A") { viewModel.togglePlayPause(.a) }

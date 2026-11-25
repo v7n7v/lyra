@@ -1,7 +1,7 @@
 import SwiftUI
 import GlassDeckCore
 
-/// Interactive 2D Liquid Glass XY Touch-FX Pad.
+/// Interactive 2D macOS 27 Liquid Glass XY Touch-FX Pad.
 /// X-axis sweeps bi-polar Resonant Filter (-1 LPF ... 0 ... +1 HPF);
 /// Y-axis sweeps FX Wet (0 bottom ... 1 top) and auto-engages FX while dragging.
 @MainActor
@@ -58,33 +58,32 @@ public struct PrismXYPadView: View {
     public var body: some View {
         GeometryReader { geo in
             let size = geo.size
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             ZStack {
                 padBackdrop
                 padCanvas(size: size)
                 padHitSurface(size: size)
                 padHUD
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.black.opacity(0.24), in: shape)
+            .glassEffect(.regular, in: shape)
+            .clipShape(shape)
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                shape
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                accentColor.opacity(isPadActive ? 0.72 : 0.35),
-                                secondaryColor.opacity(isPadActive ? 0.60 : 0.25),
-                                .white.opacity(0.18)
+                                Color.white.opacity(isPadActive ? 0.42 : 0.24),
+                                Color.white.opacity(0.08),
+                                Color.clear
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: isPadActive ? 1.1 : 0.75
+                        lineWidth: 0.75
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(
-                color: (filterValue >= 0 ? secondaryColor : accentColor).opacity(isPadActive ? 0.38 : 0.12),
-                radius: isPadActive ? 10 : 4
-            )
         }
     }
 
@@ -92,27 +91,24 @@ public struct PrismXYPadView: View {
 
     private var padBackdrop: some View {
         ZStack {
-            Color.black.opacity(0.45)
-
-            // Chromatic LPF (left) <-> HPF (right) ambient field
             LinearGradient(
                 colors: [
-                    accentColor.opacity(0.22 + clampedEnergy * 0.14),
-                    Color.black.opacity(0.18),
-                    secondaryColor.opacity(0.22 + clampedEnergy * 0.14)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-
-            // Vertical wet boost glow toward top edge
-            LinearGradient(
-                colors: [
-                    secondaryColor.opacity(isPadActive ? 0.22 : 0.08),
-                    .clear
+                    Color.white.opacity(0.05),
+                    Color.black.opacity(0.14)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
+            )
+
+            // Whisper-soft studio glass directional tint when active
+            LinearGradient(
+                colors: [
+                    accentColor.opacity(isPadActive ? 0.08 + clampedEnergy * 0.05 : 0.02),
+                    Color.clear,
+                    secondaryColor.opacity(isPadActive ? 0.08 + clampedEnergy * 0.05 : 0.02)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
             )
         }
         .allowsHitTesting(false)
@@ -122,10 +118,8 @@ public struct PrismXYPadView: View {
         let cursor = normalizedCursor
         let energy = clampedEnergy
         let active = isPadActive
-        let currentFilter = filterValue
         let currentTrail = trail
         let accent = accentColor
-        let secondary = secondaryColor
 
         return TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isDragging && currentTrail.isEmpty && !fxEnabled)) { timeline in
             let now = timeline.date.timeIntervalSinceReferenceDate
@@ -133,18 +127,16 @@ public struct PrismXYPadView: View {
                 let w = max(1, canvasSize.width)
                 let h = max(1, canvasSize.height)
 
-                Self.drawCoordinateGrid(context: &context, width: w, height: h, accent: accent, secondary: secondary, active: active)
-                Self.drawPlasmaTrail(context: &context, width: w, height: h, trail: currentTrail, now: now, accent: accent, secondary: secondary)
+                Self.drawCoordinateGrid(context: &context, width: w, height: h, active: active)
+                Self.drawPearlTrail(context: &context, width: w, height: h, trail: currentTrail, now: now, accent: accent)
                 Self.drawReticleOrb(
                     context: &context,
                     width: w,
                     height: h,
                     cursor: cursor,
-                    filterValue: currentFilter,
                     energy: energy,
                     active: active,
-                    accent: accent,
-                    secondary: secondary
+                    accent: accent
                 )
             }
         }
@@ -181,17 +173,11 @@ public struct PrismXYPadView: View {
         VStack {
             HStack(spacing: 6) {
                 Text(telemetryLabel)
-                    .font(.system(size: 8.5, weight: .black, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 7)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(.black.opacity(0.45), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            (filterValue < -0.02 ? accentColor : (filterValue > 0.02 ? secondaryColor : Color.white)).opacity(0.35),
-                            lineWidth: 0.75
-                        )
-                    )
+                    .background(Color.black.opacity(0.32), in: Capsule())
                     .allowsHitTesting(false)
 
                 Spacer()
@@ -199,41 +185,41 @@ public struct PrismXYPadView: View {
                 Button {
                     isLockMode.toggle()
                 } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         Image(systemName: isLockMode ? "lock.fill" : "hand.tap.fill")
-                            .font(.system(size: 7.5, weight: .bold))
+                            .font(.system(size: 9, weight: .semibold))
                         Text(isLockMode ? "LOCK" : "HOLD")
-                            .font(.system(size: 8, weight: .black, design: .rounded))
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
                     .liquidGlassPill(
-                        tint: (isLockMode ? secondaryColor : accentColor).opacity(isLockMode ? 0.58 : 0.34),
+                        tint: isLockMode ? accentColor.opacity(0.24) : nil,
                         interactive: true
                     )
                 }
                 .buttonStyle(.plain)
                 .help(isLockMode ? "LOCK Mode: holds FX position after release" : "HOLD Mode: snaps filter & FX off on release")
             }
-            .padding(.horizontal, 7)
-            .padding(.top, 5)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
 
             Spacer()
 
             HStack {
                 Text("LPF")
-                    .foregroundStyle(accentColor.opacity(0.85))
+                    .foregroundStyle(Color.white.opacity(0.58))
                 Spacer()
-                Text("0")
-                    .foregroundStyle(.white.opacity(0.45))
+                Text("FX WET")
+                    .foregroundStyle(Color.white.opacity(0.46))
                 Spacer()
                 Text("HPF")
-                    .foregroundStyle(secondaryColor.opacity(0.85))
+                    .foregroundStyle(Color.white.opacity(0.58))
             }
-            .font(.system(size: 7.5, weight: .black, design: .monospaced))
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 5)
             .allowsHitTesting(false)
         }
     }
@@ -267,9 +253,9 @@ public struct PrismXYPadView: View {
 
         let now = Date.timeIntervalSinceReferenceDate
         trail.append(TrailSample(normalizedPoint: CGPoint(x: nx, y: ny), timestamp: now))
-        trail.removeAll { now - $0.timestamp > 0.5 }
-        if trail.count > 26 {
-            trail.removeFirst(trail.count - 26)
+        trail.removeAll { now - $0.timestamp > 0.45 }
+        if trail.count > 24 {
+            trail.removeFirst(trail.count - 24)
         }
     }
 
@@ -279,20 +265,18 @@ public struct PrismXYPadView: View {
         context: inout GraphicsContext,
         width: CGFloat,
         height: CGFloat,
-        accent: Color,
-        secondary: Color,
         active: Bool
     ) {
         let cols = 8
         let rows = 4
-        let minorColor = Color.white.opacity(active ? 0.11 : 0.07)
+        let hairline = Color.white.opacity(active ? 0.09 : 0.06)
 
         for i in 1..<cols where i != cols / 2 {
             let x = width * CGFloat(i) / CGFloat(cols)
             var line = Path()
             line.move(to: CGPoint(x: x, y: 0))
             line.addLine(to: CGPoint(x: x, y: height))
-            context.stroke(line, with: .color(minorColor), lineWidth: 0.6)
+            context.stroke(line, with: .color(hairline), lineWidth: 0.5)
         }
 
         for j in 1..<rows where j != rows / 2 {
@@ -300,46 +284,37 @@ public struct PrismXYPadView: View {
             var line = Path()
             line.move(to: CGPoint(x: 0, y: y))
             line.addLine(to: CGPoint(x: width, y: y))
-            context.stroke(line, with: .color(minorColor), lineWidth: 0.6)
+            context.stroke(line, with: .color(hairline), lineWidth: 0.5)
         }
 
-        // Luminous center bypass crosshair
+        // Clean center bypass crosshair
         var centerV = Path()
         centerV.move(to: CGPoint(x: width * 0.5, y: 0))
         centerV.addLine(to: CGPoint(x: width * 0.5, y: height))
-        context.stroke(centerV, with: .color(.white.opacity(0.22)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        context.stroke(centerV, with: .color(Color.white.opacity(0.18)), style: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
 
         var centerH = Path()
         centerH.move(to: CGPoint(x: 0, y: height * 0.5))
         centerH.addLine(to: CGPoint(x: width, y: height * 0.5))
-        context.stroke(
-            centerH,
-            with: .linearGradient(
-                Gradient(colors: [accent.opacity(0.28), .white.opacity(0.20), secondary.opacity(0.28)]),
-                startPoint: CGPoint(x: 0, y: height * 0.5),
-                endPoint: CGPoint(x: width, y: height * 0.5)
-            ),
-            lineWidth: 0.85
-        )
+        context.stroke(centerH, with: .color(Color.white.opacity(0.15)), lineWidth: 0.75)
     }
 
-    private nonisolated static func drawPlasmaTrail(
+    private nonisolated static func drawPearlTrail(
         context: inout GraphicsContext,
         width: CGFloat,
         height: CGFloat,
         trail: [TrailSample],
         now: TimeInterval,
-        accent: Color,
-        secondary: Color
+        accent: Color
     ) {
-        let alive = trail.filter { now - $0.timestamp <= 0.5 }
+        let alive = trail.filter { now - $0.timestamp <= 0.45 }
         guard alive.count >= 2 else { return }
 
         for index in 1..<alive.count {
             let prev = alive[index - 1]
             let curr = alive[index]
             let age = now - curr.timestamp
-            let life = max(0, 1 - age / 0.5)
+            let life = max(0, 1 - age / 0.45)
             let progress = Double(index) / Double(alive.count - 1)
             let alpha = life * progress
 
@@ -350,16 +325,15 @@ public struct PrismXYPadView: View {
             segment.move(to: p0)
             segment.addLine(to: p1)
 
-            let color = curr.normalizedPoint.x < 0.5 ? accent : secondary
             context.stroke(
                 segment,
-                with: .color(color.opacity(alpha * 0.45)),
-                style: StrokeStyle(lineWidth: 2 + CGFloat(progress) * 9, lineCap: .round)
+                with: .color(accent.opacity(alpha * 0.28)),
+                style: StrokeStyle(lineWidth: 2.5 + CGFloat(progress) * 6, lineCap: .round)
             )
             context.stroke(
                 segment,
-                with: .color(.white.opacity(alpha * 0.85)),
-                style: StrokeStyle(lineWidth: 0.8 + CGFloat(progress) * 2.5, lineCap: .round)
+                with: .color(Color.white.opacity(alpha * 0.75)),
+                style: StrokeStyle(lineWidth: 1.0 + CGFloat(progress) * 2.2, lineCap: .round)
             )
         }
     }
@@ -369,37 +343,34 @@ public struct PrismXYPadView: View {
         width: CGFloat,
         height: CGFloat,
         cursor: CGPoint,
-        filterValue: Float,
         energy: Double,
         active: Bool,
-        accent: Color,
-        secondary: Color
+        accent: Color
     ) {
         let cx = cursor.x * width
         let cy = cursor.y * height
-        let orbColor = filterValue < -0.02 ? accent : (filterValue > 0.02 ? secondary : accent.opacity(0.85))
 
-        // Live tracking reticle crosshairs
-        let lineAlpha = active ? 0.34 : 0.14
+        // Subtle alignment hairlines
+        let guideAlpha = active ? 0.22 : 0.10
         var hGuide = Path()
         hGuide.move(to: CGPoint(x: 0, y: cy))
         hGuide.addLine(to: CGPoint(x: width, y: cy))
-        context.stroke(hGuide, with: .color(orbColor.opacity(lineAlpha)), lineWidth: 0.8)
+        context.stroke(hGuide, with: .color(Color.white.opacity(guideAlpha)), lineWidth: 0.6)
 
         var vGuide = Path()
         vGuide.move(to: CGPoint(x: cx, y: 0))
         vGuide.addLine(to: CGPoint(x: cx, y: height))
-        context.stroke(vGuide, with: .color(orbColor.opacity(lineAlpha)), lineWidth: 0.8)
+        context.stroke(vGuide, with: .color(Color.white.opacity(guideAlpha)), lineWidth: 0.6)
 
-        // Audio-reactive halo bloom
-        let haloRadius = CGFloat((active ? 14 : 9) + energy * 14)
+        // Soft pearl-silver glass bloom
+        let haloRadius = CGFloat((active ? 13 : 9) + energy * 9)
         let haloRect = CGRect(x: cx - haloRadius, y: cy - haloRadius, width: haloRadius * 2, height: haloRadius * 2)
         context.fill(
             Path(ellipseIn: haloRect),
             with: .radialGradient(
                 Gradient(colors: [
-                    orbColor.opacity(active ? 0.58 + energy * 0.25 : 0.22),
-                    secondary.opacity(active ? 0.22 : 0.08),
+                    Color.white.opacity(active ? 0.36 + energy * 0.16 : 0.14),
+                    accent.opacity(active ? 0.18 : 0.05),
                     .clear
                 ]),
                 center: CGPoint(x: cx, y: cy),
@@ -408,21 +379,21 @@ public struct PrismXYPadView: View {
             )
         )
 
-        // Outer reactive ring
-        let ringRadius = CGFloat((active ? 9 : 6.5) + energy * 4.5)
+        // Precision frosted ring
+        let ringRadius = CGFloat((active ? 9.5 : 7.0) + energy * 3.0)
         let ringRect = CGRect(x: cx - ringRadius, y: cy - ringRadius, width: ringRadius * 2, height: ringRadius * 2)
         context.stroke(
             Path(ellipseIn: ringRect),
-            with: .color(orbColor.opacity(active ? 0.92 : 0.5)),
-            lineWidth: active ? 1.5 : 1.0
+            with: .color(Color.white.opacity(active ? 0.85 : 0.45)),
+            lineWidth: active ? 1.3 : 0.9
         )
 
-        // Specular orb core
+        // Luminous silver-white center orb
         let coreRadius: CGFloat = active ? 4.2 : 3.2
         let coreRect = CGRect(x: cx - coreRadius, y: cy - coreRadius, width: coreRadius * 2, height: coreRadius * 2)
         context.fill(
             Path(ellipseIn: coreRect),
-            with: .color(active ? .white : .white.opacity(0.75))
+            with: .color(Color.white.opacity(active ? 0.98 : 0.72))
         )
     }
 }

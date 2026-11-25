@@ -2,7 +2,7 @@ import SwiftUI
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Central mixer: compact 2-row EQ/filter matrix, stereo VU spine, glowing crossfader and club stunts.
+/// Spacious, zero-protrusion macOS 27 Liquid Glass center mixer (`404pt` wide).
 @MainActor
 public struct MixerCenterView: View {
     @ObservedObject public var viewModel: StudioViewModel
@@ -18,102 +18,127 @@ public struct MixerCenterView: View {
     }
 
     public var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            VStack(spacing: 8) {
-                HStack(alignment: .top, spacing: 8) {
+        GlassEffectContainer(spacing: 12) {
+            VStack(spacing: 12) {
+                headerRow
+
+                HStack(alignment: .top, spacing: 12) {
                     channelStrip(.a)
                     GlassVUMeter(
                         leftLevel: viewModel.masterPeakLeft,
                         rightLevel: viewModel.masterPeakRight,
-                        segmentCount: 22,
-                        accentColor: theme.deckA
+                        segmentCount: 36,
+                        accentColor: theme.deckA,
+                        isHorizontal: false
                     )
-                    .frame(width: 28, height: 222)
-                    .padding(.top, 4)
+                    .frame(width: 36, height: 280)
                     channelStrip(.b)
                 }
 
-                crossfaderDeck
+                crossfaderSection
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .liquidGlassCard(tint: theme.fxAccent.opacity(0.10), cornerRadius: 22, glowIntensity: 0.22)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .liquidGlassCard(tint: nil, cornerRadius: 26, glowIntensity: 0.08)
         }
     }
 
-    // MARK: - Compact 2-Row Channel Strip
+    // MARK: - Top Channel Headers
+
+    private var headerRow: some View {
+        HStack(spacing: 12) {
+            channelBadge(.a)
+                .frame(maxWidth: .infinity)
+            Text("LEVELS")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+                .frame(width: 48)
+            channelBadge(.b)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func channelBadge(_ deck: DeckID) -> some View {
+        let accent = theme.accent(for: deck)
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(accent)
+                .frame(width: 6, height: 6)
+            Text("CH \(deck.rawValue)")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .liquidGlassPill(tint: accent.opacity(0.12), interactive: false)
+    }
+
+    // MARK: - Channel Strip
 
     private func channelStrip(_ deck: DeckID) -> some View {
         let state = viewModel.deckState(deck)
         let p = state.params
         let accent = theme.accent(for: deck)
-        let secondary = theme.secondary(for: deck)
 
-        return VStack(spacing: 6) {
-            Text(deck == .a ? "CH A" : "CH B")
-                .font(.system(size: 9, weight: .black, design: .rounded))
-                .tracking(1.0)
-                .foregroundStyle(accent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .liquidGlassPill(tint: accent.opacity(0.28), interactive: false)
-
+        return VStack(spacing: 10) {
             // Row 1: TRIM + FILTER
-            HStack(spacing: 10) {
+            HStack(spacing: 16) {
                 GlassKnob(
                     title: "TRIM",
                     value: binding(deck, get: { $0.trimDB }, set: { $0.trimDB = $1 }),
                     range: -12...12, defaultValue: 0, isBipolar: true,
-                    accentColor: accent, size: 36,
+                    accentColor: accent, size: 44,
                     valueFormatter: { String(format: "%+.0f dB", $0) }
                 )
                 GlassKnob(
                     title: "FILTER",
                     value: binding(deck, get: { $0.filter }, set: { $0.filter = $1 }),
                     range: -1...1, defaultValue: 0, isBipolar: true,
-                    accentColor: p.filter < 0 ? secondary : accent, size: 36
+                    accentColor: theme.fxAccent, size: 44
                 )
             }
 
-            // Row 2: 3-Band Isolator EQ Matrix
-            HStack(spacing: 6) {
-                knob(deck, title: "HI", get: { $0.eqHigh }, set: { $0.eqHigh = $1 },
-                     killed: p.killHigh, accent: theme.deckB) {
+            // Row 2: 3-Band Isolator EQ (3 × 42pt + 2 × 10pt = 146pt inside ~156pt)
+            HStack(spacing: 10) {
+                eqKnob(deck, title: "HI", get: { $0.eqHigh }, set: { $0.eqHigh = $1 },
+                       killed: p.killHigh, accent: Color.white.opacity(0.9)) {
                     viewModel.updateDeckParams(deck) { $0.killHigh.toggle() }
                 }
-                knob(deck, title: "MID", get: { $0.eqMid }, set: { $0.eqMid = $1 },
-                     killed: p.killMid, accent: GlassPalette.emerald) {
+                eqKnob(deck, title: "MID", get: { $0.eqMid }, set: { $0.eqMid = $1 },
+                       killed: p.killMid, accent: Color.white.opacity(0.9)) {
                     viewModel.updateDeckParams(deck) { $0.killMid.toggle() }
                 }
-                knob(deck, title: "LOW", get: { $0.eqLow }, set: { $0.eqLow = $1 },
-                     killed: p.killLow, accent: theme.deckA) {
+                eqKnob(deck, title: "LOW", get: { $0.eqLow }, set: { $0.eqLow = $1 },
+                       killed: p.killLow, accent: accent) {
                     viewModel.updateDeckParams(deck) { $0.killLow.toggle() }
                 }
             }
 
-            // CUE + Channel Fader
+            // Big Headphone Cue Button
             Button {
                 viewModel.updateDeckParams(deck) { $0.cueEnabled.toggle() }
             } label: {
-                Text("🎧 CUE")
-                    .font(.system(size: 9, weight: .black))
-                    .foregroundStyle(p.cueEnabled ? .black : .white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                Label("CUE", systemImage: "headphones")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(p.cueEnabled ? .black : .primary)
+                    .frame(width: 124, height: 36)
             }
             .buttonStyle(.plain)
             .background(
-                Capsule().fill(p.cueEnabled ? GlassPalette.amber : Color.clear)
+                Capsule().fill(p.cueEnabled ? GlassPalette.amber.opacity(0.9) : Color.clear)
             )
-            .liquidGlassPill(tint: GlassPalette.amber.opacity(p.cueEnabled ? 0.85 : 0.16), interactive: true)
-            .shadow(color: GlassPalette.amber.opacity(p.cueEnabled ? 0.75 : 0), radius: p.cueEnabled ? 8 : 0)
+            .liquidGlassPill(tint: p.cueEnabled ? GlassPalette.amber.opacity(0.45) : nil, interactive: true)
 
-            channelFader(deck, value: p.channelFader, accent: accent, secondary: secondary)
+            // Tall Silky Channel Fader
+            channelFader(deck, value: p.channelFader, accent: accent)
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func knob(
+    private func eqKnob(
         _ deck: DeckID, title: String,
         get: @escaping (DeckChannelParams) -> Float,
         set: @escaping (inout DeckChannelParams, Float) -> Void,
@@ -123,7 +148,7 @@ public struct MixerCenterView: View {
             title: title,
             value: binding(deck, get: get, set: set),
             range: 0...2, defaultValue: 1.0, isBipolar: true,
-            accentColor: accent, size: 34,
+            accentColor: accent, size: 42,
             isKilled: killed, onToggleKill: onKill
         )
     }
@@ -139,64 +164,96 @@ public struct MixerCenterView: View {
         )
     }
 
-    private func channelFader(_ deck: DeckID, value: Float, accent: Color, secondary: Color) -> some View {
+    private func channelFader(_ deck: DeckID, value: Float, accent: Color) -> some View {
         GeometryReader { geo in
-            let height = max(1, geo.size.height)
-            ZStack(alignment: .bottom) {
-                Capsule().fill(Color.black.opacity(0.45))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [secondary, accent],
-                            startPoint: .bottom,
-                            endPoint: .top
-                        )
-                    )
-                    .frame(height: max(4, height * CGFloat(value)))
-                    .shadow(color: accent.opacity(0.65), radius: 5)
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(.white.opacity(0.95))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(accent.opacity(0.85), lineWidth: 1)
-                    )
-                    .frame(width: geo.size.width + 10, height: 12)
-                    .offset(y: -CGFloat(value) * (height - 12))
-                    .shadow(color: accent.opacity(0.65), radius: 4)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0).onChanged { drag in
-                    let ratio = Float(1 - min(1, max(0, drag.location.y / height)))
-                    viewModel.updateDeckParams(deck) { $0.channelFader = ratio }
-                }
-            )
+            channelFaderBody(deck: deck, value: value, accent: accent, height: max(1, geo.size.height))
         }
-        .frame(width: 20, height: 74)
+        .frame(width: 44, height: 116)
         .help("Channel Fader \(deck.rawValue)")
     }
 
-    // MARK: - Crossfader + Performance Stunt Strip
+    private func channelFaderBody(deck: DeckID, value: Float, accent: Color, height: CGFloat) -> some View {
+        let capHeight: CGFloat = 18
+        let travel = max(1, height - capHeight)
+        let clamped = CGFloat(min(1, max(0, value)))
 
-    private var crossfaderDeck: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 5) {
-                ForEach(CrossfaderCurve.allCases, id: \.self) { curve in
-                    Button(curve.rawValue) {
-                        viewModel.updateMasterParams { $0.crossfaderCurve = curve }
-                    }
-                    .font(.system(size: 9, weight: .black))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .liquidGlassPill(
-                        tint: master.crossfaderCurve == curve ? theme.deckA.opacity(0.55) : .white.opacity(0.08),
-                        interactive: true
-                    )
-                    .buttonStyle(.plain)
+        return ZStack(alignment: .bottom) {
+            channelFaderTicks(capHeight: capHeight)
+
+            Capsule()
+                .fill(Color.black.opacity(0.42))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                .frame(width: 8)
+
+            Capsule()
+                .fill(accent.opacity(0.55))
+                .frame(width: 6, height: max(4, height * clamped))
+
+            channelFaderCap(height: capHeight)
+                .offset(y: -clamped * travel)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0).onChanged { drag in
+                let ratio = Float(1 - min(1, max(0, drag.location.y / height)))
+                viewModel.updateDeckParams(deck) { $0.channelFader = ratio }
+            }
+        )
+    }
+
+    private func channelFaderTicks(capHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ForEach(0..<9, id: \.self) { index in
+                HStack {
+                    Rectangle()
+                        .fill(Color.white.opacity(index == 4 ? 0.35 : 0.16))
+                        .frame(width: index == 4 ? 8 : 5, height: 1)
+                    Spacer()
+                    Rectangle()
+                        .fill(Color.white.opacity(index == 4 ? 0.35 : 0.16))
+                        .frame(width: index == 4 ? 8 : 5, height: 1)
                 }
+                if index < 8 { Spacer() }
+            }
+        }
+        .padding(.vertical, capHeight / 2)
+        .padding(.horizontal, 4)
+    }
+
+    private func channelFaderCap(height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(Color.white.opacity(0.78))
+            shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 0.75)
+            Capsule()
+                .fill(Color.black.opacity(0.45))
+                .frame(width: 18, height: 1.5)
+        }
+        .frame(width: 30, height: height)
+        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+    }
+
+    // MARK: - Crossfader & Performance Bar
+
+    private var crossfaderSection: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Picker("Crossfader Curve", selection: Binding(
+                    get: { master.crossfaderCurve },
+                    set: { curve in viewModel.updateMasterParams { $0.crossfaderCurve = curve } }
+                )) {
+                    ForEach(CrossfaderCurve.allCases, id: \.self) { curve in
+                        Text(curve.rawValue).tag(curve)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 186)
+
                 Spacer()
+
                 Picker("Auto-Mix Duration", selection: $viewModel.autoTransitionDuration) {
                     Text("4s").tag(4.0)
                     Text("6s").tag(6.0)
@@ -204,7 +261,7 @@ public struct MixerCenterView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 102)
+                .frame(width: 118)
             }
 
             crossfader
@@ -214,142 +271,144 @@ public struct MixerCenterView: View {
                     .tint(theme.fxAccent)
             }
 
-            stuntStrip
+            performanceBar
         }
     }
 
     private var crossfader: some View {
-        GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            let thumbX = CGFloat((master.crossfader + 1) / 2) * width
-            let activeColor = master.crossfader < -0.08
-                ? theme.deckA
-                : (master.crossfader > 0.08 ? theme.deckB : theme.fxAccent)
+        HStack(spacing: 10) {
+            Text("A")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(theme.deckA)
+                .frame(width: 14)
 
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.black.opacity(0.45))
-                    .frame(height: 10)
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
-
-                HStack(spacing: 0) {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [theme.deckA, theme.deckASecondary.opacity(0.75)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .shadow(color: theme.deckA.opacity(master.crossfader <= 0.2 ? 0.65 : 0.2), radius: 5)
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [theme.deckBSecondary.opacity(0.75), theme.deckB],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .shadow(color: theme.deckB.opacity(master.crossfader >= -0.2 ? 0.65 : 0.2), radius: 5)
-                }
-                .frame(height: 6)
-                .padding(.horizontal, 2)
-
-                Rectangle()
-                    .fill(.white.opacity(0.65))
-                    .frame(width: 1.5, height: 18)
-                    .offset(x: width / 2)
-
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(.white.opacity(0.95))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(activeColor, lineWidth: 1.5)
-                    )
-                    .frame(width: 22, height: 26)
-                    .offset(x: min(max(0, thumbX - 11), width - 22))
-                    .shadow(color: activeColor.opacity(0.85), radius: 7)
-
-                HStack {
-                    Text("A").foregroundStyle(theme.deckA)
-                    Spacer()
-                    Text("B").foregroundStyle(theme.deckB)
-                }
-                .font(.system(size: 8.5, weight: .black))
-                .offset(y: 17)
+            GeometryReader { geo in
+                crossfaderBody(width: max(1, geo.size.width))
             }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0).onChanged { drag in
-                    let position = Float(min(1, max(-1, (drag.location.x / width) * 2 - 1)))
-                    viewModel.updateMasterParams { $0.crossfader = position }
-                }
-            )
-            .onTapGesture(count: 2) {
-                viewModel.updateMasterParams { $0.crossfader = 0 }
-            }
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+
+            Text("B")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(theme.deckB)
+                .frame(width: 14)
         }
-        .frame(height: 36)
+        .frame(height: 44)
         .help("Crossfader (double-click centers)")
     }
 
-    private var stuntStrip: some View {
-        HStack(spacing: 5) {
+    private func crossfaderBody(width: CGFloat) -> some View {
+        let capWidth: CGFloat = 32
+        let travel = max(1, width - capWidth)
+        let norm = CGFloat((min(1, max(-1, master.crossfader)) + 1) / 2)
+
+        return ZStack(alignment: .leading) {
+            Capsule()
+                .fill(Color.black.opacity(0.42))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                .frame(height: 10)
+
+            HStack(spacing: 0) {
+                Capsule().fill(theme.deckA.opacity(0.32))
+                Capsule().fill(theme.deckB.opacity(0.32))
+            }
+            .frame(height: 6)
+            .padding(.horizontal, 3)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.45))
+                .frame(width: 1.5, height: 22)
+                .offset(x: width / 2 - 0.75)
+
+            crossfaderCap(width: capWidth)
+                .offset(x: norm * travel)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0).onChanged { drag in
+                let position = Float(min(1, max(-1, (drag.location.x / width) * 2 - 1)))
+                viewModel.updateMasterParams { $0.crossfader = position }
+            }
+        )
+        .onTapGesture(count: 2) {
+            viewModel.updateMasterParams { $0.crossfader = 0 }
+        }
+    }
+
+    private func crossfaderCap(width: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(Color.white.opacity(0.84))
+            shape.strokeBorder(Color.white.opacity(0.92), lineWidth: 0.75)
+            Capsule()
+                .fill(Color.black.opacity(0.48))
+                .frame(width: 2, height: 18)
+        }
+        .frame(width: width, height: 32)
+        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+    }
+
+    private var performanceBar: some View {
+        HStack(spacing: 6) {
             Button {
                 selectedStuntDeck = effectiveStuntDeck == .a ? .b : .a
             } label: {
                 Text(effectiveStuntDeck.rawValue)
-                    .font(.system(size: 9.5, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 24)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .frame(width: 30, height: 38)
             }
             .buttonStyle(.plain)
-            .liquidGlassPill(tint: theme.accent(for: effectiveStuntDeck).opacity(0.65), interactive: true)
-            .help("Target Deck for Stunts (click to toggle A/B)")
+            .liquidGlassPill(tint: theme.accent(for: effectiveStuntDeck).opacity(0.20), interactive: true)
+            .help("Target Deck for Performance Moves (click to toggle A/B)")
 
-            stuntButton("🔥 DROP", tint: theme.deckBSecondary) {
+            performanceButton("Drop", systemImage: "arrow.down.to.line") {
                 viewModel.triggerBassDrop(effectiveStuntDeck)
             }
-            stuntButton("🌀 ECHO", tint: theme.deckA) {
+            performanceButton("Echo", systemImage: "waveform.path") {
                 viewModel.triggerEchoFreeze(effectiveStuntDeck)
             }
-            stuntButton("⚡ BRAKE", tint: theme.deckB) {
+            performanceButton("Brake", systemImage: "record.circle") {
                 viewModel.triggerVinylBrake(effectiveStuntDeck)
             }
-
             Button {
                 viewModel.triggerSmartAutoTransition()
             } label: {
-                Text("✨ AUTO-MIX")
-                    .font(.system(size: 9, weight: .black))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Auto-Mix")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 38)
             }
             .buttonStyle(.plain)
             .liquidGlassPill(
-                tint: theme.fxAccent.opacity(viewModel.isAutoTransitioning ? 0.80 : 0.45),
+                tint: viewModel.isAutoTransitioning ? theme.fxAccent.opacity(0.35) : nil,
                 interactive: true
             )
-            .shadow(color: theme.fxAccent.opacity(viewModel.isAutoTransitioning ? 0.85 : 0.3), radius: viewModel.isAutoTransitioning ? 9 : 3)
             .disabled(viewModel.isAutoTransitioning)
             .help("Smart Auto-Mix")
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func stuntButton(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func performanceButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 9, weight: .black))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 6)
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 38)
         }
         .buttonStyle(.plain)
-        .liquidGlassPill(tint: tint.opacity(0.42), interactive: true)
-        .shadow(color: tint.opacity(0.35), radius: 4)
+        .liquidGlassPill(tint: nil, interactive: true)
     }
 }

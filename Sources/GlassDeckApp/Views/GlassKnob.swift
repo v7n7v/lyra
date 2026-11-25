@@ -109,113 +109,94 @@ public struct GlassKnob: View {
     private var effectiveAccent: Color { isKilled ? GlassPalette.crimson : accentColor }
 
     public var body: some View {
-        let capSize = max(size - 11, 20)
-        VStack(spacing: 3) {
+        let capSize = max(size - 10, 20)
+        VStack(spacing: 4) {
             ZStack {
-                // Crisp radial tick marks around the 270° sweep.
+                // Brushed metallic radial tick ring across 270° sweep.
                 ForEach(0..<11, id: \.self) { step in
                     let tickFrac = Double(step) / 10.0
                     let angle = -135.0 + tickFrac * 270.0
                     let isMajor = step == 0 || step == 5 || step == 10
                     let isLit = isTickLit(tickFrac)
                     Capsule()
-                        .fill(isLit ? effectiveAccent : Color.white.opacity(isMajor ? 0.42 : 0.20))
-                        .frame(width: isMajor ? 1.5 : 1.0, height: isMajor ? 4.2 : 2.8)
+                        .fill(isLit ? Color.white.opacity(0.78) : Color.white.opacity(isMajor ? 0.36 : 0.16))
+                        .frame(width: isMajor ? 1.35 : 0.9, height: isMajor ? 3.8 : 2.5)
                         .offset(y: -(size * 0.5 + 1.5))
                         .rotationEffect(.degrees(angle))
-                        .shadow(color: isLit ? effectiveAccent.opacity(0.85) : .clear, radius: 2.5)
                 }
 
-                // 270° recessed track.
+                // 270° recessed machined track.
                 Circle()
                     .trim(from: 0, to: 0.75)
-                    .stroke(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
                     .rotationEffect(.degrees(135))
 
-                // Vivid dual-color neon active arc.
+                // Crisp precision active arc.
                 Circle()
                     .trim(from: activeTrim.from, to: activeTrim.to)
                     .stroke(
                         LinearGradient(
-                            colors: [
-                                effectiveAccent.opacity(0.75),
-                                effectiveAccent,
-                                .white.opacity(0.92)
-                            ],
+                            colors: isKilled
+                                ? [GlassPalette.crimson.opacity(0.75), GlassPalette.crimson]
+                                : [effectiveAccent.opacity(0.65), Color.white.opacity(0.92)],
                             startPoint: .bottomLeading,
                             endPoint: .topTrailing
                         ),
-                        style: StrokeStyle(lineWidth: 3.4, lineCap: .round)
+                        style: StrokeStyle(lineWidth: 2.8, lineCap: .round)
                     )
                     .rotationEffect(.degrees(135))
-                    .shadow(
-                        color: effectiveAccent.opacity(isInteracting || isHovering || isKilled ? 0.95 : 0.55),
-                        radius: isInteracting || isHovering ? 7 : 4
-                    )
 
                 if isBipolar {
                     Circle()
                         .trim(from: 0.373, to: 0.377)
-                        .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+                        .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
                         .rotationEffect(.degrees(135))
                 }
 
-                // Unmistakable glowing crimson ring when killed.
                 if isKilled {
                     Circle()
-                        .stroke(GlassPalette.crimson, lineWidth: 2.2)
-                        .frame(width: capSize + 4, height: capSize + 4)
-                        .shadow(color: GlassPalette.crimson.opacity(0.95), radius: 7)
+                        .stroke(GlassPalette.crimson.opacity(0.90), lineWidth: 1.5)
+                        .frame(width: capSize + 3, height: capSize + 3)
                 }
 
-                // Luminous Liquid Glass cap.
+                // Frosted Apple hardware Liquid Glass cap.
                 Circle()
-                    .fill(effectiveAccent.opacity(isKilled ? 0.22 : (isInteracting ? 0.16 : 0.08)))
+                    .fill(Color.white.opacity(isInteracting ? 0.08 : 0.04))
                     .frame(width: capSize, height: capSize)
                     .glassEffect(
-                        .regular.tint(effectiveAccent.opacity(isKilled ? 0.45 : 0.22)).interactive(),
+                        (isKilled
+                            ? Glass.regular.tint(GlassPalette.crimson.opacity(0.22))
+                            : .regular
+                        ).interactive(),
                         in: Circle()
                     )
                     .overlay {
                         Circle().strokeBorder(
                             LinearGradient(
-                                colors: [
-                                    .white.opacity(0.70),
-                                    effectiveAccent.opacity(0.45),
-                                    .white.opacity(0.10)
-                                ],
+                                colors: [.white.opacity(0.52), .white.opacity(0.12), .white.opacity(0.05)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: 0.9
+                            lineWidth: 0.75
                         )
                     }
-                    .shadow(color: .black.opacity(0.48), radius: 5, y: 2)
+                    .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
 
-                // Center jewel dot + bright glowing pointer needle.
+                // Center machined hub dot + crisp white precision indicator line.
                 Circle()
-                    .fill(effectiveAccent.opacity(0.65))
-                    .frame(width: 4, height: 4)
-                    .shadow(color: effectiveAccent.opacity(0.9), radius: 3)
+                    .fill(Color.white.opacity(0.28))
+                    .frame(width: 3.5, height: 3.5)
 
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [.white, isKilled ? GlassPalette.crimson : effectiveAccent],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: 2.8, height: capSize * 0.34)
+                    .fill(isKilled ? GlassPalette.crimson : Color.white.opacity(0.95))
+                    .frame(width: 2.2, height: capSize * 0.33)
                     .offset(y: -capSize * 0.27)
                     .rotationEffect(.degrees(-135 + normalized * 270))
-                    .shadow(color: effectiveAccent.opacity(0.95), radius: 4)
 
                 if isMIDILearning {
                     Circle()
-                        .stroke(GlassPalette.amber, style: StrokeStyle(lineWidth: 1.75, dash: [3, 3]))
-                        .frame(width: size + 5, height: size + 5)
-                        .shadow(color: GlassPalette.amber.opacity(0.9), radius: 6)
+                        .stroke(GlassPalette.amber, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                        .frame(width: size + 4, height: size + 4)
                 }
 
                 ScrollWheelCatcher { delta in apply(delta: Float(delta) * span * 0.0022) }
@@ -233,18 +214,18 @@ public struct GlassKnob: View {
             .overlay(alignment: .top) {
                 if isHovering || isInteracting {
                     Text(formatted)
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .liquidGlassPill(tint: effectiveAccent, interactive: false)
-                        .offset(y: -20)
+                        .padding(.horizontal, 7).padding(.vertical, 2.5)
+                        .liquidGlassPill(interactive: false)
+                        .offset(y: -22)
                         .allowsHitTesting(false)
                 }
             }
 
             label
         }
-        .opacity(isKilled ? 0.85 : 1)
+        .opacity(isKilled ? 0.80 : 1)
         .accessibilityLabel(title)
         .accessibilityValue(formatted)
     }
@@ -270,32 +251,36 @@ public struct GlassKnob: View {
         HStack(spacing: 4) {
             if let onToggleKill {
                 Button(action: onToggleKill) {
-                    Text(title).font(.system(size: 8.5, weight: .bold)).tracking(0.8)
-                        .foregroundStyle(isKilled ? GlassPalette.crimson : Color.white.opacity(0.78))
+                    Text(title)
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.4)
+                        .foregroundStyle(isKilled ? GlassPalette.crimson : Color.white.opacity(0.82))
                 }
                 .buttonStyle(.plain)
                 .help(isKilled ? "Restore \(title)" : "Kill \(title)")
             } else {
-                Text(title).font(.system(size: 8.5, weight: .bold)).tracking(0.8)
-                    .foregroundStyle(Color.white.opacity(0.78))
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.4)
+                    .foregroundStyle(Color.white.opacity(0.82))
             }
             if isKilled {
                 Text("KILL")
-                    .font(.system(size: 6.5, weight: .black)).tracking(0.6)
+                    .font(.system(size: 7.5, weight: .bold))
+                    .tracking(0.5)
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .padding(.horizontal, 4.5).padding(.vertical, 1)
                     .background(GlassPalette.crimson, in: Capsule())
-                    .shadow(color: GlassPalette.crimson.opacity(0.95), radius: 5)
             } else if isMIDILearning {
                 Text("MIDI")
-                    .font(.system(size: 6.5, weight: .black)).tracking(0.6)
+                    .font(.system(size: 7.5, weight: .bold))
+                    .tracking(0.5)
                     .foregroundStyle(.black.opacity(0.85))
-                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .padding(.horizontal, 4.5).padding(.vertical, 1)
                     .background(GlassPalette.amber, in: Capsule())
-                    .shadow(color: GlassPalette.amber.opacity(0.85), radius: 4)
             }
         }
-        .frame(height: 12)
+        .frame(height: 14)
     }
 
     private var dragGesture: some Gesture {

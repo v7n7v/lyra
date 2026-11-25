@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Sleek, vertically compact Liquid Glass DJ deck card with Holographic Aurora
-/// Spectrum Platter and switchable FX Rack / XY Prism Pad.
+/// Monumental, proportional macOS 27 Liquid Glass DJ deck card with a 186pt
+/// machined glass platter, crystal-clear center time HUD, big tactile buttons,
+/// and a switchable FX / XY Touch Pad lower strip.
 @MainActor
 public struct DeckView: View {
     public let deck: DeckID
@@ -19,8 +20,8 @@ public struct DeckView: View {
     @State private var scrubTargetTime: Double = 0
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
-        case fxRack = "FX RACK"
-        case xyPrismPad = "XY PRISM PAD"
+        case fxRack = "FX"
+        case xyPrismPad = "XY Pad"
         var id: String { rawValue }
     }
 
@@ -55,114 +56,86 @@ public struct DeckView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             header
             platterRow
             transport
             lowerCreativeSection
         }
-        .padding(11)
-        .liquidGlassCard(
-            tint: accent.opacity(isLiveOnAir ? 0.52 : (state.isPlaying ? 0.34 : 0.22)),
-            cornerRadius: 22,
-            glowIntensity: isLiveOnAir ? 0.72 : (state.isPlaying ? 0.44 : 0.22)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            accent.opacity(isLiveOnAir ? 0.78 : 0.38),
-                            secondary.opacity(isLiveOnAir ? 0.50 : 0.18),
-                            .white.opacity(0.08)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: isLiveOnAir ? 1.25 : 0.85
-                )
-                .allowsHitTesting(false)
-        }
-        .shadow(
-            color: accent.opacity(isLiveOnAir ? 0.34 : (state.isPlaying ? 0.16 : 0.06)),
-            radius: isLiveOnAir ? 18 : 8,
-            y: 4
-        )
+        .padding(16)
+        .liquidGlassCard(tint: nil, cornerRadius: 26)
+        .clipped()
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             handleDrop(providers)
         }
     }
 
-    // MARK: - Header (~48pt)
+    // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    if isLiveOnAir {
-                        Circle()
-                            .fill(.white)
-                            .frame(width: 5, height: 5)
-                            .shadow(color: accent, radius: 4)
-                    }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 7, height: 7)
+                        .opacity(isLiveOnAir ? 1.0 : 0.78)
                     Text(deck.displayName)
-                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    LinearGradient(
-                        colors: [accent.opacity(0.85), secondary.opacity(0.75)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: Capsule()
-                )
-                .shadow(color: accent.opacity(isLiveOnAir ? 0.65 : 0.25), radius: 6)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .liquidGlassPill(tint: nil, interactive: false)
 
                 sourcePill
 
                 if isLiveOnAir {
-                    Text("ON AIR")
-                        .font(.system(size: 8.5, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .liquidGlassPill(tint: accent.opacity(0.45), interactive: false)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(accent)
+                            .frame(width: 6, height: 6)
+                        Text("ON AIR")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.9))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .liquidGlassPill(tint: nil, interactive: false)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Button { openLocalPanel() } label: {
                     Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .padding(5)
-                        .liquidGlassPill(tint: accent.opacity(0.18), interactive: true)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .help("Load Local Audio File")
 
                 Button { viewModel.toggleAgentWindow(deck) } label: {
-                    Image(systemName: "safari")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(secondary)
-                        .padding(5)
-                        .liquidGlassPill(tint: secondary.opacity(0.18), interactive: true)
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .help("Show/Hide YT Agent Window")
             }
             .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(state.track?.title.isEmpty == false ? (state.track?.title ?? "") : "No Track Loaded")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(state.track?.artist.isEmpty == false ? (state.track?.artist ?? "") : "Drop audio file or load from YouTube Music")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+
+                Text(state.track?.artist.isEmpty == false ? (state.track?.artist ?? "") : "Drop an audio file or load from YouTube Music")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.60))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -173,149 +146,178 @@ public struct DeckView: View {
     private var sourcePill: some View {
         switch state.track?.source {
         case .youtubeMusic:
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Circle()
                     .fill(GlassPalette.emerald)
-                    .frame(width: 5.5, height: 5.5)
-                    .shadow(color: GlassPalette.emerald, radius: 4)
-                Text("YT LIVE")
-                    .font(.system(size: 8.5, weight: .black))
+                    .frame(width: 6, height: 6)
+                Text("YouTube Music")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.88))
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3.5)
-            .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.28), interactive: false)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .liquidGlassPill(tint: nil, interactive: false)
+
         case .localFile:
-            Text("LOCAL HI-RES")
-                .font(.system(size: 8.5, weight: .black))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .liquidGlassPill(tint: secondary.opacity(0.32), interactive: false)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(accent.opacity(0.85))
+                    .frame(width: 6, height: 6)
+                Text("Local Audio")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.88))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .liquidGlassPill(tint: nil, interactive: false)
+
         default:
-            Text("EMPTY")
-                .font(.system(size: 8.5, weight: .black))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .liquidGlassPill(tint: .white.opacity(0.08), interactive: false)
+            Text("Ready")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.55))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .liquidGlassPill(tint: nil, interactive: false)
         }
     }
 
-    // MARK: - Holographic Aurora Spectrum Platter + Tempo (~106pt)
+    // MARK: - 186pt Platter Disk + Right-of-Platter Controls
 
     private var platterRow: some View {
-        HStack(spacing: 12) {
-            holographicPlatter
+        HStack(spacing: 16) {
+            machinedGlassPlatter
 
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Text(state.displayBPM > 0 ? String(format: "%.1f BPM", state.displayBPM) : "— BPM")
-                        .font(.system(size: 11, weight: .black, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .liquidGlassPill(tint: accent.opacity(0.32), interactive: false)
-
-                    Button("TAP") { viewModel.tapBPM(deck) }
-                        .font(.system(size: 9.5, weight: .black))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .liquidGlassPill(tint: secondary.opacity(0.26), interactive: true)
-                        .buttonStyle(.plain)
-
-                    Spacer(minLength: 0)
-
-                    Text(String(format: "%+.1f%%", (state.playbackRate - 1.0) * 100.0))
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.55))
-                }
-
-                HStack(spacing: 6) {
-                    Text("TEMPO \(String(format: "%.3fx", state.playbackRate))")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-
-                Slider(
-                    value: Binding(
-                        get: { state.playbackRate },
-                        set: { viewModel.setPlaybackRate(deck, rate: $0) }
-                    ),
-                    in: 0.85...1.15,
-                    step: 0.001
-                )
-                .controlSize(.small)
-                .tint(accent)
-                .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
-                .help("Tempo (double-click resets to 1.0x)")
-
-                // Glowing progress track bar
-                GeometryReader { barGeo in
-                    let progress = state.duration > 0
-                        ? min(1, max(0, (isScrubbing ? scrubTargetTime : state.currentTime) / state.duration))
-                        : 0
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(.white.opacity(0.10))
-                        Capsule()
-                            .fill(LinearGradient(colors: [accent, secondary], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(4, barGeo.size.width * progress))
-                            .shadow(color: accent.opacity(0.6), radius: 4)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text("BPM")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.55))
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .liquidGlassPill(tint: nil, interactive: false)
+
+                    Spacer(minLength: 2)
+
+                    Button { viewModel.tapBPM(deck) } label: {
+                        Text("TAP")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 56, minHeight: 40, maxHeight: 40)
+                            .liquidGlassPill(tint: nil, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Tap BPM")
                 }
-                .frame(height: 5)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("TEMPO")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.60))
+                        Spacer()
+                        Text(String(format: "%.3f×", state.playbackRate))
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.85))
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { state.playbackRate },
+                            set: { viewModel.setPlaybackRate(deck, rate: $0) }
+                        ),
+                        in: 0.85...1.15,
+                        step: 0.001
+                    )
+                    .tint(accent)
+                    .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
+                    .help("Tempo (double-click resets to 1.000×)")
+                }
+
+                // Clean architectural progress bar
+                VStack(alignment: .leading, spacing: 4) {
+                    GeometryReader { barGeo in
+                        let progress = state.duration > 0
+                            ? min(1, max(0, (isScrubbing ? scrubTargetTime : state.currentTime) / state.duration))
+                            : 0
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.white.opacity(0.10))
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.9), accent.opacity(0.9)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: max(6, barGeo.size.width * progress))
+                        }
+                    }
+                    .frame(height: 6)
+
+                    HStack {
+                        Text(state.isPlaying ? "PLAYING" : "PAUSED")
+                            .foregroundStyle(state.isPlaying ? accent : Color.white.opacity(0.45))
+                        Spacer()
+                        Text(state.duration > 0 ? Self.format(state.duration) : "--:--")
+                            .foregroundStyle(Color.white.opacity(0.45))
+                    }
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                }
             }
+            .frame(maxWidth: .infinity)
         }
     }
 
-    private var holographicPlatter: some View {
-        let platterSize: CGFloat = 106
-        let discSize: CGFloat = 78
+    private var machinedGlassPlatter: some View {
+        let platterSize: CGFloat = 186
+        let discSize: CGFloat = 166
+        let artSize: CGFloat = 128
+        let hubSize: CGFloat = 88
         let displayedTime = isScrubbing ? scrubTargetTime : state.currentTime
+        let audioLevel = Double(combinedAudioEnergy)
+        let platterAccent = accent
 
         return TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !state.isPlaying && !isScrubbing)) { context in
             let spinAngle = state.isPlaying
-                ? (context.date.timeIntervalSinceReferenceDate * 44.0 * state.playbackRate).truncatingRemainder(dividingBy: 360.0)
-                : (state.currentTime * 44.0).truncatingRemainder(dividingBy: 360.0)
+                ? (context.date.timeIntervalSinceReferenceDate * 42.0 * state.playbackRate).truncatingRemainder(dividingBy: 360.0)
+                : (state.currentTime * 42.0).truncatingRemainder(dividingBy: 360.0)
             let visualAngle = spinAngle + scrubAngleOffset
-            let haloAccent = accent
-            let haloSecondary = secondary
 
             ZStack {
-                // 1. Live 36-bar radial frequency spectrum halo
+                // 1. Subtle architectural outer glass bezel & audio-reactive ring (non-rotating)
                 Canvas { canvasCtx, canvasSize in
-                    Self.drawRadialSpectrumHalo(
+                    Self.drawArchitecturalBezel(
                         context: &canvasCtx,
                         size: canvasSize,
-                        low: state.meter.lowEnergy,
-                        mid: state.meter.midEnergy,
-                        high: state.meter.highEnergy,
-                        history: state.waveformHistory,
+                        energy: audioLevel,
                         isPlaying: state.isPlaying || isScrubbing,
-                        accent: haloAccent,
-                        secondary: haloSecondary
+                        accent: platterAccent
                     )
                 }
                 .frame(width: platterSize, height: platterSize)
 
-                // 2. Rotating glass platter + artwork + vinyl grooves
+                // 2. Rotating machined frosted glass vinyl/CDJ platter + album art
                 ZStack {
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [accent.opacity(0.22), secondary.opacity(0.14), .black.opacity(0.65)],
+                                colors: [
+                                    Color.white.opacity(0.10),
+                                    Color.black.opacity(0.48),
+                                    Color.black.opacity(0.68)
+                                ],
                                 center: .center,
-                                startRadius: 8,
-                                endRadius: discSize * 0.52
+                                startRadius: 20,
+                                endRadius: discSize * 0.5
                             )
-                        )
-                    Circle()
-                        .strokeBorder(
-                            AngularGradient(
-                                colors: [accent, secondary, .white.opacity(0.75), accent],
-                                center: .center
-                            ),
-                            lineWidth: isScrubbing ? 1.8 : 1.1
                         )
 
                     if let urlString = state.track?.artworkURL, let url = URL(string: urlString) {
@@ -323,60 +325,84 @@ public struct DeckView: View {
                             image.resizable().scaledToFill()
                         } placeholder: {
                             Image(systemName: "opticaldisc")
-                                .font(.system(size: 24))
-                                .foregroundStyle(accent.opacity(0.7))
+                                .font(.system(size: 38, weight: .light))
+                                .foregroundStyle(Color.white.opacity(0.45))
                         }
-                        .frame(width: discSize - 10, height: discSize - 10)
+                        .frame(width: artSize, height: artSize)
                         .clipShape(Circle())
+                        .opacity(0.82)
                     } else {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(
-                                LinearGradient(colors: [accent, secondary], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            )
-                            .frame(width: discSize - 10, height: discSize - 10)
+                        Image(systemName: "opticaldisc")
+                            .font(.system(size: 42, weight: .ultraLight))
+                            .foregroundStyle(Color.white.opacity(0.40))
+                            .frame(width: artSize, height: artSize)
                     }
 
-                    // Vinyl groove rings over artwork
-                    ForEach(0..<3, id: \.self) { ring in
+                    // Ultra-fine concentric silver-glass vinyl grooves
+                    ForEach(0..<5, id: \.self) { ring in
                         Circle()
-                            .strokeBorder(.white.opacity(0.14), lineWidth: 0.7)
-                            .padding(CGFloat(ring) * 8 + 4)
+                            .strokeBorder(Color.white.opacity(ring == 0 ? 0.24 : 0.09), lineWidth: 0.7)
+                            .padding(CGFloat(ring) * 10 + 3)
                     }
 
-                    // Rotating strobe cue dot on platter rim
-                    Circle()
-                        .fill(.white)
-                        .frame(width: 4.5, height: 4.5)
-                        .shadow(color: accent, radius: 4)
-                        .offset(y: -(discSize * 0.5 - 4))
-                }
-                .frame(width: discSize, height: discSize)
-                .rotationEffect(.degrees(visualAngle))
-                .shadow(color: accent.opacity(state.isPlaying ? 0.55 : 0.20), radius: state.isPlaying ? 12 : 5)
-
-                // 3. Crisp non-rotating center glass HUD readout
-                ZStack {
-                    Circle()
-                        .fill(.black.opacity(0.72))
+                    // Specular outer rim
                     Circle()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [.white.opacity(0.5), accent.opacity(0.55), secondary.opacity(0.35)],
+                                colors: [
+                                    Color.white.opacity(0.42),
+                                    platterAccent.opacity(0.32),
+                                    Color.white.opacity(0.10)
+                                ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: 0.85
+                            lineWidth: isScrubbing ? 1.5 : 0.9
                         )
-                    VStack(spacing: 0.5) {
+
+                    // Clean rotating playhead position marker on outer rim
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: 4, height: 14)
+                        .overlay(Capsule().stroke(platterAccent.opacity(0.65), lineWidth: 0.75))
+                        .offset(y: -(discSize * 0.5 - 9))
+                }
+                .frame(width: discSize, height: discSize)
+                .rotationEffect(.degrees(visualAngle))
+                .shadow(color: Color.black.opacity(0.38), radius: 10, y: 4)
+
+                // 3. Generous 88pt non-rotating dark frosted glass center HUD
+                ZStack {
+                    Circle()
+                        .fill(Color.black.opacity(0.76))
+                    Circle()
+                        .glassEffect(.regular, in: Circle())
+                        .opacity(0.35)
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.46),
+                                    platterAccent.opacity(0.30),
+                                    Color.white.opacity(0.12)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.9
+                        )
+
+                    VStack(spacing: 2) {
                         Text(Self.format(displayedTime))
+                            .font(.system(size: 19, weight: .bold, design: .monospaced))
                             .foregroundStyle(.white)
                         Text("-\(Self.format(max(0, state.duration - displayedTime)))")
-                            .foregroundStyle(accent.opacity(0.92))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.68))
                     }
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
                 }
-                .frame(width: 42, height: 42)
+                .frame(width: hubSize, height: hubSize)
+                .shadow(color: Color.black.opacity(0.45), radius: 6)
             }
             .frame(width: platterSize, height: platterSize)
             .contentShape(Circle())
@@ -384,7 +410,7 @@ public struct DeckView: View {
             .onHover { hovering in
                 if hovering { NSCursor.openHand.set() } else if !isScrubbing { NSCursor.arrow.set() }
             }
-            .help("Drag platter horizontally or circularly to scrub/nudge")
+            .help("Drag platter to scrub or nudge playback")
         }
     }
 
@@ -407,17 +433,15 @@ public struct DeckView: View {
 
                 let deltaSeconds: Double
                 let deltaDegrees: Double
-                if dist > 14, let prev = lastDragAngle {
+                if dist > 20, let prev = lastDragAngle {
                     var deltaRad = currentAngle - prev
                     if deltaRad > .pi { deltaRad -= 2 * .pi }
                     if deltaRad < -.pi { deltaRad += 2 * .pi }
                     deltaDegrees = deltaRad * 180.0 / .pi
-                    // ~12 seconds per full 360° platter revolution
                     deltaSeconds = (deltaRad / (2 * .pi)) * 12.0
                 } else {
-                    // Horizontal fallback near center
                     let deltaW = Double(gesture.translation.width - lastTranslationWidth)
-                    deltaDegrees = deltaW * 1.2
+                    deltaDegrees = deltaW * 1.1
                     deltaSeconds = deltaW * 0.05
                 }
 
@@ -439,102 +463,85 @@ public struct DeckView: View {
             }
     }
 
-    private nonisolated static func drawRadialSpectrumHalo(
+    private nonisolated static func drawArchitecturalBezel(
         context: inout GraphicsContext,
         size: CGSize,
-        low: Float,
-        mid: Float,
-        high: Float,
-        history: [WaveformSlice],
+        energy: Double,
         isPlaying: Bool,
-        accent: Color,
-        secondary: Color
+        accent: Color
     ) {
-        let barCount = 36
         let cx = size.width * 0.5
         let cy = size.height * 0.5
-        let innerR: CGFloat = 40.5
-        let maxExtend: CGFloat = 12.5
-        let sliceCount = history.count
+        let tickInner: CGFloat = 86.0
+        let tickOuter: CGFloat = 90.0
+        let tickCount = 48
 
-        for idx in 0..<barCount {
-            let fraction = Double(idx) / Double(barCount)
-            let theta = fraction * 2.0 * .pi - .pi * 0.5
-
-            let sliceVal: Float
-            if sliceCount > 0 {
-                let histIdx = min(sliceCount - 1, max(0, sliceCount - 1 - (idx * max(1, sliceCount / barCount))))
-                let s = history[histIdx]
-                switch idx % 3 {
-                case 0: sliceVal = max(s.low, low * 0.85)
-                case 1: sliceVal = max(s.mid, mid * 0.85)
-                default: sliceVal = max(s.high, high * 0.85)
-                }
-            } else {
-                switch idx % 3 {
-                case 0: sliceVal = low
-                case 1: sliceVal = mid
-                default: sliceVal = high
-                }
-            }
-
-            let clamped = CGFloat(min(1, max(0, sliceVal)))
-            let barLength = (isPlaying ? 2.2 : 1.2) + clamped * maxExtend
-
+        for idx in 0..<tickCount {
+            let theta = (Double(idx) / Double(tickCount)) * 2.0 * .pi - .pi * 0.5
+            let isMajor = idx % 4 == 0
+            let r0 = isMajor ? tickInner - 1.5 : tickInner
             let cosT = CGFloat(cos(theta))
             let sinT = CGFloat(sin(theta))
-            let p0 = CGPoint(x: cx + cosT * innerR, y: cy + sinT * innerR)
-            let p1 = CGPoint(x: cx + cosT * (innerR + barLength), y: cy + sinT * (innerR + barLength))
-
-            var barPath = Path()
-            barPath.move(to: p0)
-            barPath.addLine(to: p1)
-
-            let barColor: Color
-            switch idx % 3 {
-            case 0: barColor = accent
-            case 1: barColor = secondary
-            default: barColor = Color.white.opacity(0.92)
-            }
-
-            let alpha = isPlaying ? (0.45 + Double(clamped) * 0.55) : 0.25
+            var tick = Path()
+            tick.move(to: CGPoint(x: cx + cosT * r0, y: cy + sinT * r0))
+            tick.addLine(to: CGPoint(x: cx + cosT * tickOuter, y: cy + sinT * tickOuter))
             context.stroke(
-                barPath,
-                with: .color(barColor.opacity(alpha)),
-                style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
+                tick,
+                with: .color(Color.white.opacity(isMajor ? 0.24 : 0.10)),
+                lineWidth: isMajor ? 1.0 : 0.6
             )
         }
+
+        // Subtle audio-reactive outer studio ring
+        let ringRadius = CGFloat(89.5 + (isPlaying ? energy * 2.0 : 0))
+        let ringRect = CGRect(x: cx - ringRadius, y: cy - ringRadius, width: ringRadius * 2, height: ringRadius * 2)
+        context.stroke(
+            Path(ellipseIn: ringRect),
+            with: .color(accent.opacity(isPlaying ? 0.22 + energy * 0.35 : 0.10)),
+            lineWidth: isPlaying ? 1.4 : 0.8
+        )
     }
 
-    // MARK: - Transport + Hot Cues (~36pt)
+    // MARK: - Big Transport + 4 Hot Cue Pads (52pt tall)
 
     private var transport: some View {
-        HStack(spacing: 7) {
+        let playShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let cueShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+        return HStack(spacing: 10) {
             Button { viewModel.togglePlayPause(deck) } label: {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .black))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 36)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(state.isPlaying ? Color.black : Color.white)
+                    .frame(width: 68, height: 52)
+                    .background(
+                        state.isPlaying ? Color.white.opacity(0.94) : Color.clear,
+                        in: playShape
+                    )
             }
             .buttonStyle(.plain)
-            .glassEffect(
-                .regular.tint(accent.opacity(state.isPlaying ? 0.72 : 0.36)).interactive(),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .shadow(color: accent.opacity(state.isPlaying ? 0.75 : 0.20), radius: state.isPlaying ? 10 : 3)
+            .glassEffect(.regular.interactive(), in: playShape)
+            .overlay {
+                playShape
+                    .strokeBorder(Color.white.opacity(state.isPlaying ? 0.75 : 0.28), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
             .help(state.isPlaying ? "Pause" : "Play")
 
-            Button("CUE") { viewModel.cueReturn(deck) }
-                .font(.system(size: 10.5, weight: .black))
-                .foregroundStyle(.white)
-                .frame(width: 42, height: 36)
-                .glassEffect(
-                    .regular.tint(GlassPalette.amber.opacity(0.38)).interactive(),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-                .shadow(color: GlassPalette.amber.opacity(0.25), radius: 4)
-                .buttonStyle(.plain)
-                .help("Return to Cue Point")
+            Button { viewModel.cueReturn(deck) } label: {
+                Text("CUE")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(width: 62, height: 52)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: cueShape)
+            .overlay {
+                cueShape
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
+            .help("Return to Cue Point")
 
             ForEach(0..<4, id: \.self) { slot in
                 hotCuePad(slot)
@@ -545,37 +552,46 @@ public struct DeckView: View {
     private func hotCuePad(_ slot: Int) -> some View {
         let cue = state.hotCues[slot]
         let isAssigned = cue != nil
-        let colors: [Color] = [accent, GlassPalette.emerald, GlassPalette.amber, secondary]
-        let padColor = colors[slot % colors.count]
-        let labelText = cue.map { Self.format($0.positionSeconds) } ?? "--:--"
-        let subColor: Color = isAssigned ? .white.opacity(0.92) : .white.opacity(0.55)
-        let padShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        let tintOpacity = isAssigned ? 0.56 : 0.16
-        let borderOpacity = isAssigned ? 0.75 : 0.25
-        let shadowRadius: CGFloat = isAssigned ? 7 : 0
+        let dotPalette: [Color] = [
+            accent,
+            Color(red: 0.42, green: 0.80, blue: 0.65),
+            Color(red: 0.92, green: 0.74, blue: 0.44),
+            secondary
+        ]
+        let dotColor = dotPalette[slot % dotPalette.count]
+        let timeLabel = cue.map { Self.format($0.positionSeconds) } ?? "--:--"
+        let numberColor: Color = isAssigned ? .white : .white.opacity(0.75)
+        let timeColor: Color = isAssigned ? .white.opacity(0.82) : .white.opacity(0.45)
+        let padShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let borderOpacity = isAssigned ? 0.42 : 0.20
         let helpText = isAssigned ? "Jump to Hot Cue \(slot + 1) (right-click to clear)" : "Set Hot Cue \(slot + 1)"
 
         return Button { viewModel.triggerHotCue(deck, slot: slot) } label: {
-            VStack(spacing: 1) {
-                Text("\(slot + 1)")
-                    .font(.system(size: 10.5, weight: .black))
-                Text(labelText)
-                    .font(.system(size: 7, weight: .bold, design: .monospaced))
-                    .foregroundStyle(subColor)
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(dotColor.opacity(isAssigned ? 1.0 : 0.35))
+                        .frame(width: 6, height: 6)
+                    Text("\(slot + 1)")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(numberColor)
+                }
+                Text(timeLabel)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(timeColor)
             }
-            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
         }
         .buttonStyle(.plain)
         .glassEffect(
-            .regular.tint(padColor.opacity(tintOpacity)).interactive(),
+            .regular.tint(isAssigned ? dotColor.opacity(0.10) : nil).interactive(),
             in: padShape
         )
         .overlay {
             padShape
-                .strokeBorder(padColor.opacity(borderOpacity), lineWidth: 0.75)
+                .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
-        .shadow(color: padColor.opacity(isAssigned ? 0.55 : 0), radius: shadowRadius)
         .contextMenu {
             Button("Clear Hot Cue \(slot + 1)", role: .destructive) {
                 viewModel.clearHotCue(deck, slot: slot)
@@ -585,13 +601,12 @@ public struct DeckView: View {
         .help(helpText)
     }
 
-    // MARK: - Mode Toggle + Lower Strip (FX RACK vs XY PRISM PAD)
+    // MARK: - Lower FX / XY Touch Pad Section (~118pt)
 
     private var lowerCreativeSection: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                // Crisp segmented mode pill
-                HStack(spacing: 3) {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                HStack(spacing: 2) {
                     ForEach(LowerStripMode.allCases) { mode in
                         let selected = lowerMode == mode
                         Button {
@@ -600,14 +615,12 @@ public struct DeckView: View {
                             }
                         } label: {
                             Text(mode.rawValue)
-                                .font(.system(size: 8.5, weight: .black, design: .rounded))
-                                .foregroundStyle(selected ? Color.white : Color.white.opacity(0.55))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(selected ? Color.white : Color.white.opacity(0.58))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
                                 .background(
-                                    selected
-                                        ? AnyShapeStyle(LinearGradient(colors: [accent.opacity(0.70), secondary.opacity(0.55)], startPoint: .leading, endPoint: .trailing))
-                                        : AnyShapeStyle(Color.clear),
+                                    selected ? Color.white.opacity(0.18) : Color.clear,
                                     in: Capsule()
                                 )
                         }
@@ -615,8 +628,8 @@ public struct DeckView: View {
                     }
                 }
                 .padding(2)
-                .background(.black.opacity(0.28), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+                .background(Color.black.opacity(0.24), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
 
                 Spacer()
 
@@ -631,21 +644,20 @@ public struct DeckView: View {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
-                    .controlSize(.mini)
-                    .frame(width: 96)
+                    .controlSize(.small)
+                    .frame(width: 114)
                 } else {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Circle()
-                            .fill(params.fxEnabled ? fxAccent : .white.opacity(0.25))
-                            .frame(width: 5.5, height: 5.5)
-                            .shadow(color: params.fxEnabled ? fxAccent : .clear, radius: 4)
-                        Text(params.fxEnabled ? "FX ACTIVE" : "READY")
-                            .font(.system(size: 8, weight: .black, design: .monospaced))
-                            .foregroundStyle(params.fxEnabled ? Color.white : Color.white.opacity(0.55))
+                            .fill(params.fxEnabled ? accent : Color.white.opacity(0.25))
+                            .frame(width: 6, height: 6)
+                        Text(params.fxEnabled ? "FX Active" : "FX Ready")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(params.fxEnabled ? Color.white : Color.white.opacity(0.52))
                     }
                 }
             }
-            .frame(height: 22)
+            .frame(height: 26)
 
             Group {
                 switch lowerMode {
@@ -672,13 +684,16 @@ public struct DeckView: View {
                     )
                 }
             }
-            .frame(height: 88)
+            .frame(height: 84)
         }
     }
 
     private var fxRackStrip: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 5) {
+        let trayShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let toggleShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
                 Picker("FX", selection: Binding(
                     get: { params.fxMode },
                     set: { newMode in viewModel.updateDeckParams(deck) { $0.fxMode = newMode } }
@@ -689,21 +704,23 @@ public struct DeckView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 108)
+                .frame(width: 124)
 
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     ForEach([(0.5, "½"), (0.75, "¾"), (1.0, "1")], id: \.0) { fraction, label in
-                        Button(label) {
+                        let isSelected = params.fxBeatFraction == fraction
+                        Button {
                             viewModel.updateDeckParams(deck) { $0.fxBeatFraction = fraction }
+                        } label: {
+                            Text(label)
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
+                                .frame(width: 36, height: 34)
+                                .liquidGlassPill(
+                                    tint: isSelected ? fxAccent.opacity(0.24) : nil,
+                                    interactive: true
+                                )
                         }
-                        .font(.system(size: 9.5, weight: .black))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .liquidGlassPill(
-                            tint: params.fxBeatFraction == fraction ? fxAccent.opacity(0.55) : .white.opacity(0.08),
-                            interactive: true
-                        )
                         .buttonStyle(.plain)
                     }
                 }
@@ -721,7 +738,7 @@ public struct DeckView: View {
                 defaultValue: 0.35,
                 isBipolar: false,
                 accentColor: fxAccent,
-                size: 40
+                size: 48
             )
 
             Spacer(minLength: 4)
@@ -729,30 +746,31 @@ public struct DeckView: View {
             Button {
                 viewModel.updateDeckParams(deck) { $0.fxEnabled.toggle() }
             } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: params.fxEnabled ? "sparkles" : "wand.and.stars")
-                        .font(.system(size: 12, weight: .bold))
-                    Text(params.fxEnabled ? "FX ON" : "FX")
-                        .font(.system(size: 9.5, weight: .black))
-                }
-                .foregroundStyle(.white)
-                .frame(width: 58, height: 52)
+                Text(params.fxEnabled ? "FX ON" : "FX OFF")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(params.fxEnabled ? Color.black : Color.white)
+                    .frame(width: 82, height: 44)
+                    .background(
+                        params.fxEnabled ? Color.white.opacity(0.92) : Color.clear,
+                        in: toggleShape
+                    )
             }
             .buttonStyle(.plain)
-            .glassEffect(
-                .regular.tint(fxAccent.opacity(params.fxEnabled ? 0.72 : 0.20)).interactive(),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .shadow(color: fxAccent.opacity(params.fxEnabled ? 0.72 : 0), radius: params.fxEnabled ? 10 : 0)
+            .glassEffect(.regular.interactive(), in: toggleShape)
+            .overlay {
+                toggleShape
+                    .strokeBorder(Color.white.opacity(params.fxEnabled ? 0.72 : 0.25), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(fxAccent.opacity(params.fxEnabled ? 0.48 : 0.16), lineWidth: 0.75)
+        .background(Color.black.opacity(0.20), in: trayShape)
+        .overlay {
+            trayShape
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                 .allowsHitTesting(false)
-        )
+        }
     }
 
     // MARK: - Helpers
