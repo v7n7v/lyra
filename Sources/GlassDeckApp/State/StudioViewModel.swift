@@ -87,6 +87,9 @@ public final class StudioViewModel: ObservableObject {
     @Published public var history: [MixHistoryEntry] = []
     @Published public var localLibraryFiles: [URL] = []
     @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
+    @Published public var colorTheme: StudioColorTheme = .prismNeon
+    @Published public var showFullLibrarySheet: Bool = false
+    @Published public var activeStuntLabel: String? = nil
 
     public let midiController = CoreMIDIController()
 
@@ -101,6 +104,8 @@ public final class StudioViewModel: ObservableObject {
 
     private var telemetryTask: Task<Void, Never>?
     private var autoTransitionTask: Task<Void, Never>?
+    private var stuntTask: Task<Void, Never>?
+    private var stuntRestoreAction: (() -> Void)?
     private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
     private var isStarted = false
 
@@ -120,6 +125,7 @@ public final class StudioViewModel: ObservableObject {
     deinit {
         telemetryTask?.cancel()
         autoTransitionTask?.cancel()
+        stuntTask?.cancel()
     }
 
     // MARK: Lifecycle
@@ -151,6 +157,10 @@ public final class StudioViewModel: ObservableObject {
         autoTransitionTask?.cancel()
         autoTransitionTask = nil
         isAutoTransitioning = false
+        stuntTask?.cancel()
+        stuntTask = nil
+        stuntRestoreAction = nil
+        activeStuntLabel = nil
         telemetryTask?.cancel()
         telemetryTask = nil
 
@@ -675,6 +685,216 @@ public final class StudioViewModel: ObservableObject {
             self.isAutoTransitioning = false
             self.autoTransitionTask = nil
         }
+    }
+
+    // MARK: Club Performance Stunts & Themes
+
+    public func cycleColorTheme() {
+        let all = StudioColorTheme.allCases
+        guard let idx = all.firstIndex(of: colorTheme) else {
+            colorTheme = .prismNeon
+            return
+        }
+        colorTheme = all[(idx + 1) % all.count]
+    }
+
+    public func triggerBassDrop(_ deck: DeckID) {
+        prepareNewStunt()
+        let original = deckState(deck).params
+        let buildDuration = 1.6
+
+        activeStuntLabel = "🔥 DROP \(deck.rawValue)"
+        statusMessage = "🔥 Bass Drop building on Deck \(deck.rawValue)..."
+
+        stuntRestoreAction = { [weak self] in
+            self?.updateDeckParams(deck) { params in
+                params.filter = original.filter
+                params.eqLow = original.eqLow
+                params.killLow = original.killLow
+            }
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= buildDuration { break }
+
+                let raw = min(1.0, elapsed / buildDuration)
+                let eased = Float(raw * raw)
+                self.updateDeckParams(deck) { params in
+                    params.filter = original.filter + (0.90 - original.filter) * eased
+                    params.eqLow = original.eqLow * (1.0 - eased * 0.85)
+                    params.killLow = raw > 0.72
+                }
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParams(deck) { params in
+                params.filter = 0.0
+                params.killLow = false
+                params.eqLow = max(original.eqLow, 1.0)
+            }
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = "🔥 DROP \(deck.rawValue) HIT!"
+            self.statusMessage = "🔥 Bass Drop landed on Deck \(deck.rawValue)!"
+
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+        }
+    }
+
+    public func triggerEchoFreeze(_ deck: DeckID) {
+        prepareNewStunt()
+        let original = deckState(deck).params
+        let fadeOutDuration = 0.65
+        let floatDuration = 1.15
+        let restoreDuration = 0.45
+
+        activeStuntLabel = "🌀 ECHO \(deck.rawValue)"
+        statusMessage = "🌀 Echo Freeze floating on Deck \(deck.rawValue)..."
+
+        updateDeckParams(deck) { params in
+            params.fxMode = .echoOut
+            params.fxEnabled = true
+            params.fxWet = 0.72
+        }
+
+        stuntRestoreAction = { [weak self] in
+            self?.updateDeckParams(deck) { params in
+                params.channelFader = original.channelFader
+                params.fxMode = original.fxMode
+                params.fxWet = original.fxWet
+                params.fxEnabled = original.fxEnabled
+            }
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+
+            // Drop channel fader smoothly so the echo tail floats over the room.
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= fadeOutDuration { break }
+                let raw = Float(min(1.0, elapsed / fadeOutDuration))
+                let eased = raw * raw * (3 - 2 * raw)
+                self.updateDeckParams(deck) { params in
+                    params.channelFader = original.channelFader * (1.0 - eased)
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParams(deck) { $0.channelFader = 0.0 }
+
+            do {
+                try await Task.sleep(nanoseconds: UInt64(floatDuration * 1_000_000_000))
+            } catch {
+                return
+            }
+
+            // Smoothly restore fader & original FX state.
+            let restoreStart = Date()
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(restoreStart)
+                if elapsed >= restoreDuration { break }
+                let raw = Float(min(1.0, elapsed / restoreDuration))
+                let eased = raw * raw * (3 - 2 * raw)
+                self.updateDeckParams(deck) { params in
+                    params.channelFader = original.channelFader * eased
+                    params.fxWet = 0.72 * (1.0 - eased) + original.fxWet * eased
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParams(deck) { params in
+                params.channelFader = original.channelFader
+                params.fxMode = original.fxMode
+                params.fxWet = original.fxWet
+                params.fxEnabled = original.fxEnabled
+            }
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+            self.statusMessage = "🌀 Echo Freeze restored on Deck \(deck.rawValue)"
+        }
+    }
+
+    public func triggerVinylBrake(_ deck: DeckID) {
+        prepareNewStunt()
+        let startRate = deckState(deck).playbackRate
+        let brakeDuration = 1.2
+
+        activeStuntLabel = "⚡ BRAKE \(deck.rawValue)"
+        statusMessage = "⚡ Vinyl Brake on Deck \(deck.rawValue)..."
+
+        stuntRestoreAction = { [weak self] in
+            self?.setPlaybackRate(deck, rate: 1.0)
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= brakeDuration { break }
+                let raw = min(1.0, elapsed / brakeDuration)
+                let eased = raw * (2.0 - raw)
+                let rate = startRate + (0.5 - startRate) * eased
+                self.setPlaybackRate(deck, rate: rate)
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            if self.deckState(deck).isLocalMode {
+                self.engine.localPlayer(for: deck).isPlaying = false
+                self.modifyDeck(deck) { $0.isPlaying = false }
+            } else {
+                self.server(for: deck)?.send(.pause)
+                self.modifyDeck(deck) { $0.isPlaying = false }
+            }
+
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled else { return }
+            self.setPlaybackRate(deck, rate: 1.0)
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+            self.statusMessage = "⚡ Vinyl Brake complete on Deck \(deck.rawValue)"
+        }
+    }
+
+    private func prepareNewStunt() {
+        stuntTask?.cancel()
+        stuntTask = nil
+        stuntRestoreAction?()
+        stuntRestoreAction = nil
     }
 
     // MARK: Telemetry

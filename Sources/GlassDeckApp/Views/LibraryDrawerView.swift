@@ -5,44 +5,258 @@ import UniformTypeIdentifiers
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Collapsible bottom Liquid Glass library drawer.
+/// Persistent singleton store that owns a single `WKWebView` so switching between
+/// the inline drawer and the full-height Sign-In sheet never reloads or drops auth state.
+@MainActor
+public final class SharedYTMusicWebStore: ObservableObject {
+    public static let shared = SharedYTMusicWebStore()
+
+    public let webView: WKWebView
+    public let coordinator: Coordinator
+
+    private init() {
+        let coordinator = Coordinator()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.userContentController.add(coordinator, name: "glassdeck")
+        config.userContentController.addUserScript(Self.quickLoadScript)
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        webView.navigationDelegate = coordinator
+        webView.allowsMagnification = true
+        coordinator.webView = webView
+
+        self.webView = webView
+        self.coordinator = coordinator
+
+        if let url = URL(string: "https://music.youtube.com") {
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    private static var quickLoadScript: WKUserScript {
+        let source = """
+        (() => {
+          if (window.__glassdeckInjected) return; window.__glassdeckInjected = true;
+          const style = document.createElement('style');
+          style.textContent = `
+            .gd-pill {
+              margin-left: 6px;
+              padding: 3px 10px;
+              border-radius: 999px;
+              font: 800 11px/1 system-ui, -apple-system, sans-serif;
+              letter-spacing: 0.4px;
+              color: #fff;
+              cursor: pointer;
+              backdrop-filter: blur(10px);
+              transition: transform 0.12s ease, box-shadow 0.15s ease;
+            }
+            .gd-pill:hover { transform: scale(1.08); }
+            .gd-pill-a {
+              border: 1.5px solid #00E5FF;
+              background: linear-gradient(135deg, rgba(0,229,255,0.42), rgba(37,99,235,0.45));
+              box-shadow: 0 0 10px rgba(0,229,255,0.65);
+            }
+            .gd-pill-b {
+              border: 1.5px solid #FF2E93;
+              background: linear-gradient(135deg, rgba(255,46,147,0.42), rgba(255,107,44,0.45));
+              box-shadow: 0 0 10px rgba(255,46,147,0.65);
+            }
+            #gd-floating-bar {
+              position: fixed;
+              top: 72px;
+              right: 18px;
+              z-index: 99999;
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              padding: 7px 12px;
+              border-radius: 999px;
+              background: rgba(12, 14, 24, 0.82);
+              border: 1px solid rgba(255,255,255,0.22);
+              backdrop-filter: blur(18px);
+              box-shadow: 0 8px 28px rgba(0,0,0,0.55), 0 0 18px rgba(0,229,255,0.22);
+              color: #fff;
+              font: 700 11px system-ui, -apple-system, sans-serif;
+            }
+            #gd-floating-title {
+              max-width: 190px;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+              opacity: 0.9;
+            }
+          `;
+          (document.head || document.documentElement).appendChild(style);
+
+          function videoIDFrom(root){
+            const a = (root && root.querySelector('a[href*="watch?v="]')) || document.querySelector('ytmusic-player-bar a[href*="watch?v="]') || document.querySelector('a[href*="watch?v="]');
+            const href = (a && a.href) || location.href;
+            const m = href.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+            return m ? m[1] : null;
+          }
+
+          function meta(root){
+            const scope = root || document.querySelector('ytmusic-player-bar') || document;
+            const titleEl = scope.querySelector('.title, [class*="title"], yt-formatted-string') || document.querySelector('ytmusic-player-bar .title');
+            const textOf = el => (el && (el.textContent || '').trim()) || '';
+            const rootText = textOf(scope);
+            const artist = textOf(scope.querySelector('.byline, [class*="byline"], [class*="artist"]'));
+            return { title: textOf(titleEl) || rootText.split('\\n')[0] || document.title, artist };
+          }
+
+          function artwork(){
+            const img = document.querySelector('ytmusic-player-bar img, img[src*="ytimg"], img[src*="googleusercontent"]');
+            return img ? img.src : '';
+          }
+
+          function triggerLoad(deck, root){
+            const liveID = videoIDFrom(root);
+            if (!liveID) return;
+            const liveMeta = meta(root);
+            const previewMedia = document.querySelector('video, audio');
+            if (previewMedia && !previewMedia.paused) { previewMedia.pause(); }
+            window.webkit.messageHandlers.glassdeck.postMessage({
+              action: 'load',
+              deck,
+              videoID: liveID,
+              title: liveMeta.title,
+              artist: liveMeta.artist,
+              artworkURL: artwork()
+            });
+          }
+
+          function addPills(root){
+            if (!root || root.querySelector('.gd-pill')) return;
+            const id = videoIDFrom(root);
+            if (!id) return;
+            for (const deck of ['A','B']) {
+              const b = document.createElement('button');
+              b.className = deck === 'A' ? 'gd-pill gd-pill-a' : 'gd-pill gd-pill-b';
+              b.textContent = deck;
+              b.title = 'Load on Deck ' + deck;
+              b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                triggerLoad(deck, root);
+              });
+              root.appendChild(b);
+            }
+          }
+
+          function ensureFloatingBar(){
+            const isYTMusic = location.hostname.includes('music.youtube.com');
+            let bar = document.getElementById('gd-floating-bar');
+            const currentID = isYTMusic ? videoIDFrom(null) : null;
+            if (!isYTMusic || !currentID) {
+              if (bar) bar.style.display = 'none';
+              return;
+            }
+            if (!bar) {
+              bar = document.createElement('div');
+              bar.id = 'gd-floating-bar';
+              const label = document.createElement('span');
+              label.id = 'gd-floating-title';
+              const btnA = document.createElement('button');
+              btnA.className = 'gd-pill gd-pill-a';
+              btnA.textContent = 'Load → A';
+              btnA.onclick = (e) => { e.preventDefault(); e.stopPropagation(); triggerLoad('A', null); };
+              const btnB = document.createElement('button');
+              btnB.className = 'gd-pill gd-pill-b';
+              btnB.textContent = 'Load → B';
+              btnB.onclick = (e) => { e.preventDefault(); e.stopPropagation(); triggerLoad('B', null); };
+              bar.appendChild(label);
+              bar.appendChild(btnA);
+              bar.appendChild(btnB);
+              document.body.appendChild(bar);
+            }
+            bar.style.display = 'flex';
+            const titleLabel = document.getElementById('gd-floating-title');
+            if (titleLabel) {
+              const m = meta(null);
+              titleLabel.textContent = m.title || 'Quick Load';
+            }
+          }
+
+          function scan(){
+            document.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-list-item-renderer, ytmusic-player-bar')
+              .forEach(addPills);
+            ensureFloatingBar();
+          }
+          new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+          setInterval(scan, 1500);
+          scan();
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+    }
+
+    @MainActor
+    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        weak var viewModel: StudioViewModel?
+        weak var webView: WKWebView?
+
+        public func userContentController(
+            _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+        ) {
+            guard message.name == "glassdeck", let body = message.body as? [String: Any],
+                  (body["action"] as? String) == "load",
+                  let videoID = body["videoID"] as? String, !videoID.isEmpty else { return }
+            let deck: DeckID = (body["deck"] as? String) == "B" ? .b : .a
+            viewModel?.loadYouTubeTrack(
+                deck: deck,
+                videoID: videoID,
+                title: body["title"] as? String ?? "YouTube Track",
+                artist: body["artist"] as? String ?? "",
+                artworkURL: (body["artworkURL"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                autoPlay: true
+            )
+        }
+
+        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            syncCookies()
+        }
+
+        func syncCookies() {
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+                let serializable = cookies.map {
+                    SerializableCookie(
+                        name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
+                        expiresDate: $0.expiresDate, isSecure: $0.isSecure, isHTTPOnly: $0.isHTTPOnly
+                    )
+                }
+                Task { @MainActor [weak self] in
+                    self?.viewModel?.syncCookiesToAgents(serializable)
+                }
+            }
+        }
+    }
+}
+
+/// Collapsible bottom Liquid Glass library drawer or full-height YouTube Music Sign-In overlay.
 @MainActor
 public struct LibraryDrawerView: View {
     @ObservedObject public var viewModel: StudioViewModel
+    public var isFullOverlay: Bool = false
+
     @State private var pasteText = ""
     @State private var searchText = ""
     @State private var webCommand: WebCommand?
 
-    public init(viewModel: StudioViewModel) { self.viewModel = viewModel }
+    public init(viewModel: StudioViewModel, isFullOverlay: Bool = false) {
+        self.viewModel = viewModel
+        self.isFullOverlay = isFullOverlay
+    }
+
+    private var theme: StudioColorTheme { viewModel.colorTheme }
 
     public var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Button {
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
-                        viewModel.isLibraryExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: viewModel.isLibraryExpanded ? "chevron.down" : "chevron.up")
-                        Text("LIBRARY").font(.system(size: 11, weight: .black))
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .liquidGlassPill(tint: .white.opacity(0.10), interactive: true)
-                }
-                .buttonStyle(.plain)
+        VStack(spacing: 8) {
+            headerBar
 
-                Picker("Library Tab", selection: $viewModel.selectedLibraryTab) {
-                    Text("YouTube Music").tag(LibraryTab.youtubeMusic)
-                    Text("Local Files").tag(LibraryTab.localFiles)
-                    Text("Mix History").tag(LibraryTab.history)
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .frame(maxWidth: 420)
-                Spacer()
-            }
-
-            if viewModel.isLibraryExpanded {
+            if isFullOverlay || viewModel.isLibraryExpanded {
                 Group {
                     switch viewModel.selectedLibraryTab {
                     case .youtubeMusic: youTubeTab
@@ -50,13 +264,94 @@ public struct LibraryDrawerView: View {
                     case .history: historyTab
                     }
                 }
-                .frame(height: 340)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .padding(12)
-        .liquidGlassCard(tint: .white.opacity(0.06), cornerRadius: 22)
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: viewModel.isLibraryExpanded)
+        .padding(10)
+        .liquidGlassCard(
+            tint: (isFullOverlay ? theme.deckA : Color.white).opacity(isFullOverlay ? 0.14 : 0.08),
+            cornerRadius: isFullOverlay ? 24 : 20,
+            glowIntensity: isFullOverlay ? 0.30 : 0.18
+        )
+        .animation(.spring(response: 0.4, dampingFraction: 0.86), value: viewModel.isLibraryExpanded)
+    }
+
+    // MARK: - Header
+
+    private var headerBar: some View {
+        HStack(spacing: 10) {
+            if isFullOverlay {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.rectangle.fill")
+                        .foregroundStyle(theme.deckB)
+                    Text("YOUTUBE MUSIC & CRATE STUDIO")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .tracking(0.8)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .liquidGlassPill(tint: theme.deckB.opacity(0.32), interactive: false)
+            } else {
+                Button {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
+                        viewModel.isLibraryExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.isLibraryExpanded ? "chevron.down" : "chevron.up")
+                        Text("LIBRARY").font(.system(size: 11, weight: .black))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .liquidGlassPill(tint: theme.deckA.opacity(0.22), interactive: true)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Picker("Library Tab", selection: $viewModel.selectedLibraryTab) {
+                Text("YouTube Music").tag(LibraryTab.youtubeMusic)
+                Text("Local Files").tag(LibraryTab.localFiles)
+                Text("Mix History").tag(LibraryTab.history)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 400)
+
+            Spacer()
+
+            if isFullOverlay {
+                Button {
+                    webCommand = .syncCookies
+                    viewModel.statusMessage = "Synced YouTube Music login to Deck A & Deck B"
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                        viewModel.showFullLibrarySheet = false
+                    }
+                } label: {
+                    Label("Done & Sync Login to Decks", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 11, weight: .black))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.55), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .shadow(color: GlassPalette.emerald.opacity(0.55), radius: 7)
+            } else {
+                Button {
+                    viewModel.selectedLibraryTab = .youtubeMusic
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                        viewModel.showFullLibrarySheet = true
+                    }
+                } label: {
+                    Label("Expand / Sign In", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .black))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .liquidGlassPill(tint: theme.deckB.opacity(0.45), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .shadow(color: theme.deckB.opacity(0.4), radius: 5)
+            }
+        }
     }
 
     // MARK: - YouTube Music
@@ -74,31 +369,51 @@ public struct LibraryDrawerView: View {
                 loadButton("→ Deck B", deck: .b)
                 Button {
                     webCommand = .syncCookies
+                    viewModel.statusMessage = "Synced YouTube Music login cookies to decks"
                 } label: {
                     Label("Sync Login to Decks", systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: 10, weight: .bold))
                         .padding(.horizontal, 9).padding(.vertical, 6)
-                        .liquidGlassPill(tint: .green.opacity(0.25), interactive: true)
+                        .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.40), interactive: true)
                 }
                 .buttonStyle(.plain)
             }
-            YTMusicBrowserWebView(viewModel: viewModel, command: $webCommand)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12)))
+
+            if !isFullOverlay && viewModel.showFullLibrarySheet {
+                VStack(spacing: 8) {
+                    Image(systemName: "person.badge.key.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(theme.deckA)
+                    Text("YouTube Music expanded in full-height Sign-In Studio")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                YTMusicBrowserWebView(viewModel: viewModel, command: $webCommand)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(theme.deckA.opacity(0.25), lineWidth: 1)
+                    )
+            }
         }
     }
 
     private func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).frame(width: 26, height: 24) }
             .buttonStyle(.plain)
-            .liquidGlassPill(tint: .white.opacity(0.08), interactive: true)
+            .liquidGlassPill(tint: .white.opacity(0.10), interactive: true)
     }
 
     private func loadButton(_ title: String, deck: DeckID) -> some View {
-        Button(title) { loadPasted(deck) }
+        let accent = theme.accent(for: deck)
+        return Button(title) { loadPasted(deck) }
             .font(.system(size: 10, weight: .black))
             .padding(.horizontal, 9).padding(.vertical, 6)
-            .liquidGlassPill(tint: (deck == .a ? Color.cyan : Color.orange).opacity(0.30), interactive: true)
+            .liquidGlassPill(tint: accent.opacity(0.45), interactive: true)
             .buttonStyle(.plain)
             .disabled(Self.videoID(from: pasteText) == nil)
     }
@@ -140,7 +455,7 @@ public struct LibraryDrawerView: View {
                     Label("Add Folder / Files", systemImage: "plus")
                         .font(.system(size: 11, weight: .bold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .liquidGlassPill(tint: .cyan.opacity(0.25), interactive: true)
+                        .liquidGlassPill(tint: theme.deckA.opacity(0.40), interactive: true)
                 }
                 .buttonStyle(.plain)
                 TextField("Search local tracks…", text: $searchText)
@@ -156,11 +471,11 @@ public struct LibraryDrawerView: View {
                     systemImage: "music.note.list",
                     description: Text("Add files or drop audio here (MP3 / WAV / FLAC / M4A / AIFF / AAC).")
                 )
-                .frame(maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(filteredLocalFiles, id: \.self) { url in
                     HStack(spacing: 10) {
-                        Image(systemName: "waveform").foregroundStyle(.cyan)
+                        Image(systemName: "waveform").foregroundStyle(theme.deckA)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(url.deletingPathExtension().lastPathComponent)
                                 .font(.system(size: 12, weight: .semibold)).lineLimit(1)
@@ -190,7 +505,7 @@ public struct LibraryDrawerView: View {
         Button(title) { viewModel.loadLocalFile(deck: deck, url: url) }
             .font(.system(size: 10, weight: .black))
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .liquidGlassPill(tint: (deck == .a ? Color.cyan : Color.orange).opacity(0.30), interactive: true)
+            .liquidGlassPill(tint: theme.accent(for: deck).opacity(0.45), interactive: true)
             .buttonStyle(.plain)
     }
 
@@ -220,6 +535,7 @@ public struct LibraryDrawerView: View {
                     systemImage: "clock.arrow.circlepath",
                     description: Text("Tracks you play on Deck A or B will appear here.")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(viewModel.history) { entry in
                     HStack(spacing: 10) {
@@ -227,7 +543,7 @@ public struct LibraryDrawerView: View {
                             .font(.system(size: 10, weight: .black))
                             .padding(.horizontal, 7).padding(.vertical, 4)
                             .liquidGlassPill(
-                                tint: (entry.deck == .a ? Color.cyan : Color.orange).opacity(0.35),
+                                tint: theme.accent(for: entry.deck).opacity(0.45),
                                 interactive: false
                             )
                         VStack(alignment: .leading, spacing: 1) {
@@ -252,7 +568,7 @@ public struct LibraryDrawerView: View {
         Button(title) { reload(entry, to: deck) }
             .font(.system(size: 10, weight: .black))
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .liquidGlassPill(tint: (deck == .a ? Color.cyan : Color.orange).opacity(0.30), interactive: true)
+            .liquidGlassPill(tint: theme.accent(for: deck).opacity(0.45), interactive: true)
             .buttonStyle(.plain)
     }
 
@@ -277,10 +593,27 @@ public enum WebCommand: Equatable {
     case back, forward, home, syncCookies
 }
 
+/// Lightweight AppKit container hosting the persistent shared `WKWebView` without recreating it.
+@MainActor
+public final class WebViewHostNSView: NSView {
+    func attach(_ webView: WKWebView) {
+        guard webView.superview !== self else { return }
+        webView.removeFromSuperview()
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            webView.topAnchor.constraint(equalTo: topAnchor),
+            webView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+}
+
 // MARK: - YouTube Music browser
 
-/// Hosts YouTube Music in a `WKWebView` sharing the default website data store,
-/// injects floating A/B quick-load pills, and syncs cookies to the deck agents.
+/// Hosts the persistent `SharedYTMusicWebStore.shared.webView` so inline & overlay views
+/// seamlessly share the exact YouTube Music / Google Sign-In session with zero reload.
 @MainActor
 public struct YTMusicBrowserWebView: NSViewRepresentable {
     public var viewModel: StudioViewModel
@@ -291,132 +624,36 @@ public struct YTMusicBrowserWebView: NSViewRepresentable {
         self._command = command
     }
 
-    public func makeCoordinator() -> Coordinator { Coordinator(viewModel: viewModel) }
-
-    public func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        config.userContentController.add(context.coordinator, name: "glassdeck")
-        config.userContentController.addUserScript(Self.quickLoadScript)
-        config.mediaTypesRequiringUserActionForPlayback = []
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-        webView.navigationDelegate = context.coordinator
-        webView.allowsMagnification = true
-        context.coordinator.webView = webView
-        webView.load(URLRequest(url: URL(string: "https://music.youtube.com")!))
-        return webView
+    public func makeNSView(context: Context) -> WebViewHostNSView {
+        let store = SharedYTMusicWebStore.shared
+        store.coordinator.viewModel = viewModel
+        let host = WebViewHostNSView(frame: .zero)
+        host.attach(store.webView)
+        return host
     }
 
-    public func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.viewModel = viewModel
+    public func updateNSView(_ host: WebViewHostNSView, context: Context) {
+        let store = SharedYTMusicWebStore.shared
+        store.coordinator.viewModel = viewModel
+        host.attach(store.webView)
+
         guard let command else { return }
-        DispatchQueue.main.async { self.command = nil }
+        Task { @MainActor in
+            self.command = nil
+        }
         switch command {
-        case .back: if webView.canGoBack { webView.goBack() }
-        case .forward: if webView.canGoForward { webView.goForward() }
-        case .home: webView.load(URLRequest(url: URL(string: "https://music.youtube.com")!))
-        case .syncCookies: context.coordinator.syncCookies()
-        }
-    }
-
-    public static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "glassdeck")
-        webView.navigationDelegate = nil
-    }
-
-    private static var quickLoadScript: WKUserScript {
-        let source = """
-        (() => {
-          if (window.__glassdeckInjected) return; window.__glassdeckInjected = true;
-          const style = document.createElement('style');
-          style.textContent = '.gd-pill{margin-left:6px;padding:2px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,30,.55);color:#fff;font:700 11px system-ui;cursor:pointer;backdrop-filter:blur(8px)}.gd-pill:hover{background:rgba(80,180,255,.6)}';
-          document.head.appendChild(style);
-          function videoIDFrom(root){
-            const a = root.querySelector('a[href*="watch?v="]') || document.querySelector('a[href*="watch?v="]');
-            const href = (a && a.href) || location.href;
-            const m = href.match(/[?&]v=([A-Za-z0-9_-]{11})/); return m ? m[1] : null;
-          }
-          function meta(root){
-            const titleEl = root.querySelector('.title, [class*="title"], yt-formatted-string') || document.querySelector('ytmusic-player-bar .title');
-            const textOf = el => (el && (el.textContent || '').trim()) || '';
-            const rootText = textOf(root);
-            const artist = textOf(root.querySelector('.byline, [class*="byline"], [class*="artist"]'));
-            return { title: textOf(titleEl) || rootText.split('\\n')[0] || document.title, artist };
-          }
-          function artwork(){
-            const img = document.querySelector('ytmusic-player-bar img, img[src*="ytimg"], img[src*="googleusercontent"]');
-            return img ? img.src : '';
-          }
-          function addPills(root){
-            if (!root || root.querySelector('.gd-pill')) return;
-            const id = videoIDFrom(root); if (!id) return;
-            for (const deck of ['A','B']) {
-              const b = document.createElement('button');
-              b.className = 'gd-pill'; b.textContent = deck; b.title = 'Load on Deck ' + deck;
-              b.addEventListener('click', (e) => {
-                e.stopPropagation(); e.preventDefault();
-                const liveMeta = meta(root);
-                const liveID = videoIDFrom(root) || id;
-                const previewMedia = document.querySelector('video, audio');
-                if (previewMedia && !previewMedia.paused) { previewMedia.pause(); }
-                window.webkit.messageHandlers.glassdeck.postMessage(
-                  { action:'load', deck, videoID: liveID, title: liveMeta.title, artist: liveMeta.artist, artworkURL: artwork() });
-              });
-              root.appendChild(b);
+        case .back: if store.webView.canGoBack { store.webView.goBack() }
+        case .forward: if store.webView.canGoForward { store.webView.goForward() }
+        case .home:
+            if let url = URL(string: "https://music.youtube.com") {
+                store.webView.load(URLRequest(url: url))
             }
-          }
-          function scan(){
-            document.querySelectorAll('ytmusic-responsive-list-item-renderer, ytmusic-list-item-renderer, ytmusic-player-bar')
-              .forEach(addPills);
-          }
-          new MutationObserver(scan).observe(document.documentElement, { childList:true, subtree:true });
-          setInterval(scan, 1500); scan();
-        })();
-        """
-        return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        case .syncCookies:
+            store.coordinator.syncCookies()
+        }
     }
 
-    @MainActor
-    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        var viewModel: StudioViewModel
-        weak var webView: WKWebView?
-
-        init(viewModel: StudioViewModel) { self.viewModel = viewModel }
-
-        public func userContentController(
-            _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
-        ) {
-            guard message.name == "glassdeck", let body = message.body as? [String: Any],
-                  (body["action"] as? String) == "load",
-                  let videoID = body["videoID"] as? String, !videoID.isEmpty else { return }
-            let deck: DeckID = (body["deck"] as? String) == "B" ? .b : .a
-            viewModel.loadYouTubeTrack(
-                deck: deck,
-                videoID: videoID,
-                title: body["title"] as? String ?? "YouTube Track",
-                artist: body["artist"] as? String ?? "",
-                artworkURL: (body["artworkURL"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                autoPlay: true
-            )
-        }
-
-        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            syncCookies()
-        }
-
-        func syncCookies() {
-            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
-                let serializable = cookies.map {
-                    SerializableCookie(
-                        name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
-                        expiresDate: $0.expiresDate, isSecure: $0.isSecure, isHTTPOnly: $0.isHTTPOnly
-                    )
-                }
-                Task { @MainActor [weak self] in
-                    self?.viewModel.syncCookiesToAgents(serializable)
-                }
-            }
-        }
+    public static func dismantleNSView(_ host: WebViewHostNSView, coordinator: ()) {
+        // Intentionally preserve SharedYTMusicWebStore.shared.webView across transitions.
     }
 }

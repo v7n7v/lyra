@@ -32,7 +32,7 @@ struct GlassDeckApp: App {
     var body: some Scene {
         WindowGroup {
             MainConsoleView(viewModel: viewModel)
-                .frame(minWidth: 1240, minHeight: 760)
+                .frame(minWidth: 1240, minHeight: 780)
                 .preferredColorScheme(.dark)
                 .onAppear {
                     appDelegate.viewModel = viewModel
@@ -40,7 +40,7 @@ struct GlassDeckApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1440, height: 900)
+        .defaultSize(width: 1480, height: 940)
         .commands {
             CommandMenu("Deck A") {
                 Button("Play / Pause Deck A") { viewModel.togglePlayPause(.a) }
@@ -67,6 +67,17 @@ struct GlassDeckApp: App {
                 Button(viewModel.isLibraryExpanded ? "Hide Library" : "Show Library") {
                     viewModel.isLibraryExpanded.toggle()
                 }
+                Button("YouTube Music Sign-In Studio") {
+                    viewModel.selectedLibraryTab = .youtubeMusic
+                    viewModel.showFullLibrarySheet.toggle()
+                }
+                Button("Cycle Color Theme") {
+                    viewModel.cycleColorTheme()
+                }
+                Divider()
+                Button("Bass Drop (Deck A)") { viewModel.triggerBassDrop(.a) }
+                Button("Echo Freeze (Deck A)") { viewModel.triggerEchoFreeze(.a) }
+                Button("Vinyl Brake (Deck A)") { viewModel.triggerVinylBrake(.a) }
             }
         }
     }
