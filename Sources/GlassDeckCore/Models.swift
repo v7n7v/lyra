@@ -1,0 +1,245 @@
+import Foundation
+
+/// Identifies one of the two DJ decks.
+public enum DeckID: String, Codable, CaseIterable, Sendable, Hashable, Identifiable {
+    case a = "A"
+    case b = "B"
+
+    public var id: String { rawValue }
+    public var displayName: String { "DECK \(rawValue)" }
+    public var agentBundleID: String {
+        switch self {
+        case .a: return "com.glassdeck.agent.a"
+        case .b: return "com.glassdeck.agent.b"
+        }
+    }
+    public var socketPath: String {
+        "/tmp/glassdeck-agent-\(rawValue.lowercased()).sock"
+    }
+}
+
+/// Source currently loaded into a deck.
+public enum DeckSource: Codable, Sendable, Equatable {
+    case empty
+    case youtubeMusic(videoID: String, url: String)
+    case localFile(path: String)
+}
+
+/// Metadata describing the loaded track on a deck.
+public struct TrackMetadata: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var artist: String
+    public var album: String?
+    public var artworkURL: String?
+    public var duration: Double
+    public var source: DeckSource
+    public var detectedBPM: Double?
+
+    public init(
+        id: String,
+        title: String,
+        artist: String,
+        album: String? = nil,
+        artworkURL: String? = nil,
+        duration: Double = 0,
+        source: DeckSource = .empty,
+        detectedBPM: Double? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.artworkURL = artworkURL
+        self.duration = duration
+        self.source = source
+        self.detectedBPM = detectedBPM
+    }
+}
+
+/// Persistent hot cue marker for a track (0..3).
+public struct HotCue: Codable, Sendable, Equatable, Identifiable {
+    public var slot: Int
+    public var positionSeconds: Double
+    public var label: String
+    public var colorHex: String
+
+    public var id: Int { slot }
+
+    public init(slot: Int, positionSeconds: Double, label: String = "", colorHex: String = "#38BDF8") {
+        self.slot = slot
+        self.positionSeconds = positionSeconds
+        self.label = label.isEmpty ? "CUE \(slot + 1)" : label
+        self.colorHex = colorHex
+    }
+}
+
+/// Stored per-track DJ memory (hot cues, BPM override, gain trim, play count).
+public struct TrackMemory: Codable, Sendable, Equatable {
+    public var trackID: String
+    public var title: String
+    public var artist: String
+    public var hotCues: [Int: HotCue]
+    public var savedBPM: Double?
+    public var trimDB: Float
+    public var lastPlayed: Date
+
+    public init(
+        trackID: String,
+        title: String = "",
+        artist: String = "",
+        hotCues: [Int: HotCue] = [:],
+        savedBPM: Double? = nil,
+        trimDB: Float = 0,
+        lastPlayed: Date = Date()
+    ) {
+        self.trackID = trackID
+        self.title = title
+        self.artist = artist
+        self.hotCues = hotCues
+        self.savedBPM = savedBPM
+        self.trimDB = trimDB
+        self.lastPlayed = lastPlayed
+    }
+}
+
+/// Crossfader response curve.
+public enum CrossfaderCurve: String, Codable, CaseIterable, Sendable {
+    case smoothBlend = "Blend"
+    case constantPower = "Power"
+    case sharpCut = "Cut"
+}
+
+/// FX modes per deck.
+public enum DeckFXMode: String, Codable, CaseIterable, Sendable {
+    case echoOut = "Echo Out"
+    case reverb = "Space Verb"
+    case gate = "Beat Gate"
+}
+
+/// Single RGB frequency-colored waveform slice (0...1 normalized).
+public struct WaveformSlice: Sendable, Equatable {
+    public var low: Float
+    public var mid: Float
+    public var high: Float
+    public var peak: Float
+
+    public init(low: Float = 0, mid: Float = 0, high: Float = 0, peak: Float = 0) {
+        self.low = low
+        self.mid = mid
+        self.high = high
+        self.peak = peak
+    }
+}
+
+/// Real-time audio telemetry snapshot published from DSP engine to UI.
+public struct DeckMeterSnapshot: Sendable, Equatable {
+    public var peakLeft: Float
+    public var peakRight: Float
+    public var rmsLeft: Float
+    public var rmsRight: Float
+    public var lowEnergy: Float
+    public var midEnergy: Float
+    public var highEnergy: Float
+    public var estimatedBPM: Double
+    public var isTapActive: Bool
+
+    public init(
+        peakLeft: Float = 0,
+        peakRight: Float = 0,
+        rmsLeft: Float = 0,
+        rmsRight: Float = 0,
+        lowEnergy: Float = 0,
+        midEnergy: Float = 0,
+        highEnergy: Float = 0,
+        estimatedBPM: Double = 0,
+        isTapActive: Bool = false
+    ) {
+        self.peakLeft = peakLeft
+        self.peakRight = peakRight
+        self.rmsLeft = rmsLeft
+        self.rmsRight = rmsRight
+        self.lowEnergy = lowEnergy
+        self.midEnergy = midEnergy
+        self.highEnergy = highEnergy
+        self.estimatedBPM = estimatedBPM
+        self.isTapActive = isTapActive
+    }
+}
+
+/// Command sent from GlassDeckApp -> GlassDeckAgent over IPC.
+public enum AgentCommand: Codable, Sendable, Equatable {
+    case loadYouTube(videoID: String, url: String, autoPlay: Bool)
+    case play
+    case pause
+    case togglePlayPause
+    case seek(seconds: Double)
+    case setPlaybackRate(Double)
+    case setVolume(Double)
+    case syncCookies([SerializableCookie])
+    case requestState
+    case showWindow(Bool)
+    case shutdown
+}
+
+/// Event sent from GlassDeckAgent -> GlassDeckApp over IPC.
+public enum AgentEvent: Codable, Sendable, Equatable {
+    case ready(deck: DeckID, pid: Int32)
+    case playbackState(
+        deck: DeckID,
+        isPlaying: Bool,
+        currentTime: Double,
+        duration: Double,
+        playbackRate: Double,
+        title: String,
+        artist: String,
+        artworkURL: String?,
+        videoID: String?
+    )
+    case audioProcessesChanged(deck: DeckID, pids: [Int32])
+    case error(deck: DeckID, message: String)
+}
+
+/// Portable representation of an HTTPCookie for sharing YT Music auth between Library and Deck Agents.
+public struct SerializableCookie: Codable, Sendable, Equatable {
+    public var name: String
+    public var value: String
+    public var domain: String
+    public var path: String
+    public var expiresDate: Date?
+    public var isSecure: Bool
+    public var isHTTPOnly: Bool
+
+    public init(
+        name: String,
+        value: String,
+        domain: String,
+        path: String,
+        expiresDate: Date? = nil,
+        isSecure: Bool = true,
+        isHTTPOnly: Bool = false
+    ) {
+        self.name = name
+        self.value = value
+        self.domain = domain
+        self.path = path
+        self.expiresDate = expiresDate
+        self.isSecure = isSecure
+        self.isHTTPOnly = isHTTPOnly
+    }
+}
+
+/// History entry recorded when a track plays on a deck.
+public struct MixHistoryEntry: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID
+    public var deck: DeckID
+    public var track: TrackMetadata
+    public var playedAt: Date
+
+    public init(id: UUID = UUID(), deck: DeckID, track: TrackMetadata, playedAt: Date = Date()) {
+        self.id = id
+        self.deck = deck
+        self.track = track
+        self.playedAt = playedAt
+    }
+}

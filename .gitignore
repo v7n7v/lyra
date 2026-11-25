@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+build/
+dist/
+*.xcodeproj
+.DS_Store
+DerivedData/
+GlassDeck.app/
