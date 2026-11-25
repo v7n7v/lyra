@@ -1,0 +1,358 @@
+import XCTest
+import GlassDeckCore
+@testable import GlassDeckDSP
+
+final class GlassDeckDSPTests: XCTestCase {
+    // MARK: - Helpers
+
+    private func makeStereoSine(freq: Double, sampleRate: Double = 48000, frames: Int, amplitude: Float = 0.5) -> ([Float], [Float]) {
+        var l = [Float](repeating: 0, count: frames)
+        var r = [Float](repeating: 0, count: frames)
+        for i in 0..<frames {
+            let v = amplitude * Float(sin(2.0 * Double.pi * freq * Double(i) / sampleRate))
+            l[i] = v; r[i] = v
+        }
+        return (l, r)
+    }
+
+    private func rms(_ buf: [Float], from: Int = 0) -> Double {
+        guard buf.count > from else { return 0 }
+        var s: Double = 0
+        for i in from..<buf.count { s += Double(buf[i] * buf[i]) }
+        return sqrt(s / Double(buf.count - from))
+    }
+
+    private func interleaved(_ l: [Float], _ r: [Float]) -> [Float] {
+        var out = [Float](repeating: 0, count: l.count * 2)
+        for i in l.indices { out[i * 2] = l[i]; out[i * 2 + 1] = r[i] }
+        return out
+    }
+
+    // MARK: - SPSCRingBuffer
+
+    func testRingBufferCapacityRoundsToPowerOfTwo() {
+        XCTAssertEqual(SPSCRingBuffer(capacityFrames: 1000).capacityFrames, 1024)
+        XCTAssertEqual(SPSCRingBuffer(capacityFrames: 1024).capacityFrames, 1024)
+        XCTAssertEqual(SPSCRingBuffer(capacityFrames: 16384).capacityFrames, 16384)
+    }
+
+    func testRingBufferStereoRoundtrip() {
+        let rb = SPSCRingBuffer(capacityFrames: 1024)
+        var input = [Float](repeating: 0, count: 512 * 2)
+        for f in 0..<512 { input[f * 2] = Float(f) * 0.001; input[f * 2 + 1] = -Float(f) * 0.001 }
+        let written = input.withUnsafeBufferPointer { rb.writeInterleaved($0.baseAddress!, frameCount: 512) }
+        XCTAssertEqual(written, 512)
+        XCTAssertEqual(rb.availableToReadFrames, 512)
+        var out = [Float](repeating: 0, count: 512 * 2)
+        let read = out.withUnsafeMutableBufferPointer { rb.readInterleaved(into: $0.baseAddress!, frameCount: 512) }
+        XCTAssertEqual(read, 512)
+        for f in 0..<512 {
+            XCTAssertEqual(out[f * 2], Float(f) * 0.001, accuracy: 1e-6)
+            XCTAssertEqual(out[f * 2 + 1], -Float(f) * 0.001, accuracy: 1e-6)
+        }
+        XCTAssertEqual(rb.availableToReadFrames, 0)
+    }
+
+    func testRingBufferWraparound() {
+        let rb = SPSCRingBuffer(capacityFrames: 256)
+        var chunk = [Float](repeating: 0, count: 200 * 2)
+        var out = [Float](repeating: 0, count: 200 * 2)
+        for round in 0..<5 {
+            for f in 0..<200 {
+                let v = Float(round * 200 + f)
+                chunk[f * 2] = v; chunk[f * 2 + 1] = -v
+            }
+            let w = chunk.withUnsafeBufferPointer { rb.writeInterleaved($0.baseAddress!, frameCount: 200) }
+            XCTAssertEqual(w, 200)
+            let rd = out.withUnsafeMutableBufferPointer { rb.readInterleaved(into: $0.baseAddress!, frameCount: 200) }
+            XCTAssertEqual(rd, 200)
+            for f in 0..<200 {
+                let v = Float(round * 200 + f)
+                XCTAssertEqual(out[f * 2], v, accuracy: 1e-4)
+                XCTAssertEqual(out[f * 2 + 1], -v, accuracy: 1e-4)
+            }
+        }
+    }
+
+    func testRingBufferUnderrunZeroFills() {
+        let rb = SPSCRingBuffer(capacityFrames: 256)
+        var out = [Float](repeating: 9, count: 128 * 2)
+        let read = out.withUnsafeMutableBufferPointer { rb.readInterleaved(into: $0.baseAddress!, frameCount: 128) }
+        XCTAssertEqual(read, 0)
+        XCTAssertTrue(out.allSatisfy { $0 == 0 })
+
+        var input = [Float](repeating: 0, count: 16 * 2)
+        for f in 0..<16 { input[f * 2] = 1; input[f * 2 + 1] = 2 }
+        _ = input.withUnsafeBufferPointer { rb.writeInterleaved($0.baseAddress!, frameCount: 16) }
+        var out2 = [Float](repeating: 9, count: 64 * 2)
+        let read2 = out2.withUnsafeMutableBufferPointer { rb.readInterleaved(into: $0.baseAddress!, frameCount: 64) }
+        XCTAssertEqual(read2, 16)
+        XCTAssertEqual(out2[0], 1); XCTAssertEqual(out2[1], 2)
+        for i in 32..<128 { XCTAssertEqual(out2[i], 0) }
+    }
+
+    func testRingBufferClear() {
+        let rb = SPSCRingBuffer(capacityFrames: 256)
+        let data: [Float] = [1, 2, 3, 4]
+        _ = data.withUnsafeBufferPointer { rb.writeInterleaved($0.baseAddress!, frameCount: 2) }
+        rb.clear()
+        XCTAssertEqual(rb.availableToReadFrames, 0)
+    }
+
+    // MARK: - CrossfaderMath
+
+    func testCrossfaderSmoothBlend() {
+        let (a0, b0) = CrossfaderMath.gains(position: -1, curve: .smoothBlend)
+        XCTAssertEqual(a0, 1, accuracy: 1e-6); XCTAssertEqual(b0, 0, accuracy: 1e-6)
+        let (a1, b1) = CrossfaderMath.gains(position: 0, curve: .smoothBlend)
+        XCTAssertEqual(a1, 0.5, accuracy: 1e-6); XCTAssertEqual(b1, 0.5, accuracy: 1e-6)
+        let (a2, b2) = CrossfaderMath.gains(position: 1, curve: .smoothBlend)
+        XCTAssertEqual(a2, 0, accuracy: 1e-6); XCTAssertEqual(b2, 1, accuracy: 1e-6)
+    }
+
+    func testCrossfaderConstantPowerUnityEnergy() {
+        for pos in stride(from: Float(-1), through: 1, by: 0.1) {
+            let (a, b) = CrossfaderMath.gains(position: pos, curve: .constantPower)
+            XCTAssertEqual(a * a + b * b, 1, accuracy: 1e-5, "pos \(pos)")
+        }
+        let (a, b) = CrossfaderMath.gains(position: -1, curve: .constantPower)
+        XCTAssertEqual(a, 1, accuracy: 1e-6); XCTAssertEqual(b, 0, accuracy: 1e-6)
+    }
+
+    func testCrossfaderSharpCut() {
+        let (ac, bc) = CrossfaderMath.gains(position: 0, curve: .sharpCut)
+        XCTAssertEqual(ac, 1, accuracy: 1e-6); XCTAssertEqual(bc, 1, accuracy: 1e-6)
+        let (aL, bL) = CrossfaderMath.gains(position: -1, curve: .sharpCut)
+        XCTAssertEqual(aL, 1, accuracy: 1e-6); XCTAssertEqual(bL, 0, accuracy: 1e-6)
+        let (aR, bR) = CrossfaderMath.gains(position: 1, curve: .sharpCut)
+        XCTAssertEqual(aR, 0, accuracy: 1e-6); XCTAssertEqual(bR, 1, accuracy: 1e-6)
+    }
+
+    // MARK: - IsolatorEQ
+
+    func testIsolatorFlatAtNeutral() {
+        for freq in [100.0, 1000.0, 6000.0] {
+            let eq = IsolatorEQ(sampleRate: 48000)
+            let frames = 48000
+            var (l, r) = makeStereoSine(freq: freq, frames: frames)
+            let inRMS = rms(l)
+            l.withUnsafeMutableBufferPointer { lp in
+                r.withUnsafeMutableBufferPointer { rp in
+                    eq.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: frames, lowGain: 1, midGain: 1, highGain: 1)
+                }
+            }
+            let outRMS = rms(l, from: frames / 2)
+            let dB = 20 * log10(outRMS / inRMS)
+            XCTAssertLessThan(abs(dB), 0.05, "freq \(freq) deviation \(dB) dB")
+            XCTAssertFalse(l.contains { !$0.isFinite })
+        }
+    }
+
+    func testIsolatorLowKillAttenuation() {
+        // 30 Hz is >3 octaves below the 250 Hz crossover: LR4 leakage < -60 dB.
+        let eq = IsolatorEQ(sampleRate: 48000)
+        let frames = 48000
+        var (l, r) = makeStereoSine(freq: 30, frames: frames)
+        let inRMS = rms(l, from: frames / 2)
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                eq.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: frames, lowGain: 0, midGain: 1, highGain: 1)
+            }
+        }
+        let outRMS = rms(l, from: frames / 2)
+        let atten = 20 * log10(max(outRMS, 1e-12) / inRMS)
+        XCTAssertLessThan(atten, -60, "low kill attenuation \(atten) dB")
+    }
+
+    func testIsolatorAllKillSilence() {
+        let eq = IsolatorEQ(sampleRate: 48000)
+        var (l, r) = makeStereoSine(freq: 1000, frames: 48000)
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                eq.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 48000, lowGain: 0, midGain: 0, highGain: 0)
+            }
+        }
+        XCTAssertLessThan(rms(l, from: 24000), 1e-6)
+    }
+
+    func testIsolatorProcessSampleNoNaN() {
+        let eq = IsolatorEQ(sampleRate: 48000)
+        for i in 0..<10000 {
+            let phase = Float(i) * 0.05
+            var l: Float = sinf(phase) * 0.5
+            var r: Float = cosf(phase) * 0.5
+            eq.processSample(left: &l, right: &r, lowGain: 0, midGain: 1, highGain: 2)
+            XCTAssertTrue(l.isFinite && r.isFinite)
+        }
+    }
+
+    // MARK: - DJFilter
+
+    func testDJFilterBypassTransparency() {
+        let f = DJFilter(sampleRate: 48000)
+        var (l, r) = makeStereoSine(freq: 1000, frames: 48000)
+        let orig = l
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                f.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 48000, filterValue: 0, resonance: 1.4)
+            }
+        }
+        for i in 0..<48000 { XCTAssertEqual(l[i], orig[i], accuracy: 1e-6) }
+    }
+
+    func testDJFilterLPFAttenuates8kHz() {
+        let f = DJFilter(sampleRate: 48000)
+        var (l, r) = makeStereoSine(freq: 8000, frames: 48000)
+        let inRMS = rms(l, from: 24000)
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                f.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 48000, filterValue: -1, resonance: 1.0)
+            }
+        }
+        let outRMS = rms(l, from: 24000)
+        XCTAssertLessThan(outRMS, inRMS * 0.05, "LPF out \(outRMS) vs in \(inRMS)")
+    }
+
+    func testDJFilterHPFAttenuates80Hz() {
+        let f = DJFilter(sampleRate: 48000)
+        var (l, r) = makeStereoSine(freq: 80, frames: 48000)
+        let inRMS = rms(l, from: 24000)
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                f.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 48000, filterValue: 1, resonance: 1.0)
+            }
+        }
+        let outRMS = rms(l, from: 24000)
+        XCTAssertLessThan(outRMS, inRMS * 0.05)
+    }
+
+    func testDJFilterExtremeSweepNoNaN() {
+        let f = DJFilter(sampleRate: 48000)
+        var (l, r) = makeStereoSine(freq: 440, frames: 48000, amplitude: 0.9)
+        for step in 0..<20 {
+            let v = Float(step) / 19.0 * 2.0 - 1.0
+            l.withUnsafeMutableBufferPointer { lp in
+                r.withUnsafeMutableBufferPointer { rp in
+                    f.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 2400, filterValue: v, resonance: 3.8)
+                }
+            }
+            // Refill input for next segment.
+            let (nl, nr) = makeStereoSine(freq: 440, frames: 48000, amplitude: 0.9)
+            if step < 19 { l = nl; r = nr }
+        }
+        XCTAssertTrue(l.allSatisfy { $0.isFinite })
+        XCTAssertTrue(r.allSatisfy { $0.isFinite })
+    }
+
+    // MARK: - DeckFXUnit
+
+    func testEchoTailContinuesAfterInputStops() {
+        let fx = DeckFXUnit(sampleRate: 48000)
+        let frames = 48000
+        var (l, r) = makeStereoSine(freq: 440, frames: frames, amplitude: 0.8)
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                fx.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: frames, mode: .echoOut, wet: 0.8, enabled: true, bpm: 120, beatFraction: 0.75)
+            }
+        }
+        // Silence input: tail must continue and decay, not vanish instantly.
+        var zl = [Float](repeating: 0, count: frames)
+        var zr = [Float](repeating: 0, count: frames)
+        zl.withUnsafeMutableBufferPointer { lp in
+            zr.withUnsafeMutableBufferPointer { rp in
+                fx.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: frames, mode: .echoOut, wet: 0.8, enabled: true, bpm: 120, beatFraction: 0.75)
+            }
+        }
+        let tailRMS = rms(zl)
+        XCTAssertGreaterThan(tailRMS, 0.001, "echo tail RMS \(tailRMS)")
+        XCTAssertTrue(zl.allSatisfy { $0.isFinite })
+
+        var zl2 = [Float](repeating: 0, count: frames)
+        var zr2 = [Float](repeating: 0, count: frames)
+        zl2.withUnsafeMutableBufferPointer { lp in
+            zr2.withUnsafeMutableBufferPointer { rp in
+                fx.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: frames, mode: .echoOut, wet: 0.8, enabled: true, bpm: 120, beatFraction: 0.75)
+            }
+        }
+        XCTAssertLessThan(rms(zl2), tailRMS + 1e-6, "tail should decay")
+        XCTAssertTrue(zl2.allSatisfy { $0.isFinite })
+    }
+
+    func testFXDisabledIsBypassAndReverbGateNoNaN() {
+        let fx = DeckFXUnit(sampleRate: 48000)
+        var (l, r) = makeStereoSine(freq: 440, frames: 4800, amplitude: 0.8)
+        let orig = l
+        l.withUnsafeMutableBufferPointer { lp in
+            r.withUnsafeMutableBufferPointer { rp in
+                fx.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 4800, mode: .echoOut, wet: 0.8, enabled: false, bpm: 120, beatFraction: 0.75)
+            }
+        }
+        XCTAssertEqual(l, orig)
+
+        for mode in [DeckFXMode.reverb, .gate] {
+            let unit = DeckFXUnit(sampleRate: 48000)
+            var (al, ar) = makeStereoSine(freq: 440, frames: 48000, amplitude: 0.8)
+            al.withUnsafeMutableBufferPointer { lp in
+                ar.withUnsafeMutableBufferPointer { rp in
+                    unit.processBuffer(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 48000, mode: mode, wet: 0.7, enabled: true, bpm: 128, beatFraction: 0.25)
+                }
+            }
+            XCTAssertTrue(al.allSatisfy { $0.isFinite }, "\(mode)")
+            XCTAssertTrue(ar.allSatisfy { $0.isFinite }, "\(mode)")
+        }
+    }
+
+    // MARK: - LiveAnalyzer
+
+    func testAnalyzerPeakRMSAccuracy() {
+        let an = LiveAnalyzer(sampleRate: 48000, fftSize: 1024)
+        let (l, r) = makeStereoSine(freq: 1000, frames: 8192, amplitude: 0.5)
+        // Feed in blocks as a render callback would.
+        for start in stride(from: 0, to: 8192, by: 1024) {
+            let end = start + 1024
+            l.withUnsafeBufferPointer { lp in
+                r.withUnsafeBufferPointer { rp in
+                    an.process(left: lp.baseAddress! + start, right: rp.baseAddress! + start, frameCount: end - start)
+                }
+            }
+        }
+        let (meter, _) = an.snapshot(isTapActive: false)
+        XCTAssertEqual(meter.peakLeft, 0.5, accuracy: 0.01)
+        XCTAssertEqual(meter.peakRight, 0.5, accuracy: 0.01)
+        XCTAssertEqual(meter.rmsLeft, 0.5 / Float(sqrt(2.0)), accuracy: 0.01)
+        XCTAssertEqual(meter.rmsRight, 0.5 / Float(sqrt(2.0)), accuracy: 0.01)
+    }
+
+    func testAnalyzerBandSeparationLow() {
+        let an = LiveAnalyzer(sampleRate: 48000, fftSize: 1024)
+        let (l, r) = makeStereoSine(freq: 100, frames: 8192, amplitude: 0.5)
+        for start in stride(from: 0, to: 8192, by: 1024) {
+            l.withUnsafeBufferPointer { lp in
+                r.withUnsafeBufferPointer { rp in
+                    an.process(left: lp.baseAddress! + start, right: rp.baseAddress! + start, frameCount: 1024)
+                }
+            }
+        }
+        let (_, slice) = an.snapshot(isTapActive: true)
+        XCTAssertGreaterThan(slice.low, slice.mid)
+        XCTAssertGreaterThan(slice.low, slice.high)
+        XCTAssertGreaterThan(slice.low, 0.7)
+    }
+
+    func testAnalyzerBandSeparationHigh() {
+        let an = LiveAnalyzer(sampleRate: 48000, fftSize: 1024)
+        let (l, r) = makeStereoSine(freq: 6000, frames: 8192, amplitude: 0.5)
+        for start in stride(from: 0, to: 8192, by: 1024) {
+            l.withUnsafeBufferPointer { lp in
+                r.withUnsafeBufferPointer { rp in
+                    an.process(left: lp.baseAddress! + start, right: rp.baseAddress! + start, frameCount: 1024)
+                }
+            }
+        }
+        let (meter, slice) = an.snapshot(isTapActive: false)
+        XCTAssertGreaterThan(slice.high, slice.low)
+        XCTAssertGreaterThan(slice.high, slice.mid)
+        XCTAssertGreaterThan(slice.high, 0.7)
+        XCTAssertGreaterThan(meter.highEnergy, meter.lowEnergy)
+    }
+}

@@ -1,0 +1,334 @@
+import AppKit
+import Foundation
+import GlassDeckCore
+import WebKit
+
+// MARK: - Deck argument
+
+private func deckFromArguments() -> DeckID {
+    let arguments = CommandLine.arguments
+    guard let index = arguments.firstIndex(of: "--deck"), index + 1 < arguments.count else {
+        return .a
+    }
+    return arguments[index + 1].uppercased() == "B" ? .b : .a
+}
+
+// MARK: - Agent controller
+
+@MainActor
+final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDelegate {
+    let deck: DeckID
+
+    private let webView: WKWebView
+    private let window: NSWindow
+    private var ipcClient: DeckIPCClient?
+
+    private var processTimer: Timer?
+    private var playbackTimer: Timer?
+    private var lastPIDs: [Int32] = []
+    private var pendingAutoPlay = false
+    private var lastPlaybackSignature = ""
+
+    init(deck: DeckID) {
+        self.deck = deck
+
+        let configuration = WKWebViewConfiguration()
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.allowsAirPlayForMediaPlayback = false
+        configuration.websiteDataStore = WKWebsiteDataStore.default()
+
+        let webView = WKWebView(
+            frame: NSRect(x: 0, y: 0, width: 640, height: 480),
+            configuration: configuration
+        )
+        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        webView.allowsMagnification = true
+        self.webView = webView
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "GlassDeck Agent \(deck.rawValue) — YouTube Music"
+        window.contentView = webView
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.orderOut(nil)
+        self.window = window
+
+        super.init()
+
+        webView.navigationDelegate = self
+        webView.load(URLRequest(url: URL(string: "https://music.youtube.com")!))
+
+        startPlaybackTimer()
+        connectToStudio()
+    }
+
+    // MARK: IPC
+
+    private func connectToStudio() {
+        let deck = self.deck
+        let client = DeckIPCClient(socketPath: deck.socketPath) { [weak self] command in
+            Task { @MainActor [weak self] in
+                self?.handle(command)
+            }
+        }
+        ipcClient = client
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let connected = await client.connectWithRetry(maxAttempts: 60, delayMs: 250)
+            guard connected else { return }
+            client.send(.ready(
+                deck: deck,
+                pid: ProcessInfo.processInfo.processIdentifier
+            ))
+            self.startProcessTimer()
+            self.checkAudioProcesses()
+        }
+    }
+
+    private func startProcessTimer() {
+        processTimer?.invalidate()
+        processTimer = Timer.scheduledTimer(
+            timeInterval: 1.5,
+            target: self,
+            selector: #selector(checkAudioProcesses),
+            userInfo: nil,
+            repeats: true
+        )
+    }
+
+    private func startPlaybackTimer() {
+        playbackTimer?.invalidate()
+        playbackTimer = Timer.scheduledTimer(
+            timeInterval: 0.12,
+            target: self,
+            selector: #selector(pollPlaybackState),
+            userInfo: nil,
+            repeats: true
+        )
+    }
+
+    @objc private func checkAudioProcesses() {
+        let pids = ProcessTree.descendantPIDs(
+            of: ProcessInfo.processInfo.processIdentifier
+        )
+        guard pids != lastPIDs else { return }
+        lastPIDs = pids
+        ipcClient?.send(.audioProcessesChanged(deck: deck, pids: pids))
+    }
+
+    // MARK: Playback polling
+
+    @objc private func pollPlaybackState() {
+        let script = """
+        (() => {
+          const el = document.querySelector('video, audio');
+          const titleEl = document.querySelector(
+            'ytmusic-player-bar .title, ytmusic-player-bar .title.ytmusic-player-bar, .title.ytmusic-player-bar'
+          );
+          const artistEl = document.querySelector(
+            'ytmusic-player-bar .byline a, ytmusic-player-bar .byline, .byline.ytmusic-player-bar a'
+          );
+          const artworkEl = document.querySelector(
+            'ytmusic-player-bar img#song-image, ytmusic-player-bar .image img, ytmusic-player-bar img'
+          );
+          let videoID = null;
+          try { videoID = new URL(window.location.href).searchParams.get('v'); } catch (e) {}
+          let title = titleEl && titleEl.textContent ? titleEl.textContent.trim() : '';
+          if (!title && document.title) {
+            title = document.title.replace(/ - YouTube Music$/, '').trim();
+            if (title === 'YouTube Music') title = '';
+          }
+          return {
+            paused: el ? !!el.paused : true,
+            currentTime: el && isFinite(el.currentTime) ? el.currentTime : 0,
+            duration: el && isFinite(el.duration) ? el.duration : 0,
+            playbackRate: el && isFinite(el.playbackRate) ? el.playbackRate : 1,
+            title: title,
+            artist: artistEl && artistEl.textContent ? artistEl.textContent.trim() : '',
+            artworkURL: artworkEl ? (artworkEl.src || null) : null,
+            videoID: videoID
+          };
+        })()
+        """
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self, let info = result as? [String: Any] else { return }
+                let paused = (info["paused"] as? Bool) ?? true
+                let currentTime = (info["currentTime"] as? NSNumber)?.doubleValue ?? 0
+                let duration = (info["duration"] as? NSNumber)?.doubleValue ?? 0
+                let playbackRate = (info["playbackRate"] as? NSNumber)?.doubleValue ?? 1
+                let title = (info["title"] as? String) ?? ""
+                let artist = (info["artist"] as? String) ?? ""
+                let artworkURL = info["artworkURL"] as? String
+                let videoID = info["videoID"] as? String
+
+                // Avoid spamming identical idle polls while keeping playing
+                // decks responsive (currentTime advances, so those differ).
+                let signature = "\(paused)|\(currentTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
+                guard signature != self.lastPlaybackSignature else { return }
+                self.lastPlaybackSignature = signature
+
+                self.ipcClient?.send(.playbackState(
+                    deck: self.deck,
+                    isPlaying: !paused,
+                    currentTime: currentTime,
+                    duration: duration,
+                    playbackRate: playbackRate,
+                    title: title,
+                    artist: artist,
+                    artworkURL: (artworkURL?.isEmpty == true) ? nil : artworkURL,
+                    videoID: (videoID?.isEmpty == true) ? nil : videoID
+                ))
+            }
+        }
+    }
+
+    // MARK: Commands
+
+    func handle(_ command: AgentCommand) {
+        switch command {
+        case .loadYouTube(let videoID, let url, let autoPlay):
+            pendingAutoPlay = autoPlay
+            let target: URL?
+            if !videoID.isEmpty {
+                target = URL(string: "https://music.youtube.com/watch?v=\(videoID)")
+            } else if !url.isEmpty {
+                target = URL(string: url)
+            } else {
+                target = nil
+            }
+            if let target {
+                webView.load(URLRequest(url: target))
+            }
+
+        case .play:
+            pendingAutoPlay = true
+            evaluate("const el=document.querySelector('video, audio'); if(el){el.play();}")
+
+        case .pause:
+            pendingAutoPlay = false
+            evaluate("const el=document.querySelector('video, audio'); if(el){el.pause();}")
+
+        case .togglePlayPause:
+            evaluate("""
+            const el=document.querySelector('video, audio');
+            if(el){ if(el.paused){el.play();}else{el.pause();} }
+            """)
+
+        case .seek(let seconds):
+            evaluate("const el=document.querySelector('video, audio'); if(el){el.currentTime=\(seconds);}")
+
+        case .setPlaybackRate(let rate):
+            evaluate("const el=document.querySelector('video, audio'); if(el){el.playbackRate=\(rate);}")
+
+        case .setVolume(let volume):
+            let clamped = min(1, max(0, volume))
+            evaluate("const el=document.querySelector('video, audio'); if(el){el.volume=\(clamped);}")
+
+        case .syncCookies(let cookies):
+            syncCookies(cookies)
+
+        case .requestState:
+            lastPlaybackSignature = ""
+            pollPlaybackState()
+
+        case .showWindow(let show):
+            if show {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            } else {
+                window.orderOut(nil)
+            }
+
+        case .shutdown:
+            processTimer?.invalidate()
+            playbackTimer?.invalidate()
+            ipcClient?.disconnect()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func evaluate(_ script: String) {
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    private func syncCookies(_ cookies: [SerializableCookie]) {
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        for serializable in cookies {
+            var properties: [HTTPCookiePropertyKey: Any] = [
+                .name: serializable.name,
+                .value: serializable.value,
+                .domain: serializable.domain,
+                .path: serializable.path.isEmpty ? "/" : serializable.path
+            ]
+            if serializable.isSecure {
+                properties[.secure] = "TRUE"
+            }
+            if let expiresDate = serializable.expiresDate {
+                properties[.expires] = expiresDate
+            }
+            guard let cookie = HTTPCookie(properties: properties) else { continue }
+            store.setCookie(cookie, completionHandler: nil)
+        }
+    }
+
+    // MARK: WKNavigationDelegate
+
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor [weak self] in
+            guard let self, self.pendingAutoPlay else { return }
+            self.evaluate("const el=document.querySelector('video, audio'); if(el){el.play();}")
+            // YouTube Music often attaches the media element just after
+            // navigation finishes, so retry once shortly afterwards.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let self, self.pendingAutoPlay else { return }
+                self.evaluate("const el=document.querySelector('video, audio'); if(el && el.paused){el.play();}")
+            }
+        }
+    }
+
+    nonisolated func webView(
+        _ webView: WKWebView,
+        didFail navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.ipcClient?.send(.error(deck: self.deck, message: error.localizedDescription))
+        }
+    }
+
+    nonisolated func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.ipcClient?.send(.error(deck: self.deck, message: error.localizedDescription))
+        }
+    }
+
+    // MARK: NSApplicationDelegate
+
+    func applicationWillTerminate(_ notification: Notification) {
+        processTimer?.invalidate()
+        playbackTimer?.invalidate()
+        ipcClient?.disconnect()
+    }
+}
+
+// MARK: - Entry point
+
+let agentDeck = deckFromArguments()
+NSApplication.shared.setActivationPolicy(.accessory)
+let agentController = DeckAgentController(deck: agentDeck)
+NSApplication.shared.delegate = agentController
+NSApplication.shared.run()
