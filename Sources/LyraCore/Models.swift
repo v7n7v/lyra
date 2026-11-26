@@ -76,7 +76,8 @@ public struct HotCue: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Stored per-track DJ memory (hot cues, BPM override, gain trim, learned waveform).
+/// Stored per-track DJ memory (hot cues, BPM override, gain trim, learned waveform,
+/// and the autopilot's track analysis).
 public struct TrackMemory: Codable, Sendable, Equatable {
     public var trackID: String
     public var title: String
@@ -89,6 +90,9 @@ public struct TrackMemory: Codable, Sendable, Equatable {
     public var trimDB: Float
     public var lastPlayed: Date
     public var learnedWaveform: [WaveformSlice]?
+    /// Autopilot analysis (beat grid, phrases, key, energy, loudness). `nil` for
+    /// tracks never analyzed and for memory files written before analysis existed.
+    public var analysis: TrackAnalysis?
 
     public init(
         trackID: String,
@@ -99,7 +103,8 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         bpmIsUserSet: Bool? = nil,
         trimDB: Float = 0,
         lastPlayed: Date = Date(),
-        learnedWaveform: [WaveformSlice]? = nil
+        learnedWaveform: [WaveformSlice]? = nil,
+        analysis: TrackAnalysis? = nil
     ) {
         self.trackID = trackID
         self.title = title
@@ -110,6 +115,7 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         self.trimDB = trimDB
         self.lastPlayed = lastPlayed
         self.learnedWaveform = learnedWaveform
+        self.analysis = analysis
     }
 }
 

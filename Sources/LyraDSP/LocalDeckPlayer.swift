@@ -190,10 +190,11 @@ public final class LocalDeckPlayer: @unchecked Sendable {
 
     public var duration: Double { durationValue.load(ordering: .relaxed) }
 
-    /// Varispeed playback rate, clamped to 0.5...1.5.
+    /// Varispeed playback rate, clamped to 0.1...1.5 (the low end exists so the
+    /// transition scheduler can automate spinbacks and brakes).
     public var playbackRate: Double {
         get { rateValue.load(ordering: .relaxed) }
-        set { rateValue.store(min(1.5, max(0.5, newValue)), ordering: .relaxed) }
+        set { rateValue.store(min(1.5, max(0.1, newValue)), ordering: .relaxed) }
     }
 
     public func seek(to seconds: Double) {

@@ -1,18 +1,211 @@
+import AVFoundation
 import Foundation
 import LyraCore
 
-// OWNER: Phase B / B1. Public API frozen by the orchestrator; implementation is a stub.
-
 /// Analyzes tracks (offline for local files, live for streams) and caches results in CueStore.
+///
+/// Local files are decoded off the main actor at their native sample rate and run through
+/// `TrackAnalyzer`, one file at a time at `.utility` QoS so playback never stutters.
+/// Concurrent requests for the same track share one decode. Results live in memory and in
+/// `CueStore`; stored results whose `version` is not `TrackAnalysis.currentVersion` are
+/// ignored and recomputed on demand.
 @MainActor
 public final class AnalysisService: AutopilotAnalysisProviding {
     /// Set by the app: the current track time (seconds) of a deck, used to place a
     /// live beat estimate on the track's timeline. nil when the deck has nothing loaded.
     public var trackPositionProvider: ((DeckID) -> Double?)?
 
-    public init(cueStore: CueStore, engine: DualDeckAudioEngine) {}
+    /// Optional: the deck's current playback rate (1.0 when unset). A live estimate measures
+    /// tempo in playing time, so grids are scaled by this to land on the 1.0x track timeline.
+    public var trackRateProvider: ((DeckID) -> Double?)?
 
-    public func cachedAnalysis(for item: QueueItem) -> TrackAnalysis? { nil }
-    public func analyze(_ item: QueueItem) async -> TrackAnalysis? { nil }
-    public func liveAnalysis(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? { nil }
+    /// Live grids are persisted once their confidence reaches this value.
+    public nonisolated static let storeLiveGridConfidence: Double = 0.75
+    /// A stored grid is only replaced by a live one that beats it by at least this much,
+    /// so a steadily improving stream does not rewrite the library file every tick.
+    nonisolated static let liveGridStoreHysteresis: Double = 0.02
+    /// Files longer than this are not decoded (a decoded hour-long mix needs gigabytes);
+    /// they get a duration-only analysis so they are not retried.
+    public nonisolated static let maxAnalyzableSeconds: Double = 25 * 60
+
+    private let cueStore: CueStore
+    private let engineSampleRate: Double
+    private let liveEstimateSource: (DeckID) -> LiveBeatEstimate?
+    private let liveFrameSource: (DeckID) -> UInt64
+
+    private var memoryCache: [String: TrackAnalysis] = [:]
+    private var inFlight: [String: Task<TrackAnalysis?, Never>] = [:]
+    /// Tail of the FIFO that keeps at most one decode+analysis running.
+    private var queueTail: Task<TrackAnalysis?, Never>?
+
+    /// Number of file decodes started. Tests use it to prove deduplication.
+    private(set) var decodeCount = 0
+
+    public convenience init(cueStore: CueStore, engine: DualDeckAudioEngine) {
+        self.init(cueStore: cueStore,
+                  sampleRate: 48_000,
+                  liveEstimate: { [engine] deck in engine.liveBeatEstimate(for: deck) },
+                  liveFrame: { [engine] deck in engine.liveFrameCounter(for: deck) })
+    }
+
+    /// Engine-free initializer (tests, tools). `liveEstimate` / `liveFrame` read a deck's live
+    /// beat estimate and the frame clock it is expressed in; `sampleRate` is that clock's rate.
+    public init(cueStore: CueStore, sampleRate: Double = 48_000,
+                liveEstimate: @escaping (DeckID) -> LiveBeatEstimate?,
+                liveFrame: @escaping (DeckID) -> UInt64) {
+        self.cueStore = cueStore
+        self.engineSampleRate = sampleRate > 0 ? sampleRate : 48_000
+        self.liveEstimateSource = liveEstimate
+        self.liveFrameSource = liveFrame
+    }
+
+    // MARK: - AutopilotAnalysisProviding
+
+    public func cachedAnalysis(for item: QueueItem) -> TrackAnalysis? {
+        storedAnalysis(trackID: item.trackID)
+    }
+
+    public func analyze(_ item: QueueItem) async -> TrackAnalysis? {
+        if let cached = cachedAnalysis(for: item) { return cached }
+        guard case .local(let path) = item.source else { return nil }
+        let trackID = item.trackID
+        if let running = inFlight[trackID] { return await running.value }
+
+        let previous = queueTail
+        let store = cueStore
+        let title = item.title, artist = item.artist
+        let task = Task<TrackAnalysis?, Never> { [weak self] in
+            _ = await previous?.value
+            // A twin request for the same file may have finished while this one queued.
+            if let self, let done = self.storedAnalysis(trackID: trackID) {
+                self.inFlight[trackID] = nil
+                return done
+            }
+            self?.decodeCount += 1
+            let url = URL(fileURLWithPath: path)
+            let result = await Task.detached(priority: .utility) { () -> TrackAnalysis? in
+                guard let analysis = Self.decodeAndAnalyze(url: url) else { return nil }
+                store.setAnalysis(trackID: trackID, title: title, artist: artist, analysis: analysis)
+                return analysis
+            }.value
+            if let self {
+                if let result { self.memoryCache[trackID] = result }
+                self.inFlight[trackID] = nil
+            }
+            return result
+        }
+        inFlight[trackID] = task
+        queueTail = task
+        return await task.value
+    }
+
+    public func liveAnalysis(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? {
+        let cached = cachedAnalysis(for: item)
+        guard let estimate = liveEstimateSource(deck),
+              let position = trackPositionProvider?(deck),
+              let grid = liveGrid(from: estimate, deck: deck, trackSeconds: position) else { return cached }
+
+        // A stored grid at least as confident (an offline grid, or a better live one) wins.
+        if let existing = cached?.grid, existing.confidence >= grid.confidence { return cached }
+
+        var merged = cached ?? TrackAnalysis(source: .live,
+                                              durationSeconds: item.durationSeconds ?? 0)
+        if merged.durationSeconds <= 0, let duration = item.durationSeconds { merged.durationSeconds = duration }
+        merged.source = .live
+        merged.grid = grid
+        merged.phrases = nil   // phrase starts were indexed on the old grid
+
+        let improvement = grid.confidence - (cached?.grid?.confidence ?? 0)
+        if grid.confidence >= Self.storeLiveGridConfidence,
+           cached?.grid == nil || improvement >= Self.liveGridStoreHysteresis {
+            memoryCache[item.trackID] = merged
+            cueStore.setAnalysis(trackID: item.trackID, title: item.title, artist: item.artist, analysis: merged)
+        }
+        return merged
+    }
+
+    // MARK: - Cache
+
+    private func storedAnalysis(trackID: String) -> TrackAnalysis? {
+        if let hit = memoryCache[trackID] {
+            if hit.version == TrackAnalysis.currentVersion { return hit }
+            memoryCache[trackID] = nil
+        }
+        guard let stored = cueStore.analysis(for: trackID),
+              stored.version == TrackAnalysis.currentVersion else { return nil }
+        memoryCache[trackID] = stored
+        return stored
+    }
+
+    // MARK: - Live grid
+
+    /// Places a live estimate on the 1.0x track timeline.
+    ///
+    /// `beatIndexFraction` is the position inside the current beat at the estimate's frame,
+    /// so the last beat landed `fraction` of a beat before it. The estimate's frame is
+    /// `now - (currentFrame - frame)` on the engine clock, and `trackSeconds` is the deck's
+    /// position now. Both are scaled by the playback rate into track time.
+    private func liveGrid(from estimate: LiveBeatEstimate, deck: DeckID, trackSeconds: Double) -> BeatGrid? {
+        guard estimate.bpm.isFinite, estimate.bpm > 0, trackSeconds.isFinite, trackSeconds >= 0 else { return nil }
+        let rate = min(2, max(0.1, trackRateProvider?(deck) ?? 1))
+        let trackBPM = estimate.bpm / rate
+        let secondsPerBeat = 60.0 / trackBPM
+        let phase = estimate.beatPhaseAtFrame
+        let fraction = min(max(phase.beatIndexFraction, 0), 1)
+
+        let current = liveFrameSource(deck)
+        let framesAgo = current >= phase.frame ? Double(current - phase.frame) : -Double(phase.frame - current)
+        let secondsAtEstimate = trackSeconds - framesAgo / engineSampleRate * rate
+        let someBeat = secondsAtEstimate - fraction * secondsPerBeat
+        var first = someBeat - (someBeat / secondsPerBeat).rounded(.down) * secondsPerBeat
+        if first >= secondsPerBeat { first -= secondsPerBeat }
+        // The live tracker reports tempo and beat phase only, no downbeat: phase 0 is a placeholder.
+        return BeatGrid(bpm: trackBPM, firstBeatSeconds: first, beatsPerBar: 4, downbeatPhase: 0,
+                        confidence: estimate.confidence)
+    }
+
+    // MARK: - Decode (off the main actor)
+
+    /// Decodes `url` at its native rate into stereo interleaved Float32 and analyzes it.
+    /// Returns nil when the file cannot be opened or decoded.
+    nonisolated static func decodeAndAnalyze(url: URL) -> TrackAnalysis? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let format = file.processingFormat
+        let sampleRate = format.sampleRate
+        let channels = Int(format.channelCount)
+        let totalFrames = file.length
+        guard channels > 0, sampleRate > 0, totalFrames > 0 else { return nil }
+
+        let duration = Double(totalFrames) / sampleRate
+        if duration > maxAnalyzableSeconds {
+            return TrackAnalysis(source: .offline, durationSeconds: duration)
+        }
+
+        let chunkFrames: AVAudioFrameCount = 16_384
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames) else { return nil }
+        var interleaved: [Float] = []
+        interleaved.reserveCapacity(Int(totalFrames) * 2)
+
+        do {
+            while file.framePosition < totalFrames {
+                let remaining = totalFrames - file.framePosition
+                try file.read(into: buffer, frameCount: AVAudioFrameCount(min(Int64(chunkFrames), remaining)))
+                let n = Int(buffer.frameLength)
+                if n == 0 { break }
+                guard let data = buffer.floatChannelData else { return nil }
+                let left = data[0]
+                let right = channels > 1 ? data[1] : data[0]
+                for i in 0..<n {
+                    interleaved.append(left[i])
+                    interleaved.append(right[i])
+                }
+            }
+        } catch {
+            return nil
+        }
+
+        let frames = interleaved.count / 2
+        guard frames > 0 else { return nil }
+        return TrackAnalyzer.analyze(interleaved: interleaved, frameCount: frames, sampleRate: sampleRate)
+    }
 }

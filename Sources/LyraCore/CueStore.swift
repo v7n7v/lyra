@@ -111,6 +111,31 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// The stored autopilot analysis for `trackID`, or `nil` when none exists.
+    ///
+    /// Returned as stored: callers decide whether its `version` is still current.
+    public func analysis(for trackID: String) -> TrackAnalysis? {
+        lock.lock()
+        defer { lock.unlock() }
+        return file.tracks[trackID]?.analysis
+    }
+
+    /// Stores (or replaces) the autopilot analysis for a track, creating its memory if needed.
+    ///
+    /// Analysis is not playback, so a track created here is not stamped as just played
+    /// (`lastPlayed` stays at the epoch until it really plays).
+    public func setAnalysis(trackID: String, title: String, artist: String, analysis: TrackAnalysis) {
+        guard !trackID.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = file.tracks[trackID] ?? TrackMemory(trackID: trackID, lastPlayed: Date(timeIntervalSince1970: 0))
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        memory.analysis = analysis
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
     /// All stored track memories, most recently played first.
     public func allTrackMemories() -> [TrackMemory] {
         lock.lock()
