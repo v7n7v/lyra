@@ -65,6 +65,8 @@ public final class AutopilotController: ObservableObject {
     /// Seconds of audio-clock time the controller aims to leave between a skip request and the
     /// start of the skip transition (time to load the incoming deck).
     public var skipLeadSeconds: Double = 4
+    /// A load that has not returned after this long is abandoned and the item skipped (R10).
+    public var loadTimeoutSeconds: Double = 25
     /// Phase-lock trim limits: wider while the incoming deck is inaudible (review decision).
     public var inaudibleLockTrim: Double = 0.015
     public var audibleLockTrim: Double = 0.006
@@ -90,6 +92,10 @@ public final class AutopilotController: ObservableObject {
     private var firstLoading = false
     private var startupBusy = false
     private var skipRequested = false
+    /// Identifies the load in flight; a load that times out is orphaned by clearing it.
+    private var loadToken: UUID?
+    private var loadingItem: QueueItem?
+    private var loadStartedAt = 0.0
 
     // Analyses obtained through `analysis.analyze` (when the provider has no cached copy).
     private var analysisResults: [String: TrackAnalysis] = [:]
@@ -158,6 +164,7 @@ public final class AutopilotController: ObservableObject {
                 let snap = host.transitionSnapshot()
                 let started = snap.beat >= a.activationBeat || snap.finished
                 host.cancelTransition()
+                if a.streamStarted, !started { host.setPlaying(a.incoming, false) }   // muted, nobody would hear it
                 finalizeCancel(outgoing: a.outgoing, started: started, normalize: false)
             } else if hadPreparedCurve {
                 host.restoreAfterTransition()
@@ -177,7 +184,7 @@ public final class AutopilotController: ObservableObject {
             guard snap.beat < a.activationBeat, !snap.finished else { return }
             cancelArmed(a, host: host)
         }
-        guard queueAccess.nextUnplayed() != nil else { return }
+        guard host.isPlaying(.a) || host.isPlaying(.b), queueAccess.nextUnplayed() != nil else { return }
         skipRequested = true
         prep = nil
         tick()
@@ -190,6 +197,7 @@ public final class AutopilotController: ObservableObject {
         let now = Double(host.engineFrame) / max(1, host.sampleRate)
 
         forwardTailRate(host, now: now)
+        abandonStuckLoad(now: now)
         if active != nil {
             tickActive(host, now: now)
             return
@@ -323,6 +331,8 @@ public final class AutopilotController: ObservableObject {
         loaded = nil
         loading = false
         firstLoading = false
+        loadToken = nil
+        loadingItem = nil
         startupBusy = false
         skipRequested = false
         analysisResults.removeAll()
@@ -440,6 +450,24 @@ public final class AutopilotController: ObservableObject {
         loadFirst(next, on: deck, host: host, now: now)
     }
 
+    /// R10: a load that never returns must not freeze the set. Orphan it, skip the item, move on.
+    private func abandonStuckLoad(now: Double) {
+        guard loadToken != nil, now - loadStartedAt > loadTimeoutSeconds else { return }
+        let item = loadingItem
+        loadToken = nil
+        loadingItem = nil
+        loading = false
+        firstLoading = false
+        loaded = nil
+        prep = nil
+        setSummary(nil)
+        if let item {
+            failedAttempts[item.id, default: 0] += 1
+            queueAccess.markPlayed(item.id)
+            recover("loading \(item.title) timed out: skipping", now: now)
+        }
+    }
+
     private func startPrepared(_ host: AutopilotDeckHost, prep p: Prep, loaded l: LoadedIncoming, now: Double) {
         host.setRate(l.deck, 1.0)
         host.prepareForTransition(outgoing: l.deck)
@@ -458,6 +486,10 @@ public final class AutopilotController: ObservableObject {
     private func loadFirst(_ item: QueueItem, on deck: DeckID, host: AutopilotDeckHost, now: Double) {
         firstLoading = true
         let gen = generation
+        let token = UUID()
+        loadToken = token
+        loadingItem = item
+        loadStartedAt = now
         publish(.preparing(nextTitle: item.title), now: now)
         spawn { me in
             var info = me.cachedOrKnown(item)
@@ -467,10 +499,12 @@ public final class AutopilotController: ObservableObject {
                 if let info { me.analysisResults[item.trackID] = info }
                 me.analysisCompleted.insert(item.trackID)
             }
-            guard gen == me.generation, let host = me.host else { return }
+            guard gen == me.generation, token == me.loadToken, let host = me.host else { return }
             let ok = await host.load(item, on: deck, startAt: 0, autoPlay: false)
-            guard gen == me.generation else { return }
+            guard gen == me.generation, token == me.loadToken else { return }
             me.firstLoading = false
+            me.loadToken = nil
+            me.loadingItem = nil
             let t = Double(host.engineFrame) / max(1, host.sampleRate)
             guard ok else {
                 me.failedAttempts[item.id, default: 0] += 1
@@ -616,6 +650,16 @@ public final class AutopilotController: ObservableObject {
 
         let isLoaded = loaded?.itemID == next.id && loaded?.deck == idle && !loading
         if isLoaded, holdOffUntil <= now, geometry.toActivation <= trigger {
+            // The previous transition is still gliding this deck back to native tempo. A rate that changes
+            // after arming would drift the beat grid under the blend, so freeze it where it is first
+            // (cancelling with no transition running only stops the glide) and arm on a later tick.
+            if let t = tail, t.deck == deck, now < t.until {
+                host.cancelTransition()
+                tail = nil
+                holdOffUntil = now + 0.3
+                publish(.playing(secondsToMix: (max(0, geometry.toBeatZero) * 10).rounded() / 10), now: now)
+                return
+            }
             arm(host, prep: p, positionSeconds: pos.current, rate: rate, now: now)
             return
         }
@@ -705,11 +749,18 @@ public final class AutopilotController: ObservableObject {
         var constraints = TransitionConstraints()
         constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
         constraints.maxLengthBeats = skipRequested ? 16 : max(8, min(32, settings.preferredLengthBeats))
-        return TransitionSelector.plan(
-            from: plannerTrack(out, analysis: outA, duration: outDuration),
-            to: plannerTrack(inc, analysis: incA, duration: incDuration),
-            style: settings.style, history: history, arc: settings.arc,
-            constraints: constraints, outgoingPlaybackRate: rate)
+        let from = plannerTrack(out, analysis: outA, duration: outDuration)
+        let to = plannerTrack(inc, analysis: incA, duration: incDuration)
+        let plan = TransitionSelector.plan(from: from, to: to, style: settings.style, history: history, arc: settings.arc,
+                                           constraints: constraints, outgoingPlaybackRate: rate)
+        // Decision 4: a streaming outgoing deck can't be spun back. Re-plan without grids (an echo out).
+        if plan.choice.kind == .spinback, !out.source.isLocal {
+            return TransitionSelector.plan(from: plannerTrack(out, analysis: Self.gridless(outA), duration: outDuration),
+                                           to: plannerTrack(inc, analysis: nil, duration: incDuration),
+                                           style: settings.style, history: history, arc: settings.arc,
+                                           constraints: constraints, outgoingPlaybackRate: rate)
+        }
+        return plan
     }
 
     private func summaryText(_ p: Prep) -> String {
@@ -840,6 +891,10 @@ public final class AutopilotController: ObservableObject {
         loading = true
         loaded = nil
         let gen = generation
+        let token = UUID()
+        loadToken = token
+        loadingItem = p.incomingItem
+        loadStartedAt = now
         let item = p.incomingItem
         let deck = p.incoming
         let startAt = loadStartSeconds(p)
@@ -847,8 +902,10 @@ public final class AutopilotController: ObservableObject {
         spawn { me in
             if host.isPlaying(deck) { host.setPlaying(deck, false) }
             let ok = await host.load(item, on: deck, startAt: startAt, autoPlay: false)
-            guard gen == me.generation else { return }
+            guard gen == me.generation, token == me.loadToken else { return }
             me.loading = false
+            me.loadToken = nil
+            me.loadingItem = nil
             let t = Double(host.engineFrame) / max(1, host.sampleRate)
             if ok {
                 me.loaded = LoadedIncoming(itemID: item.id, deck: deck, startAt: startAt)
@@ -1050,7 +1107,8 @@ public final class AutopilotController: ObservableObject {
         queueAccess.markPlayed(a.incomingItem.id)
         history.append(a.plan.choice.signature)
         if history.count > 6 { history.removeFirst(history.count - 6) }
-        if a.streamIncoming, a.plan.recipe.tempo.returnToNativeBeats > 0 {
+        if a.plan.recipe.tempo.returnToNativeBeats > 0 {
+            // The scheduler glides the new outgoing deck back to native tempo for a while.
             let seconds = a.plan.recipe.tempo.returnToNativeBeats * a.framesPerBeat / max(1, host.sampleRate)
             tail = (a.incoming, now + seconds + 0.5)
         }
@@ -1069,7 +1127,8 @@ public final class AutopilotController: ObservableObject {
     /// Lets the return-to-native glide of a streaming deck keep reaching the player after the transition.
     private func forwardTailRate(_ host: AutopilotDeckHost, now: Double) {
         guard let t = tail else { return }
-        guard now < t.until, !host.isLocal(t.deck) else { tail = nil; return }
+        if now >= t.until { tail = nil; return }
+        guard !host.isLocal(t.deck) else { return }   // local decks are driven by the scheduler itself
         if let r = host.transitionSnapshot().requestedIncomingRate, abs(r - host.playbackRate(t.deck)) > 1e-4 {
             host.setRate(t.deck, r)
         }
