@@ -23,7 +23,7 @@ public struct GoogleCastPopover: View {
         if let title = viewModel.deckState(fallbackDeck).track?.title, !title.isEmpty {
             return title
         }
-        return "GlassDeck Live Mix"
+        return "Lyra Live Mix"
     }
 
     public var body: some View {

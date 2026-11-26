@@ -75,13 +75,13 @@ public final class MixRecorder: @unchecked Sendable {
         let musicDirectory = try FileManager.default.url(
             for: .musicDirectory, in: .userDomainMask, appropriateFor: nil, create: true
         )
-        let directory = musicDirectory.appendingPathComponent("GlassDeck Recordings", isDirectory: true)
+        let directory = musicDirectory.appendingPathComponent("Lyra Recordings", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HHmmss"
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        let url = directory.appendingPathComponent("GlassDeck_\(formatter.string(from: Date())).wav")
+        let url = directory.appendingPathComponent("Lyra_\(formatter.string(from: Date())).wav")
 
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,

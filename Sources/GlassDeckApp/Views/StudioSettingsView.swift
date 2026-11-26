@@ -147,6 +147,22 @@ public struct StudioSettingsView: View {
             .padding(14)
             .liquidGlassCard(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
+            Toggle(isOn: Binding(
+                get: { settings.platterShowsAlbumArt },
+                set: { show in viewModel.updateSettings { $0.platterShowsAlbumArt = show } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Show Album Art on Platter")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Off keeps a clean black vinyl. You can also right-click a platter to switch.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .padding(14)
+            .liquidGlassCard(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
             Spacer()
         }
     }

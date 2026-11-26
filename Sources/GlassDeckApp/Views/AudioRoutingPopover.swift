@@ -138,7 +138,7 @@ public struct AudioRoutingPopover: View {
             }
             .buttonStyle(.plain)
 
-            Text("YouTube deck audio is captured per-process. If a tap shows Waiting for tap, grant GlassDeck “System Audio Recording” in System Settings → Privacy & Security, then click Re-lock Audio Taps.")
+            Text("YouTube deck audio is captured per-process. If a tap shows Waiting for tap, grant Lyra “System Audio Recording” in System Settings → Privacy & Security, then click Re-lock Audio Taps.")
                 .font(.system(size: 9)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

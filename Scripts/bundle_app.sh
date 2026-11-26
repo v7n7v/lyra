@@ -9,11 +9,11 @@ if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
 fi
 
 CONFIG="${1:-release}"
-echo "▶ Building GlassDeck ($CONFIG)..."
+echo "▶ Building Lyra ($CONFIG)..."
 swift build -c "$CONFIG"
 
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
-APP_DIR="$ROOT_DIR/GlassDeck.app"
+APP_DIR="$ROOT_DIR/Lyra.app"
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS"
@@ -54,9 +54,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>GlassDeck</string>
+    <string>Lyra</string>
     <key>CFBundleDisplayName</key>
-    <string>GlassDeck</string>
+    <string>Lyra</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
@@ -70,11 +70,11 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>GlassDeck captures real-time audio from its Deck A and Deck B YouTube Music players so it can run 3-band Kill EQ, resonant filters, FX, crossfading, and headphone cueing.</string>
+    <string>Lyra captures real-time audio from its Deck A and Deck B YouTube Music players so it can run 3-band Kill EQ, resonant filters, FX, crossfading, and headphone cueing.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>GlassDeck uses audio capture permissions solely to route internal Deck A and Deck B audio through the mixer.</string>
+    <string>Lyra uses audio capture permissions solely to route internal Deck A and Deck B audio through the mixer.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>GlassDeck discovers Google Home and Chromecast devices on your local Wi-Fi to cast your live DJ mix over the air.</string>
+    <string>Lyra discovers Google Home and Chromecast devices on your local Wi-Fi to cast your live DJ mix over the air.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_googlecast._tcp</string>
@@ -142,5 +142,5 @@ EOF
 done
 
 codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR" >/dev/null
-echo "🔐 Signed GlassDeck.app with: $SIGN_LABEL"
-echo "✅ Bundled GlassDeck.app at $APP_DIR"
+echo "🔐 Signed Lyra.app with: $SIGN_LABEL"
+echo "✅ Bundled Lyra.app at $APP_DIR"

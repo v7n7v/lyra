@@ -37,7 +37,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         self.deck = deck
         self.activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical],
-            reason: "GlassDeck live audio deck \(deck.rawValue)"
+            reason: "Lyra live audio deck \(deck.rawValue)"
         )
 
         let configuration = WKWebViewConfiguration()
@@ -59,7 +59,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             backing: .buffered,
             defer: false
         )
-        window.title = "GlassDeck Agent \(deck.rawValue) — YouTube Music"
+        window.title = "Lyra Deck \(deck.rawValue) — YouTube Music"
         window.contentView = webView
         window.isReleasedWhenClosed = false
         window.center()

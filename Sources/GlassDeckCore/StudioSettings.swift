@@ -11,6 +11,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var autoMixEchoTail: Bool
     public var autoMixAutoPauseOutgoing: Bool
     public var favoriteFXSlots: [DeckFXMode]
+    /// Draw the loaded track's album art on the platter (off = clean vinyl).
+    public var platterShowsAlbumArt: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -25,7 +27,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         autoMixBassSwap: Bool = true,
         autoMixEchoTail: Bool = true,
         autoMixAutoPauseOutgoing: Bool = true,
-        favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots
+        favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots,
+        platterShowsAlbumArt: Bool = false
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -36,6 +39,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.autoMixEchoTail = autoMixEchoTail
         self.autoMixAutoPauseOutgoing = autoMixAutoPauseOutgoing
         self.favoriteFXSlots = Self.normalizedSlots(favoriteFXSlots)
+        self.platterShowsAlbumArt = platterShowsAlbumArt
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,6 +53,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let echoTail = try c.decodeIfPresent(Bool.self, forKey: .autoMixEchoTail) ?? true
         let autoPause = try c.decodeIfPresent(Bool.self, forKey: .autoMixAutoPauseOutgoing) ?? true
         let slots = try c.decodeIfPresent([DeckFXMode].self, forKey: .favoriteFXSlots) ?? DeckFXMode.defaultFavoriteSlots
+        let platterArt = try c.decodeIfPresent(Bool.self, forKey: .platterShowsAlbumArt) ?? false
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -59,7 +64,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             autoMixBassSwap: bassSwap,
             autoMixEchoTail: echoTail,
             autoMixAutoPauseOutgoing: autoPause,
-            favoriteFXSlots: slots
+            favoriteFXSlots: slots,
+            platterShowsAlbumArt: platterArt
         )
     }
 

@@ -43,6 +43,7 @@ public struct MainConsoleView: View {
                             .frame(maxWidth: .infinity)
                         MixerCenterView(viewModel: viewModel)
                             .frame(width: 412)
+                            .fixedSize(horizontal: false, vertical: true)
                         DeckView(deck: .b, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
                     }
@@ -100,14 +101,15 @@ public struct MainConsoleView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "opticaldisc")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.90))
-                Text("GlassDeck")
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
+            HStack(spacing: 9) {
+                LyraMark(size: 26)
+                Text("Lyra")
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .tracking(0.4)
+                    .foregroundStyle(.white.opacity(0.95))
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Lyra")
 
             if let stunt = viewModel.activeStuntLabel {
                 Text(stunt)
@@ -129,7 +131,7 @@ public struct MainConsoleView: View {
 
             Spacer(minLength: 10)
 
-            TopBarVUMeterHost(telemetry: viewModel.telemetry, accentColor: theme.deckA)
+            masterSection
 
             Button {
                 viewModel.selectedLibraryTab = .youtubeMusic
@@ -195,6 +197,38 @@ public struct MainConsoleView: View {
         .padding(.horizontal, 14)
         .frame(height: 50)
         .liquidGlassCard(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
+    }
+
+    // MARK: - Master section (meter + master volume)
+
+    private var masterSection: some View {
+        let volume = viewModel.masterParams.masterVolume
+        return HStack(spacing: 10) {
+            TopBarVUMeterHost(telemetry: viewModel.telemetry, accentColor: theme.deckA)
+            Text("MASTER")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.9)
+                .foregroundStyle(.white.opacity(0.6))
+            HardwareLinearFader(
+                orientation: .horizontal,
+                value: volume,
+                range: 0...1.25,
+                defaultValue: 0.9,
+                enableCenterDetent: false
+            ) { newValue, isFinal in
+                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.masterVolume = newValue }
+            }
+            .frame(width: 132, height: 30)
+            .help("Master volume (double-click resets to 90%)")
+            Text("\(Int((volume * 100).rounded()))%")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(volume > 1.0 ? GlassPalette.ledAmber : Color.white.opacity(0.85))
+                .frame(width: 38, alignment: .trailing)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(height: 38)
+        .liquidGlassPill(tint: nil, interactive: false)
     }
 
     // MARK: - Keyboard shortcuts (hidden buttons; text fields / WebView keep their keys)

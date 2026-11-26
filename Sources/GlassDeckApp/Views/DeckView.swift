@@ -442,7 +442,7 @@ public struct DeckView: View {
             telemetry: viewModel.telemetry,
             fallbackCurrentTime: state.currentTime,
             fallbackDuration: state.duration,
-            artworkImage: resolvedArtworkNSImage,
+            artworkImage: viewModel.settings.platterShowsAlbumArt ? resolvedArtworkNSImage : nil,
             isPlaying: state.isPlaying,
             playbackRate: state.playbackRate,
             accentColor: NSColor(platterAccent),
@@ -457,7 +457,13 @@ public struct DeckView: View {
             }
         )
         .frame(width: platterSize, height: platterSize)
-        .help("Drag platter to scrub or nudge playback")
+        .contextMenu {
+            Toggle("Show Album Art on Platter", isOn: Binding(
+                get: { viewModel.settings.platterShowsAlbumArt },
+                set: { show in viewModel.updateSettings { $0.platterShowsAlbumArt = show } }
+            ))
+        }
+        .help("Drag platter to scrub or nudge playback · Right-click for platter style")
     }
 
     // MARK: - Big 3D Hardware Transport + 4 RGB LED Hot Cue Pads (58pt tall)

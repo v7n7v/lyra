@@ -108,7 +108,7 @@ public final class CoreMIDIController: ObservableObject {
 
         var createdClient = MIDIClientRef()
         let clientStatus = MIDIClientCreateWithBlock(
-            "GlassDeck MIDI" as CFString,
+            "Lyra MIDI" as CFString,
             &createdClient
         ) { [weak self] notification in
             guard notification.pointee.messageID == .msgSetupChanged else { return }
@@ -125,7 +125,7 @@ public final class CoreMIDIController: ObservableObject {
         var createdPort = MIDIPortRef()
         let portStatus = MIDIInputPortCreateWithProtocol(
             client,
-            "GlassDeck Input" as CFString,
+            "Lyra Input" as CFString,
             ._1_0,
             &createdPort
         ) { [weak self] eventList, _ in

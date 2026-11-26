@@ -213,10 +213,13 @@ public struct MixerCenterView: View {
 
             crossfader
 
-            if viewModel.isAutoTransitioning {
-                ProgressView(value: min(1, max(0, viewModel.autoTransitionProgress)))
-                    .tint(GlassPalette.ledGreen)
-            }
+            // Always-present fixed-height Auto-Mix meter: the card never changes size.
+            AutoMixMeter(
+                isActive: viewModel.isAutoTransitioning,
+                progress: viewModel.autoTransitionProgress,
+                phase: viewModel.isAutoTransitioning ? (viewModel.activeStuntLabel ?? "AUTO-MIX") : "AUTO-MIX READY"
+            )
+            .frame(height: 14)
 
             performanceBar
         }
@@ -351,6 +354,44 @@ public struct MixerCenterView: View {
     }
 }
 
+/// Fixed-size Auto-Mix status strip: a recessed track that fills with green
+/// light during a transition. Same footprint whether idle or running.
+private struct AutoMixMeter: View {
+    var isActive: Bool
+    var progress: Double
+    var phase: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(phase.replacingOccurrences(of: "AUTO-MIX • ", with: ""))
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .tracking(0.6)
+                .foregroundStyle(isActive ? GlassPalette.ledGreen : Color.white.opacity(0.32))
+                .lineLimit(1)
+                .frame(width: 104, alignment: .leading)
+            GeometryReader { proxy in
+                let p = CGFloat(min(1, max(0, isActive ? progress : 0)))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(HardwareSurface.recess)
+                    Capsule().strokeBorder(
+                        LinearGradient(colors: [Color.black.opacity(0.7), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75
+                    )
+                    if isActive {
+                        Capsule()
+                            .fill(LinearGradient(colors: [GlassPalette.ledGreen.opacity(0.75), GlassPalette.ledGreen], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(4, proxy.size.width * p))
+                            .shadow(color: GlassPalette.ledGreen.opacity(0.6), radius: 3)
+                    }
+                }
+            }
+            .frame(height: 5)
+        }
+        .padding(.horizontal, 2)
+        .animation(.linear(duration: 0.1), value: progress)
+    }
+}
+
 // MARK: - Native 120Hz CALayer Hardware Linear Fader (AppKit)
 
 public enum HardwareLinearFaderOrientation: Sendable {
@@ -432,6 +473,10 @@ public final class HardwareLinearFaderNSView: NSView {
 
     private static let ledBlueCG = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 1.0).cgColor
     private static let ledAmberCG = NSColor(srgbRed: 1.0, green: 0.56, blue: 0.12, alpha: 1.0).cgColor
+    private static let ledGreenCG = NSColor(srgbRed: 0.08, green: 0.92, blue: 0.46, alpha: 1.0).cgColor
+
+    /// Horizontal faders without a centre detent behave as level controls.
+    private var isLevelStyle: Bool { orientation == .horizontal && !enableCenterDetent }
 
     init(
         orientation: HardwareLinearFaderOrientation,
@@ -584,12 +629,24 @@ public final class HardwareLinearFaderNSView: NSView {
             ticksLayer.frame = b
             ticksLayer.path = path
 
-            centerNotchLayer.isHidden = false
+            centerNotchLayer.isHidden = !enableCenterDetent
             centerNotchLayer.frame = CGRect(x: b.midX - 0.75, y: b.midY - 12, width: 1.5, height: 24)
 
             let slotH: CGFloat = 10
             slotLayer.frame = CGRect(x: 0, y: b.midY - slotH * 0.5, width: b.width, height: slotH)
             slotLayer.cornerRadius = slotH * 0.5
+
+            if isLevelStyle {
+                // Level fader (e.g. master volume): one LED fill from zero to the cap.
+                fillLayerA.isHidden = false
+                fillLayerA.opacity = 0.9
+                fillLayerA.backgroundColor = Self.ledGreenCG
+                fillLayerB.isHidden = true
+                capLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+                capLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+                capLayer.cornerRadius = 5
+                return
+            }
 
             let guideH: CGFloat = 4
             let halfTrackW = max(1, (b.width - 8) * 0.5)
@@ -636,16 +693,22 @@ public final class HardwareLinearFaderNSView: NSView {
             stripeLayer.cornerRadius = 1.25
 
         case .horizontal:
-            let capW: CGFloat = 28
-            let capH: CGFloat = 36
+            let capW: CGFloat = isLevelStyle ? 20 : 28
+            let capH: CGFloat = min(36, b.height)
             let travel = max(1, b.width - capW)
             let capX = norm * travel
             let capRect = CGRect(x: capX, y: (b.height - capH) * 0.5, width: capW, height: capH)
+            if isLevelStyle {
+                let guideH: CGFloat = 4
+                fillLayerA.frame = CGRect(x: 4, y: b.midY - guideH * 0.5, width: max(0, capX + capW * 0.5 - 4), height: guideH)
+                fillLayerA.cornerRadius = guideH * 0.5
+            }
 
             capShadowLayer.frame = capRect
             capShadowLayer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: capRect.size), cornerWidth: 6, cornerHeight: 6, transform: nil)
             capLayer.frame = capRect
-            stripeLayer.frame = CGRect(x: (capW - 2.5) * 0.5, y: (capH - 22) * 0.5, width: 2.5, height: 22)
+            let stripeH = min(22, capH - 10)
+            stripeLayer.frame = CGRect(x: (capW - 2.5) * 0.5, y: (capH - stripeH) * 0.5, width: 2.5, height: stripeH)
             stripeLayer.cornerRadius = 1.25
         }
     }

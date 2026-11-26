@@ -260,7 +260,7 @@ public final class GoogleCastManager: ObservableObject {
         }
     }
 
-    public func startCasting(to device: CastDevice, trackTitle: String = "GlassDeck Live Mix") {
+    public func startCasting(to device: CastDevice, trackTitle: String = "Lyra Live Mix") {
         guard let engine else {
             state = .error("Audio engine is not attached.")
             return
@@ -296,8 +296,8 @@ public final class GoogleCastManager: ObservableObject {
 
     public func updateNowPlayingMetadata(title: String, artist: String) {
         guard activeDevice != nil, let streamURL = localStreamURL else { return }
-        let displayTitle = title.isEmpty ? "GlassDeck Live Mix" : title
-        let displayArtist = artist.isEmpty ? "GlassDeck Studio" : artist
+        let displayTitle = title.isEmpty ? "Lyra Live Mix" : title
+        let displayArtist = artist.isEmpty ? "Lyra" : artist
         castSession?.updateMetadata(streamURL: streamURL, title: displayTitle, artist: displayArtist)
     }
 
@@ -329,8 +329,8 @@ public final class GoogleCastManager: ObservableObject {
             host: device.host,
             port: device.port,
             streamURL: streamURL,
-            title: trackTitle.isEmpty ? "GlassDeck Live Mix" : trackTitle,
-            artist: "GlassDeck Studio",
+            title: trackTitle.isEmpty ? "Lyra Live Mix" : trackTitle,
+            artist: "Lyra",
             lowLatencyTurboMode: lowLatencyTurboMode,
             engine: engine
         )

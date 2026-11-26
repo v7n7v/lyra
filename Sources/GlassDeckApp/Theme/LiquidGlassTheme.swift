@@ -446,3 +446,44 @@ public extension View {
         modifier(LEDLegendModifier(color: color, isOn: isOn, offColor: offColor))
     }
 }
+
+/// The Lyra mark: a black record inside a blue → violet → amber light ring,
+/// with three lyre strings (which double as level bars) on the label.
+public struct LyraMark: View {
+    public var size: CGFloat
+
+    public init(size: CGFloat = 26) { self.size = size }
+
+    private static let ring = AngularGradient(
+        colors: [
+            Color(red: 0.25, green: 0.66, blue: 1.0),
+            Color(red: 0.58, green: 0.45, blue: 1.0),
+            Color(red: 1.0, green: 0.70, blue: 0.30)
+        ],
+        center: .center,
+        startAngle: .degrees(0),
+        endAngle: .degrees(300)
+    )
+
+    public var body: some View {
+        let ringWidth = max(1.6, size * 0.085)
+        ZStack {
+            Circle()
+                .trim(from: 0, to: 300.0 / 360.0)
+                .stroke(Self.ring, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
+                .rotationEffect(.degrees(-66))
+                .shadow(color: Color(red: 0.45, green: 0.5, blue: 1.0).opacity(0.7), radius: size * 0.08)
+            Circle()
+                .fill(Color(red: 0.03, green: 0.032, blue: 0.04))
+                .overlay { Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6) }
+                .padding(size * 0.15)
+            HStack(spacing: size * 0.07) {
+                Capsule().fill(Color(red: 0.45, green: 0.78, blue: 1.0)).frame(width: size * 0.055, height: size * 0.18)
+                Capsule().fill(Color(red: 0.74, green: 0.64, blue: 1.0)).frame(width: size * 0.055, height: size * 0.27)
+                Capsule().fill(Color(red: 1.0, green: 0.80, blue: 0.48)).frame(width: size * 0.055, height: size * 0.18)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
