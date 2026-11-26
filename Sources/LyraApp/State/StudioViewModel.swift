@@ -276,6 +276,48 @@ public final class StudioViewModel: ObservableObject {
                 self?.engine.simulateSilentOutputStallForTesting()
             }
         }
+        //   LYRA_SPIKE_SERVICE=applemusic   Deck A's helper hosts music.apple.com (streaming-service test):
+        //                                    log capture level / position / rate; 20 s into playback set the
+        //                                    rate to 0.95 for 15 s.
+        if env["LYRA_SPIKE_SERVICE"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self else { return }
+                if self.deckState(.a).isLocalMode || self.deckState(.a).track == nil {
+                    // Stream mode for Deck A; the test helper ignores the YouTube load itself.
+                    self.loadYouTubeTrack(deck: .a, videoID: "yhKSV2aE3lU", title: "Streaming test",
+                                          artist: "", artworkURL: nil, autoPlay: false, startAt: 0)
+                }
+                var playingSince: Double?
+                var rateStep = 0
+                var last = ""
+                while true {
+                    try? await Task.sleep(for: .seconds(1))
+                    let st = self.deckState(.a)
+                    let meter = self.engine.telemetrySnapshot().deckA
+                    let stats = self.engine.tapStreamStats(for: .a)
+                    let now = CACurrentMediaTime()
+                    if st.isPlaying { playingSince = playingSince ?? now } else { playingSince = nil; rateStep = 0 }
+                    if let since = playingSince {
+                        if rateStep == 0, now - since >= 20 { self.setPlaybackRate(.a, rate: 0.95); rateStep = 1
+                            FileHandle.standardError.write(Data("[spike app] rate -> 0.95\n".utf8)) }
+                        if rateStep == 1, now - since >= 35 { self.setPlaybackRate(.a, rate: 1.0); rateStep = 2
+                            FileHandle.standardError.write(Data("[spike app] rate -> 1.00\n".utf8)) }
+                    }
+                    var line = String(format: "A %@ %@ t=%.1f/%.0f reportedRate=%.3f tap=%@ peak=%.3f rms=%.3f",
+                                      st.isPlaying ? "▶" : "⏸", String(st.track?.title.prefix(30) ?? "-"),
+                                      st.currentTime, st.duration, self.telemetry.playbackRate(for: .a),
+                                      meter.isTapActive ? "on" : "off",
+                                      max(meter.peakLeft, meter.peakRight), max(meter.rmsLeft, meter.rmsRight))
+                    if let beat = self.liveBeat(.a) { line += String(format: " live=%.1fbpm c%.2f", beat.bpm, beat.confidence) }
+                    line += " underruns=\(stats.underrunCount)"
+                    if line != last {
+                        last = line
+                        FileHandle.standardError.write(Data("[spike app] \(line)\n".utf8))
+                    }
+                }
+            }
+        }
         if env["LYRA_AUTOPILOT_LOG"] != nil {
             Task { @MainActor [weak self] in
                 var last = ""
