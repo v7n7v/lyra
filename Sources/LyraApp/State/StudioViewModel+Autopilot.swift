@@ -40,6 +40,13 @@ extension StudioViewModel {
                 self.isLoaded(deck) ? self.position(deck).current : nil
             }
         }
+        // Live grids must be divided by the deck's current rate to land on the track timeline.
+        analysisService.trackRateProvider = { [weak self] deck in
+            guard let self else { return nil }
+            return MainActor.assumeIsolated {
+                self.isLoaded(deck) ? self.playbackRate(deck) : nil
+            }
+        }
 
         // Views observe these mirrors instead of the controller: its phase changes at 10 Hz,
         // while these change only when autopilot is toggled or the next track changes.

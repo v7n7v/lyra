@@ -1,6 +1,6 @@
 # Autopilot DJ: implementation plan
 
-Status: **Phase A merged** (reviewed). **Phase B in progress** (swarm round 2). Owner: orchestrator (Claude Opus 5.5).
+Status: **Phase A and Phase B merged** (reviewed, verified in the live app). Phase C next. Owner: orchestrator (Claude Opus 5.5).
 Builders: Claude Sonnet 5.5 agents, one per work package, each in its own git worktree.
 
 ## 1. Goal
@@ -445,6 +445,34 @@ Files:
 
 ### Merge order and gate
 B1 → B2 → B3 → B4. Then the orchestrator wires anything left, runs the full build and tests, and runs an **in-app autopilot session** on local demo tracks (snapshots plus log of phases, start frames and recipe summaries) before reporting.
+
+
+### 5a. Phase B results (orchestrator review, merged to `main`)
+
+| Pkg | Result | Notes from review |
+|---|---|---|
+| B1 analysis | ✅ | Background analysis runs one at a time and is cached per track with a version. Live grids are placed on the track timeline (rate-aware). Live grids carry no downbeat (`downbeatPhase` is a placeholder). |
+| B2 queue | ✅ | Queue model plus panel, Smart Order with pins, "Add to Queue", and **Queue Playlist** scraping for YouTube Music. The scraper is untested against the live site. |
+| B3 controller | ✅ (+1 bug fixed by the orchestrator) | Engine-backed end-to-end test: beat alignment 0.46 ms (R3), no clicks (R8), never silent (R10). **Bug found in the live app:** `skipToNext` didn't pull non-beatmatched plans forward (the retime only ever moved plans later). Fixed: non-beatmatched plans snap to the next outgoing phrase, and gridless skips start at the earliest moment. Regression test added. |
+| B4 app glue + controls | ✅ | Host conformance; AUTO/style/length/arc/skip controls and readout inside the fixed mixer height; key/BPM and NEXT badges; settings persisted; ⌘⇧A. |
+
+Orchestrator wiring: `AnalysisService.trackRateProvider`, `queue.flush()` and `autopilot.stop()` at shutdown, and the dev hooks `LYRA_QUEUE`, `LYRA_AUTOPILOT_START`, `LYRA_AUTOPILOT_SKIP_EVERY`, `LYRA_AUTOPILOT_LOG`.
+
+**Live verification** (optimized build, three local demo tracks, a skip every 25 s):
+- load and plan;
+- skip, then the incoming track loads and the transition arms on the next phrase;
+- the 16-beat echo-out runs (incoming enters on beat 8);
+- deck swap; the next mix is planned (3A → 8A); a second full transition follows.
+
+Result: 238 tests pass; 0 warnings (debug and release).
+
+**Open follow-ups (Phase C or polish):**
+- **YouTube path not yet run live:** the stream pre-roll, phase lock and stall handling have only run against fakes.
+- **Half/double-time:** the planner never emits `incomingBeatRatio ≠ 1`.
+- **Spinback on stream decks:** add `TransitionConstraints.outgoingIsStreaming`, so the planner itself avoids spinback there (today the controller substitutes).
+- **UI faders don't animate during a transition:** expose the engine's live automated values.
+- **The deck's large BPM readout** uses the older overview estimate. Show the analysis BPM when it's available.
+- **Energy and key calibration** on real tracks; listening sessions with the user.
 
 ## 6. Phase C: polish (after Phase B)
 

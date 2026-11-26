@@ -612,7 +612,7 @@ public final class AutopilotController: ObservableObject {
                          skip: skipRequested, trackSecondsPerBeat: spb, settingsKey: settingsKey())
             if skipRequested {
                 p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate, leadWall: skipLeadSeconds,
-                                duration: pos.duration)
+                                duration: pos.duration, pullEarlier: true)
             }
             prep = p
             setSummary(summaryText(p))
@@ -790,7 +790,7 @@ public final class AutopilotController: ObservableObject {
     /// phrase of the outgoing track when beat-matched, otherwise (or when no phrase fits) a
     /// grid-less fallback that starts at once. Never returns a plan that starts in the past.
     private func retimedPrep(_ p: Prep, host: AutopilotDeckHost, positionSeconds: Double, rate: Double,
-                             leadWall: Double, duration: Double) -> Prep {
+                             leadWall: Double, duration: Double, pullEarlier: Bool = false) -> Prep {
         var q = p
         let earliest = positionSeconds + leadWall * rate
         if let shifted = Self.retimeToPhrase(p.plan, out: p.outgoingAnalysis, earliestTrackSeconds: earliest, duration: duration) {
@@ -806,7 +806,7 @@ public final class AutopilotController: ObservableObject {
         q.outgoingAnalysis = gridlessOut
         q.incomingAnalysis = nil
         fallback = Self.startNoEarlier(fallback, earliestTrackSeconds: earliest, secondsPerBeat: q.trackSecondsPerBeat,
-                                       duration: duration)
+                                       duration: duration, exactly: pullEarlier)
         q.plan = fallback
         return q
     }
@@ -822,8 +822,19 @@ public final class AutopilotController: ObservableObject {
 
     static func retimeToPhrase(_ plan: TransitionPlan, out: TrackAnalysis?, earliestTrackSeconds: Double,
                                duration: Double) -> TransitionPlan? {
-        guard case .beatMatched(_, _, let inBeat, let inSeconds) = plan.mixPoint,
-              var analysis = out, let grid = analysis.grid, grid.bpm > 0 else { return nil }
+        guard var analysis = out, let grid = analysis.grid, grid.bpm > 0 else { return nil }
+        // Beat-matched plans keep their incoming entry; non-beatmatched ones (low-confidence grids,
+        // clash kinds) still land on the outgoing track's phrase structure, best effort.
+        let beatMatchedIncoming: (beat: Int, seconds: Double)?
+        let nonMatchedIncomingSeconds: Double
+        switch plan.mixPoint {
+        case .beatMatched(_, _, let inBeat, let inSeconds):
+            beatMatchedIncoming = (inBeat, inSeconds)
+            nonMatchedIncomingSeconds = inSeconds
+        case .nonBeatmatched(_, let inSeconds):
+            beatMatchedIncoming = nil
+            nonMatchedIncomingSeconds = inSeconds
+        }
         if analysis.durationSeconds <= 0 { analysis.durationSeconds = duration }
         let total = MixPointFinder.totalBeats(of: analysis, grid: grid)
         let drop = plan.layout.audibleEntryBeat
@@ -843,8 +854,13 @@ public final class AutopilotController: ObservableObject {
             guard beat0 >= 0, Double(phrase) + tail <= Double(total) else { continue }
             if grid.time(ofBeat: beat0 + act) >= earliestTrackSeconds {
                 var q = plan
-                q.mixPoint = .beatMatched(outgoingBeat: phrase, outgoingSeconds: grid.time(ofBeat: Double(phrase)),
-                                          incomingBeat: inBeat, incomingSeconds: inSeconds)
+                if let incoming = beatMatchedIncoming {
+                    q.mixPoint = .beatMatched(outgoingBeat: phrase, outgoingSeconds: grid.time(ofBeat: Double(phrase)),
+                                              incomingBeat: incoming.beat, incomingSeconds: incoming.seconds)
+                } else {
+                    q.mixPoint = .nonBeatmatched(outgoingSeconds: grid.time(ofBeat: Double(phrase)),
+                                                 incomingSeconds: nonMatchedIncomingSeconds)
+                }
                 q.outgoingStartBeat = beat0
                 q.outgoingStartSeconds = grid.time(ofBeat: beat0)
                 q.outgoingEntrySeconds = grid.time(ofBeat: Double(phrase))
@@ -856,13 +872,14 @@ public final class AutopilotController: ObservableObject {
 
     /// Shifts a grid-less plan so its first action is no earlier than `earliestTrackSeconds`; when the
     /// drop would fall past the end of the outgoing track it becomes a quick cut.
+    /// With `exactly` (a skip), the plan starts at the earliest moment even if it was planned later.
     private static func startNoEarlier(_ plan: TransitionPlan, earliestTrackSeconds: Double, secondsPerBeat: Double,
-                                       duration: Double) -> TransitionPlan {
+                                       duration: Double, exactly: Bool = false) -> TransitionPlan {
         var q = plan
         let act = activationBeat(of: q.recipe)
         let drop = q.layout.audibleEntryBeat
         let startForActivation = earliestTrackSeconds - act * secondsPerBeat
-        if q.outgoingStartSeconds < startForActivation { q.outgoingStartSeconds = startForActivation }
+        if exactly || q.outgoingStartSeconds < startForActivation { q.outgoingStartSeconds = startForActivation }
         q.outgoingEntrySeconds = q.outgoingStartSeconds + drop * secondsPerBeat
         if duration > 0, q.outgoingEntrySeconds > duration - 0.25, q.choice.kind != .quickCut {
             q = quickCut(basedOn: q, earliestTrackSeconds: earliestTrackSeconds, secondsPerBeat: secondsPerBeat)

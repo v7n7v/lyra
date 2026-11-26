@@ -640,6 +640,36 @@ final class AutopilotControllerTests: XCTestCase {
         XCTAssertGreaterThan(Double(arm.startFrame) - Double(skipFrame), 0)
     }
 
+    /// Regression (found in the live app): with a key clash the planner picks a non-blend kind
+    /// (echo out). Skipping must still pull that transition forward to the nearest phrase instead of
+    /// leaving it at the end of the track.
+    func testSkipPullsANonBlendTransitionForwardToTheNearestPhrase() async throws {
+        let rig = Rig()
+        // Grids below the beat-match threshold (as the live demo tracks measured): the plan is non-beatmatched.
+        _ = rig.add("Alpha", duration: 200, analysis: makeAnalysis(bpm: 124, key: "8A", confidence: 0.5, loudness: -8))
+        _ = rig.add("Clash", duration: 200, analysis: makeAnalysis(bpm: 126, key: "3A", firstBeat: 0.31, firstPhrase: 32,
+                                                                   confidence: 0.5, loudness: -9))
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 20
+        for _ in 0..<3 { await rig.step(0.1) }
+        XCTAssertTrue(rig.host.armRecords.isEmpty, "nothing is due yet")
+        let summary = try XCTUnwrap(rig.controller.planSummary)
+        XCTAssertFalse(summary.contains("EQ blend"), "a key clash must not plan a long blend: \(summary)")
+
+        let skipPosition = rig.host.positionAt(.a)
+        rig.controller.skipToNext()
+        await rig.pump()
+        let armed = await rig.run(timeout: 40) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed, "skip must arm within one phrase plus load time (log: \(rig.host.log.suffix(6)))")
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let spb = 60.0 / 124
+        let positionAtStart = arm.positionOutgoing + Double(Int64(arm.startFrame) - Int64(arm.frame)) / 48000
+        XCTAssertGreaterThan(positionAtStart, skipPosition, "it starts in the future")
+        XCTAssertLessThan(positionAtStart - skipPosition, 32 * spb + 4 + 8, "and at the nearest upcoming phrase, not the outro")
+        let beatsFromGrid = (positionAtStart - 0.2) / spb
+        XCTAssertEqual(beatsFromGrid, beatsFromGrid.rounded(), accuracy: 1e-3, "on the outgoing beat grid")
+    }
+
     func testUserPauseHoldsAutopilotUntilPlaybackResumes() async throws {
         let rig = Rig()
         _ = localPair(rig)

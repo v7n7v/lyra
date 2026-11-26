@@ -234,6 +234,52 @@ public final class StudioViewModel: ObservableObject {
         let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
             .compactMap { deck, key in env[key].map { (deck, $0) } }
             .filter { FileManager.default.fileExists(atPath: $0.1) }
+        //   LYRA_QUEUE=<path>:<path>:…      replace the queue with these local files
+        //   LYRA_AUTOPILOT_START=1           start autopilot once the queue is set
+        //   LYRA_AUTOPILOT_SKIP_EVERY=<s>    call skipToNext() every s seconds (fast transition testing)
+        //   LYRA_AUTOPILOT_LOG=1             log autopilot phase / plan changes to stderr
+        if let list = env["LYRA_QUEUE"] {
+            let items = list.split(separator: ":").map(String.init)
+                .filter { FileManager.default.fileExists(atPath: $0) }
+                .map { QueueItem(source: .local(path: $0),
+                                 title: URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent,
+                                 artist: "Lyra Demo") }
+            let startAutopilot = env["LYRA_AUTOPILOT_START"] != nil
+            let skipEvery = env["LYRA_AUTOPILOT_SKIP_EVERY"].flatMap(Double.init)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self else { return }
+                self.queue.clear()
+                self.queue.append(items)
+                if startAutopilot { self.autopilot.start() }
+                if let every = skipEvery, every > 0 {
+                    while true {
+                        try? await Task.sleep(for: .seconds(every))
+                        if self.autopilot.isEnabled { self.autopilot.skipToNext() }
+                    }
+                }
+            }
+        }
+        if env["LYRA_AUTOPILOT_LOG"] != nil {
+            Task { @MainActor [weak self] in
+                var last = ""
+                while true {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard let self else { return }
+                    let ap = self.autopilot
+                    @MainActor func deckLine(_ d: DeckID) -> String {
+                        let st = self.deckState(d)
+                        return "\(d.rawValue):\(st.track?.title ?? "-")\(st.isPlaying ? "▶" : "⏸")"
+                    }
+                    let line = "phase=\(ap.phase) plan=\(ap.planSummary ?? "-") next=\(ap.nextItem?.title ?? "-") \(deckLine(.a)) \(deckLine(.b))"
+                    if line != last {
+                        last = line
+                        let stamp = String(format: "%.2f", Double(self.engine.engineFrame) / 48_000)
+                        FileHandle.standardError.write(Data("[autopilot t=\(stamp)s] \(line)\n".utf8))
+                    }
+                }
+            }
+        }
         //   LYRA_DEMO=1   stage a screenshot scene: collapsed library, hot cues, lit FX
         if env["LYRA_DEMO"] != nil {
             isLibraryExpanded = false
@@ -274,6 +320,8 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func shutdown() {
+        autopilot.stop()
+        queue.flush()
         persistLearnedWaveformIfNeeded(for: .a)
         persistLearnedWaveformIfNeeded(for: .b)
         castManager.stopCasting()
