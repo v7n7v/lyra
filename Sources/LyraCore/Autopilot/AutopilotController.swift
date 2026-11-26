@@ -1,7 +1,39 @@
 import Foundation
 import Combine
 
-// OWNER: Phase B / B3. Public API frozen by the orchestrator; implementation is a stub.
+// B3: the musical brain at runtime.
+//
+// The controller is a state machine driven by `tick()` (10 Hz timer while enabled, called
+// directly by tests). Its time base is the HOST'S AUDIO CLOCK (`engineFrame / sampleRate`),
+// never `Date()`, so it is deterministic against a fake host.
+//
+// Flow per tick (see `tick()`):
+//   playing -> plan (TransitionSelector) -> preroll (load idle deck) -> arm (startTransition on
+//   the engine scheduler) -> transitioning -> finished (adopt final state, swap decks).
+// with the R10 fallbacks (load failure, end-of-track emergency, stalled stream, user pause).
+//
+// Timing conventions:
+// - Track time is source seconds at 1.0x; the outgoing deck advances `rate` track-seconds per
+//   wall (audio-clock) second.
+// - The transition beat axis is the audio clock at the outgoing deck's start tempo
+//   (`framesPerBeat = sampleRate * 60 / (gridBPM * outgoingRate)`), constant for the transition.
+// - `startFrame = engineFrame + (outgoingStartSeconds - currentTrackSeconds) / rate * sampleRate`.
+
+// MARK: - Queue access seam
+
+/// What the controller needs from the queue. `QueueModel` conforms; tests inject a fake.
+@MainActor
+protocol AutopilotQueueAccess: AnyObject {
+    /// First unplayed item in set order.
+    func nextUnplayed() -> QueueItem?
+    func markPlayed(_ id: UUID)
+}
+
+extension QueueModel: AutopilotQueueAccess {
+    func nextUnplayed() -> QueueItem? { nextItem(after: nil) }
+}
+
+// MARK: - Controller
 
 /// Plays the queue unattended: prepares the next track, plans and arms beat-matched,
 /// phrase-aligned transitions, and recovers musically when something fails.
@@ -19,20 +51,1158 @@ public final class AutopilotController: ObservableObject {
     public weak var analysis: AutopilotAnalysisProviding?
     public let queue: QueueModel
 
+    // MARK: Tunables (public so the app and tests can adjust them)
+
+    /// Seconds a stream (YouTube) deck needs between `setPlaying(true)` and audible audio.
+    public var streamStartLatencySeconds: Double = 0.12
+    /// How long a streaming incoming deck plays muted before its start beat, so live beat
+    /// tracking can lock (limited by the audio before the incoming start position).
+    public var streamLeadSeconds: Double = 12
+    /// With less than this left on the outgoing deck and nothing armed, fall back (R10).
+    public var emergencyWindowSeconds: Double = 20
+    /// A streaming deck whose position does not advance for this long is considered stalled.
+    public var stallTimeoutSeconds: Double = 3
+    /// Seconds of audio-clock time the controller aims to leave between a skip request and the
+    /// start of the skip transition (time to load the incoming deck).
+    public var skipLeadSeconds: Double = 4
+    /// A load that has not returned after this long is abandoned and the item skipped (R10).
+    public var loadTimeoutSeconds: Double = 25
+    /// Phase-lock trim limits: wider while the incoming deck is inaudible (review decision).
+    public var inaudibleLockTrim: Double = 0.015
+    public var audibleLockTrim: Double = 0.006
+
+    // MARK: Internal state
+
+    private let queueAccess: AutopilotQueueAccess
+    nonisolated(unsafe) private var timer: Timer?
+    /// Bumped whenever in-flight async work must be discarded (stop, replan).
+    private var generation = 0
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    // The track that is playing.
+    private var currentDeck: DeckID?
+    private var currentItem: QueueItem?
+    /// True once we have seen the current deck playing (distinguishes a user pause from "never started").
+    private var wasPlaying = false
+
+    // The upcoming transition (before it is armed).
+    private var prep: Prep?
+    private var loaded: LoadedIncoming?
+    private var loading = false
+    private var firstLoading = false
+    private var startupBusy = false
+    private var skipRequested = false
+    /// Identifies the load in flight; a load that times out is orphaned by clearing it.
+    private var loadToken: UUID?
+    private var loadingItem: QueueItem?
+    private var loadStartedAt = 0.0
+
+    // Analyses obtained through `analysis.analyze` (when the provider has no cached copy).
+    private var analysisResults: [String: TrackAnalysis] = [:]
+    private var analysisAttempted: Set<String> = []
+    private var analysisCompleted: Set<String> = []
+
+    // An armed or running transition.
+    private var active: Active?
+    private var curvePrepared = false
+    /// Last trim sent per deck, so a steady value is not re-sent every tick.
+    private var appliedTrim: [DeckID: Float] = [:]
+    private var holdOffUntil: Double = 0
+    private var history: [TransitionSignature] = []
+    private var failedAttempts: [UUID: Int] = [:]
+    private var recovering: (text: String, until: Double)?
+    private var tail: (deck: DeckID, until: Double)?
+
     public init(queue: QueueModel, settings: AutopilotSettings = AutopilotSettings()) {
         self.queue = queue
         self.settings = settings
+        self.queueAccess = queue
     }
+
+    /// Test seam: same controller, queue access replaced by `queueAccess`.
+    init(queue: QueueModel, settings: AutopilotSettings = AutopilotSettings(), queueAccess: AutopilotQueueAccess) {
+        self.queue = queue
+        self.settings = settings
+        self.queueAccess = queueAccess
+    }
+
+    deinit { timer?.invalidate() }
 
     public var isEnabled: Bool { phase != .off }
 
+    // MARK: - Public API
+
     /// Turns autopilot on (starts playing the queue if nothing is playing).
-    public func start() {}
+    public func start() {
+        guard !isEnabled else { return }
+        resetRuntimeState()
+        phase = .waitingForTracks
+        startTimer()
+        if settings.smartOrderOnStart, let provider = analysis {
+            startupBusy = true
+            let arc = settings.arc
+            let gen = generation
+            spawn { me in
+                await me.queue.smartOrder(using: provider, arc: arc)
+                if gen == me.generation { me.startupBusy = false }
+            }
+        }
+        tick()
+    }
+
     /// Turns autopilot off; a running transition is cancelled cleanly (values held, no jump).
-    public func stop() {}
-    /// Starts the next transition as soon as musically possible (next phrase, shortened).
-    public func skipToNext() {}
+    public func stop() {
+        guard isEnabled else { return }
+        timer?.invalidate()
+        timer = nil
+        let running = active
+        let hadPreparedCurve = curvePrepared
+        resetRuntimeState()
+        curvePrepared = false
+        if let host {
+            if let a = running {
+                let snap = host.transitionSnapshot()
+                let started = snap.beat >= a.activationBeat || snap.finished
+                host.cancelTransition()
+                if a.streamStarted, !started { host.setPlaying(a.incoming, false) }   // muted, nobody would hear it
+                finalizeCancel(outgoing: a.outgoing, started: started, normalize: false)
+            } else if hadPreparedCurve {
+                host.restoreAfterTransition()
+            }
+        }
+        phase = .off
+        planSummary = nil
+        nextItem = nil
+    }
+
+    /// Starts the next transition as soon as musically possible (next phrase, shortened to 16 beats).
+    public func skipToNext() {
+        guard isEnabled, let host else { return }
+        if let a = active {
+            // Already mixing: nothing to skip. Armed but not started: re-plan as a skip.
+            let snap = host.transitionSnapshot()
+            guard snap.beat < a.activationBeat, !snap.finished else { return }
+            cancelArmed(a, host: host)
+        }
+        guard host.isPlaying(.a) || host.isPlaying(.b), queueAccess.nextUnplayed() != nil else { return }
+        skipRequested = true
+        prep = nil
+        tick()
+    }
+
     /// Advances the state machine. Driven by the controller's own ~10 Hz timer while
     /// enabled; exposed so tests can step it deterministically.
-    public func tick() {}
+    public func tick() {
+        guard isEnabled, !startupBusy, let host else { return }
+        let now = Double(host.engineFrame) / max(1, host.sampleRate)
+
+        forwardTailRate(host, now: now)
+        abandonStuckLoad(now: now)
+        if active != nil {
+            tickActive(host, now: now)
+            return
+        }
+
+        let aPlaying = host.isPlaying(.a)
+        let bPlaying = host.isPlaying(.b)
+        if aPlaying && bPlaying {
+            // Both decks running with no transition of ours: the user is mixing by hand.
+            discardPrep()
+            publish(.recovering(reason: "both decks playing (manual mix)"), now: now, sticky: false)
+            return
+        }
+        if aPlaying || bPlaying {
+            let deck: DeckID = aPlaying ? .a : .b
+            adopt(deck, host: host)
+            tickPlaying(host, deck: deck, now: now)
+        } else {
+            tickNothingPlaying(host, now: now)
+        }
+    }
+
+    /// Awaits every in-flight load / analysis task. For tests.
+    func settle() async {
+        while !tasks.isEmpty {
+            let pending = Array(tasks.values)
+            for task in pending { await task.value }
+            await Task.yield()
+        }
+    }
+
+    // MARK: - Types
+
+    private struct AKey: Equatable {
+        var present = false
+        var source: AnalysisSource?
+        var bpm10 = 0
+        var confidence20 = 0
+        var firstBeat10ms = 0
+        var phraseCount = 0
+        var duration = 0
+    }
+
+    private struct PlanKey: Equatable {
+        var outgoingID: UUID
+        var incomingID: UUID
+        var out: AKey
+        var inc: AKey
+        var rate: Int
+        var style: TransitionStyle
+        var arc: EnergyArc
+        var length: Double
+        var sync: Double
+        var strip: Bool
+        var skip: Bool
+        var historyCount: Int
+    }
+
+    private struct SettingsKey: Equatable {
+        var style: TransitionStyle
+        var arc: EnergyArc
+        var length: Double
+        var sync: Double
+    }
+
+    private struct Prep {
+        var outgoing: DeckID
+        var incoming: DeckID
+        var outgoingItem: QueueItem
+        var incomingItem: QueueItem
+        var plan: TransitionPlan
+        var key: PlanKey
+        var outgoingAnalysis: TrackAnalysis?
+        var incomingAnalysis: TrackAnalysis?
+        var skip: Bool
+        /// Track seconds per transition beat on the outgoing deck at 1.0x.
+        var trackSecondsPerBeat: Double
+        var settingsKey: SettingsKey
+    }
+
+    private struct LoadedIncoming {
+        var itemID: UUID
+        var deck: DeckID
+        var startAt: Double
+    }
+
+    private struct Active {
+        var outgoing: DeckID
+        var incoming: DeckID
+        var outgoingItem: QueueItem
+        var incomingItem: QueueItem
+        var plan: TransitionPlan
+        var startFrame: UInt64
+        var framesPerBeat: Double
+        var activationBeat: Double
+        var settingsKey: SettingsKey
+        var outgoingGridBPM: Double?
+        var incomingGridBPM: Double?
+        var outgoingAnalysis: TrackAnalysis?
+        var incomingAnalysis: TrackAnalysis?
+        var incomingStartAt: Double
+        var streamIncoming: Bool
+        var streamStarted = false
+        var streamPlayAt = 0.0
+        var streamStartedAt: Double?
+        var phaseLock: PhaseLockController?
+        var lastPhaseLockTime: Double?
+        var lastIncomingRate: Double?
+        var stall: (position: Double, since: Double)?
+    }
+
+    // MARK: - Lifecycle helpers
+
+    private func startTimer() {
+        timer?.invalidate()
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func resetRuntimeState() {
+        generation += 1
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+        currentDeck = nil
+        currentItem = nil
+        wasPlaying = false
+        prep = nil
+        loaded = nil
+        loading = false
+        firstLoading = false
+        loadToken = nil
+        loadingItem = nil
+        startupBusy = false
+        skipRequested = false
+        analysisResults.removeAll()
+        analysisAttempted.removeAll()
+        analysisCompleted.removeAll()
+        active = nil
+        holdOffUntil = 0
+        history.removeAll()
+        failedAttempts.removeAll()
+        recovering = nil
+        tail = nil
+        appliedTrim.removeAll()
+    }
+
+    private func spawn(_ work: @escaping @MainActor (AutopilotController) async -> Void) {
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await work(self)
+            self.tasks[id] = nil
+        }
+        tasks[id] = task
+    }
+
+    private func other(_ deck: DeckID) -> DeckID { deck == .a ? .b : .a }
+
+    private func publish(_ new: AutopilotPhase, now: Double, sticky: Bool = true) {
+        var value = new
+        if sticky, let r = recovering {
+            if now < r.until {
+                switch new {
+                case .armed, .transitioning: break
+                default: value = .recovering(reason: r.text)
+                }
+            } else {
+                recovering = nil
+            }
+        }
+        if phase != value { phase = value }
+    }
+
+    private func recover(_ reason: String, now: Double, hold: Double = 2.5) {
+        recovering = (reason, now + hold)
+        if phase != .recovering(reason: reason) { phase = .recovering(reason: reason) }
+    }
+
+    private func setNext(_ item: QueueItem?) {
+        if nextItem != item { nextItem = item }
+    }
+
+    private func setSummary(_ text: String?) {
+        if planSummary != text { planSummary = text }
+    }
+
+    private func discardPrep() {
+        prep = nil
+        setSummary(nil)
+    }
+
+    // MARK: - Current deck
+
+    private func adopt(_ deck: DeckID, host: AutopilotDeckHost) {
+        wasPlaying = true
+        let item = host.loadedItem(deck)
+        if currentDeck != deck || (item != nil && currentItem?.id != item?.id) {
+            let changedDeck = currentDeck != deck
+            currentDeck = deck
+            currentItem = item ?? syntheticItem(for: deck, host: host)
+            if changedDeck {
+                prep = nil
+                loaded = nil
+            }
+            if let it = item { queueAccess.markPlayed(it.id) }
+        }
+    }
+
+    private func syntheticItem(for deck: DeckID, host: AutopilotDeckHost) -> QueueItem {
+        let source: QueueSource = host.isLocal(deck) ? .local(path: "deck-\(deck.rawValue)") : .youtube(videoID: "deck-\(deck.rawValue)")
+        return QueueItem(id: currentItem?.id ?? UUID(), source: source, title: "Deck \(deck.rawValue)", artist: "",
+                         durationSeconds: host.position(deck).duration)
+    }
+
+    // MARK: - Nothing playing
+
+    private func tickNothingPlaying(_ host: AutopilotDeckHost, now: Double) {
+        if let deck = currentDeck, host.isLoaded(deck) {
+            let pos = host.position(deck)
+            if wasPlaying, pos.duration > 0, pos.current < pos.duration - 0.5 {
+                // Paused by the user: stay enabled, do nothing until playback resumes.
+                publish(.recovering(reason: "paused by user"), now: now, sticky: false)
+                return
+            }
+        }
+        // The track ended (or nothing was ever playing).
+        if currentDeck != nil {
+            currentDeck = nil
+            currentItem = nil
+        }
+        wasPlaying = false
+        if firstLoading || loading { return }
+
+        // A prepared incoming deck takes over immediately (never leave dead air).
+        if let p = prep, let l = loaded, l.itemID == p.incomingItem.id, host.isLoaded(l.deck) {
+            startPrepared(host, prep: p, loaded: l, now: now)
+            return
+        }
+        guard let next = queueAccess.nextUnplayed() else {
+            setNext(nil)
+            discardPrep()
+            publish(.waitingForTracks, now: now)
+            return
+        }
+        setNext(next)
+        let deck: DeckID = (prep?.outgoing).map(other) ?? .a
+        loadFirst(next, on: deck, host: host, now: now)
+    }
+
+    /// R10: a load that never returns must not freeze the set. Orphan it, skip the item, move on.
+    private func abandonStuckLoad(now: Double) {
+        guard loadToken != nil, now - loadStartedAt > loadTimeoutSeconds else { return }
+        let item = loadingItem
+        loadToken = nil
+        loadingItem = nil
+        loading = false
+        firstLoading = false
+        loaded = nil
+        prep = nil
+        setSummary(nil)
+        if let item {
+            failedAttempts[item.id, default: 0] += 1
+            queueAccess.markPlayed(item.id)
+            recover("loading \(item.title) timed out: skipping", now: now)
+        }
+    }
+
+    private func startPrepared(_ host: AutopilotDeckHost, prep p: Prep, loaded l: LoadedIncoming, now: Double) {
+        host.setRate(l.deck, 1.0)
+        host.prepareForTransition(outgoing: l.deck)
+        host.restoreAfterTransition()
+        host.setPlaying(l.deck, true)
+        queueAccess.markPlayed(p.incomingItem.id)
+        currentDeck = l.deck
+        currentItem = p.incomingItem
+        wasPlaying = true
+        prep = nil
+        loaded = nil
+        setSummary(nil)
+        recover("outgoing ended before the mix: starting the next track", now: now)
+    }
+
+    private func loadFirst(_ item: QueueItem, on deck: DeckID, host: AutopilotDeckHost, now: Double) {
+        firstLoading = true
+        let gen = generation
+        let token = UUID()
+        loadToken = token
+        loadingItem = item
+        loadStartedAt = now
+        publish(.preparing(nextTitle: item.title), now: now)
+        spawn { me in
+            var info = me.cachedOrKnown(item)
+            if info == nil, item.source.isLocal, let provider = me.analysis {
+                me.analysisAttempted.insert(item.trackID)
+                info = await provider.analyze(item)
+                if let info { me.analysisResults[item.trackID] = info }
+                me.analysisCompleted.insert(item.trackID)
+            }
+            guard gen == me.generation, token == me.loadToken, let host = me.host else { return }
+            let ok = await host.load(item, on: deck, startAt: 0, autoPlay: false)
+            guard gen == me.generation, token == me.loadToken else { return }
+            me.firstLoading = false
+            me.loadToken = nil
+            me.loadingItem = nil
+            let t = Double(host.engineFrame) / max(1, host.sampleRate)
+            guard ok else {
+                me.failedAttempts[item.id, default: 0] += 1
+                me.queueAccess.markPlayed(item.id)
+                me.recover("could not load \(item.title): skipping", now: t)
+                return
+            }
+            host.setRate(deck, 1.0)
+            me.appliedTrim[deck] = nil
+            me.applyTrim(host, deck: deck, analysis: info)
+            // Normalise the mixer (fader up, crossfader on this side) without changing the user's curve.
+            host.prepareForTransition(outgoing: deck)
+            host.restoreAfterTransition()
+            host.setPlaying(deck, true)
+            me.queueAccess.markPlayed(item.id)
+            me.currentDeck = deck
+            me.currentItem = item
+            me.wasPlaying = true
+            me.publish(.playing(secondsToMix: nil), now: t)
+        }
+    }
+
+    // MARK: - Analysis lookup
+
+    private func cachedOrKnown(_ item: QueueItem) -> TrackAnalysis? {
+        analysis?.cachedAnalysis(for: item) ?? analysisResults[item.trackID]
+    }
+
+    /// Best analysis now for `item`, using live analysis for a streaming item that sits on a deck.
+    private func currentAnalysis(for item: QueueItem, on deck: DeckID?, host: AutopilotDeckHost) -> TrackAnalysis? {
+        let stored = cachedOrKnown(item)
+        guard !item.source.isLocal, let deck, host.isLoaded(deck), let provider = analysis else { return stored }
+        return provider.liveAnalysis(for: item, on: deck) ?? stored
+    }
+
+    private func requestAnalysis(_ item: QueueItem) {
+        guard item.source.isLocal, let provider = analysis,
+              provider.cachedAnalysis(for: item) == nil,
+              !analysisAttempted.contains(item.trackID) else { return }
+        analysisAttempted.insert(item.trackID)
+        let gen = generation
+        spawn { me in
+            let result = await provider.analyze(item)
+            guard gen == me.generation else { return }
+            if let result { me.analysisResults[item.trackID] = result }
+            me.analysisCompleted.insert(item.trackID)
+        }
+    }
+
+    /// An item's analysis is "known" when we have one, or it can't be obtained ahead of time
+    /// (streams) or the attempt finished.
+    private func analysisKnown(_ item: QueueItem) -> Bool {
+        if analysis == nil { return true }
+        if cachedOrKnown(item) != nil { return true }
+        if !item.source.isLocal { return true }
+        return analysisCompleted.contains(item.trackID)
+    }
+
+    // MARK: - Playing: plan, preroll, arm
+
+    private func tickPlaying(_ host: AutopilotDeckHost, deck: DeckID, now: Double) {
+        guard let item = currentItem else { return }
+        let idle = other(deck)
+        let pos = host.position(deck)
+        let rate = max(0.1, host.playbackRate(deck))
+        let sr = max(1, host.sampleRate)
+        let remaining = pos.duration > 0 ? max(0, (pos.duration - pos.current) / rate) : .infinity
+
+        guard let next = queueAccess.nextUnplayed() else {
+            setNext(nil)
+            discardPrep()
+            publish(.playing(secondsToMix: nil), now: now)
+            return
+        }
+        setNext(next)
+        requestAnalysis(item)
+        requestAnalysis(next)
+
+        let emergencyWindow = remaining <= emergencyWindowSeconds
+        let ready = skipRequested || emergencyWindow || (analysisKnown(item) && analysisKnown(next))
+        guard ready else {
+            publish(.playing(secondsToMix: nil), now: now)
+            return
+        }
+
+        // Inputs for the planner.
+        let outAnalysis = currentAnalysis(for: item, on: deck, host: host)
+        let incLoadedHere = loaded?.itemID == next.id && loaded?.deck == idle
+        let incAnalysis = currentAnalysis(for: next, on: incLoadedHere ? idle : nil, host: host)
+        let bothLocal = item.source.isLocal && next.source.isLocal
+        // Without knowledge of one side near the end, plan a grid-less fallback (tempo kept for FX timing).
+        let strip = emergencyWindow && !(analysisKnown(item) && analysisKnown(next))
+        let planOut = strip ? Self.gridless(outAnalysis) : outAnalysis
+        let planInc: TrackAnalysis? = strip ? nil : incAnalysis
+        let key = makeKey(out: item, inc: next, outA: planOut, incA: planInc,
+                          rate: rate, bothLocal: bothLocal, strip: strip, skip: skipRequested)
+
+        if prep == nil || prep?.key != key || prep?.outgoing != deck {
+            let plan = makePlan(out: item, inc: next, outA: planOut, incA: planInc,
+                                outDuration: pos.duration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
+                                rate: rate, bothLocal: bothLocal)
+            let spb = 60.0 / max(1, planOut?.grid?.bpm ?? 120)
+            var p = Prep(outgoing: deck, incoming: idle, outgoingItem: item, incomingItem: next, plan: plan, key: key,
+                         outgoingAnalysis: planOut, incomingAnalysis: planInc,
+                         skip: skipRequested, trackSecondsPerBeat: spb, settingsKey: settingsKey())
+            if skipRequested {
+                p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate, leadWall: skipLeadSeconds,
+                                duration: pos.duration)
+            }
+            prep = p
+            setSummary(summaryText(p))
+        }
+        guard var p = prep else { return }
+
+        // Geometry in wall (audio-clock) seconds.
+        var geometry = computeGeometry(p, positionSeconds: pos.current, rate: rate, sampleRate: sr)
+
+        // Planned start already passed (joined late, user seek, slow load): shift to the next phrase.
+        if geometry.toActivation < -0.25 {
+            p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate,
+                            leadWall: max(geometry.armLead, 1.0) + 0.5, duration: pos.duration)
+            prep = p
+            setSummary(summaryText(p))
+            geometry = computeGeometry(p, positionSeconds: pos.current, rate: rate, sampleRate: sr)
+        }
+
+        // Preroll: load the next track on the idle deck.
+        let streamIncoming = !next.source.isLocal
+        let trigger = geometry.triggerLead(streamLead: streamLeadWall(p), latency: streamStartLatencySeconds, stream: streamIncoming)
+        let shouldLoad = geometry.toActivation <= max(settings.prerollSeconds, trigger + 3) || p.skip || emergencyWindow
+        if shouldLoad, !loading {
+            if let l = loaded, l.itemID == next.id, l.deck == idle {
+                let wanted = loadStartSeconds(p)
+                if abs(wanted - l.startAt) > 0.001 {
+                    host.seek(idle, to: wanted)
+                    loaded?.startAt = wanted
+                }
+                applyTrim(host, deck: idle, analysis: incAnalysis)
+            } else {
+                startLoad(host, prep: p, now: now)
+            }
+        }
+
+        let isLoaded = loaded?.itemID == next.id && loaded?.deck == idle && !loading
+        if isLoaded, holdOffUntil <= now, geometry.toActivation <= trigger {
+            // The previous transition is still gliding this deck back to native tempo. A rate that changes
+            // after arming would drift the beat grid under the blend, so freeze it where it is first
+            // (cancelling with no transition running only stops the glide) and arm on a later tick.
+            if let t = tail, t.deck == deck, now < t.until {
+                host.cancelTransition()
+                tail = nil
+                holdOffUntil = now + 0.3
+                publish(.playing(secondsToMix: (max(0, geometry.toBeatZero) * 10).rounded() / 10), now: now)
+                return
+            }
+            arm(host, prep: p, positionSeconds: pos.current, rate: rate, now: now)
+            return
+        }
+
+        if loading || (shouldLoad && !isLoaded) {
+            publish(.preparing(nextTitle: next.title), now: now)
+        } else {
+            let seconds = (max(0, geometry.toBeatZero) * 10).rounded() / 10
+            publish(.playing(secondsToMix: seconds), now: now)
+        }
+    }
+
+    private struct Geometry {
+        /// Wall seconds until transition beat 0.
+        var toBeatZero: Double
+        /// Wall seconds until the earliest thing the recipe does.
+        var toActivation: Double
+        /// Wall seconds per transition beat.
+        var beatWall: Double
+        /// Wall seconds from activation to the incoming start.
+        var activationToIncomingStart: Double
+        var armLead: Double
+
+        func triggerLead(streamLead: Double, latency: Double, stream: Bool) -> Double {
+            var lead = armLead
+            if stream { lead = max(lead, streamLead + latency + 0.5 - activationToIncomingStart) }
+            return lead
+        }
+    }
+
+    private func computeGeometry(_ p: Prep, positionSeconds: Double, rate: Double, sampleRate: Double) -> Geometry {
+        let toBeat0 = (p.plan.outgoingStartSeconds - positionSeconds) / rate
+        let act = Self.activationBeat(of: p.plan.recipe)
+        let beatWall = p.trackSecondsPerBeat / rate
+        return Geometry(toBeatZero: toBeat0, toActivation: toBeat0 + act * beatWall, beatWall: beatWall,
+                        activationToIncomingStart: (p.plan.recipe.incomingStartBeat - act) * beatWall,
+                        armLead: max(2 * beatWall, 1.0))
+    }
+
+    /// Wall seconds the streaming incoming deck plays before its start position (0 when it can't lead).
+    private func streamLeadWall(_ p: Prep) -> Double {
+        guard !p.incomingItem.source.isLocal else { return 0 }
+        let rate = max(0.1, p.plan.recipe.tempo.incomingRate)
+        return streamLeadTrackSeconds(p) / rate
+    }
+
+    private func streamLeadTrackSeconds(_ p: Prep) -> Double {
+        guard !p.incomingItem.source.isLocal, p.plan.recipe.requiresBeatMatch, p.plan.mixPoint.isBeatMatched else { return 0 }
+        return max(0, min(streamLeadSeconds, p.plan.incomingStartSeconds))
+    }
+
+    private func loadStartSeconds(_ p: Prep) -> Double {
+        max(0, p.plan.incomingStartSeconds - streamLeadTrackSeconds(p))
+    }
+
+    // MARK: Plan construction
+
+    private func settingsKey() -> SettingsKey {
+        SettingsKey(style: settings.style, arc: settings.arc, length: settings.preferredLengthBeats, sync: settings.localSyncRange)
+    }
+
+    private func aKey(_ a: TrackAnalysis?) -> AKey {
+        guard let a else { return AKey() }
+        return AKey(present: true, source: a.source,
+                    bpm10: Int(((a.grid?.bpm ?? 0) * 10).rounded()),
+                    confidence20: Int(((a.grid?.confidence ?? 0) * 20).rounded()),
+                    firstBeat10ms: Int(((a.grid?.firstBeatSeconds ?? 0) * 100).rounded()),
+                    phraseCount: a.phrases?.phraseStartBeats.count ?? 0,
+                    duration: Int(a.durationSeconds.rounded()))
+    }
+
+    private func makeKey(out: QueueItem, inc: QueueItem, outA: TrackAnalysis?, incA: TrackAnalysis?, rate: Double,
+                         bothLocal: Bool, strip: Bool, skip: Bool) -> PlanKey {
+        PlanKey(outgoingID: out.id, incomingID: inc.id, out: aKey(outA), inc: aKey(incA),
+                rate: Int((rate * 1000).rounded()), style: settings.style, arc: settings.arc,
+                length: settings.preferredLengthBeats, sync: bothLocal ? settings.localSyncRange : 0.08,
+                strip: strip, skip: skip, historyCount: history.count)
+    }
+
+    private func plannerTrack(_ item: QueueItem, analysis a: TrackAnalysis?, duration: Double) -> PlannerTrack {
+        let d = duration > 0 ? duration : (item.durationSeconds ?? a?.durationSeconds ?? 0)
+        return PlannerTrack(id: item.trackID, title: item.title, artist: item.artist, durationSeconds: d, analysis: a)
+    }
+
+    private func makePlan(out: QueueItem, inc: QueueItem, outA: TrackAnalysis?, incA: TrackAnalysis?,
+                          outDuration: Double, incDuration: Double, rate: Double, bothLocal: Bool) -> TransitionPlan {
+        var constraints = TransitionConstraints()
+        constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
+        constraints.maxLengthBeats = skipRequested ? 16 : max(8, min(32, settings.preferredLengthBeats))
+        let from = plannerTrack(out, analysis: outA, duration: outDuration)
+        let to = plannerTrack(inc, analysis: incA, duration: incDuration)
+        let plan = TransitionSelector.plan(from: from, to: to, style: settings.style, history: history, arc: settings.arc,
+                                           constraints: constraints, outgoingPlaybackRate: rate)
+        // Decision 4: a streaming outgoing deck can't be spun back. Re-plan without grids (an echo out).
+        if plan.choice.kind == .spinback, !out.source.isLocal {
+            return TransitionSelector.plan(from: plannerTrack(out, analysis: Self.gridless(outA), duration: outDuration),
+                                           to: plannerTrack(inc, analysis: nil, duration: incDuration),
+                                           style: settings.style, history: history, arc: settings.arc,
+                                           constraints: constraints, outgoingPlaybackRate: rate)
+        }
+        return plan
+    }
+
+    private func summaryText(_ p: Prep) -> String {
+        var parts = [p.plan.recipe.summary]
+        if let ok = p.outgoingAnalysis?.key, let ik = p.incomingAnalysis?.key {
+            parts.append("\(ok.camelot) → \(ik.camelot)")
+        }
+        if let ob = p.plan.choice.features.outgoingBPM, let ib = p.plan.choice.features.incomingBPM {
+            parts.append(String(format: "%.0f → %.0f BPM", ob, ib))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The earliest beat at which the recipe does anything (<= 0).
+    static func activationBeat(of recipe: TransitionRecipe) -> Double {
+        var m = min(0, recipe.incomingStartBeat)
+        for lane in recipe.lanes {
+            if let first = lane.points.first { m = min(m, first.beat) }
+        }
+        for event in recipe.fxEvents { m = min(m, event.beat) }
+        return m
+    }
+
+    // MARK: Retiming (skip, late start, emergency)
+
+    /// Moves the plan so it starts no earlier than `leadWall` seconds from now: the nearest upcoming
+    /// phrase of the outgoing track when beat-matched, otherwise (or when no phrase fits) a
+    /// grid-less fallback that starts at once. Never returns a plan that starts in the past.
+    private func retimedPrep(_ p: Prep, host: AutopilotDeckHost, positionSeconds: Double, rate: Double,
+                             leadWall: Double, duration: Double) -> Prep {
+        var q = p
+        let earliest = positionSeconds + leadWall * rate
+        if let shifted = Self.retimeToPhrase(p.plan, out: p.outgoingAnalysis, earliestTrackSeconds: earliest, duration: duration) {
+            q.plan = shifted
+            return q
+        }
+        // Fall back to a plan without grids, then start it at the earliest moment.
+        let bothLocal = p.outgoingItem.source.isLocal && p.incomingItem.source.isLocal
+        let gridlessOut = Self.gridless(p.outgoingAnalysis)
+        var fallback = makePlan(out: p.outgoingItem, inc: p.incomingItem, outA: gridlessOut, incA: nil,
+                                outDuration: duration, incDuration: p.incomingItem.durationSeconds ?? 0,
+                                rate: rate, bothLocal: bothLocal)
+        q.outgoingAnalysis = gridlessOut
+        q.incomingAnalysis = nil
+        fallback = Self.startNoEarlier(fallback, earliestTrackSeconds: earliest, secondsPerBeat: q.trackSecondsPerBeat,
+                                       duration: duration)
+        q.plan = fallback
+        return q
+    }
+
+    /// The same track knowledge with the beat grid distrusted (confidence 0): tempo is kept so FX still
+    /// lock to the outgoing track's beat length, but the planner will not beat-match.
+    static func gridless(_ a: TrackAnalysis?) -> TrackAnalysis? {
+        guard let a, let g = a.grid, g.bpm > 0 else { return nil }
+        return TrackAnalysis(source: .manual, durationSeconds: a.durationSeconds,
+                             grid: BeatGrid(bpm: g.bpm, firstBeatSeconds: g.firstBeatSeconds, beatsPerBar: g.beatsPerBar,
+                                            downbeatPhase: g.downbeatPhase, confidence: 0))
+    }
+
+    static func retimeToPhrase(_ plan: TransitionPlan, out: TrackAnalysis?, earliestTrackSeconds: Double,
+                               duration: Double) -> TransitionPlan? {
+        guard case .beatMatched(_, _, let inBeat, let inSeconds) = plan.mixPoint,
+              var analysis = out, let grid = analysis.grid, grid.bpm > 0 else { return nil }
+        if analysis.durationSeconds <= 0 { analysis.durationSeconds = duration }
+        let total = MixPointFinder.totalBeats(of: analysis, grid: grid)
+        let drop = plan.layout.audibleEntryBeat
+        let tail = plan.layout.outgoingSourceTailBeats
+        let act = activationBeat(of: plan.recipe)
+
+        var candidates: [Int]
+        if let starts = analysis.phrases?.phraseStartBeats, !starts.isEmpty {
+            candidates = starts.filter { $0 >= 0 }
+        } else {
+            candidates = []
+            var b = grid.nextDownbeat(atOrAfter: 0)
+            while b <= total { candidates.append(b); b += 32 }
+        }
+        for phrase in candidates {
+            let beat0 = Double(phrase) - drop
+            guard beat0 >= 0, Double(phrase) + tail <= Double(total) else { continue }
+            if grid.time(ofBeat: beat0 + act) >= earliestTrackSeconds {
+                var q = plan
+                q.mixPoint = .beatMatched(outgoingBeat: phrase, outgoingSeconds: grid.time(ofBeat: Double(phrase)),
+                                          incomingBeat: inBeat, incomingSeconds: inSeconds)
+                q.outgoingStartBeat = beat0
+                q.outgoingStartSeconds = grid.time(ofBeat: beat0)
+                q.outgoingEntrySeconds = grid.time(ofBeat: Double(phrase))
+                return q
+            }
+        }
+        return nil
+    }
+
+    /// Shifts a grid-less plan so its first action is no earlier than `earliestTrackSeconds`; when the
+    /// drop would fall past the end of the outgoing track it becomes a quick cut.
+    private static func startNoEarlier(_ plan: TransitionPlan, earliestTrackSeconds: Double, secondsPerBeat: Double,
+                                       duration: Double) -> TransitionPlan {
+        var q = plan
+        let act = activationBeat(of: q.recipe)
+        let drop = q.layout.audibleEntryBeat
+        let startForActivation = earliestTrackSeconds - act * secondsPerBeat
+        if q.outgoingStartSeconds < startForActivation { q.outgoingStartSeconds = startForActivation }
+        q.outgoingEntrySeconds = q.outgoingStartSeconds + drop * secondsPerBeat
+        if duration > 0, q.outgoingEntrySeconds > duration - 0.25, q.choice.kind != .quickCut {
+            q = quickCut(basedOn: q, earliestTrackSeconds: earliestTrackSeconds, secondsPerBeat: secondsPerBeat)
+        }
+        return q
+    }
+
+    private static func quickCut(basedOn plan: TransitionPlan, earliestTrackSeconds: Double, secondsPerBeat: Double) -> TransitionPlan {
+        let layout = RecipeFactory.layout(kind: .quickCut, lengthBeats: 4)
+        let recipe = RecipeFactory.make(RecipeRequest(kind: .quickCut, lengthBeats: 4, preRollBeats: 0))
+        let choice = TransitionChoice(kind: .quickCut, lengthBeats: 4, midsCut: false,
+                                      reason: "fallback: too little of the outgoing track left", features: plan.choice.features)
+        let act = activationBeat(of: recipe)
+        let start = earliestTrackSeconds - act * secondsPerBeat
+        return TransitionPlan(choice: choice, layout: layout,
+                              mixPoint: .nonBeatmatched(outgoingSeconds: start, incomingSeconds: 0), recipe: recipe,
+                              outgoingStartBeat: nil, outgoingStartSeconds: start, outgoingEntrySeconds: start,
+                              incomingStartSeconds: 0,
+                              issues: RecipeValidator.validate(recipe, outgoingBPM: nil, incomingBPM: nil),
+                              warnings: plan.warnings + ["Cut on the one: the outgoing track is about to end"])
+    }
+
+    // MARK: Load
+
+    private func startLoad(_ host: AutopilotDeckHost, prep p: Prep, now: Double) {
+        loading = true
+        loaded = nil
+        let gen = generation
+        let token = UUID()
+        loadToken = token
+        loadingItem = p.incomingItem
+        loadStartedAt = now
+        let item = p.incomingItem
+        let deck = p.incoming
+        let startAt = loadStartSeconds(p)
+        publish(.preparing(nextTitle: item.title), now: now)
+        spawn { me in
+            if host.isPlaying(deck) { host.setPlaying(deck, false) }
+            let ok = await host.load(item, on: deck, startAt: startAt, autoPlay: false)
+            guard gen == me.generation, token == me.loadToken else { return }
+            me.loading = false
+            me.loadToken = nil
+            me.loadingItem = nil
+            let t = Double(host.engineFrame) / max(1, host.sampleRate)
+            if ok {
+                me.loaded = LoadedIncoming(itemID: item.id, deck: deck, startAt: startAt)
+                me.appliedTrim[deck] = nil
+                me.applyTrim(host, deck: deck, analysis: me.currentAnalysis(for: item, on: deck, host: host))
+            } else {
+                // Skip this item, try the next one (R10).
+                me.failedAttempts[item.id, default: 0] += 1
+                me.queueAccess.markPlayed(item.id)
+                me.prep = nil
+                me.setSummary(nil)
+                me.skipRequested = me.skipRequested && me.queueAccess.nextUnplayed() != nil
+                me.recover("could not load \(item.title): skipping", now: t)
+            }
+        }
+    }
+
+    private func applyTrim(_ host: AutopilotDeckHost, deck: DeckID, analysis a: TrackAnalysis?) {
+        guard let loudness = a?.loudness else { return }
+        let trim = loudness.trimDB(toTarget: settings.targetLUFS)
+        guard appliedTrim[deck] != trim else { return }
+        appliedTrim[deck] = trim
+        host.setTrim(deck, dB: trim)
+    }
+
+    // MARK: Arm
+
+    private func arm(_ host: AutopilotDeckHost, prep p: Prep, positionSeconds: Double, rate: Double, now: Double) {
+        let sr = max(1, host.sampleRate)
+        let framesPerBeat = sr * p.trackSecondsPerBeat / rate
+        // Exact frame at which the outgoing deck reaches beat 0 on its own clock.
+        let delta = (p.plan.outgoingStartSeconds - positionSeconds) / rate * sr
+        let target = (Double(host.engineFrame) + delta).rounded()
+        let startFrame = target <= 0 ? 0 : UInt64(target)
+
+        host.prepareForTransition(outgoing: p.outgoing)
+        curvePrepared = true
+        guard host.startTransition(p.plan.recipe, outgoing: p.outgoing, startFrame: startFrame, framesPerBeat: framesPerBeat) else {
+            host.restoreAfterTransition()
+            curvePrepared = false
+            holdOffUntil = now + 1.0
+            recover("engine busy: retrying the transition", now: now, hold: 1.0)
+            return
+        }
+        let streamIncoming = !p.incomingItem.source.isLocal
+        var a = Active(
+            outgoing: p.outgoing, incoming: p.incoming, outgoingItem: p.outgoingItem, incomingItem: p.incomingItem,
+            plan: p.plan, startFrame: startFrame, framesPerBeat: framesPerBeat,
+            activationBeat: Self.activationBeat(of: p.plan.recipe), settingsKey: p.settingsKey,
+            outgoingGridBPM: p.outgoingAnalysis?.grid?.bpm, incomingGridBPM: p.incomingAnalysis?.grid?.bpm,
+            outgoingAnalysis: p.outgoingAnalysis, incomingAnalysis: p.incomingAnalysis,
+            incomingStartAt: loaded?.startAt ?? p.plan.incomingStartSeconds, streamIncoming: streamIncoming)
+        if streamIncoming {
+            let incomingRate = max(0.1, p.plan.recipe.tempo.incomingRate)
+            let startTime = (Double(startFrame) + p.plan.recipe.incomingStartBeat * framesPerBeat) / sr
+            let leadWall = max(0, p.plan.incomingStartSeconds - a.incomingStartAt) / incomingRate
+            a.streamPlayAt = startTime - streamStartLatencySeconds - leadWall
+        }
+        active = a
+        prep = nil
+        let secondsToStart = max(0, (Double(startFrame) - Double(host.engineFrame)) / sr)
+        publish(.armed(secondsToStart: (secondsToStart * 10).rounded() / 10), now: now)
+    }
+
+    // MARK: - Active transition
+
+    private func tickActive(_ host: AutopilotDeckHost, now: Double) {
+        guard var a = active else { return }
+        let sr = max(1, host.sampleRate)
+        let snap = host.transitionSnapshot()
+
+        if snap.finished {
+            completeTransition(a, host: host, now: now)
+            return
+        }
+        guard snap.isActive else {
+            // Cancelled from outside (or the engine dropped it).
+            let started = snap.beat >= a.activationBeat
+            abortTransition(a, host: host, started: started, reason: "transition cancelled", normalize: true, now: now)
+            return
+        }
+
+        let length = a.plan.recipe.lengthBeats
+        let started = snap.beat >= a.activationBeat
+        if snap.beat < 0 {
+            let seconds = max(0, -snap.beat * a.framesPerBeat / sr)
+            publish(.armed(secondsToStart: (seconds * 10).rounded() / 10), now: now)
+        } else {
+            publish(.transitioning(beat: min(snap.beat, length), lengthBeats: length), now: now)
+        }
+
+        if !started {
+            // Armed but not yet running: the user may still change their mind.
+            if !host.isPlaying(a.outgoing), host.position(a.outgoing).current < host.position(a.outgoing).duration - 0.5 {
+                abortArmed(a, host: host, reason: "paused by user", now: now)
+                return
+            }
+            if a.settingsKey != settingsKey() {
+                cancelArmed(a, host: host)
+                return
+            }
+        }
+
+        // Rates the scheduler wants forwarded to tap decks.
+        if !host.isLocal(a.outgoing), let r = snap.requestedOutgoingRate, abs(r - host.playbackRate(a.outgoing)) > 1e-4 {
+            host.setRate(a.outgoing, r)
+        }
+
+        if a.streamIncoming {
+            streamTick(&a, snap: snap, host: host, now: now)
+            if active == nil { return }   // a stall tore the transition down
+        }
+        active = a
+    }
+
+    private func streamTick(_ a: inout Active, snap: AutopilotTransitionSnapshot, host: AutopilotDeckHost, now: Double) {
+        let sr = max(1, host.sampleRate)
+        let plan = a.plan
+        let incomingRate = max(0.1, plan.recipe.tempo.incomingRate)
+
+        // Start the stream so it reaches its start position at the incoming-start beat.
+        if !a.streamStarted, now >= a.streamPlayAt {
+            let startTime = (Double(a.startFrame) + plan.recipe.incomingStartBeat * a.framesPerBeat) / sr
+            let wanted = min(plan.incomingStartSeconds,
+                             max(0, plan.incomingStartSeconds - (startTime - now - streamStartLatencySeconds) * incomingRate))
+            if abs(wanted - host.position(a.incoming).current) > 0.03 { host.seek(a.incoming, to: wanted) }
+            host.setRate(a.incoming, incomingRate)
+            a.lastIncomingRate = incomingRate
+            host.setPlaying(a.incoming, true)
+            a.streamStarted = true
+            a.streamStartedAt = now
+            a.stall = (host.position(a.incoming).current, now)
+            if plan.recipe.requiresBeatMatch, a.outgoingGridBPM != nil, a.incomingGridBPM != nil {
+                a.phaseLock = PhaseLockController(initialRate: incomingRate)
+                a.lastPhaseLockTime = now
+            }
+            return
+        }
+        guard a.streamStarted else { return }
+
+        // Stall detection: the stream should be advancing while it plays.
+        let position = host.position(a.incoming).current
+        if var s = a.stall {
+            if position > s.position + 0.01 {
+                s = (position, now)
+            } else if now - s.since >= stallTimeoutSeconds {
+                handleStall(a, host: host, now: now)
+                return
+            }
+            a.stall = s
+        } else {
+            a.stall = (position, now)
+        }
+
+        // Phase lock (live beat on the streams, grid + position on local decks).
+        var lockedRate: Double?
+        if var pl = a.phaseLock, let outBPM = a.outgoingGridBPM, let inBPM = a.incomingGridBPM {
+            let inaudible = snap.beat < plan.layout.audibleEntryBeat
+            pl.configuration.maxTrim = inaudible ? inaudibleLockTrim : audibleLockTrim
+            let dt = max(0, now - (a.lastPhaseLockTime ?? now))
+            if dt > 0,
+               let outPhase = heardPhase(host, deck: a.outgoing, item: a.outgoingItem, analysis: a.outgoingAnalysis, now: now),
+               let inPhase = heardPhase(host, deck: a.incoming, item: a.incomingItem, analysis: a.incomingAnalysis, now: now) {
+                let effectiveOut = outBPM * host.playbackRate(a.outgoing)
+                lockedRate = pl.update(outgoingPhase: outPhase, incomingPhase: inPhase / max(0.01, plan.recipe.tempo.incomingBeatRatio),
+                                       outgoingBPM: effectiveOut, incomingBPM: inBPM, dt: dt)
+                a.lastPhaseLockTime = now
+            }
+            a.phaseLock = pl
+        }
+        let desired = lockedRate ?? snap.requestedIncomingRate
+        if let rate = desired, abs(rate - (a.lastIncomingRate ?? 0)) > 1e-4 {
+            host.setRate(a.incoming, rate)
+            a.lastIncomingRate = rate
+        }
+    }
+
+    /// Fractional beat position (0..<1) of a deck as heard on the engine clock, or nil when unknown.
+    private func heardPhase(_ host: AutopilotDeckHost, deck: DeckID, item: QueueItem, analysis a: TrackAnalysis?, now: Double) -> Double? {
+        if host.isLocal(deck) {
+            guard let grid = a?.grid, grid.bpm > 0 else { return nil }
+            let beats = grid.beatIndex(at: host.position(deck).current)
+            return beats - beats.rounded(.down)
+        }
+        guard let live = host.liveBeat(deck), live.confidence >= 0.5, live.bpm > 0 else { return nil }
+        let sr = max(1, host.sampleRate)
+        let elapsed = Double(host.engineFrame) - Double(live.beatEngineFrame)
+        let beats = elapsed / (sr * 60.0 / live.bpm)
+        return beats - beats.rounded(.down)
+    }
+
+    private func completeTransition(_ a: Active, host: AutopilotDeckHost, now: Double) {
+        // Plan decision 6: adopt the scheduler's final state before the app's next params update.
+        host.adoptTransitionFinalState()
+        host.restoreAfterTransition()
+        curvePrepared = false
+        host.setPlaying(a.outgoing, false)
+        host.setRate(a.outgoing, 1.0)
+        queueAccess.markPlayed(a.incomingItem.id)
+        history.append(a.plan.choice.signature)
+        if history.count > 6 { history.removeFirst(history.count - 6) }
+        if a.plan.recipe.tempo.returnToNativeBeats > 0 {
+            // The scheduler glides the new outgoing deck back to native tempo for a while.
+            let seconds = a.plan.recipe.tempo.returnToNativeBeats * a.framesPerBeat / max(1, host.sampleRate)
+            tail = (a.incoming, now + seconds + 0.5)
+        }
+        currentDeck = a.incoming
+        currentItem = a.incomingItem
+        wasPlaying = true
+        active = nil
+        prep = nil
+        loaded = nil
+        skipRequested = false
+        setSummary(nil)
+        setNext(queueAccess.nextUnplayed())
+        publish(.playing(secondsToMix: nil), now: now)
+    }
+
+    /// Lets the return-to-native glide of a streaming deck keep reaching the player after the transition.
+    private func forwardTailRate(_ host: AutopilotDeckHost, now: Double) {
+        guard let t = tail else { return }
+        if now >= t.until { tail = nil; return }
+        guard !host.isLocal(t.deck) else { return }   // local decks are driven by the scheduler itself
+        if let r = host.transitionSnapshot().requestedIncomingRate, abs(r - host.playbackRate(t.deck)) > 1e-4 {
+            host.setRate(t.deck, r)
+        }
+    }
+
+    // MARK: Cancel / abort
+
+    /// Cancels an armed transition that has not started acting yet; the plan is rebuilt next tick.
+    private func cancelArmed(_ a: Active, host: AutopilotDeckHost) {
+        host.cancelTransition()
+        finalizeCancel(outgoing: a.outgoing, started: false, normalize: false)
+        if a.streamStarted { host.setPlaying(a.incoming, false) }
+        active = nil
+        // A local incoming deck stays loaded (re-plan re-checks its position); a stream that already
+        // started playing is reloaded.
+        if a.streamStarted { loaded = nil }
+        prep = nil
+        setSummary(nil)
+    }
+
+    private func abortArmed(_ a: Active, host: AutopilotDeckHost, reason: String, now: Double) {
+        cancelArmed(a, host: host)
+        recover(reason, now: now, hold: 0.5)
+        publish(.recovering(reason: reason), now: now, sticky: false)
+    }
+
+    private func abortTransition(_ a: Active, host: AutopilotDeckHost, started: Bool, reason: String, normalize: Bool, now: Double) {
+        if started, host.isPlaying(a.incoming) { host.setPlaying(a.incoming, false) }
+        finalizeCancel(outgoing: a.outgoing, started: started, normalize: normalize)
+        active = nil
+        prep = nil
+        loaded = nil
+        holdOffUntil = now + 1.0
+        setSummary(nil)
+        recover(reason, now: now)
+    }
+
+    /// R10: a stalled stream. Keep the outgoing deck playing at unity, drop the stream, retry once then skip.
+    private func handleStall(_ a: Active, host: AutopilotDeckHost, now: Double) {
+        let snap = host.transitionSnapshot()
+        let started = snap.beat >= a.activationBeat
+        host.cancelTransition()
+        host.setPlaying(a.incoming, false)
+        finalizeCancel(outgoing: a.outgoing, started: started, normalize: true)
+        let attempts = failedAttempts[a.incomingItem.id, default: 0] + 1
+        failedAttempts[a.incomingItem.id] = attempts
+        var reason = "stream stalled: retrying \(a.incomingItem.title)"
+        if attempts >= 2 {
+            queueAccess.markPlayed(a.incomingItem.id)
+            reason = "stream stalled: skipping \(a.incomingItem.title)"
+        }
+        active = nil
+        prep = nil
+        loaded = nil
+        skipRequested = false
+        holdOffUntil = now + 1.5
+        setSummary(nil)
+        recover(reason, now: now)
+    }
+
+    /// Completes a cancel once the render thread has processed it: adopt the held values,
+    /// optionally re-normalise the mixer for the outgoing deck, restore the user's curve.
+    private func finalizeCancel(outgoing: DeckID, started: Bool, normalize: Bool, attempt: Int = 0) {
+        guard let host else { return }
+        if host.transitionSnapshot().isActive, attempt < 40 {
+            spawn { me in
+                try? await Task.sleep(nanoseconds: 25_000_000)
+                me.finalizeCancel(outgoing: outgoing, started: started, normalize: normalize, attempt: attempt + 1)
+            }
+            return
+        }
+        if started { host.adoptTransitionFinalState() }
+        if normalize { host.prepareForTransition(outgoing: outgoing) }
+        host.restoreAfterTransition()
+        curvePrepared = false
+    }
 }

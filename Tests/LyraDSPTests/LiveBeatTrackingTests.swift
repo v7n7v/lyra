@@ -1,5 +1,6 @@
 import XCTest
 @testable import LyraDSP
+import LyraCore
 
 /// WP4 tests: drift-compensated tap reading, live beat tracking, phase lock.
 final class LiveBeatTrackingTests: XCTestCase {
