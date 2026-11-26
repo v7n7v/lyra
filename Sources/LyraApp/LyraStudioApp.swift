@@ -123,6 +123,49 @@ struct LyraStudioApp: App {
                 Divider()
                 Button("Show / Hide Deck B Agent") { viewModel.toggleAgentWindow(.b) }
             }
+            CommandMenu("Autopilot") {
+                Button(viewModel.autopilotIsEnabled ? "Stop Autopilot" : "Start Autopilot") {
+                    viewModel.toggleAutopilot()
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                Button("Skip to Next Transition") { viewModel.skipAutopilot() }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+                    .disabled(!viewModel.autopilotIsEnabled)
+                Divider()
+                Picker("Style", selection: Binding(
+                    get: { viewModel.settings.autopilot.style },
+                    set: { style in viewModel.updateAutopilotSettings { $0.style = style } }
+                )) {
+                    Text("Classic").tag(TransitionStyle.classic)
+                    Text("Variety").tag(TransitionStyle.variety)
+                    Text("Smart").tag(TransitionStyle.smart)
+                }
+                Picker("Blend Length", selection: Binding(
+                    get: { viewModel.settings.autopilot.preferredLengthBeats <= 24 ? 16.0 : 32.0 },
+                    set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
+                )) {
+                    Text("16 Beats").tag(16.0)
+                    Text("32 Beats").tag(32.0)
+                }
+                Picker("Energy Arc", selection: Binding(
+                    get: { viewModel.settings.autopilot.arc },
+                    set: { arc in viewModel.updateAutopilotSettings { $0.arc = arc } }
+                )) {
+                    Text("Steady").tag(EnergyArc.steady)
+                    Text("Build").tag(EnergyArc.build)
+                    Text("Peak, Then Cool").tag(EnergyArc.peakThenCool)
+                }
+                Divider()
+                Button("Show Queue") {
+                    viewModel.selectedLibraryTab = .queue
+                    viewModel.isLibraryExpanded = true
+                }
+                Button("Smart Order Queue") {
+                    Task { @MainActor in
+                        await viewModel.queue.smartOrder(using: viewModel.analysisService, arc: viewModel.settings.autopilot.arc)
+                    }
+                }
+            }
             CommandMenu("Mixer") {
                 Button("Nudge Crossfader Left") { viewModel.nudgeCrossfader(delta: -0.08) }
                 Button("Nudge Crossfader Right") { viewModel.nudgeCrossfader(delta: 0.08) }

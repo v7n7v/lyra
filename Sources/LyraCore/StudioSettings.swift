@@ -13,6 +13,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var favoriteFXSlots: [DeckFXMode]
     /// Draw the loaded track's album art on the platter (off = clean vinyl).
     public var platterShowsAlbumArt: Bool
+    /// Autopilot DJ options (style, energy arc, blend length, …). Older settings files without them decode to defaults.
+    public var autopilot: AutopilotSettings
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -28,7 +30,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         autoMixEchoTail: Bool = true,
         autoMixAutoPauseOutgoing: Bool = true,
         favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots,
-        platterShowsAlbumArt: Bool = false
+        platterShowsAlbumArt: Bool = false,
+        autopilot: AutopilotSettings = AutopilotSettings()
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -40,6 +43,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.autoMixAutoPauseOutgoing = autoMixAutoPauseOutgoing
         self.favoriteFXSlots = Self.normalizedSlots(favoriteFXSlots)
         self.platterShowsAlbumArt = platterShowsAlbumArt
+        self.autopilot = Self.sanitized(autopilot)
     }
 
     public init(from decoder: Decoder) throws {
@@ -54,6 +58,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let autoPause = try c.decodeIfPresent(Bool.self, forKey: .autoMixAutoPauseOutgoing) ?? true
         let slots = try c.decodeIfPresent([DeckFXMode].self, forKey: .favoriteFXSlots) ?? DeckFXMode.defaultFavoriteSlots
         let platterArt = try c.decodeIfPresent(Bool.self, forKey: .platterShowsAlbumArt) ?? false
+        // `try?` so a damaged or partial autopilot block resets only itself, never the whole file.
+        let autopilot = (try? c.decodeIfPresent(AutopilotSettings.self, forKey: .autopilot)) ?? AutopilotSettings()
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -65,8 +71,19 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             autoMixEchoTail: echoTail,
             autoMixAutoPauseOutgoing: autoPause,
             favoriteFXSlots: slots,
-            platterShowsAlbumArt: platterArt
+            platterShowsAlbumArt: platterArt,
+            autopilot: autopilot
         )
+    }
+
+    /// Keeps persisted autopilot values inside ranges the controller can honour.
+    private static func sanitized(_ raw: AutopilotSettings) -> AutopilotSettings {
+        var s = raw
+        s.preferredLengthBeats = s.preferredLengthBeats.isFinite ? min(max(s.preferredLengthBeats, 8), 64) : 32
+        s.localSyncRange = s.localSyncRange.isFinite ? min(max(s.localSyncRange, 0), 0.08) : 0.03
+        s.prerollSeconds = s.prerollSeconds.isFinite ? min(max(s.prerollSeconds, 10), 180) : 45
+        s.targetLUFS = s.targetLUFS.isFinite ? min(max(s.targetLUFS, -24), -6) : -10
+        return s
     }
 
     private static func normalizedSlots(_ raw: [DeckFXMode]) -> [DeckFXMode] {
