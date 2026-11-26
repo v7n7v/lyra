@@ -74,11 +74,35 @@ public enum GlassPalette {
     public static let crimson = Color(red: 0.94, green: 0.32, blue: 0.36)
     public static let violet = Color(red: 0.66, green: 0.68, blue: 0.84)
 
+    // Pronounced Mixxx-inspired hardware LED colors for tactile 3D controls.
+    public static let ledRed = Color(red: 1.0, green: 0.18, blue: 0.28)
+    public static let ledGreen = Color(red: 0.08, green: 0.92, blue: 0.46)
+    public static let ledBlue = Color(red: 0.12, green: 0.65, blue: 1.0)
+    public static let ledAmber = Color(red: 1.0, green: 0.56, blue: 0.12)
+
     public static func accent(for deck: DeckID) -> Color {
         switch deck {
         case .a: return deckA
         case .b: return deckB
         }
+    }
+}
+
+/// Tactile physical 3D DJ hardware keycap press-down animation style.
+public struct Hardware3DButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .offset(y: configuration.isPressed ? 1.5 : 0)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .shadow(
+                color: Color.black.opacity(configuration.isPressed ? 0.20 : 0.55),
+                radius: configuration.isPressed ? 1.5 : 4.5,
+                y: configuration.isPressed ? 0.5 : 2.5
+            )
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -236,5 +260,92 @@ public extension View {
                     )
                     .allowsHitTesting(false)
             }
+    }
+
+    /// Sculpted 3D hardware keycap with recessed outer housing well, beveled face,
+    /// top specular catchlight, and backlit LED strip when active.
+    func hardware3DKeycap(
+        ledColor: Color? = nil,
+        isActive: Bool = false,
+        cornerRadius: CGFloat = 12
+    ) -> some View {
+        let outerShape = RoundedRectangle(cornerRadius: cornerRadius + 1.5, style: .continuous)
+        let capShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let topColor = isActive
+            ? Color(red: 0.215, green: 0.232, blue: 0.282)
+            : Color(red: 0.169, green: 0.180, blue: 0.220) // #2B2E38
+        let bottomColor = isActive
+            ? Color(red: 0.125, green: 0.138, blue: 0.175)
+            : Color(red: 0.094, green: 0.102, blue: 0.133) // #181A22
+
+        return self
+            .background {
+                ZStack {
+                    // Recessed dark housing well.
+                    outerShape
+                        .fill(Color.black.opacity(0.55))
+                        .overlay {
+                            outerShape
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1.0)
+                        }
+                        .padding(-1.5)
+
+                    // Sculpted 3D beveled keycap face.
+                    capShape
+                        .fill(
+                            LinearGradient(
+                                colors: [topColor, bottomColor],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay {
+                            if let ledColor, isActive {
+                                capShape.fill(ledColor.opacity(0.14))
+                            }
+                        }
+                        .overlay {
+                            capShape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            .white.opacity(isActive ? 0.42 : 0.30),
+                                            (ledColor != nil && isActive) ? ledColor!.opacity(0.55) : .white.opacity(0.08),
+                                            Color.black.opacity(0.55)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.85
+                                )
+                        }
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1.5)
+                }
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottom) {
+                if let ledColor {
+                    Capsule()
+                        .fill(isActive ? ledColor : Color.black.opacity(0.55))
+                        .frame(height: 2.5)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 3)
+                        .overlay {
+                            if !isActive {
+                                Capsule()
+                                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                                    .padding(.horizontal, 10)
+                                    .padding(.bottom, 3)
+                            }
+                        }
+                        .shadow(color: isActive ? ledColor.opacity(0.85) : .clear, radius: 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(
+                color: (ledColor != nil && isActive) ? ledColor!.opacity(0.28) : .clear,
+                radius: 7,
+                y: 1
+            )
     }
 }

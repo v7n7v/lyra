@@ -47,21 +47,21 @@ public struct GlassVUMeter: View {
                 .padding(.vertical, 6)
             }
         }
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(0.42), .white.opacity(0.12), .white.opacity(0.05)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [Color.black.opacity(0.75), Color.white.opacity(0.22)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     ),
-                    lineWidth: 0.75
+                    lineWidth: 0.9
                 )
                 .allowsHitTesting(false)
         }
-        .animation(.linear(duration: 0.045), value: leftLevel)
-        .animation(.linear(duration: 0.045), value: rightLevel)
+        .animation(.linear(duration: 0.04), value: leftLevel)
+        .animation(.linear(duration: 0.04), value: rightLevel)
         .onChange(of: leftLevel) { _, newValue in
             let clamped = min(max(newValue, 0), 1.2)
             if clamped >= peakLeft { peakLeft = clamped }
@@ -111,14 +111,14 @@ public struct GlassVUMeter: View {
         let isPeak = peakIndex == index && peakIndex != nil
         let clipping = rawLevel > 1 && index >= segmentCount - 1
         let baseColor = segmentColor(fraction: fraction)
-        let fillColor = isPeak && !active ? Color.white.opacity(0.88) : baseColor
-        let opacity: Double = active ? 0.94 : (isPeak ? 0.90 : 0.12)
+        let fillColor = isPeak && !active ? Color.white : baseColor
+        let opacity: Double = active ? 0.96 : (isPeak ? 0.95 : 0.14)
 
         return RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .fill(fillColor.opacity(opacity))
             .shadow(
-                color: clipping ? GlassPalette.crimson.opacity(0.65) : .clear,
-                radius: clipping ? 3 : 0
+                color: (active || isPeak) ? baseColor.opacity(clipping ? 0.95 : 0.50) : .clear,
+                radius: clipping ? 4.5 : (isPeak ? 3 : 1.5)
             )
     }
 
@@ -130,9 +130,9 @@ public struct GlassVUMeter: View {
 
     private func segmentColor(fraction: Double) -> Color {
         switch fraction {
-        case ..<0.68: return GlassPalette.emerald
-        case ..<0.88: return GlassPalette.amber
-        default: return GlassPalette.crimson
+        case ..<0.68: return GlassPalette.ledGreen
+        case ..<0.88: return GlassPalette.ledAmber
+        default: return GlassPalette.ledRed
         }
     }
 }

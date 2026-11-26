@@ -142,8 +142,8 @@ public struct MainConsoleView: View {
                     .padding(.horizontal, 14)
                     .frame(height: 36)
             }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: viewModel.showFullLibrarySheet, cornerRadius: 11)
 
             TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
 
@@ -153,8 +153,8 @@ public struct MainConsoleView: View {
                     .padding(.horizontal, 12)
                     .frame(height: 36)
             }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: nil, interactive: true)
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: showRouting, cornerRadius: 11)
             .popover(isPresented: $showRouting, arrowEdge: .top) {
                 AudioRoutingPopover(viewModel: viewModel)
             }
@@ -178,8 +178,8 @@ public struct MainConsoleView: View {
                 .padding(.horizontal, 12)
                 .frame(height: 36)
             }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: viewModel.isCompactMode ? Color.white.opacity(0.14) : nil, interactive: true)
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: viewModel.isCompactMode, cornerRadius: 11)
 
             Button {
                 viewModel.showSettings = true
@@ -188,8 +188,8 @@ public struct MainConsoleView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .frame(width: 36, height: 36)
             }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: nil, interactive: true)
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
             .help("Studio Settings (Cmd+,)")
         }
         .padding(.horizontal, 14)
@@ -315,20 +315,16 @@ private struct TopBarCastButtonHost: View {
                     .font(.system(size: 12.5, weight: .semibold))
                 Text("Cast")
                     .font(.system(size: 13, weight: .semibold))
-                if isCasting {
-                    Circle()
-                        .fill(GlassPalette.emerald)
-                        .frame(width: 7, height: 7)
-                }
+                Circle()
+                    .fill(isCasting ? GlassPalette.ledGreen : Color.white.opacity(0.22))
+                    .frame(width: 7, height: 7)
+                    .shadow(color: isCasting ? GlassPalette.ledGreen.opacity(0.9) : .clear, radius: 4)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
         }
-        .buttonStyle(.plain)
-        .liquidGlassPill(
-            tint: isCasting ? GlassPalette.emerald.opacity(0.24) : nil,
-            interactive: true
-        )
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: GlassPalette.ledGreen, isActive: isCasting, cornerRadius: 11)
         .popover(isPresented: $showCast, arrowEdge: .top) {
             GoogleCastPopover(viewModel: viewModel)
         }
@@ -346,26 +342,25 @@ private struct TopBarRecordButtonHost: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(GlassPalette.crimson)
+                    .fill(GlassPalette.ledRed)
                     .frame(width: 8, height: 8)
+                    .shadow(color: isRecording ? GlassPalette.ledRed.opacity(0.95) : .clear, radius: 5)
                 Text(isRecording ? MainConsoleView.format(telemetry.recordingDuration) : "Record")
                     .font(.system(size: 13, weight: .semibold, design: isRecording ? .monospaced : .default))
+                    .foregroundStyle(isRecording ? GlassPalette.ledRed : .primary)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
         }
-        .buttonStyle(.plain)
-        .liquidGlassPill(
-            tint: isRecording ? GlassPalette.crimson.opacity(0.32) : nil,
-            interactive: true
-        )
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: GlassPalette.ledRed, isActive: isRecording, cornerRadius: 11)
         .help(isRecording ? "Stop Recording" : "Record Mix (Cmd+R)")
     }
 }
 
 @MainActor
 private struct WaveformStageHost: View {
-    @ObservedObject var telemetry: TelemetryStore
+    let telemetry: TelemetryStore
     @ObservedObject var viewModel: StudioViewModel
     var expandedMode: Bool = false
 
@@ -391,7 +386,8 @@ private struct WaveformStageHost: View {
             onSeekA: { viewModel.seek(.a, to: $0) },
             onSeekB: { viewModel.seek(.b, to: $0) },
             theme: viewModel.colorTheme,
-            expandedMode: expandedMode
+            expandedMode: expandedMode,
+            telemetry: telemetry
         )
     }
 }

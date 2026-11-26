@@ -14,16 +14,8 @@ public struct DeckView: View {
     @ObservedObject public var viewModel: StudioViewModel
 
     @State private var lowerMode: LowerStripMode = .fxRack
-    @State private var isScrubbing: Bool = false
-    @State private var scrubAngleOffset: Double = 0
-    @State private var lastDragAngle: Double? = nil
-    @State private var lastTranslationWidth: CGFloat = 0
-    @State private var scrubTargetTime: Double = 0
     @State private var isDropTargeted: Bool = false
-    @State private var localArtworkImage: NSImage? = nil
-    @State private var platterPhysics = PlatterPhysicsState()
-    @State private var isPlatterCoasting: Bool = false
-    @State private var coastStopTask: Task<Void, Never>? = nil
+    @State private var resolvedArtworkNSImage: NSImage? = nil
     @State private var showAllFXPopover: Bool = false
     @State private var popoverTargetSlot: Int = 0
 
@@ -58,6 +50,10 @@ public struct DeckView: View {
         state.isPlaying && isOnAir
     }
 
+    private var artworkTaskID: String {
+        "\(state.track?.id ?? "")|\(state.track?.artworkURL ?? "")"
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             header
@@ -76,45 +72,24 @@ public struct DeckView: View {
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
-        .task(id: state.track?.source) {
-            await loadLocalArtwork()
-        }
-        .onChange(of: state.isPlaying) { _, playing in
-            coastStopTask?.cancel()
-            platterPhysics.lastTimestamp = nil
-            if playing {
-                isPlatterCoasting = true
-                coastStopTask = nil
-            } else {
-                isPlatterCoasting = true
-                coastStopTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(420))
-                    guard !Task.isCancelled else { return }
-                    isPlatterCoasting = false
-                }
-            }
+        .task(id: artworkTaskID) {
+            await loadResolvedArtwork()
         }
     }
 
     @ViewBuilder
     private var deckWholeCardArtworkAtmosphere: some View {
         let cardShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        let hasArt = localArtworkImage != nil || DeckView.highResArtworkURL(from: state.track?.artworkURL) != nil
         Color.clear
             .overlay {
-                if hasArt {
-                    DeckArtworkView(
-                        artworkURL: state.track?.artworkURL,
-                        localArtwork: localArtworkImage,
-                        cornerRadius: 0,
-                        placeholderSize: 28,
-                        accent: accent,
-                        showPlaceholderIcon: false
-                    )
-                    .scaleEffect(1.30)
-                    .blur(radius: 44)
-                    .saturation(1.15)
-                    .opacity(state.isPlaying ? 0.22 : 0.15)
+                if let art = resolvedArtworkNSImage {
+                    Image(nsImage: art)
+                        .resizable()
+                        .scaledToFill()
+                        .scaleEffect(1.30)
+                        .blur(radius: 44)
+                        .saturation(1.15)
+                        .opacity(state.isPlaying ? 0.22 : 0.15)
                 }
             }
             .overlay {
@@ -281,14 +256,13 @@ public struct DeckView: View {
 
         return HStack(alignment: .center, spacing: 14) {
             DeckArtworkView(
+                artworkImage: resolvedArtworkNSImage,
                 artworkURL: state.track?.artworkURL,
-                localArtwork: localArtworkImage,
+                size: 118,
                 cornerRadius: 16,
                 placeholderSize: 36,
-                accent: accent,
-                showPlaceholderIcon: true
+                accent: accent
             )
-            .frame(width: 118, height: 118)
             .background(Color.white.opacity(0.05), in: artShape)
             .overlay {
                 artShape
@@ -374,10 +348,10 @@ public struct DeckView: View {
                         Text("TAP")
                             .font(.system(size: 11.5, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 32)
-                            .liquidGlassPill(tint: nil, interactive: true)
+                            .frame(width: 46, height: 32)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Hardware3DButtonStyle())
+                    .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: false, cornerRadius: 10)
                     .help("Tap BPM")
                 }
 
@@ -398,9 +372,9 @@ public struct DeckView: View {
 
                 Text(String(format: "%.3f×", state.playbackRate))
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.84))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.88))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 50, alignment: .trailing)
                     .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
                     .help("Double-click to reset tempo to 1.000×")
             }
@@ -410,7 +384,7 @@ public struct DeckView: View {
             HStack(spacing: 8) {
                 GeometryReader { barGeo in
                     let progress = state.duration > 0
-                        ? min(1, max(0, (isScrubbing ? scrubTargetTime : state.currentTime) / state.duration))
+                        ? min(1, max(0, state.currentTime / state.duration))
                         : 0
                     ZStack(alignment: .leading) {
                         Capsule()
@@ -438,12 +412,9 @@ public struct DeckView: View {
 
     private var machinedGlassPlatter: some View {
         let platterSize: CGFloat = 206
-        let discSize: CGFloat = 184
-        let artSize: CGFloat = 142
         let hubSize: CGFloat = 94
-        let displayedTime = isScrubbing ? scrubTargetTime : state.currentTime
+        let displayedTime = state.currentTime
         let platterAccent = accent
-        let shouldAnimateSpin = state.isPlaying || isPlatterCoasting || isScrubbing
 
         return ZStack {
             // 1. Subtle architectural outer glass bezel & audio-reactive ring (isolated telemetry observer)
@@ -451,33 +422,32 @@ public struct DeckView: View {
                 telemetry: viewModel.telemetry,
                 deck: deck,
                 platterSize: platterSize,
-                isPlaying: state.isPlaying || isScrubbing,
+                isPlaying: state.isPlaying,
                 accent: platterAccent
             )
 
-            // 2. Metal-cached platter disc rotated at native 120Hz ProMotion with continuous inertia
-            TimelineView(.animation(paused: !shouldAnimateSpin)) { context in
-                let baseAngle = platterPhysics.advance(
-                    to: context.date.timeIntervalSinceReferenceDate,
-                    isPlaying: state.isPlaying,
-                    playbackRate: state.playbackRate,
-                    isScrubbing: isScrubbing
-                )
-                let visualAngle = baseAngle + scrubAngleOffset
-
-                platterStaticDisc(discSize: discSize, artSize: artSize, platterAccent: platterAccent)
-                    .drawingGroup(opaque: false)
-                    .rotationEffect(.degrees(visualAngle))
-                    .shadow(color: Color.black.opacity(0.38), radius: 10, y: 4)
-            }
+            // 2. Hardware-VSync 120Hz GPU CALayer turntable disk + stationary conical studio sheen
+            SmoothPlatterView(
+                artworkImage: resolvedArtworkNSImage,
+                isPlaying: state.isPlaying,
+                playbackRate: state.playbackRate,
+                accentColor: NSColor(platterAccent),
+                diameter: platterSize,
+                onScrubDeltaSeconds: { delta in
+                    let maxDur = state.duration > 0 ? state.duration : .greatestFiniteMagnitude
+                    let next = min(maxDur, max(0, state.currentTime + delta))
+                    viewModel.seek(deck, to: next)
+                }
+            )
+            .frame(width: platterSize, height: platterSize)
 
             // 3. Generous 94pt non-rotating dark frosted glass center HUD
             ZStack {
                 Circle()
-                    .fill(Color.black.opacity(0.76))
+                    .fill(Color.black.opacity(0.80))
                 Circle()
                     .glassEffect(.regular, in: Circle())
-                    .opacity(0.35)
+                    .opacity(0.32)
                 Circle()
                     .strokeBorder(
                         LinearGradient(
@@ -503,125 +473,10 @@ public struct DeckView: View {
             }
             .frame(width: hubSize, height: hubSize)
             .shadow(color: Color.black.opacity(0.45), radius: 6)
+            .allowsHitTesting(false)
         }
         .frame(width: platterSize, height: platterSize)
-        .contentShape(Circle())
-        .gesture(platterScrubGesture(platterSize: platterSize))
-        .onHover { hovering in
-            if hovering { NSCursor.openHand.set() } else if !isScrubbing { NSCursor.arrow.set() }
-        }
         .help("Drag platter to scrub or nudge playback")
-    }
-
-    private func platterStaticDisc(discSize: CGFloat, artSize: CGFloat, platterAccent: Color) -> some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color.white.opacity(0.10),
-                            Color.black.opacity(0.48),
-                            Color.black.opacity(0.68)
-                        ],
-                        center: .center,
-                        startRadius: 22,
-                        endRadius: discSize * 0.5
-                    )
-                )
-
-            DeckArtworkView(
-                artworkURL: state.track?.artworkURL,
-                localArtwork: localArtworkImage,
-                cornerRadius: artSize * 0.5,
-                placeholderSize: 42,
-                accent: platterAccent,
-                showPlaceholderIcon: true
-            )
-            .frame(width: artSize, height: artSize)
-            .clipShape(Circle())
-            .opacity(0.84)
-
-            // Ultra-fine concentric silver-glass vinyl grooves
-            ForEach(0..<5, id: \.self) { ring in
-                Circle()
-                    .strokeBorder(Color.white.opacity(ring == 0 ? 0.24 : 0.09), lineWidth: 0.7)
-                    .padding(CGFloat(ring) * 11 + 3)
-            }
-
-            // Specular outer rim
-            Circle()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.42),
-                            platterAccent.opacity(0.32),
-                            Color.white.opacity(0.10)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: isScrubbing ? 1.5 : 0.9
-                )
-
-            // Clean rotating playhead position marker on outer rim
-            Capsule()
-                .fill(Color.white)
-                .frame(width: 4.5, height: 15)
-                .overlay(Capsule().stroke(platterAccent.opacity(0.65), lineWidth: 0.75))
-                .offset(y: -(discSize * 0.5 - 9.5))
-        }
-        .frame(width: discSize, height: discSize)
-    }
-
-    private func platterScrubGesture(platterSize: CGFloat) -> some Gesture {
-        let center = CGPoint(x: platterSize * 0.5, y: platterSize * 0.5)
-        return DragGesture(minimumDistance: 2)
-            .onChanged { gesture in
-                if !isScrubbing {
-                    isScrubbing = true
-                    scrubTargetTime = state.currentTime
-                    lastDragAngle = atan2(gesture.startLocation.y - center.y, gesture.startLocation.x - center.x)
-                    lastTranslationWidth = 0
-                    NSCursor.closedHand.set()
-                }
-
-                let dx = gesture.location.x - center.x
-                let dy = gesture.location.y - center.y
-                let dist = hypot(dx, dy)
-                let currentAngle = atan2(dy, dx)
-
-                let deltaSeconds: Double
-                let deltaDegrees: Double
-                if dist > 20, let prev = lastDragAngle {
-                    var deltaRad = currentAngle - prev
-                    if deltaRad > .pi { deltaRad -= 2 * .pi }
-                    if deltaRad < -.pi { deltaRad += 2 * .pi }
-                    deltaDegrees = deltaRad * 180.0 / .pi
-                    deltaSeconds = (deltaRad / (2 * .pi)) * 12.0
-                } else {
-                    let deltaW = Double(gesture.translation.width - lastTranslationWidth)
-                    deltaDegrees = deltaW * 1.1
-                    deltaSeconds = deltaW * 0.05
-                }
-
-                lastDragAngle = currentAngle
-                lastTranslationWidth = gesture.translation.width
-                scrubAngleOffset += deltaDegrees
-
-                let maxDur = state.duration > 0 ? state.duration : .greatestFiniteMagnitude
-                let nextTime = min(maxDur, max(0, scrubTargetTime + deltaSeconds))
-                scrubTargetTime = nextTime
-                viewModel.seek(deck, to: nextTime)
-            }
-            .onEnded { _ in
-                platterPhysics.angle = (platterPhysics.angle + scrubAngleOffset).truncatingRemainder(dividingBy: 360.0)
-                platterPhysics.lastTimestamp = nil
-                isScrubbing = false
-                lastDragAngle = nil
-                lastTranslationWidth = 0
-                scrubAngleOffset = 0
-                NSCursor.arrow.set()
-            }
     }
 
     fileprivate nonisolated static func drawArchitecturalBezel(
@@ -663,45 +518,28 @@ public struct DeckView: View {
         )
     }
 
-    // MARK: - Big Transport + 4 Hot Cue Pads (58pt tall)
+    // MARK: - Big 3D Hardware Transport + 4 RGB LED Hot Cue Pads (58pt tall)
 
     private var transport: some View {
-        let playShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let cueShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             Button { viewModel.togglePlayPause(deck) } label: {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(state.isPlaying ? Color.black : Color.white)
-                    .frame(width: 72, height: 58)
-                    .background(
-                        state.isPlaying ? Color.white.opacity(0.94) : Color.clear,
-                        in: playShape
-                    )
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(state.isPlaying ? GlassPalette.ledGreen : Color.white.opacity(0.92))
+                    .frame(width: 68, height: 58)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: playShape)
-            .overlay {
-                playShape
-                    .strokeBorder(Color.white.opacity(state.isPlaying ? 0.75 : 0.28), lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledGreen, isActive: state.isPlaying, cornerRadius: 14)
             .help(state.isPlaying ? "Pause" : "Play")
 
             Button { viewModel.cueReturn(deck) } label: {
                 Text("CUE")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 66, height: 58)
+                    .font(.system(size: 13.5, weight: .black, design: .rounded))
+                    .foregroundStyle(state.hotCues[0] != nil ? GlassPalette.ledAmber : Color.white.opacity(0.88))
+                    .frame(width: 62, height: 58)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: cueShape)
-            .overlay {
-                cueShape
-                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: state.hotCues[0] != nil, cornerRadius: 14)
             .help("Return to Cue Point")
 
             ForEach(0..<4, id: \.self) { slot in
@@ -713,46 +551,36 @@ public struct DeckView: View {
     private func hotCuePad(_ slot: Int) -> some View {
         let cue = state.hotCues[slot]
         let isAssigned = cue != nil
-        let dotPalette: [Color] = [
-            accent,
-            Color(red: 0.42, green: 0.80, blue: 0.65),
-            Color(red: 0.92, green: 0.74, blue: 0.44),
-            secondary
+        let ledPalette: [Color] = [
+            GlassPalette.ledBlue,
+            GlassPalette.ledGreen,
+            GlassPalette.ledAmber,
+            GlassPalette.ledRed
         ]
-        let dotColor = dotPalette[slot % dotPalette.count]
+        let padLED = ledPalette[slot % ledPalette.count]
         let timeLabel = cue.map { Self.format($0.positionSeconds) } ?? "--:--"
-        let numberColor: Color = isAssigned ? .white : .white.opacity(0.75)
-        let timeColor: Color = isAssigned ? .white.opacity(0.82) : .white.opacity(0.45)
-        let padShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let borderOpacity = isAssigned ? 0.42 : 0.20
+        let numberColor: Color = isAssigned ? padLED : .white.opacity(0.75)
+        let timeColor: Color = isAssigned ? .white.opacity(0.90) : .white.opacity(0.45)
         let helpText = isAssigned ? "Jump to Hot Cue \(slot + 1) (right-click to clear)" : "Set Hot Cue \(slot + 1)"
 
         return Button { viewModel.triggerHotCue(deck, slot: slot) } label: {
             VStack(spacing: 2) {
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(dotColor.opacity(isAssigned ? 1.0 : 0.35))
+                        .fill(padLED.opacity(isAssigned ? 1.0 : 0.40))
                         .frame(width: 6, height: 6)
                     Text("\(slot + 1)")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(size: 15, weight: .black, design: .rounded))
                         .foregroundStyle(numberColor)
                 }
                 Text(timeLabel)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(timeColor)
             }
             .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
         }
-        .buttonStyle(.plain)
-        .glassEffect(
-            .regular.tint(isAssigned ? dotColor.opacity(0.10) : nil).interactive(),
-            in: padShape
-        )
-        .overlay {
-            padShape
-                .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.75)
-                .allowsHitTesting(false)
-        }
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: padLED, isActive: isAssigned, cornerRadius: 12)
         .contextMenu {
             Button("Clear Hot Cue \(slot + 1)", role: .destructive) {
                 viewModel.clearHotCue(deck, slot: slot)
@@ -851,7 +679,6 @@ public struct DeckView: View {
 
     private var fxRackStrip: some View {
         let trayShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let toggleShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let rawSlots = viewModel.settings.favoriteFXSlots
         let slots = rawSlots.count >= 4 ? Array(rawSlots.prefix(4)) : DeckFXMode.defaultFavoriteSlots
 
@@ -871,15 +698,12 @@ public struct DeckView: View {
                                 viewModel.updateDeckParams(deck) { $0.fxBeatFraction = fraction }
                             } label: {
                                 Text(label)
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
                                     .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
                                     .frame(width: 34, height: 34)
-                                    .liquidGlassPill(
-                                        tint: isSelected ? fxAccent.opacity(0.24) : nil,
-                                        interactive: true
-                                    )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(Hardware3DButtonStyle())
+                            .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: isSelected, cornerRadius: 9)
                         }
                     }
 
@@ -895,14 +719,14 @@ public struct DeckView: View {
                             Image(systemName: "square.grid.2x2")
                                 .font(.system(size: 10.5, weight: .semibold))
                             Text("20 FX")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .frame(height: 34)
-                        .liquidGlassPill(tint: nil, interactive: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Hardware3DButtonStyle())
+                    .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: showAllFXPopover, cornerRadius: 10)
                     .popover(isPresented: $showAllFXPopover, arrowEdge: .top) {
                         AllStudioFXPopover(
                             deck: deck,
@@ -926,7 +750,7 @@ public struct DeckView: View {
                 range: 0...1,
                 defaultValue: 0.35,
                 isBipolar: false,
-                accentColor: fxAccent,
+                accentColor: GlassPalette.ledBlue,
                 size: 52
             )
 
@@ -934,25 +758,16 @@ public struct DeckView: View {
                 viewModel.updateDeckParams(deck) { $0.fxEnabled.toggle() }
             } label: {
                 Text(params.fxEnabled ? "FX ON" : "FX OFF")
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(params.fxEnabled ? Color.black : Color.white)
+                    .font(.system(size: 12.5, weight: .black, design: .rounded))
+                    .foregroundStyle(params.fxEnabled ? GlassPalette.ledRed : Color.white.opacity(0.88))
                     .frame(width: 76, height: 50)
-                    .background(
-                        params.fxEnabled ? Color.white.opacity(0.92) : Color.clear,
-                        in: toggleShape
-                    )
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: toggleShape)
-            .overlay {
-                toggleShape
-                    .strokeBorder(Color.white.opacity(params.fxEnabled ? 0.72 : 0.25), lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: GlassPalette.ledRed, isActive: params.fxEnabled, cornerRadius: 14)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.20), in: trayShape)
+        .background(Color.black.opacity(0.28), in: trayShape)
         .overlay {
             trayShape
                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
@@ -962,11 +777,7 @@ public struct DeckView: View {
 
     private func fxSlotButton(idx: Int, mode: DeckFXMode) -> some View {
         let isSelected = params.fxMode == mode
-        let slotShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        let fillAlpha: Double = isSelected ? (params.fxEnabled ? 0.22 : 0.14) : 0.0
-        let borderColor: Color = isSelected
-            ? (params.fxEnabled ? fxAccent.opacity(0.85) : Color.white.opacity(0.55))
-            : Color.white.opacity(0.16)
+        let slotLED: Color = params.fxEnabled ? GlassPalette.ledGreen : GlassPalette.ledBlue
         let labelColor: Color = isSelected ? .white : Color.white.opacity(0.76)
 
         return Button {
@@ -979,24 +790,18 @@ public struct DeckView: View {
             VStack(spacing: 3) {
                 Image(systemName: mode.symbolName)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isSelected ? fxAccent : Color.white.opacity(0.75))
+                    .foregroundStyle(isSelected ? slotLED : Color.white.opacity(0.75))
                 Text(mode.shortName)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46)
-            .background(Color.white.opacity(fillAlpha), in: slotShape)
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: slotShape)
-        .overlay {
-            slotShape
-                .strokeBorder(borderColor, lineWidth: isSelected ? 1.0 : 0.7)
-                .allowsHitTesting(false)
-        }
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: slotLED, isActive: isSelected, cornerRadius: 11)
         .contextMenu {
             ForEach(DeckFXCategory.allCases, id: \.self) { category in
                 Menu(category.rawValue) {
@@ -1088,24 +893,47 @@ public struct DeckView: View {
         return false
     }
 
-    private func loadLocalArtwork() async {
-        guard case .localFile(let path) = state.track?.source else {
-            localArtworkImage = nil
+    private func loadResolvedArtwork() async {
+        guard let track = state.track else {
+            resolvedArtworkNSImage = nil
             return
         }
-        let url = URL(fileURLWithPath: path)
-        let artworkData: Data? = await Task.detached(priority: .utility) {
-            let asset = AVURLAsset(url: url)
-            guard let metadata = try? await asset.load(.commonMetadata) else { return nil }
-            for item in metadata where item.commonKey == .commonKeyArtwork {
-                if let data = try? await item.load(.dataValue) {
-                    return data
+
+        if case .localFile(let path) = track.source {
+            let url = URL(fileURLWithPath: path)
+            let artworkData: Data? = await Task.detached(priority: .utility) {
+                let asset = AVURLAsset(url: url)
+                guard let metadata = try? await asset.load(.commonMetadata) else { return nil }
+                for item in metadata where item.commonKey == .commonKeyArtwork {
+                    if let data = try? await item.load(.dataValue) {
+                        return data
+                    }
+                }
+                return nil
+            }.value
+            if !Task.isCancelled {
+                resolvedArtworkNSImage = artworkData.flatMap { NSImage(data: $0) }
+            }
+            return
+        }
+
+        if let rawURL = track.artworkURL, !rawURL.isEmpty {
+            let candidates = [Self.highResArtworkURL(from: rawURL), URL(string: rawURL)].compactMap { $0 }
+            for url in candidates {
+                if Task.isCancelled { return }
+                if let (data, response) = try? await URLSession.shared.data(from: url),
+                   (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
+                   let img = NSImage(data: data) {
+                    if !Task.isCancelled {
+                        resolvedArtworkNSImage = img
+                    }
+                    return
                 }
             }
-            return nil
-        }.value
+        }
+
         if !Task.isCancelled {
-            localArtworkImage = artworkData.flatMap { NSImage(data: $0) }
+            resolvedArtworkNSImage = nil
         }
     }
 
@@ -1132,50 +960,48 @@ public struct DeckView: View {
 
 @MainActor
 private struct DeckArtworkView: View {
+    let artworkImage: NSImage?
     let artworkURL: String?
-    let localArtwork: NSImage?
+    let size: CGFloat
     let cornerRadius: CGFloat
     let placeholderSize: CGFloat
     let accent: Color
-    let showPlaceholderIcon: Bool
 
     var body: some View {
-        Group {
-            if let localArtwork {
-                Image(nsImage: localArtwork)
-                    .resizable()
-                    .scaledToFill()
-            } else if let highResURL = DeckView.highResArtworkURL(from: artworkURL) {
-                AsyncImage(url: highResURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        placeholder
+        Color.clear
+            .frame(width: size, height: size)
+            .overlay {
+                if let artworkImage {
+                    Image(nsImage: artworkImage)
+                        .resizable()
+                        .scaledToFill()
+                } else if let highResURL = DeckView.highResArtworkURL(from: artworkURL) {
+                    AsyncImage(url: highResURL) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                        default:
+                            placeholder
+                        }
                     }
+                } else {
+                    placeholder
                 }
-            } else {
-                placeholder
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
-    @ViewBuilder
     private var placeholder: some View {
-        if showPlaceholderIcon {
-            ZStack {
-                LinearGradient(
-                    colors: [Color.white.opacity(0.09), accent.opacity(0.10), Color.black.opacity(0.28)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                Image(systemName: "music.note")
-                    .font(.system(size: placeholderSize, weight: .light))
-                    .foregroundStyle(Color.white.opacity(0.48))
-            }
-        } else {
-            Color.clear
+        ZStack {
+            LinearGradient(
+                colors: [Color.white.opacity(0.09), accent.opacity(0.10), Color.black.opacity(0.28)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Image(systemName: "music.note")
+                .font(.system(size: placeholderSize, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.48))
         }
     }
 }
@@ -1202,36 +1028,7 @@ private struct MiniEqualizerBars: View {
     }
 }
 
-// MARK: - Isolated 120fps platter physics & 60Hz telemetry observers
-
-@MainActor
-private final class PlatterPhysicsState {
-    var angle: Double = 0
-    var velocity: Double = 0 // degrees/sec (200 deg/s ~= 33.3 RPM)
-    var lastTimestamp: TimeInterval? = nil
-
-    func advance(to now: TimeInterval, isPlaying: Bool, playbackRate: Double, isScrubbing: Bool) -> Double {
-        defer { lastTimestamp = now }
-        guard let last = lastTimestamp else { return angle }
-        let dt = min(0.05, max(0, now - last))
-        guard dt > 0 else { return angle }
-
-        if isScrubbing {
-            velocity = 0
-            return angle
-        }
-
-        let targetVelocity = isPlaying ? (200.0 * playbackRate) : 0.0
-        let response = isPlaying ? 18.0 : 11.0
-        let alpha = 1.0 - exp(-response * dt)
-        velocity += (targetVelocity - velocity) * alpha
-        if !isPlaying && abs(velocity) < 0.05 {
-            velocity = 0
-        }
-        angle = (angle + velocity * dt).truncatingRemainder(dividingBy: 360.0)
-        return angle
-    }
-}
+// MARK: - Isolated 60Hz telemetry observers
 
 @MainActor
 private struct PlatterBezelTelemetryHost: View {

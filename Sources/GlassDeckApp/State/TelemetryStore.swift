@@ -1,13 +1,14 @@
 import Foundation
 import Combine
+import QuartzCore
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Isolated 60 Hz telemetry store for meters, waveforms, and recording timer.
+/// Isolated telemetry store for meters, 120fps circular waveform buffers, and recording timer.
 ///
-/// Observing this directly inside leaf meter/waveform views prevents 60 Hz
-/// `objectWillChange` broadcasts from re-diffing `MainConsoleView`,
-/// `MixerCenterView`, `DeckView`, or `LibraryDrawerView`.
+/// Native `CADisplayLink` waveform views read `copyRecentSlices(for:count:)`,
+/// `sliceGeneration`, and `lastSliceTimestamp` directly without triggering SwiftUI
+/// `objectWillChange` diffs on `MainConsoleView` or `LibraryDrawerView`.
 @MainActor
 public final class TelemetryStore: ObservableObject {
     @Published public var masterPeakLeft: Float = 0
@@ -18,7 +19,34 @@ public final class TelemetryStore: ObservableObject {
     @Published public var waveformHistoryB: [WaveformSlice] = Array(repeating: WaveformSlice(), count: 240)
     @Published public var recordingDuration: Double = 0
 
+    public private(set) var sliceGeneration: UInt64 = 0
+    public private(set) var lastSliceTimestamp: CFTimeInterval = CACurrentMediaTime()
+
+    private static let ringCapacity = 240
+    private var ringA: [WaveformSlice] = Array(repeating: WaveformSlice(), count: TelemetryStore.ringCapacity)
+    private var ringB: [WaveformSlice] = Array(repeating: WaveformSlice(), count: TelemetryStore.ringCapacity)
+    private var writeIndexA: Int = 0
+    private var writeIndexB: Int = 0
+
     public init() {}
+
+    /// Returns up to `count` most recent live slices in chronological order (oldest → newest)
+    /// without subscribing to SwiftUI `ObservableObject` updates.
+    public func copyRecentSlices(for deck: DeckID, count: Int) -> [WaveformSlice] {
+        let clampedCount = min(max(count, 0), Self.ringCapacity)
+        guard clampedCount > 0 else { return [] }
+
+        let ring = deck == .a ? ringA : ringB
+        let writeIdx = deck == .a ? writeIndexA : writeIndexB
+        var result: [WaveformSlice] = []
+        result.reserveCapacity(clampedCount)
+
+        let start = (writeIdx - clampedCount + Self.ringCapacity) % Self.ringCapacity
+        for offset in 0..<clampedCount {
+            result.append(ring[(start + offset) % Self.ringCapacity])
+        }
+        return result
+    }
 
     public func update(from snapshot: EngineTelemetrySnapshot, isPlayingA: Bool, isPlayingB: Bool) {
         let hasSignal = isPlayingA
@@ -51,6 +79,13 @@ public final class TelemetryStore: ObservableObject {
             return
         }
 
+        ringA[writeIndexA] = snapshot.latestSliceA
+        writeIndexA = (writeIndexA + 1) % Self.ringCapacity
+        ringB[writeIndexB] = snapshot.latestSliceB
+        writeIndexB = (writeIndexB + 1) % Self.ringCapacity
+        sliceGeneration &+= 1
+        lastSliceTimestamp = CACurrentMediaTime()
+
         masterPeakLeft = snapshot.masterPeakLeft
         masterPeakRight = snapshot.masterPeakRight
         meterA = snapshot.deckA
@@ -61,13 +96,13 @@ public final class TelemetryStore: ObservableObject {
             recordingDuration = 0
         }
 
-        if waveformHistoryA.count >= 240 {
-            waveformHistoryA.removeFirst(waveformHistoryA.count - 239)
+        if waveformHistoryA.count >= Self.ringCapacity {
+            waveformHistoryA.removeFirst(waveformHistoryA.count - (Self.ringCapacity - 1))
         }
         waveformHistoryA.append(snapshot.latestSliceA)
 
-        if waveformHistoryB.count >= 240 {
-            waveformHistoryB.removeFirst(waveformHistoryB.count - 239)
+        if waveformHistoryB.count >= Self.ringCapacity {
+            waveformHistoryB.removeFirst(waveformHistoryB.count - (Self.ringCapacity - 1))
         }
         waveformHistoryB.append(snapshot.latestSliceB)
     }
