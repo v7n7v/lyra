@@ -756,14 +756,16 @@ public struct LibraryDrawerView: View {
                 .liquidGlassPill(tint: nil, interactive: true)
             }
 
-            Picker("Library Tab", selection: $viewModel.selectedLibraryTab) {
-                Text("YouTube Music").tag(LibraryTab.youtubeMusic)
-                Text("Local Files").tag(LibraryTab.localFiles)
-                Text("Mix History").tag(LibraryTab.history)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 420)
+            HardwareSegmented(
+                selection: $viewModel.selectedLibraryTab,
+                options: [
+                    (value: LibraryTab.youtubeMusic, label: "YouTube Music"),
+                    (value: LibraryTab.localFiles, label: "Local Files"),
+                    (value: LibraryTab.history, label: "Mix History")
+                ],
+                height: 26
+            )
+            .frame(maxWidth: 400)
 
             Spacer()
 
@@ -855,14 +857,12 @@ public struct LibraryDrawerView: View {
 
     private var ytCrateToolbar: some View {
         HStack(spacing: 8) {
-            Picker("YT Layout", selection: $layoutMode) {
-                ForEach(YTMusicLayoutMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 190)
+            HardwareSegmented(
+                selection: $layoutMode,
+                options: YTMusicLayoutMode.allCases.map { (value: $0, label: $0.rawValue) },
+                height: 22
+            )
+            .frame(width: 200)
 
             quickSectionPill("Playlists", url: "https://music.youtube.com/library/playlists")
             quickSectionPill("Liked", url: "https://music.youtube.com/playlist?list=LM")

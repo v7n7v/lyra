@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import GlassDeckCore
 @testable import GlassDeckDSP
@@ -773,6 +774,36 @@ final class GlassDeckDSPTests: XCTestCase {
                 XCTAssertLessThan(abs(l[0] - prevLastSampleL), 1.5, "step \(step) boundary jump")
             }
             prevLastSampleL = l[blockFrames - 1]
+        }
+    }
+
+    // MARK: - Local file decoding
+
+    private func writeTestWAV(sampleRate: Double, seconds: Double) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glassdeck-\(Int(sampleRate))-\(UUID().uuidString).wav")
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let frames = Int(sampleRate * seconds)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for ch in 0..<2 {
+            let data = buffer.floatChannelData![ch]
+            for i in 0..<frames { data[i] = 0.4 * Float(sin(2 * Double.pi * 440 * Double(i) / sampleRate)) }
+        }
+        try file.write(from: buffer)
+        file.close()
+        return url
+    }
+
+    func testLocalPlayerLoadsFullLengthAt48kAnd44k() throws {
+        for rate in [48000.0, 44100.0] {
+            let url = try writeTestWAV(sampleRate: rate, seconds: 3.0)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let player = LocalDeckPlayer()
+            let overview = try player.load(url: url)
+            XCTAssertEqual(overview.duration, 3.0, accuracy: 0.02, "source rate \(rate)")
+            XCTAssertTrue(player.isLoaded)
         }
     }
 }

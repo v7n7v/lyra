@@ -69,45 +69,58 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         var interleaved: [Float] = []
         interleaved.reserveCapacity(Int(Double(file.length) * ratio) * 2 + 8192)
 
-        var reachedEOF = false
-        while !reachedEOF {
-            guard let sourceBuffer = AVAudioPCMBuffer(
-                pcmFormat: sourceFormat, frameCapacity: sourceChunkFrames
-            ) else { break }
-            try file.read(into: sourceBuffer, frameCount: sourceChunkFrames)
-            if sourceBuffer.frameLength == 0 { reachedEOF = true }
+        guard let sourceBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: sourceChunkFrames),
+              let outputBuffer = AVAudioPCMBuffer(
+                  pcmFormat: targetFormat,
+                  frameCapacity: AVAudioFrameCount((Double(sourceChunkFrames) * ratio).rounded(.up)) + 2048
+              ) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioFormatUnsupportedDataFormatError), userInfo: [
+                NSLocalizedDescriptionKey: "LocalDeckPlayer: cannot allocate decode buffers"
+            ])
+        }
 
-            let outputCapacity = AVAudioFrameCount(
-                (Double(sourceBuffer.frameLength) * ratio).rounded(.up)
-            ) + 1024
-            guard let outputBuffer = AVAudioPCMBuffer(
-                pcmFormat: targetFormat, frameCapacity: outputCapacity
-            ) else { break }
+        func appendOutput() {
+            if let channel = outputBuffer.floatChannelData?[0], outputBuffer.frameLength > 0 {
+                interleaved.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(outputBuffer.frameLength) * 2))
+            }
+        }
 
-            var consumed = false
+        // Feed the converter one chunk per call. Between chunks the input block
+        // reports `.noDataNow` (NOT `.endOfStream`, which would latch the
+        // converter's end state and silently drop every later chunk when
+        // resampling, e.g. 44.1 kHz MP3s). Reads are bounded by the file length
+        // because `AVAudioFile.read` throws when asked to read at EOF.
+        let totalFrames = file.length
+        while file.framePosition < totalFrames {
+            let remaining = totalFrames - file.framePosition
+            try file.read(into: sourceBuffer, frameCount: AVAudioFrameCount(min(Int64(sourceChunkFrames), remaining)))
+            if sourceBuffer.frameLength == 0 { break }
+
+            var handedOver = false
             var conversionError: NSError?
-            let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
-                if consumed {
-                    outStatus.pointee = .endOfStream
+            let status = converter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
+                if handedOver {
+                    outStatus.pointee = .noDataNow
                     return nil
                 }
-                consumed = true
-                // Also true on the final, zero-length read: handing the
-                // converter an empty buffer plus endOfStream on the next
-                // call flushes its resampler tail.
+                handedOver = true
                 outStatus.pointee = .haveData
                 return sourceBuffer
             }
-            converter.convert(to: outputBuffer, error: &conversionError, withInputFrom: inputBlock)
-            if let conversionError { throw conversionError }
-            if let channel = outputBuffer.floatChannelData?[0], outputBuffer.frameLength > 0 {
-                interleaved.append(
-                    contentsOf: UnsafeBufferPointer(
-                        start: channel, count: Int(outputBuffer.frameLength) * 2
-                    )
-                )
+            if status == .error, let conversionError { throw conversionError }
+            appendOutput()
+        }
+
+        // Drain the resampler tail.
+        while true {
+            var conversionError: NSError?
+            let status = converter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
+                outStatus.pointee = .endOfStream
+                return nil
             }
-            if reachedEOF { break }
+            if status == .error, let conversionError { throw conversionError }
+            appendOutput()
+            if status == .endOfStream || outputBuffer.frameLength == 0 { break }
         }
 
         let frameCount = interleaved.count / 2

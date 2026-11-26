@@ -186,6 +186,31 @@ public final class StudioViewModel: ObservableObject {
 
         castManager.attachEngine(engine)
         castManager.startDiscovery()
+
+        // Developer test hooks (inert unless the env var is set):
+        //   GLASSDECK_AUTOLOAD_A / GLASSDECK_AUTOLOAD_B=<audio file>  load + play a local file
+        //   GLASSDECK_AUTOPLAY=1                                      press play on loaded decks
+        let env = ProcessInfo.processInfo.environment
+        let autoloads = [(DeckID.a, "GLASSDECK_AUTOLOAD_A"), (DeckID.b, "GLASSDECK_AUTOLOAD_B")]
+            .compactMap { deck, key in env[key].map { (deck, $0) } }
+            .filter { FileManager.default.fileExists(atPath: $0.1) }
+        if env["GLASSDECK_AUTOPLAY"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                guard let self else { return }
+                for deck in DeckID.allCases where !self.deckState(deck).isPlaying && self.deckState(deck).track != nil {
+                    self.togglePlayPause(deck)
+                }
+            }
+        }
+        if !autoloads.isEmpty {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                for (deck, path) in autoloads {
+                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: true)
+                }
+            }
+        }
     }
 
     public func shutdown() {

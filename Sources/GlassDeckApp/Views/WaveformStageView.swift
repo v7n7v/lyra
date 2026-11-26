@@ -362,6 +362,15 @@ private struct SmoothWaveformRepresentable: NSViewRepresentable {
     }
 }
 
+/// GPU-composited scrolling waveform.
+///
+/// Nothing is redrawn per frame. Bars are rasterized once into layer bitmaps and
+/// the display link only moves `stripContainer` (and, in live mode, the
+/// playhead), so each frame is a single cheap transform the compositor applies
+/// to cached textures — the same approach that makes Mixxx/Serato waveforms smooth.
+/// - Local tracks: the full overview is rendered once into one strip.
+/// - Live streams: slices land in small 8-slice tiles; only the newest tile is
+///   re-rasterized when telemetry pushes a slice (~60 Hz, ~1 KB of drawing).
 @MainActor
 private final class SmoothWaveformNSView: NSView {
     private var deck: DeckID = .a
@@ -376,28 +385,82 @@ private final class SmoothWaveformNSView: NSView {
     private var syncWallTime: CFTimeInterval = CACurrentMediaTime()
     private var lastObservedLiveTime: Double = 0
     private var lastObservedLiveWall: CFTimeInterval = CACurrentMediaTime()
-    private var lastGeneration: UInt64 = 0
     private var idleGraceUntil: CFTimeInterval = 0
     private var displayLink: CADisplayLink?
 
-    // Pre-allocated RGB hardware colors (#1D6BFF, #10E0A0, #FFB84D, #FF2E47).
+    // Layer tree
+    private let horizonLayer = CALayer()
+    private let guideLayers = [CALayer(), CALayer()]
+    private let stripContainer = CALayer()
+    private let overviewStrip = CALayer()
+    private let playheadGlow = CALayer()
+    private let playheadCore = CALayer()
+
+    // Overview cache
+    private var overviewKey = ""
+    private var overviewStripWidth: CGFloat = 0
+
+    // Live tile cache (indices are "shifted" slice indices: s = generation + ring index)
+    private static let liveWindow = 240
+    private static let tileSlices = 8
+    private var liveTiles: [Int: CALayer] = [:]
+    private var tilePool: [CALayer] = []
+    private var liveBase: Int = 0
+    private var liveColumnWidth: CGFloat = 0
+    private var renderedGeneration: UInt64?
+    private var liveLayoutKey = ""
+
+    // Hardware RGB palette (#1D6BFF, #10E0A0, #FFB84D, white transients).
     private let lowCGColor = NSColor(srgbRed: 0.114, green: 0.420, blue: 1.0, alpha: 0.88).cgColor
     private let midCGColor = NSColor(srgbRed: 0.063, green: 0.878, blue: 0.627, alpha: 0.90).cgColor
     private let highCGColor = NSColor(srgbRed: 1.0, green: 0.722, blue: 0.302, alpha: 0.92).cgColor
     private let transientCGColor = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.90).cgColor
-    private let horizonCGColor = NSColor(white: 1.0, alpha: 0.14).cgColor
-    private let guideCGColor = NSColor(white: 1.0, alpha: 0.05).cgColor
-    private let laserGlowCGColor = NSColor(srgbRed: 1.0, green: 0.180, blue: 0.278, alpha: 0.45).cgColor
-    private let laserCoreCGColor = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.96).cgColor
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
+        commonInit()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        commonInit()
+    }
+
+    private func commonInit() {
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        guard let root = layer else { return }
+        root.masksToBounds = true
+
+        horizonLayer.backgroundColor = NSColor(white: 1.0, alpha: 0.12).cgColor
+        root.addSublayer(horizonLayer)
+        for guide in guideLayers {
+            guide.backgroundColor = NSColor(white: 1.0, alpha: 0.05).cgColor
+            guide.isHidden = true
+            root.addSublayer(guide)
+        }
+
+        stripContainer.anchorPoint = .zero
+        root.addSublayer(stripContainer)
+        overviewStrip.anchorPoint = .zero
+        overviewStrip.contentsGravity = .resize
+        stripContainer.addSublayer(overviewStrip)
+
+        playheadGlow.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 0.42).cgColor
+        playheadGlow.cornerRadius = 2
+        playheadCore.backgroundColor = NSColor(white: 1.0, alpha: 0.96).cgColor
+        root.addSublayer(playheadGlow)
+        root.addSublayer(playheadCore)
+
+        disableImplicitAnimations(on: [horizonLayer, stripContainer, overviewStrip, playheadGlow, playheadCore] + guideLayers)
+    }
+
+    private func disableImplicitAnimations(on layers: [CALayer]) {
+        let none: [String: CAAction] = [
+            "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(),
+            "hidden": NSNull(), "transform": NSNull(), "opacity": NSNull(), "sublayers": NSNull()
+        ]
+        for l in layers { l.actions = none }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -409,9 +472,16 @@ private final class SmoothWaveformNSView: NSView {
             displayLink = nil
         } else {
             ensureDisplayLink()
+            rebuildIfNeeded(force: true)
+            updateFrame()
             updateDisplayLinkPauseState()
-            needsDisplay = true
         }
+    }
+
+    override func layout() {
+        super.layout()
+        rebuildIfNeeded(force: false)
+        updateFrame()
     }
 
     isolated deinit {
@@ -429,13 +499,6 @@ private final class SmoothWaveformNSView: NSView {
         isPlaying: Bool,
         expandedMode: Bool
     ) {
-        let shouldRedraw = self.deck != deck
-            || self.isPlaying != isPlaying
-            || self.expandedMode != expandedMode
-            || abs(self.currentTime - currentTime) > 0.01
-            || abs(self.duration - duration) > 0.01
-            || (self.overview?.duration != overview?.duration)
-
         self.deck = deck
         self.telemetry = telemetry
         self.fallbackHistory = fallbackHistory
@@ -446,16 +509,13 @@ private final class SmoothWaveformNSView: NSView {
         self.expandedMode = expandedMode
         self.syncWallTime = CACurrentMediaTime()
 
-        let genChanged = (telemetry?.sliceGeneration ?? 0) != lastGeneration
-        if isPlaying || genChanged {
+        if isPlaying || (telemetry?.sliceGeneration ?? 0) != renderedGeneration {
             idleGraceUntil = syncWallTime + 0.35
         }
         ensureDisplayLink()
+        rebuildIfNeeded(force: false)
+        updateFrame()
         updateDisplayLinkPauseState()
-        if shouldRedraw || genChanged {
-            lastGeneration = telemetry?.sliceGeneration ?? 0
-            needsDisplay = true
-        }
     }
 
     private func ensureDisplayLink() {
@@ -467,103 +527,267 @@ private final class SmoothWaveformNSView: NSView {
     }
 
     private func updateDisplayLinkPauseState() {
-        let now = CACurrentMediaTime()
-        let active = isPlaying || now < idleGraceUntil
+        let active = isPlaying || CACurrentMediaTime() < idleGraceUntil
         displayLink?.isPaused = !active
     }
 
     @objc private func onDisplayLink(_ link: CADisplayLink) {
-        let now = CACurrentMediaTime()
-        if let telemetry, telemetry.sliceGeneration != lastGeneration {
-            lastGeneration = telemetry.sliceGeneration
-            if isPlaying {
-                idleGraceUntil = now + 0.35
-            }
+        if let telemetry, telemetry.sliceGeneration != renderedGeneration, isPlaying {
+            idleGraceUntil = CACurrentMediaTime() + 0.35
         }
-        needsDisplay = true
+        updateFrame()
         updateDisplayLinkPauseState()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let width = bounds.width
-        let height = bounds.height
-        guard width > 2, height > 2 else { return }
+    private var hasOverview: Bool { !(overview?.slices.isEmpty ?? true) }
 
-        let midY = height * 0.5
+    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0 }
+
+    // MARK: Static geometry + cached rasters
+
+    private func rebuildIfNeeded(force: Bool) {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 2, h > 2 else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        horizonLayer.frame = CGRect(x: 0, y: (h - 0.75) * 0.5, width: w, height: 0.75)
+        for (i, factor) in [CGFloat(0.25), CGFloat(0.75)].enumerated() {
+            guideLayers[i].frame = CGRect(x: 0, y: h * factor, width: w, height: 0.75)
+            guideLayers[i].isHidden = !expandedMode
+        }
+        playheadGlow.bounds = CGRect(x: 0, y: 0, width: 4, height: h - 2)
+        playheadCore.bounds = CGRect(x: 0, y: 0, width: 1.5, height: h - 2)
+        stripContainer.bounds = CGRect(x: 0, y: 0, width: 1, height: h)
+
+        if hasOverview, let overview {
+            clearLiveTiles()
+            let total = overview.slices.count
+            let windowCount = min(total, expandedMode ? max(240, total / 6) : max(240, total / 8))
+            let colW = w / CGFloat(max(1, windowCount))
+            let key = "\(overview.path)|\(total)|\(overview.duration)|\(Int(w))x\(Int(h))|\(expandedMode)|\(scale)"
+            if force || key != overviewKey {
+                overviewKey = key
+                overviewStripWidth = colW * CGFloat(total)
+                overviewStrip.isHidden = false
+                overviewStrip.frame = CGRect(x: 0, y: 0, width: overviewStripWidth, height: h)
+                overviewStrip.contents = rasterize(slices: overview.slices, columnWidth: colW, height: h, smooth: true)
+            }
+        } else if telemetry == nil {
+            clearLiveTiles()
+            let slices = Array(fallbackHistory.suffix(Self.liveWindow))
+            let colW = w / CGFloat(max(1, slices.count))
+            let key = "fallback|\(slices.count)|\(Int(w))x\(Int(h))"
+            if force || key != overviewKey {
+                overviewKey = key
+                overviewStripWidth = w
+                overviewStrip.isHidden = false
+                overviewStrip.frame = CGRect(x: 0, y: 0, width: w, height: h)
+                overviewStrip.contents = slices.isEmpty ? nil : rasterize(slices: slices, columnWidth: colW, height: h, smooth: true)
+            }
+        } else {
+            if !overviewKey.isEmpty {
+                overviewKey = ""
+                overviewStrip.contents = nil
+                overviewStrip.isHidden = true
+            }
+            let layoutKey = "\(Int(w))x\(Int(h))|\(expandedMode)|\(scale)"
+            if force || layoutKey != liveLayoutKey {
+                liveLayoutKey = layoutKey
+                liveColumnWidth = w / CGFloat(Self.liveWindow)
+                clearLiveTiles()
+                renderedGeneration = nil
+            }
+        }
+
+        CATransaction.commit()
+    }
+
+    private func clearLiveTiles() {
+        for (_, tile) in liveTiles {
+            tile.removeFromSuperlayer()
+            tile.contents = nil
+            tilePool.append(tile)
+        }
+        liveTiles.removeAll()
+    }
+
+    // MARK: Per-frame update (transform only)
+
+    private func updateFrame() {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 2, h > 2 else { return }
         let now = CACurrentMediaTime()
+        let (time, dur) = resolveLivePlayhead(now: now)
+        let progress = dur > 0 ? min(max(time / dur, 0), 1) : 0
 
-        if expandedMode {
-            ctx.setStrokeColor(guideCGColor)
-            ctx.setLineWidth(0.75)
-            for factor in [CGFloat(0.25), CGFloat(0.75)] {
-                let y = height * factor
-                ctx.move(to: CGPoint(x: 0, y: y))
-                ctx.addLine(to: CGPoint(x: width, y: y))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        let playheadX: CGFloat
+        if hasOverview {
+            // Fixed centre playhead; the whole track strip glides underneath.
+            stripContainer.position = CGPoint(x: (w * 0.5 - CGFloat(progress) * overviewStripWidth), y: 0)
+            playheadX = w * 0.5
+        } else if let telemetry {
+            updateLiveTiles(telemetry: telemetry, height: h)
+            let generation = Int(truncatingIfNeeded: telemetry.sliceGeneration)
+            let subPixel: CGFloat
+            if isPlaying {
+                let dt = max(0, min(now - telemetry.lastSliceTimestamp, 1.0 / 60.0))
+                subPixel = CGFloat(dt * 60.0) * liveColumnWidth
+            } else {
+                subPixel = 0
             }
-            ctx.strokePath()
+            let newestEnd = CGFloat(generation + Self.liveWindow - liveBase) * liveColumnWidth
+            stripContainer.position = CGPoint(x: (w - newestEnd - subPixel), y: 0)
+            playheadX = w * CGFloat(progress)
+        } else {
+            stripContainer.position = .zero
+            playheadX = w * CGFloat(progress)
         }
 
-        ctx.setStrokeColor(horizonCGColor)
-        ctx.setLineWidth(0.75)
-        ctx.move(to: CGPoint(x: 0, y: midY))
-        ctx.addLine(to: CGPoint(x: width, y: midY))
-        ctx.strokePath()
+        let midY = h * 0.5
+        playheadGlow.position = CGPoint(x: playheadX, y: midY)
+        playheadCore.position = CGPoint(x: playheadX, y: midY)
+        CATransaction.commit()
+    }
 
-        let (resolvedTime, effectiveDuration) = resolveLivePlayhead(now: now)
-        let progress = effectiveDuration > 0 ? min(max(resolvedTime / effectiveDuration, 0), 1) : 0
+    private func updateLiveTiles(telemetry: TelemetryStore, height h: CGFloat) {
+        let generation = telemetry.sliceGeneration
+        guard generation != renderedGeneration, liveColumnWidth > 0 else { return }
+        let g = Int(truncatingIfNeeded: generation)
+        let ring = telemetry.copyRecentSlices(for: deck, count: Self.liveWindow)
+        let ringStart = g + Self.liveWindow - ring.count   // shifted index of ring[0]
+        let visibleStart = g
+        let visibleEnd = g + Self.liveWindow                // exclusive
 
-        let (slices, subPixelShift) = displayedSlicesAndSubPixelShift(progress: progress, width: width, now: now)
-        if !slices.isEmpty {
-            let count = slices.count
-            let columnWidth = width / CGFloat(count)
-            let barWidth = max(columnWidth * (expandedMode ? 0.72 : 0.68), 1.0)
-            let coreWidth = max(barWidth * 0.46, 0.8)
-
-            for index in 0..<count {
-                let prev = slices[max(0, index - 1)]
-                let curr = slices[index]
-                let next = slices[min(count - 1, index + 1)]
-
-                let low = CGFloat(min(max(0.2 * prev.low + 0.6 * curr.low + 0.2 * next.low, 0), 1))
-                let mid = CGFloat(min(max(0.2 * prev.mid + 0.6 * curr.mid + 0.2 * next.mid, 0), 1))
-                let high = CGFloat(min(max(0.2 * prev.high + 0.6 * curr.high + 0.2 * next.high, 0), 1))
-
-                let x = CGFloat(index) * columnWidth + (columnWidth - barWidth) * 0.5 - subPixelShift
-                if x + barWidth < 0 || x > width { continue }
-
-                let lowH = low * height * 0.48
-                if lowH > 0.4 {
-                    fillRoundedBar(ctx: ctx, x: x, width: barWidth, midY: midY, halfH: lowH, color: lowCGColor)
-                }
-
-                let midH = mid * height * 0.40
-                if midH > 0.4 {
-                    fillRoundedBar(ctx: ctx, x: x, width: barWidth, midY: midY, halfH: midH, color: midCGColor)
-                }
-
-                let highH = high * height * 0.27
-                if highH > 0.4 {
-                    let coreX = x + (barWidth - coreWidth) * 0.5
-                    let color = high > 0.68 ? transientCGColor : highCGColor
-                    fillRoundedBar(ctx: ctx, x: coreX, width: coreWidth, midY: midY, halfH: highH, color: color)
-                }
+        // Keep container coordinates small for float precision in the render server.
+        if visibleEnd - liveBase > 20_000 || visibleStart < liveBase {
+            liveBase = (visibleStart / Self.tileSlices) * Self.tileSlices - Self.tileSlices
+            for (k, tile) in liveTiles {
+                tile.frame.origin.x = CGFloat(k * Self.tileSlices - liveBase) * liveColumnWidth
             }
         }
 
-        // Razor-sharp glowing laser playhead.
-        let playheadX = (overview != nil) ? width * 0.5 : width * CGFloat(progress)
-        ctx.setStrokeColor(laserGlowCGColor)
-        ctx.setLineWidth(4.0)
-        ctx.move(to: CGPoint(x: playheadX, y: 1))
-        ctx.addLine(to: CGPoint(x: playheadX, y: height - 1))
-        ctx.strokePath()
+        // Retire tiles that scrolled out of view.
+        let firstTile = Int((Double(visibleStart) / Double(Self.tileSlices)).rounded(.down))
+        let lastTile = Int((Double(visibleEnd - 1) / Double(Self.tileSlices)).rounded(.down))
+        for (k, tile) in liveTiles where k < firstTile - 1 {
+            tile.removeFromSuperlayer()
+            tile.contents = nil
+            tilePool.append(tile)
+            liveTiles[k] = nil
+        }
 
-        ctx.setStrokeColor(laserCoreCGColor)
-        ctx.setLineWidth(1.5)
-        ctx.move(to: CGPoint(x: playheadX, y: 1))
-        ctx.addLine(to: CGPoint(x: playheadX, y: height - 1))
-        ctx.strokePath()
+        // Re-rasterize only tiles touched by new slices (plus the previous newest
+        // slice, whose smoothing depends on its new right neighbour).
+        let dirtyFrom: Int
+        if let previous = renderedGeneration, generation > previous, generation - previous < UInt64(Self.liveWindow) {
+            dirtyFrom = Int(truncatingIfNeeded: previous) + Self.liveWindow - 1
+        } else {
+            dirtyFrom = visibleStart
+        }
+        let dirtyFirstTile = max(firstTile, Int((Double(dirtyFrom) / Double(Self.tileSlices)).rounded(.down)))
+
+        func slice(at s: Int) -> WaveformSlice {
+            let i = s - ringStart
+            return (i >= 0 && i < ring.count) ? ring[i] : WaveformSlice()
+        }
+
+        for k in firstTile...lastTile {
+            let existing = liveTiles[k]
+            guard existing == nil || k >= dirtyFirstTile else { continue }
+            let tile = existing ?? dequeueTile()
+            let s0 = k * Self.tileSlices
+            var tileSlicesData: [WaveformSlice] = []
+            tileSlicesData.reserveCapacity(Self.tileSlices + 2)
+            for s in (s0 - 1)...(s0 + Self.tileSlices) { tileSlicesData.append(slice(at: s)) }
+            tile.frame = CGRect(
+                x: CGFloat(s0 - liveBase) * liveColumnWidth,
+                y: 0,
+                width: CGFloat(Self.tileSlices) * liveColumnWidth,
+                height: h
+            )
+            tile.contents = rasterize(slices: tileSlicesData, columnWidth: liveColumnWidth, height: h, smooth: true, paddedEdges: true)
+            if existing == nil {
+                stripContainer.addSublayer(tile)
+                liveTiles[k] = tile
+            }
+        }
+        renderedGeneration = generation
+    }
+
+    private func dequeueTile() -> CALayer {
+        if let tile = tilePool.popLast() { return tile }
+        let tile = CALayer()
+        tile.contentsGravity = .resize
+        disableImplicitAnimations(on: [tile])
+        return tile
+    }
+
+    // MARK: Rasterization
+
+    /// Rasterizes bars for `slices`. With `paddedEdges`, the first and last
+    /// slices are context only (used for smoothing) and are not drawn.
+    private func rasterize(
+        slices: [WaveformSlice],
+        columnWidth colW: CGFloat,
+        height h: CGFloat,
+        smooth: Bool,
+        paddedEdges: Bool = false
+    ) -> CGImage? {
+        let drawn = paddedEdges ? max(0, slices.count - 2) : slices.count
+        guard drawn > 0, colW > 0 else { return nil }
+        let widthPts = CGFloat(drawn) * colW
+        var s = scale
+        if widthPts * s > 16_000 { s = max(1, 16_000 / widthPts) }
+        let pw = Int((widthPts * s).rounded(.up))
+        let ph = Int((h * s).rounded(.up))
+        guard pw > 0, ph > 0, let ctx = CGContext(
+            data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.scaleBy(x: s, y: s)
+
+        let midY = h * 0.5
+        let barWidth = max(colW * (expandedMode ? 0.72 : 0.68), 1.0)
+        let coreWidth = max(barWidth * 0.46, 0.8)
+        let offset = paddedEdges ? 1 : 0
+
+        for column in 0..<drawn {
+            let index = column + offset
+            let curr = slices[index]
+            let prev = smooth ? slices[max(0, index - 1)] : curr
+            let next = smooth ? slices[min(slices.count - 1, index + 1)] : curr
+            let low = CGFloat(min(max(0.2 * prev.low + 0.6 * curr.low + 0.2 * next.low, 0), 1))
+            let mid = CGFloat(min(max(0.2 * prev.mid + 0.6 * curr.mid + 0.2 * next.mid, 0), 1))
+            let high = CGFloat(min(max(0.2 * prev.high + 0.6 * curr.high + 0.2 * next.high, 0), 1))
+            let x = CGFloat(column) * colW + (colW - barWidth) * 0.5
+
+            let lowH = low * h * 0.48
+            if lowH > 0.4 { fillBar(ctx, x: x, width: barWidth, midY: midY, halfH: lowH, color: lowCGColor) }
+            let midH = mid * h * 0.40
+            if midH > 0.4 { fillBar(ctx, x: x, width: barWidth, midY: midY, halfH: midH, color: midCGColor) }
+            let highH = high * h * 0.27
+            if highH > 0.4 {
+                fillBar(ctx, x: x + (barWidth - coreWidth) * 0.5, width: coreWidth, midY: midY, halfH: highH,
+                        color: high > 0.68 ? transientCGColor : highCGColor)
+            }
+        }
+        return ctx.makeImage()
+    }
+
+    private func fillBar(_ ctx: CGContext, x: CGFloat, width: CGFloat, midY: CGFloat, halfH: CGFloat, color: CGColor) {
+        let rect = CGRect(x: x, y: midY - halfH, width: width, height: halfH * 2)
+        let radius = min(rect.width * 0.5, rect.height * 0.5)
+        ctx.setFillColor(color)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
     }
 
     private func resolveLivePlayhead(now: CFTimeInterval) -> (Double, Double) {
@@ -589,60 +813,6 @@ private final class SmoothWaveformNSView: NSView {
             return (min(effDur, max(0, currentTime + dt)), effDur)
         }
         return (currentTime, effDur)
-    }
-
-    private func fillRoundedBar(
-        ctx: CGContext,
-        x: CGFloat,
-        width: CGFloat,
-        midY: CGFloat,
-        halfH: CGFloat,
-        color: CGColor
-    ) {
-        let rect = CGRect(x: x, y: midY - halfH, width: width, height: halfH * 2)
-        let radius = min(rect.width * 0.5, rect.height * 0.5)
-        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        ctx.setFillColor(color)
-        ctx.addPath(path)
-        ctx.fillPath()
-    }
-
-    private func displayedSlicesAndSubPixelShift(
-        progress: Double,
-        width: CGFloat,
-        now: CFTimeInterval
-    ) -> ([WaveformSlice], CGFloat) {
-        if let overview, !overview.slices.isEmpty {
-            let total = overview.slices.count
-            let targetWindow = expandedMode ? max(240, total / 6) : max(240, total / 8)
-            let windowCount = min(total, targetWindow)
-            let exactCenter = progress * Double(total)
-            let center = Int(exactCenter)
-            let frac = CGFloat(exactCenter - Double(center))
-            let start = min(max(center - windowCount / 2, 0), max(total - windowCount, 0))
-            let sliceSlice = Array(overview.slices[start..<min(start + windowCount, total)])
-            let colW = sliceSlice.isEmpty ? 0 : width / CGFloat(sliceSlice.count)
-            let shift = (start > 0 && start + windowCount < total) ? frac * colW : 0
-            return (sliceSlice, shift)
-        }
-
-        let liveSlices: [WaveformSlice]
-        if let telemetry {
-            liveSlices = telemetry.copyRecentSlices(for: deck, count: 240)
-        } else {
-            liveSlices = Array(fallbackHistory.suffix(240))
-        }
-
-        guard !liveSlices.isEmpty else { return ([], 0) }
-        let colW = width / CGFloat(liveSlices.count)
-        let subPixel: CGFloat
-        if isPlaying, let telemetry {
-            let dt = max(0, min(now - telemetry.lastSliceTimestamp, 1.0 / 60.0))
-            subPixel = CGFloat(dt * 60.0) * colW
-        } else {
-            subPixel = 0
-        }
-        return (liveSlices, subPixel)
     }
 }
 
@@ -682,6 +852,9 @@ private struct SmoothScrubberRepresentable: NSViewRepresentable {
     }
 }
 
+/// GPU-composited track overview scrubber: the overview bitmap is drawn only
+/// when its slices or size change; playback progress just resizes a tint layer
+/// and moves the playhead (30 Hz is visually continuous at overview scale).
 @MainActor
 private final class SmoothScrubberNSView: NSView {
     private var deck: DeckID = .a
@@ -692,21 +865,40 @@ private final class SmoothScrubberNSView: NSView {
     private var isPlaying: Bool = false
     private var displayLink: CADisplayLink?
 
-    private let bgColor = NSColor.black.withAlphaComponent(0.45).cgColor
-    private let playedTintColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 0.24).cgColor
+    private let backgroundLayer = CALayer()
+    private let overviewLayer = CALayer()
+    private let playedLayer = CALayer()
+    private let playheadLayer = CALayer()
+    private var renderedKey = ""
+
     private let lowColor = NSColor(srgbRed: 0.114, green: 0.420, blue: 1.0, alpha: 0.78).cgColor
     private let midColor = NSColor(srgbRed: 0.063, green: 0.878, blue: 0.627, alpha: 0.86).cgColor
     private let highColor = NSColor(srgbRed: 1.0, green: 0.722, blue: 0.302, alpha: 0.88).cgColor
-    private let playheadColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
+        commonInit()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        commonInit()
+    }
+
+    private func commonInit() {
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        guard let root = layer else { return }
+        backgroundLayer.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        overviewLayer.contentsGravity = .resize
+        playedLayer.backgroundColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 0.22).cgColor
+        playedLayer.anchorPoint = .zero
+        playheadLayer.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
+        playheadLayer.anchorPoint = CGPoint(x: 0, y: 0)
+        for l in [backgroundLayer, overviewLayer, playedLayer, playheadLayer] {
+            l.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull()]
+            root.addSublayer(l)
+        }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -719,8 +911,15 @@ private final class SmoothScrubberNSView: NSView {
         } else {
             ensureDisplayLink()
             displayLink?.isPaused = !isPlaying
-            needsDisplay = true
+            rebuildIfNeeded()
+            updateProgress()
         }
+    }
+
+    override func layout() {
+        super.layout()
+        rebuildIfNeeded()
+        updateProgress()
     }
 
     isolated deinit {
@@ -742,72 +941,88 @@ private final class SmoothScrubberNSView: NSView {
         self.fallbackTime = fallbackTime
         self.fallbackDuration = fallbackDuration
         self.isPlaying = isPlaying
-
         ensureDisplayLink()
         displayLink?.isPaused = !isPlaying
-        needsDisplay = true
+        rebuildIfNeeded()
+        updateProgress()
     }
 
     private func ensureDisplayLink() {
         guard window != nil, displayLink == nil else { return }
         let link = self.displayLink(target: self, selector: #selector(onTick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
 
     @objc private func onTick(_ link: CADisplayLink) {
-        needsDisplay = true
+        updateProgress()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let width = bounds.width
-        let height = bounds.height
-        guard width > 2, height > 2 else { return }
+    private func rebuildIfNeeded() {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 2, h > 2 else { return }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let slices = overviewSlices ?? []
+        var checksum = 0.0
+        for (i, s) in slices.enumerated() { checksum += Double(s.peak + s.low * 2 + s.mid * 3 + s.high * 5) * Double(i % 97 + 1) }
+        let key = "\(Int(w))x\(Int(h))|\(scale)|\(slices.count)|\(checksum)"
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backgroundLayer.frame = bounds
+        overviewLayer.frame = bounds
+        playheadLayer.bounds = CGRect(x: 0, y: 0, width: 2, height: h)
+        if key != renderedKey {
+            renderedKey = key
+            overviewLayer.contents = slices.isEmpty ? nil : rasterize(slices: slices, width: w, height: h, scale: scale)
+        }
+        CATransaction.commit()
+    }
 
-        ctx.setFillColor(bgColor)
-        ctx.fill(bounds)
-
-        if let slices = overviewSlices, !slices.isEmpty {
-            let barWidth: CGFloat = 2
-            let count = max(Int(width / (barWidth + 1)), 1)
-            let midY = height * 0.5
-            for bucket in 0..<count {
-                let start = bucket * slices.count / count
-                let end = max(start + 1, (bucket + 1) * slices.count / count)
-                let slice = slices[start..<min(end, slices.count)].max(by: { $0.peak < $1.peak }) ?? WaveformSlice()
-                let x = CGFloat(bucket) * (barWidth + 1)
-                let lowH = CGFloat(min(max(slice.low, 0), 1)) * height * 0.48
-                let midH = CGFloat(min(max(slice.mid, 0), 1)) * height * 0.40
-                let highH = CGFloat(min(max(slice.high, 0), 1)) * height * 0.28
-                if lowH > 0.3 {
-                    ctx.setFillColor(lowColor)
-                    ctx.fill(CGRect(x: x, y: midY - lowH, width: barWidth, height: lowH * 2))
-                }
-                if midH > 0.3 {
-                    ctx.setFillColor(midColor)
-                    ctx.fill(CGRect(x: x, y: midY - midH, width: barWidth, height: midH * 2))
-                }
-                if highH > 0.3 {
-                    ctx.setFillColor(highColor)
-                    ctx.fill(CGRect(x: x + 0.5, y: midY - highH, width: max(barWidth * 0.5, 0.75), height: highH * 2))
-                }
+    private func rasterize(slices: [WaveformSlice], width w: CGFloat, height h: CGFloat, scale: CGFloat) -> CGImage? {
+        let pw = Int((w * scale).rounded(.up)), ph = Int((h * scale).rounded(.up))
+        guard pw > 0, ph > 0, let ctx = CGContext(
+            data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        let barWidth: CGFloat = 2
+        let count = max(Int(w / (barWidth + 1)), 1)
+        let midY = h * 0.5
+        for bucket in 0..<count {
+            let start = bucket * slices.count / count
+            let end = max(start + 1, (bucket + 1) * slices.count / count)
+            let slice = slices[start..<min(end, slices.count)].max(by: { $0.peak < $1.peak }) ?? WaveformSlice()
+            let x = CGFloat(bucket) * (barWidth + 1)
+            let lowH = CGFloat(min(max(slice.low, 0), 1)) * h * 0.48
+            let midH = CGFloat(min(max(slice.mid, 0), 1)) * h * 0.40
+            let highH = CGFloat(min(max(slice.high, 0), 1)) * h * 0.28
+            if lowH > 0.3 { ctx.setFillColor(lowColor); ctx.fill(CGRect(x: x, y: midY - lowH, width: barWidth, height: lowH * 2)) }
+            if midH > 0.3 { ctx.setFillColor(midColor); ctx.fill(CGRect(x: x, y: midY - midH, width: barWidth, height: midH * 2)) }
+            if highH > 0.3 {
+                ctx.setFillColor(highColor)
+                ctx.fill(CGRect(x: x + 0.5, y: midY - highH, width: max(barWidth * 0.5, 0.75), height: highH * 2))
             }
         }
+        return ctx.makeImage()
+    }
 
+    private func updateProgress() {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 2, h > 2 else { return }
         let live = telemetry?.playhead(for: deck)
         let cur = (live != nil && (live!.currentTime > 0 || live!.duration > 0)) ? live!.currentTime : fallbackTime
         let dur = max(fallbackDuration, live?.duration ?? 0)
         let progress = dur > 0 ? min(max(cur / dur, 0), 1) : 0
-
-        let playedW = width * CGFloat(progress)
-        ctx.setFillColor(playedTintColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: playedW, height: height))
-
-        let headX = max(0, min(width - 2.0, playedW))
-        ctx.setFillColor(playheadColor)
-        ctx.fill(CGRect(x: headX, y: 0, width: 2.0, height: height))
+        let playedW = w * CGFloat(progress)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        playedLayer.frame = CGRect(x: 0, y: 0, width: playedW, height: h)
+        playheadLayer.position = CGPoint(x: max(0, min(w - 2, playedW)), y: 0)
+        CATransaction.commit()
     }
 }
 

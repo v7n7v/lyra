@@ -70,6 +70,9 @@ private struct HardwareVUMeterRepresentable: NSViewRepresentable {
     }
 }
 
+/// Layer-based LED ladder meter. Segments are pre-built `CALayer`s; each frame
+/// only toggles the colours of segments whose lit state changed, so steady
+/// playback costs a handful of property writes instead of a full CPU redraw.
 @MainActor
 private final class HardwareVUMeterNSView: NSView {
     private var fallbackLeft: Float = 0
@@ -78,37 +81,50 @@ private final class HardwareVUMeterNSView: NSView {
     private var isHorizontal: Bool = false
     private weak var telemetry: TelemetryStore?
 
-    private var displayLeft: Float = 0
-    private var displayRight: Float = 0
-    private var peakLeft: Float = 0
-    private var peakRight: Float = 0
-    private var hasDrawnIdleDark: Bool = false
+    private var displayLevel: [Float] = [0, 0]
+    private var peakLevel: [Float] = [0, 0]
+    private var litCount: [Int] = [-1, -1]
+    private var peakIndex: [Int] = [-1, -1]
     private var displayLink: CADisplayLink?
 
-    // Pre-allocated Mixxx LED CGColors (zero offscreen shadow masks).
-    private let bgCGColor = NSColor.black.withAlphaComponent(0.62).cgColor
-    private let topRimCGColor = NSColor.black.withAlphaComponent(0.80).cgColor
-    private let bottomRimCGColor = NSColor.white.withAlphaComponent(0.22).cgColor
+    private let troughLayer = CALayer()
+    private let troughShadeLayer = CAGradientLayer()
+    private var segments: [[CALayer]] = [[], []]
+    private var layoutKey = ""
 
-    private let greenLit = NSColor(srgbRed: 0.08, green: 0.92, blue: 0.46, alpha: 0.96).cgColor
-    private let greenDim = NSColor(srgbRed: 0.08, green: 0.92, blue: 0.46, alpha: 0.14).cgColor
-    private let amberLit = NSColor(srgbRed: 1.0, green: 0.56, blue: 0.12, alpha: 0.96).cgColor
-    private let amberDim = NSColor(srgbRed: 1.0, green: 0.56, blue: 0.12, alpha: 0.14).cgColor
-    private let redLit = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 0.96).cgColor
-    private let redDim = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 0.14).cgColor
-    private let peakCapColor = NSColor.white.withAlphaComponent(0.95).cgColor
+    private struct LEDColor { let lit: CGColor; let off: CGColor }
+    private let green = LEDColor(lit: NSColor(srgbRed: 0.20, green: 1.0, blue: 0.55, alpha: 1).cgColor,
+                                 off: NSColor(srgbRed: 0.08, green: 0.30, blue: 0.18, alpha: 0.55).cgColor)
+    private let amber = LEDColor(lit: NSColor(srgbRed: 1.0, green: 0.70, blue: 0.20, alpha: 1).cgColor,
+                                 off: NSColor(srgbRed: 0.32, green: 0.20, blue: 0.06, alpha: 0.55).cgColor)
+    private let red = LEDColor(lit: NSColor(srgbRed: 1.0, green: 0.26, blue: 0.30, alpha: 1).cgColor,
+                               off: NSColor(srgbRed: 0.34, green: 0.07, blue: 0.09, alpha: 0.55).cgColor)
+    private let peakColor = NSColor(white: 1.0, alpha: 0.92).cgColor
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
+        commonInit()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        commonInit()
+    }
+
+    private func commonInit() {
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        guard let root = layer else { return }
+        troughLayer.backgroundColor = NSColor(srgbRed: 0.02, green: 0.022, blue: 0.028, alpha: 0.92).cgColor
+        troughLayer.borderColor = NSColor.white.withAlphaComponent(0.09).cgColor
+        troughLayer.borderWidth = 0.75
+        troughShadeLayer.colors = [NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
+        troughShadeLayer.locations = [0, 0.35]
+        root.addSublayer(troughLayer)
+        root.addSublayer(troughShadeLayer)
     }
 
     override func viewDidMoveToWindow() {
@@ -118,9 +134,13 @@ private final class HardwareVUMeterNSView: NSView {
             displayLink = nil
         } else {
             ensureDisplayLink()
-            hasDrawnIdleDark = false
-            needsDisplay = true
+            rebuildIfNeeded()
         }
+    }
+
+    override func layout() {
+        super.layout()
+        rebuildIfNeeded()
     }
 
     isolated deinit {
@@ -128,25 +148,14 @@ private final class HardwareVUMeterNSView: NSView {
         displayLink = nil
     }
 
-    func configure(
-        leftLevel: Float,
-        rightLevel: Float,
-        segmentCount: Int,
-        isHorizontal: Bool,
-        telemetry: TelemetryStore?
-    ) {
-        let layoutChanged = self.segmentCount != segmentCount || self.isHorizontal != isHorizontal
-        self.fallbackLeft = leftLevel
-        self.fallbackRight = rightLevel
+    func configure(leftLevel: Float, rightLevel: Float, segmentCount: Int, isHorizontal: Bool, telemetry: TelemetryStore?) {
+        fallbackLeft = leftLevel
+        fallbackRight = rightLevel
         self.segmentCount = max(segmentCount, 1)
         self.isHorizontal = isHorizontal
         self.telemetry = telemetry
-
         ensureDisplayLink()
-        if layoutChanged {
-            hasDrawnIdleDark = false
-            needsDisplay = true
-        }
+        rebuildIfNeeded()
     }
 
     private func ensureDisplayLink() {
@@ -157,155 +166,113 @@ private final class HardwareVUMeterNSView: NSView {
         displayLink = link
     }
 
-    @objc private func onDisplayLink(_ link: CADisplayLink) {
-        let rawL = min(max(telemetry?.masterPeakLeft ?? fallbackLeft, 0), 1.2)
-        let rawR = min(max(telemetry?.masterPeakRight ?? fallbackRight, 0), 1.2)
-
-        // Fast attack, smooth ballistics.
-        displayLeft = rawL >= displayLeft ? rawL : max(rawL, displayLeft * 0.82)
-        displayRight = rawR >= displayRight ? rawR : max(rawR, displayRight * 0.82)
-
-        if rawL >= peakLeft {
-            peakLeft = rawL
-        } else if peakLeft > 0 {
-            peakLeft = max(rawL, peakLeft - 0.012)
-        }
-
-        if rawR >= peakRight {
-            peakRight = rawR
-        } else if peakRight > 0 {
-            peakRight = max(rawR, peakRight - 0.012)
-        }
-
-        let isDark = displayLeft < 0.002 && displayRight < 0.002 && peakLeft < 0.002 && peakRight < 0.002
-        if isDark {
-            if !hasDrawnIdleDark {
-                displayLeft = 0
-                displayRight = 0
-                peakLeft = 0
-                peakRight = 0
-                hasDrawnIdleDark = true
-                needsDisplay = true
-            }
-            return
-        }
-
-        hasDrawnIdleDark = false
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let w = bounds.width
-        let h = bounds.height
+    private func rebuildIfNeeded() {
+        let w = bounds.width, h = bounds.height
         guard w > 4, h > 4 else { return }
+        let key = "\(Int(w))x\(Int(h))|\(segmentCount)|\(isHorizontal)"
+        guard key != layoutKey else { return }
+        layoutKey = key
 
-        // Recessed 3D hardware meter trough.
-        let cornerR = min(8.0, min(w, h) * 0.4)
-        let troughPath = CGPath(roundedRect: bounds, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
-        ctx.setFillColor(bgCGColor)
-        ctx.addPath(troughPath)
-        ctx.fillPath()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let corner = min(6.0, min(w, h) * 0.35)
+        troughLayer.frame = bounds
+        troughLayer.cornerRadius = corner
+        troughShadeLayer.frame = bounds
+        troughShadeLayer.cornerRadius = corner
+        troughShadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        troughShadeLayer.endPoint = CGPoint(x: 0.5, y: 1)
 
-        let insetBounds = bounds.insetBy(dx: 0.45, dy: 0.45)
-        let rimR = max(0, cornerR - 0.45)
-        let rimPath = CGPath(roundedRect: insetBounds, cornerWidth: rimR, cornerHeight: rimR, transform: nil)
-        ctx.setStrokeColor(bottomRimCGColor)
-        ctx.setLineWidth(0.9)
-        ctx.addPath(rimPath)
-        ctx.strokePath()
+        for ch in 0..<2 {
+            segments[ch].forEach { $0.removeFromSuperlayer() }
+            segments[ch] = (0..<segmentCount).map { idx in
+                let seg = CALayer()
+                seg.actions = ["backgroundColor": NSNull(), "shadowOpacity": NSNull(), "frame": NSNull(),
+                               "position": NSNull(), "bounds": NSNull()]
+                seg.frame = segmentRect(channel: ch, index: idx, w: w, h: h)
+                seg.cornerRadius = min(1.2, min(seg.frame.width, seg.frame.height) * 0.4)
+                seg.shadowPath = CGPath(roundedRect: seg.bounds, cornerWidth: seg.cornerRadius, cornerHeight: seg.cornerRadius, transform: nil)
+                seg.shadowOffset = .zero
+                seg.shadowRadius = 2.2
+                seg.shadowOpacity = 0
+                seg.backgroundColor = palette(forIndex: idx).off
+                seg.shadowColor = palette(forIndex: idx).lit
+                layer?.addSublayer(seg)
+                return seg
+            }
+        }
+        litCount = [0, 0]
+        peakIndex = [-1, -1]
+        CATransaction.commit()
+    }
 
-        ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: 0, width: w, height: h * 0.5))
-        ctx.setStrokeColor(topRimCGColor)
-        ctx.setLineWidth(0.9)
-        ctx.addPath(rimPath)
-        ctx.strokePath()
-        ctx.restoreGState()
-
+    private func segmentRect(channel ch: Int, index idx: Int, w: CGFloat, h: CGFloat) -> CGRect {
         if isHorizontal {
-            drawHorizontal(ctx: ctx, w: w, h: h)
+            let padX: CGFloat = 5, padY: CGFloat = 3, gap: CGFloat = 2.0, segGap: CGFloat = 1.75
+            let rowH = max(2, (h - padY * 2 - gap) * 0.5)
+            let segW = max(1.5, (w - padX * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
+            return CGRect(x: padX + CGFloat(idx) * (segW + segGap), y: padY + CGFloat(ch) * (rowH + gap), width: segW, height: rowH)
         } else {
-            drawVertical(ctx: ctx, w: w, h: h)
+            let padX: CGFloat = 5, padY: CGFloat = 6, gap: CGFloat = 3.0, segGap: CGFloat = 1.8
+            let colW = max(2, (w - padX * 2 - gap) * 0.5)
+            let segH = max(1.5, (h - padY * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
+            let inverted = (segmentCount - 1) - idx
+            return CGRect(x: padX + CGFloat(ch) * (colW + gap), y: padY + CGFloat(inverted) * (segH + segGap), width: colW, height: segH)
         }
     }
 
-    private func drawHorizontal(ctx: CGContext, w: CGFloat, h: CGFloat) {
-        let padX: CGFloat = 5
-        let padY: CGFloat = 3
-        let channelGap: CGFloat = 2.0
-        let segGap: CGFloat = 1.75
-        let innerW = max(1, w - padX * 2)
-        let innerH = max(1, h - padY * 2)
-        let rowH = max(2, (innerH - channelGap) * 0.5)
-        let segW = max(1.5, (innerW - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
+    private func palette(forIndex idx: Int) -> LEDColor {
+        let frac = Double(idx) / Double(segmentCount)
+        return frac < 0.68 ? green : (frac < 0.88 ? amber : red)
+    }
 
-        let levels = [displayLeft, displayRight]
-        let peaks = [peakLeft, peakRight]
+    @objc private func onDisplayLink(_ link: CADisplayLink) {
+        let raw: [Float] = [
+            min(max(telemetry?.masterPeakLeft ?? fallbackLeft, 0), 1.2),
+            min(max(telemetry?.masterPeakRight ?? fallbackRight, 0), 1.2)
+        ]
+        var newLit = [0, 0]
+        var newPeak = [-1, -1]
         for ch in 0..<2 {
-            let y = padY + CGFloat(ch) * (rowH + channelGap)
-            let lvl = Double(levels[ch])
-            let peakIdx = peakSegmentIndex(peak: peaks[ch])
-            for idx in 0..<segmentCount {
-                let frac = Double(idx) / Double(segmentCount)
-                let active = lvl > frac
-                let isPeak = peakIdx == idx
-                let x = padX + CGFloat(idx) * (segW + segGap)
-                let rect = CGRect(x: x, y: y, width: segW, height: rowH)
-                fillSegment(ctx: ctx, rect: rect, fraction: frac, active: active, isPeak: isPeak)
+            // Fast attack, smooth release; peak hold falls slowly.
+            displayLevel[ch] = raw[ch] >= displayLevel[ch] ? raw[ch] : max(raw[ch], displayLevel[ch] * 0.82)
+            peakLevel[ch] = raw[ch] >= peakLevel[ch] ? raw[ch] : max(raw[ch], peakLevel[ch] - 0.012)
+            if displayLevel[ch] < 0.002 { displayLevel[ch] = 0 }
+            if peakLevel[ch] < 0.002 { peakLevel[ch] = 0 }
+            newLit[ch] = min(segmentCount, Int((Double(displayLevel[ch]) * Double(segmentCount)).rounded(.up)))
+            let p = Double(min(max(peakLevel[ch], 0), 1))
+            newPeak[ch] = p > 0.03 ? min(segmentCount - 1, max(0, Int(p * Double(segmentCount)) - 1)) : -1
+        }
+        guard newLit != litCount || newPeak != peakIndex else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for ch in 0..<2 where ch < segments.count && segments[ch].count == segmentCount {
+            let oldLit = max(0, litCount[ch]), lit = newLit[ch]
+            for idx in min(oldLit, lit)..<max(oldLit, lit) { apply(ch, idx, active: idx < lit, peak: idx == newPeak[ch]) }
+            for idx in Set([peakIndex[ch], newPeak[ch]]) where idx >= 0 && idx < segmentCount {
+                apply(ch, idx, active: idx < lit, peak: idx == newPeak[ch])
             }
         }
+        CATransaction.commit()
+        litCount = newLit
+        peakIndex = newPeak
     }
 
-    private func drawVertical(ctx: CGContext, w: CGFloat, h: CGFloat) {
-        let padX: CGFloat = 5
-        let padY: CGFloat = 6
-        let channelGap: CGFloat = 3.0
-        let segGap: CGFloat = 1.8
-        let innerW = max(1, w - padX * 2)
-        let innerH = max(1, h - padY * 2)
-        let colW = max(2, (innerW - channelGap) * 0.5)
-        let segH = max(1.5, (innerH - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
-
-        let levels = [displayLeft, displayRight]
-        let peaks = [peakLeft, peakRight]
-        for ch in 0..<2 {
-            let x = padX + CGFloat(ch) * (colW + channelGap)
-            let lvl = Double(levels[ch])
-            let peakIdx = peakSegmentIndex(peak: peaks[ch])
-            for idx in 0..<segmentCount {
-                let frac = Double(idx) / Double(segmentCount)
-                let active = lvl > frac
-                let isPeak = peakIdx == idx
-                let inverted = (segmentCount - 1) - idx
-                let y = padY + CGFloat(inverted) * (segH + segGap)
-                let rect = CGRect(x: x, y: y, width: colW, height: segH)
-                fillSegment(ctx: ctx, rect: rect, fraction: frac, active: active, isPeak: isPeak)
-            }
-        }
-    }
-
-    private func fillSegment(ctx: CGContext, rect: CGRect, fraction: Double, active: Bool, isPeak: Bool) {
-        let color: CGColor
-        if isPeak && !active {
-            color = peakCapColor
-        } else if fraction < 0.68 {
-            color = active ? greenLit : greenDim
-        } else if fraction < 0.88 {
-            color = active ? amberLit : amberDim
+    private func apply(_ ch: Int, _ idx: Int, active: Bool, peak: Bool) {
+        let seg = segments[ch][idx]
+        let colors = palette(forIndex: idx)
+        if active {
+            seg.backgroundColor = colors.lit
+            seg.shadowColor = colors.lit
+            seg.shadowOpacity = 0.85
+        } else if peak {
+            seg.backgroundColor = peakColor
+            seg.shadowColor = peakColor
+            seg.shadowOpacity = 0.6
         } else {
-            color = active ? redLit : redDim
+            seg.backgroundColor = colors.off
+            seg.shadowOpacity = 0
         }
-        let r = min(1.5, min(rect.width, rect.height) * 0.45)
-        let path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
-        ctx.setFillColor(color)
-        ctx.addPath(path)
-        ctx.fillPath()
-    }
-
-    private func peakSegmentIndex(peak: Float) -> Int? {
-        let normalized = Double(min(max(peak, 0), 1))
-        guard normalized > 0.03 else { return nil }
-        return min(segmentCount - 1, max(0, Int(normalized * Double(segmentCount)) - 1))
     }
 }

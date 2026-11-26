@@ -78,8 +78,7 @@ public struct PrismXYPadView: View {
                 padHitSurface(size: size)
                 padHUD
             }
-            .background(Color.black.opacity(0.56), in: shape)
-            .glassEffect(.regular, in: shape)
+            .background(HardwareSurface.recess, in: shape)
             .clipShape(shape)
             .overlay {
                 shape

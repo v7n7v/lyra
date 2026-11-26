@@ -168,8 +168,8 @@ public struct DeckView: View {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .glassEffect(.regular.interactive(), in: Circle())
+                    .frame(width: 32, height: 32)
+                    .hardware3DKeycap(cornerRadius: 16)
             }
             .help("Load Local Audio File")
 
@@ -177,8 +177,8 @@ public struct DeckView: View {
                 Image(systemName: "macwindow")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .glassEffect(.regular.interactive(), in: Circle())
+                    .frame(width: 32, height: 32)
+                    .hardware3DKeycap(cornerRadius: 16)
             }
             .help("Show/Hide YT Agent Window")
         }
@@ -356,11 +356,11 @@ public struct DeckView: View {
                 Button { viewModel.syncTempo(deck) } label: {
                     Text("SYNC")
                         .font(.system(size: 10.5, weight: .black, design: .rounded))
-                        .foregroundStyle(GlassPalette.ledBlue)
+                        .foregroundStyle(Color.white.opacity(0.9))
                         .frame(width: 46, height: 30)
                 }
                 .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: true, cornerRadius: 9)
+                .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: false, cornerRadius: 9)
                 .help("Match tempo to opposite deck")
 
                 pitchBendButton(symbol: "chevron.left", direction: -1, deltaRate: -0.025, helpText: "Hold to pitch-bend slower")
@@ -467,7 +467,8 @@ public struct DeckView: View {
             Button { viewModel.togglePlayPause(deck) } label: {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(state.isPlaying ? GlassPalette.ledGreen : Color.white.opacity(0.92))
+                    .ledLegend(GlassPalette.ledGreen, isOn: state.isPlaying, offColor: Color.white.opacity(0.92))
+                    .offset(y: -3)
                     .frame(width: 68, height: 58)
             }
             .buttonStyle(Hardware3DButtonStyle())
@@ -477,7 +478,8 @@ public struct DeckView: View {
             Button { viewModel.cueReturn(deck) } label: {
                 Text("CUE")
                     .font(.system(size: 13.5, weight: .black, design: .rounded))
-                    .foregroundStyle(state.hotCues[0] != nil ? GlassPalette.ledAmber : Color.white.opacity(0.88))
+                    .ledLegend(GlassPalette.ledAmber, isOn: state.hotCues[0] != nil)
+                    .offset(y: -3)
                     .frame(width: 62, height: 58)
             }
             .buttonStyle(Hardware3DButtonStyle())
@@ -501,24 +503,19 @@ public struct DeckView: View {
         ]
         let padLED = ledPalette[slot % ledPalette.count]
         let timeLabel = cue.map { Self.format($0.positionSeconds) } ?? "--:--"
-        let numberColor: Color = isAssigned ? padLED : .white.opacity(0.75)
         let timeColor: Color = isAssigned ? .white.opacity(0.90) : .white.opacity(0.45)
         let helpText = isAssigned ? "Jump to Hot Cue \(slot + 1) (right-click to clear)" : "Set Hot Cue \(slot + 1)"
 
         return Button { viewModel.triggerHotCue(deck, slot: slot) } label: {
             VStack(spacing: 2) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(padLED.opacity(isAssigned ? 1.0 : 0.40))
-                        .frame(width: 6, height: 6)
-                    Text("\(slot + 1)")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(numberColor)
-                }
+                Text("\(slot + 1)")
+                    .font(.system(size: 15, weight: .black, design: .rounded))
+                    .ledLegend(padLED, isOn: isAssigned, offColor: Color.white.opacity(0.75))
                 Text(timeLabel)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(timeColor)
             }
+            .offset(y: -3)
             .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
         }
         .buttonStyle(Hardware3DButtonStyle())

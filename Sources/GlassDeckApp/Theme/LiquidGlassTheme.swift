@@ -88,19 +88,6 @@ public enum GlassPalette {
     }
 }
 
-/// Tactile physical 3D DJ hardware keycap press-down animation style (zero CoreImage/shadow filters).
-public struct Hardware3DButtonStyle: ButtonStyle {
-    public init() {}
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .offset(y: configuration.isPressed ? 1.5 : 0)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .opacity(configuration.isPressed ? 0.90 : 1.0)
-            .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
-    }
-}
-
 @MainActor
 public struct AmbientGlassBackdrop: View {
     public var crossfader: Float
@@ -203,155 +190,259 @@ public struct AmbientGlassBackdrop: View {
     }
 }
 
+/// Physical keycap press: the legend sinks 1 pt and dims slightly, like a real
+/// rubber cap bottoming out (no scale tricks).
+public struct Hardware3DButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .offset(y: configuration.isPressed ? 1.0 : 0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.easeOut(duration: 0.05), value: configuration.isPressed)
+    }
+}
+
+/// Console hardware surface colours (anodized dark aluminium, matte rubber caps).
+public enum HardwareSurface {
+    public static let panelTop = Color(red: 0.112, green: 0.120, blue: 0.140)
+    public static let panelMid = Color(red: 0.084, green: 0.090, blue: 0.106)
+    public static let panelBottom = Color(red: 0.068, green: 0.072, blue: 0.086)
+    public static let well = Color(red: 0.020, green: 0.022, blue: 0.027)
+    public static let capTop = Color(red: 0.262, green: 0.274, blue: 0.312)
+    public static let capMid = Color(red: 0.188, green: 0.196, blue: 0.226)
+    public static let capBottom = Color(red: 0.136, green: 0.142, blue: 0.166)
+    public static let recess = Color(red: 0.035, green: 0.038, blue: 0.046)
+}
+
+/// A real LED light pipe: dark tinted lens when off; when on, a white-hot core,
+/// a coloured bloom that spills past the lens, and soft light cast up onto the
+/// cap face. Only the LED emits — the cap itself stays matte.
+public struct HardwareLED: View {
+    public var color: Color
+    public var isOn: Bool
+    public var width: CGFloat
+    public var height: CGFloat
+
+    public init(color: Color, isOn: Bool, width: CGFloat = 22, height: CGFloat = 3) {
+        self.color = color
+        self.isOn = isOn
+        self.width = width
+        self.height = height
+    }
+
+    public var body: some View {
+        ZStack {
+            if isOn {
+                // Bloom: light scattering around the lens.
+                Capsule()
+                    .fill(EllipticalGradient(colors: [color.opacity(0.80), color.opacity(0.28), .clear], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5))
+                    .frame(width: width + 20, height: height + 14)
+            }
+            Capsule()
+                .fill(isOn
+                      ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.96), color, color.opacity(0.92)], startPoint: .top, endPoint: .bottom))
+                      : AnyShapeStyle(LinearGradient(colors: [Color.black.opacity(0.85), color.opacity(0.22)], startPoint: .top, endPoint: .bottom)))
+                .overlay {
+                    Capsule().strokeBorder(isOn ? color.opacity(0.9) : Color.white.opacity(0.07), lineWidth: 0.5)
+                }
+                .frame(width: width, height: height)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct HardwareKeycapModifier: ViewModifier {
+    var ledColor: Color?
+    var isActive: Bool
+    var cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let well = RoundedRectangle(cornerRadius: cornerRadius + 2, style: .continuous)
+        let cap = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let lit = isActive && ledColor != nil
+
+        content
+            .background {
+                GeometryReader { proxy in
+                    let size = proxy.size
+                    ZStack {
+                        // Recess cut into the panel: dark floor, light catching its lower lip.
+                        well
+                            .fill(HardwareSurface.well)
+                            .overlay {
+                                well.strokeBorder(
+                                    LinearGradient(colors: [Color.black.opacity(0.8), Color.white.opacity(0.11)], startPoint: .top, endPoint: .bottom),
+                                    lineWidth: 1
+                                )
+                            }
+                            .padding(-2.5)
+
+                        // Cap's contact shadow on the recess floor.
+                        cap
+                            .fill(Color.black.opacity(0.65))
+                            .offset(y: 1.6)
+
+                        // Matte rubber cap with a gently convex face.
+                        cap
+                            .fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capMid, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
+                            .overlay {
+                                cap.fill(LinearGradient(colors: [Color.white.opacity(0.075), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55)))
+                            }
+                            .overlay {
+                                if lit, let ledColor {
+                                    // Light from the LED washing up the lower cap face.
+                                    cap.fill(
+                                        RadialGradient(
+                                            colors: [ledColor.opacity(0.26), ledColor.opacity(0.07), .clear],
+                                            center: UnitPoint(x: 0.5, y: 1.0),
+                                            startRadius: 0,
+                                            endRadius: max(18, size.height * 0.95)
+                                        )
+                                    )
+                                }
+                            }
+                            .overlay {
+                                cap.strokeBorder(
+                                    LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.05), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom),
+                                    lineWidth: 0.85
+                                )
+                            }
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottom) {
+                if let ledColor {
+                    GeometryReader { proxy in
+                        let w = proxy.size.width
+                        let ledW = min(30, max(10, w * 0.32))
+                        HardwareLED(color: ledColor, isOn: isActive, width: ledW, height: proxy.size.height >= 44 ? 3 : 2.5)
+                            .position(x: w * 0.5, y: proxy.size.height - (proxy.size.height >= 44 ? 6 : 4.5))
+                    }
+                }
+            }
+    }
+}
+
+/// Backlit legend: the label is tinted by the LED and emits a faint halo when on.
+private struct LEDLegendModifier: ViewModifier {
+    var color: Color
+    var isOn: Bool
+    var offColor: Color
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(isOn ? color : offColor)
+            .shadow(color: isOn ? color.opacity(0.65) : .clear, radius: isOn ? 3.5 : 0)
+    }
+}
+
+/// Hardware replacement for segmented pickers: a row of mini keycaps where the
+/// selected key lights its LED and backlit legend.
+public struct HardwareSegmented<Value: Hashable>: View {
+    @Binding var selection: Value
+    var options: [(value: Value, label: String)]
+    var ledColor: Color
+    var height: CGFloat
+
+    public init(selection: Binding<Value>, options: [(value: Value, label: String)], ledColor: Color = GlassPalette.ledBlue, height: CGFloat = 26) {
+        _selection = selection
+        self.options = options
+        self.ledColor = ledColor
+        self.height = height
+    }
+
+    public var body: some View {
+        HStack(spacing: 5) {
+            ForEach(options.indices, id: \.self) { index in
+                let option = options[index]
+                let isOn = option.value == selection
+                Button { selection = option.value } label: {
+                    Text(option.label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .ledLegend(ledColor, isOn: isOn, offColor: Color.white.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 8)
+                        .offset(y: -1.5)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(Hardware3DButtonStyle())
+                .hardware3DKeycap(ledColor: ledColor, isActive: isOn, cornerRadius: 7)
+            }
+        }
+        .padding(.horizontal, 2.5)
+    }
+}
+
 public extension View {
+    /// Anodized aluminium console panel (opaque: no backdrop blur, so moving
+    /// content beneath or inside never forces the compositor to re-blur).
     func liquidGlassCard(
         tint: Color? = nil,
         cornerRadius: CGFloat = 22,
         glowIntensity: Double = 0.24
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let whisperTint = tint.map { Glass.regular.tint($0.opacity(0.05)) } ?? .regular
-
-        return self
-            .glassEffect(whisperTint, in: shape)
-            .overlay {
-                shape
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(0.45),
-                                .white.opacity(0.14),
-                                .white.opacity(0.04),
-                                .white.opacity(0.10)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.75
+        return self.background {
+            shape
+                .fill(LinearGradient(colors: [HardwareSurface.panelTop, HardwareSurface.panelMid, HardwareSurface.panelBottom], startPoint: .top, endPoint: .bottom))
+                .overlay {
+                    if let tint {
+                        shape.fill(LinearGradient(colors: [tint.opacity(0.045), .clear], startPoint: .top, endPoint: .center))
+                    }
+                }
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.03), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1
                     )
-                    .allowsHitTesting(false)
-            }
-            .shadow(
-                color: Color.black.opacity(max(0.26, min(0.36, glowIntensity + 0.08))),
-                radius: 14,
-                y: 6
-            )
+                }
+                .shadow(color: Color.black.opacity(0.5), radius: 16, y: 8)
+                .allowsHitTesting(false)
+        }
     }
 
+    /// Small capsule surface. Interactive pills are raised mini-keys; static
+    /// pills are recessed readout windows.
     func liquidGlassPill(tint: Color? = nil, interactive: Bool = true) -> some View {
-        let glass = (tint.map { Glass.regular.tint($0.opacity(0.16)) } ?? .regular).interactive(interactive)
-
-        return self
-            .glassEffect(glass, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(0.44),
-                                .white.opacity(0.12),
-                                .white.opacity(0.05)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
+        self.background {
+            ZStack {
+                if interactive {
+                    Capsule().fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
+                    if let tint { Capsule().fill(tint.opacity(0.14)) }
+                    Capsule().strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(0.18), Color.black.opacity(0.5)], startPoint: .top, endPoint: .bottom),
                         lineWidth: 0.75
                     )
-                    .allowsHitTesting(false)
+                } else {
+                    Capsule().fill(HardwareSurface.recess)
+                    if let tint { Capsule().fill(tint.opacity(0.12)) }
+                    Capsule().strokeBorder(
+                        LinearGradient(colors: [Color.black.opacity(0.75), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75
+                    )
+                }
             }
+            .allowsHitTesting(false)
+        }
     }
 
-    /// Sculpted 3D hardware keycap with recessed outer housing well, beveled face,
-    /// top specular catchlight, and backlit LED strip when active (zero offscreen shadow masks).
+    /// Physical keycap in a recessed well with an LED light pipe. The cap never
+    /// floods with colour; only the LED (and the light it casts) changes.
     func hardware3DKeycap(
         ledColor: Color? = nil,
         isActive: Bool = false,
         cornerRadius: CGFloat = 12
     ) -> some View {
-        let outerShape = RoundedRectangle(cornerRadius: cornerRadius + 1.5, style: .continuous)
-        let capShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let topColor = isActive
-            ? Color(red: 0.215, green: 0.232, blue: 0.282)
-            : Color(red: 0.169, green: 0.180, blue: 0.220) // #2B2E38
-        let bottomColor = isActive
-            ? Color(red: 0.125, green: 0.138, blue: 0.175)
-            : Color(red: 0.094, green: 0.102, blue: 0.133) // #181A22
+        modifier(HardwareKeycapModifier(ledColor: ledColor, isActive: isActive, cornerRadius: cornerRadius))
+    }
 
-        return self
-            .background {
-                ZStack {
-                    // Recessed dark housing well.
-                    outerShape
-                        .fill(Color.black.opacity(0.58))
-                        .overlay {
-                            outerShape
-                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1.0)
-                        }
-                        .padding(-1.5)
-
-                    // Sculpted 3D beveled keycap face.
-                    capShape
-                        .fill(
-                            LinearGradient(
-                                colors: [topColor, bottomColor],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay {
-                            if let ledColor, isActive {
-                                capShape.fill(
-                                    RadialGradient(
-                                        colors: [ledColor.opacity(0.24), ledColor.opacity(0.06), .clear],
-                                        center: .bottom,
-                                        startRadius: 2,
-                                        endRadius: 48
-                                    )
-                                )
-                            }
-                        }
-                        .overlay {
-                            capShape
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [
-                                            .white.opacity(isActive ? 0.46 : 0.32),
-                                            (ledColor != nil && isActive) ? ledColor!.opacity(0.58) : .white.opacity(0.08),
-                                            Color.black.opacity(0.60)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.85
-                                )
-                        }
-                }
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                if let ledColor {
-                    ZStack {
-                        if isActive {
-                            Capsule()
-                                .fill(ledColor.opacity(0.32))
-                                .frame(height: 6.5)
-                                .padding(.horizontal, 7)
-                        }
-                        Capsule()
-                            .fill(isActive ? ledColor : Color.black.opacity(0.55))
-                            .frame(height: 2.5)
-                            .padding(.horizontal, 10)
-                            .overlay {
-                                if !isActive {
-                                    Capsule()
-                                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-                                        .padding(.horizontal, 10)
-                                }
-                            }
-                    }
-                    .padding(.bottom, 2)
-                    .allowsHitTesting(false)
-                }
-            }
+    /// Tints a button legend with its LED colour and adds a faint emitted halo when on.
+    func ledLegend(_ color: Color, isOn: Bool, offColor: Color = Color.white.opacity(0.88)) -> some View {
+        modifier(LEDLegendModifier(color: color, isOn: isOn, offColor: offColor))
     }
 }

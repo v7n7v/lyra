@@ -181,17 +181,17 @@ public struct MixerCenterView: View {
     private var crossfaderSection: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                Picker("Crossfader Curve", selection: Binding(
-                    get: { master.crossfaderCurve },
-                    set: { curve in viewModel.updateMasterParams { $0.crossfaderCurve = curve } }
-                )) {
-                    ForEach(CrossfaderCurve.allCases, id: \.self) { curve in
-                        Text(curve.rawValue).tag(curve)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                HardwareSegmented(
+                    selection: Binding(
+                        get: { master.crossfaderCurve },
+                        set: { curve in viewModel.updateMasterParams { $0.crossfaderCurve = curve } }
+                    ),
+                    options: CrossfaderCurve.allCases.map { (value: $0, label: $0.rawValue) },
+                    ledColor: GlassPalette.ledAmber,
+                    height: 24
+                )
                 .frame(width: 186)
+                .help("Crossfader curve")
 
                 Spacer()
 

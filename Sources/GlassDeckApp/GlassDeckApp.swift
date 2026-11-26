@@ -14,6 +14,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewModel = nil
     }
 
+    private var snapshotTimer: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Developer hook: GLASSDECK_SNAPSHOT_DIR=<dir> writes a PNG of the main
+        // window every 2 s (self-rendered, so no Screen Recording permission needed).
+        guard let dir = ProcessInfo.processInfo.environment["GLASSDECK_SNAPSHOT_DIR"] else { return }
+        var index = 0
+        snapshotTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+                      let view = window.contentView?.superview ?? window.contentView,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(String(format: "snap-%03d.png", index)))
+                    index += 1
+                }
+            }
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
