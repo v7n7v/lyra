@@ -70,13 +70,15 @@ public final class SharedYTMusicWebStore: ObservableObject {
     private static func makeWebView(coordinator: Coordinator, initialURL: String) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.userContentController.add(coordinator, name: "glassdeck")
         config.userContentController.addUserScript(quickLoadScript)
         config.mediaTypesRequiringUserActionForPlayback = []
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator
         webView.allowsMagnification = true
 
         if let url = URL(string: initialURL) {
@@ -85,9 +87,20 @@ public final class SharedYTMusicWebStore: ObservableObject {
         return webView
     }
 
+    public func openNativeSignInWindow() {
+        libraryCoordinator.openNativeSignInWindow()
+    }
+
+    public func reloadAuthenticatedPanes() {
+        libraryWebView.reload()
+        searchWebView.reload()
+        syncCookies()
+    }
+
     private static var quickLoadScript: WKUserScript {
         let source = """
         (() => {
+          if (location.hostname !== 'music.youtube.com') return;
           if (window.__glassdeckInjected) return;
           window.__glassdeckInjected = true;
 
@@ -380,11 +393,20 @@ public final class SharedYTMusicWebStore: ObservableObject {
           }
 
           function scan(){
+            if (location.hostname !== 'music.youtube.com') return;
             document.querySelectorAll(ROW_SELECTOR).forEach(bindRowInteractions);
           }
 
-          new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
-          setInterval(scan, 1500);
+          let scanTimer = null;
+          function scheduleScan(){
+            if (scanTimer) clearTimeout(scanTimer);
+            scanTimer = setTimeout(() => {
+              scanTimer = null;
+              scan();
+            }, 250);
+          }
+
+          new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
           scan();
         })();
         """
@@ -392,9 +414,53 @@ public final class SharedYTMusicWebStore: ObservableObject {
     }
 
     @MainActor
-    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
         weak var viewModel: StudioViewModel?
         weak var webView: WKWebView?
+
+        private var popupWindows: [WKWebView: NSWindow] = [:]
+        private var signInWindow: NSWindow?
+        private var signInWebView: WKWebView?
+
+        public func openNativeSignInWindow() {
+            if let existing = signInWindow, existing.isVisible {
+                existing.makeKeyAndOrderFront(nil)
+                NSApp.activate()
+                return
+            }
+
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .default()
+            config.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
+            config.preferences.javaScriptCanOpenWindowsAutomatically = true
+
+            let rect = NSRect(x: 0, y: 0, width: 520, height: 680)
+            let authWebView = WKWebView(frame: rect, configuration: config)
+            authWebView.navigationDelegate = self
+            authWebView.uiDelegate = self
+            authWebView.allowsMagnification = true
+
+            let window = NSWindow(
+                contentRect: rect,
+                styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Sign in — Google / YouTube Music"
+            window.isReleasedWhenClosed = false
+            window.contentView = authWebView
+            window.delegate = self
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+
+            self.signInWindow = window
+            self.signInWebView = authWebView
+
+            if let url = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2Flibrary") {
+                authWebView.load(URLRequest(url: url))
+            }
+        }
 
         public func userContentController(
             _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
@@ -436,8 +502,87 @@ public final class SharedYTMusicWebStore: ObservableObject {
             }
         }
 
+        public func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            let rect = NSRect(x: 0, y: 0, width: 540, height: 680)
+            let popup = WKWebView(frame: rect, configuration: configuration)
+            popup.uiDelegate = self
+            popup.navigationDelegate = self
+            popup.allowsMagnification = true
+
+            let window = NSWindow(
+                contentRect: rect,
+                styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Sign in — Google / YouTube Music"
+            window.isReleasedWhenClosed = false
+            window.contentView = popup
+            window.delegate = self
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+
+            popupWindows[popup] = window
+            return popup
+        }
+
+        public func webViewDidClose(_ webView: WKWebView) {
+            var closedAuthWindow = false
+            if let popupWindow = popupWindows.removeValue(forKey: webView) {
+                popupWindow.close()
+                closedAuthWindow = true
+            }
+            if webView === signInWebView {
+                signInWindow?.close()
+                signInWindow = nil
+                signInWebView = nil
+                closedAuthWindow = true
+            }
+            if closedAuthWindow {
+                SharedYTMusicWebStore.shared.reloadAuthenticatedPanes()
+                viewModel?.statusMessage = "Synced YouTube Music login to decks"
+            } else {
+                syncCookies()
+            }
+        }
+
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             syncCookies()
+
+            let isPopup = popupWindows[webView] != nil
+            let isDedicatedSignIn = (webView === signInWebView)
+            if (isPopup || isDedicatedSignIn), webView.url?.host == "music.youtube.com" {
+                if let popupWindow = popupWindows.removeValue(forKey: webView) {
+                    popupWindow.close()
+                }
+                if isDedicatedSignIn {
+                    signInWindow?.close()
+                    signInWindow = nil
+                    signInWebView = nil
+                }
+                SharedYTMusicWebStore.shared.reloadAuthenticatedPanes()
+                viewModel?.statusMessage = "Signed in to YouTube Music & synced to decks"
+            }
+        }
+
+        public func windowWillClose(_ notification: Notification) {
+            guard let closedWindow = notification.object as? NSWindow else { return }
+            if closedWindow === signInWindow {
+                signInWindow = nil
+                signInWebView = nil
+                syncCookies()
+                return
+            }
+            if let key = popupWindows.first(where: { $0.value === closedWindow })?.key {
+                popupWindows.removeValue(forKey: key)
+                syncCookies()
+            }
         }
 
         func syncCookies() {
@@ -705,8 +850,8 @@ public struct LibraryDrawerView: View {
             quickSectionPill("Home", url: "https://music.youtube.com")
 
             Button {
-                if layoutMode == .search { layoutMode = .split }
-                libraryCommand = .loadURL("https://accounts.google.com/ServiceLogin?service=youtube&continue=https://music.youtube.com/library")
+                SharedYTMusicWebStore.shared.setViewModel(viewModel)
+                SharedYTMusicWebStore.shared.openNativeSignInWindow()
             } label: {
                 Label("Sign In", systemImage: "person.crop.circle")
                     .font(.system(size: 11.5, weight: .semibold))

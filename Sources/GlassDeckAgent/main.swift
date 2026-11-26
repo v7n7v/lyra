@@ -41,12 +41,12 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsAirPlayForMediaPlayback = false
         configuration.websiteDataStore = WKWebsiteDataStore.default()
+        configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
 
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 640, height: 480),
             configuration: configuration
         )
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         webView.allowsMagnification = true
         self.webView = webView
 

@@ -51,11 +51,6 @@ public struct DeckView: View {
         state.isPlaying && isOnAir
     }
 
-    private var combinedAudioEnergy: Float {
-        let raw = state.meter.lowEnergy * 0.5 + state.meter.midEnergy * 0.3 + state.meter.highEnergy * 0.2
-        return min(1, max(0, raw))
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
@@ -305,27 +300,23 @@ public struct DeckView: View {
         let artSize: CGFloat = 128
         let hubSize: CGFloat = 88
         let displayedTime = isScrubbing ? scrubTargetTime : state.currentTime
-        let audioLevel = Double(combinedAudioEnergy)
         let platterAccent = accent
 
-        return TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !state.isPlaying && !isScrubbing)) { context in
-            let spinAngle = state.isPlaying
-                ? (context.date.timeIntervalSinceReferenceDate * 42.0 * state.playbackRate).truncatingRemainder(dividingBy: 360.0)
-                : (state.currentTime * 42.0).truncatingRemainder(dividingBy: 360.0)
-            let visualAngle = spinAngle + scrubAngleOffset
+        return ZStack {
+            // 1. Subtle architectural outer glass bezel & audio-reactive ring (isolated telemetry observer)
+            PlatterBezelTelemetryHost(
+                telemetry: viewModel.telemetry,
+                deck: deck,
+                platterSize: platterSize,
+                isPlaying: state.isPlaying || isScrubbing,
+                accent: platterAccent
+            )
 
-            ZStack {
-                // 1. Subtle architectural outer glass bezel & audio-reactive ring (non-rotating)
-                Canvas { canvasCtx, canvasSize in
-                    Self.drawArchitecturalBezel(
-                        context: &canvasCtx,
-                        size: canvasSize,
-                        energy: audioLevel,
-                        isPlaying: state.isPlaying || isScrubbing,
-                        accent: platterAccent
-                    )
-                }
-                .frame(width: platterSize, height: platterSize)
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !state.isPlaying && !isScrubbing)) { context in
+                let spinAngle = state.isPlaying
+                    ? (context.date.timeIntervalSinceReferenceDate * 42.0 * state.playbackRate).truncatingRemainder(dividingBy: 360.0)
+                    : (state.currentTime * 42.0).truncatingRemainder(dividingBy: 360.0)
+                let visualAngle = spinAngle + scrubAngleOffset
 
                 // 2. Rotating machined frosted glass vinyl/CDJ platter + album art
                 ZStack {
@@ -393,48 +384,48 @@ public struct DeckView: View {
                 .frame(width: discSize, height: discSize)
                 .rotationEffect(.degrees(visualAngle))
                 .shadow(color: Color.black.opacity(0.38), radius: 10, y: 4)
+            }
 
-                // 3. Generous 88pt non-rotating dark frosted glass center HUD
-                ZStack {
-                    Circle()
-                        .fill(Color.black.opacity(0.76))
-                    Circle()
-                        .glassEffect(.regular, in: Circle())
-                        .opacity(0.35)
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.46),
-                                    platterAccent.opacity(0.30),
-                                    Color.white.opacity(0.12)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
-                        )
+            // 3. Generous 88pt non-rotating dark frosted glass center HUD
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(0.76))
+                Circle()
+                    .glassEffect(.regular, in: Circle())
+                    .opacity(0.35)
+                Circle()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.46),
+                                platterAccent.opacity(0.30),
+                                Color.white.opacity(0.12)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
 
-                    VStack(spacing: 2) {
-                        Text(Self.format(displayedTime))
-                            .font(.system(size: 19, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                        Text("-\(Self.format(max(0, state.duration - displayedTime)))")
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.68))
-                    }
+                VStack(spacing: 2) {
+                    Text(Self.format(displayedTime))
+                        .font(.system(size: 19, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Text("-\(Self.format(max(0, state.duration - displayedTime)))")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.68))
                 }
-                .frame(width: hubSize, height: hubSize)
-                .shadow(color: Color.black.opacity(0.45), radius: 6)
             }
-            .frame(width: platterSize, height: platterSize)
-            .contentShape(Circle())
-            .gesture(platterScrubGesture(platterSize: platterSize))
-            .onHover { hovering in
-                if hovering { NSCursor.openHand.set() } else if !isScrubbing { NSCursor.arrow.set() }
-            }
-            .help("Drag platter to scrub or nudge playback")
+            .frame(width: hubSize, height: hubSize)
+            .shadow(color: Color.black.opacity(0.45), radius: 6)
         }
+        .frame(width: platterSize, height: platterSize)
+        .contentShape(Circle())
+        .gesture(platterScrubGesture(platterSize: platterSize))
+        .onHover { hovering in
+            if hovering { NSCursor.openHand.set() } else if !isScrubbing { NSCursor.arrow.set() }
+        }
+        .help("Drag platter to scrub or nudge playback")
     }
 
     private func platterScrubGesture(platterSize: CGFloat) -> some Gesture {
@@ -486,7 +477,7 @@ public struct DeckView: View {
             }
     }
 
-    private nonisolated static func drawArchitecturalBezel(
+    fileprivate nonisolated static func drawArchitecturalBezel(
         context: inout GraphicsContext,
         size: CGSize,
         energy: Double,
@@ -687,7 +678,8 @@ public struct DeckView: View {
                 case .fxRack:
                     fxRackStrip
                 case .xyPrismPad:
-                    PrismXYPadView(
+                    PrismXYPadTelemetryHost(
+                        telemetry: viewModel.telemetry,
                         deck: deck,
                         accentColor: accent,
                         secondaryColor: secondary,
@@ -702,8 +694,7 @@ public struct DeckView: View {
                         fxEnabled: Binding(
                             get: { params.fxEnabled },
                             set: { newVal in viewModel.updateDeckParams(deck) { $0.fxEnabled = newVal } }
-                        ),
-                        audioEnergy: combinedAudioEnergy
+                        )
                     )
                 }
             }
@@ -873,5 +864,57 @@ public struct DeckView: View {
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "00:00" }
         return String(format: "%02d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+}
+
+// MARK: - Isolated 60Hz telemetry observers
+
+@MainActor
+private struct PlatterBezelTelemetryHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    let deck: DeckID
+    let platterSize: CGFloat
+    let isPlaying: Bool
+    let accent: Color
+
+    var body: some View {
+        let meter = deck == .a ? telemetry.meterA : telemetry.meterB
+        let energy = Double(min(1, max(0, meter.lowEnergy * 0.5 + meter.midEnergy * 0.3 + meter.highEnergy * 0.2)))
+        Canvas { canvasCtx, canvasSize in
+            DeckView.drawArchitecturalBezel(
+                context: &canvasCtx,
+                size: canvasSize,
+                energy: energy,
+                isPlaying: isPlaying,
+                accent: accent
+            )
+        }
+        .frame(width: platterSize, height: platterSize)
+        .allowsHitTesting(false)
+    }
+}
+
+@MainActor
+private struct PrismXYPadTelemetryHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    let deck: DeckID
+    let accentColor: Color
+    let secondaryColor: Color
+    @Binding var filterValue: Float
+    @Binding var fxWet: Float
+    @Binding var fxEnabled: Bool
+
+    var body: some View {
+        let meter = deck == .a ? telemetry.meterA : telemetry.meterB
+        let energy = min(1, max(0, meter.lowEnergy * 0.5 + meter.midEnergy * 0.3 + meter.highEnergy * 0.2))
+        PrismXYPadView(
+            deck: deck,
+            accentColor: accentColor,
+            secondaryColor: secondaryColor,
+            filterValue: $filterValue,
+            fxWet: $fxWet,
+            fxEnabled: $fxEnabled,
+            audioEnergy: energy
+        )
     }
 }

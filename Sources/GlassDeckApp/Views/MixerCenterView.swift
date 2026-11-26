@@ -24,14 +24,7 @@ public struct MixerCenterView: View {
 
                 HStack(alignment: .top, spacing: 12) {
                     channelStrip(.a)
-                    GlassVUMeter(
-                        leftLevel: viewModel.masterPeakLeft,
-                        rightLevel: viewModel.masterPeakRight,
-                        segmentCount: 36,
-                        accentColor: theme.deckA,
-                        isHorizontal: false
-                    )
-                    .frame(width: 36, height: 280)
+                    MixerVUSpineHost(telemetry: viewModel.telemetry, accentColor: theme.deckA)
                     channelStrip(.b)
                 }
 
@@ -410,5 +403,22 @@ public struct MixerCenterView: View {
         }
         .buttonStyle(.plain)
         .liquidGlassPill(tint: nil, interactive: true)
+    }
+}
+
+@MainActor
+private struct MixerVUSpineHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    var accentColor: Color
+
+    var body: some View {
+        GlassVUMeter(
+            leftLevel: telemetry.masterPeakLeft,
+            rightLevel: telemetry.masterPeakRight,
+            segmentCount: 36,
+            accentColor: accentColor,
+            isHorizontal: false
+        )
+        .frame(width: 36, height: 280)
     }
 }

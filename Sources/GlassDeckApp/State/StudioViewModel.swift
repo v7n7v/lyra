@@ -95,6 +95,7 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isDraggingYouTubeTrack: Bool = false
     @Published public var draggedTrackTitle: String = ""
 
+    public let telemetry = TelemetryStore()
     public let midiController = CoreMIDIController()
 
     private let engine = DualDeckAudioEngine()
@@ -1134,30 +1135,47 @@ public final class StudioViewModel: ObservableObject {
 
     private func refreshTelemetry() {
         let snapshot = engine.telemetrySnapshot()
-        masterPeakLeft = snapshot.masterPeakLeft
-        masterPeakRight = snapshot.masterPeakRight
-        isRecording = snapshot.isRecording
-        recordingDuration = snapshot.recordingDuration
+        telemetry.update(from: snapshot, isPlayingA: deckA.isPlaying, isPlayingB: deckB.isPlaying)
+        if isRecording != snapshot.isRecording {
+            isRecording = snapshot.isRecording
+        }
 
-        applyTelemetry(snapshot.deckA, slice: snapshot.latestSliceA, deck: .a)
-        applyTelemetry(snapshot.deckB, slice: snapshot.latestSliceB, deck: .b)
+        applyTelemetry(snapshot.deckA, deck: .a)
+        applyTelemetry(snapshot.deckB, deck: .b)
     }
 
-    private func applyTelemetry(_ meter: DeckMeterSnapshot, slice: WaveformSlice, deck: DeckID) {
-        let isLocal = deckState(deck).isLocalMode
-        let player = isLocal ? engine.localPlayer(for: deck) : nil
-        modifyDeck(deck) { state in
-            state.meter = meter
-            state.isTapActive = isLocal ? false : meter.isTapActive
-            state.waveformHistory.append(slice)
-            if state.waveformHistory.count > 240 {
-                state.waveformHistory.removeFirst(state.waveformHistory.count - 240)
+    private func applyTelemetry(_ meter: DeckMeterSnapshot, deck: DeckID) {
+        let currentState = deckState(deck)
+        let isLocal = currentState.isLocalMode
+        let expectedTapActive = isLocal ? false : meter.isTapActive
+
+        if let player = isLocal ? engine.localPlayer(for: deck) : nil {
+            let playerPlaying = player.isPlaying
+            let playerTime = player.currentTime
+            let quantizedTime = (playerTime * 10).rounded() / 10
+            let playerDuration = player.duration
+            let playerRate = player.playbackRate
+
+            let needsUpdate =
+                currentState.isTapActive != expectedTapActive
+                || currentState.isPlaying != playerPlaying
+                || (playerDuration > 0 && abs(currentState.duration - playerDuration) > 0.05)
+                || abs(currentState.playbackRate - playerRate) > 0.0005
+                || (playerPlaying && abs(currentState.currentTime - quantizedTime) >= 0.09)
+                || (!playerPlaying && abs(currentState.currentTime - playerTime) >= 0.09)
+
+            if needsUpdate {
+                modifyDeck(deck) { state in
+                    state.isTapActive = expectedTapActive
+                    state.isPlaying = playerPlaying
+                    state.currentTime = playerPlaying ? quantizedTime : playerTime
+                    if playerDuration > 0 { state.duration = playerDuration }
+                    state.playbackRate = playerRate
+                }
             }
-            if let player {
-                state.isPlaying = player.isPlaying
-                state.currentTime = player.currentTime
-                if player.duration > 0 { state.duration = player.duration }
-                state.playbackRate = player.playbackRate
+        } else if currentState.isTapActive != expectedTapActive {
+            modifyDeck(deck) { state in
+                state.isTapActive = expectedTapActive
             }
         }
     }

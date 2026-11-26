@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GlassDeckCore
 import GlassDeckDSP
 
@@ -16,10 +17,9 @@ public struct MainConsoleView: View {
     public var body: some View {
         GeometryReader { proxy in
             ZStack {
-                AmbientGlassBackdrop(
+                AmbientBackdropHost(
+                    telemetry: viewModel.telemetry,
                     crossfader: viewModel.masterParams.crossfader,
-                    bassEnergyA: viewModel.deckA.meter.lowEnergy,
-                    bassEnergyB: viewModel.deckB.meter.lowEnergy,
                     isPlayingA: viewModel.deckA.isPlaying,
                     isPlayingB: viewModel.deckB.isPlaying,
                     theme: theme
@@ -30,29 +30,8 @@ public struct MainConsoleView: View {
                         .layoutPriority(2)
 
                     if !viewModel.isCompactMode {
-                        WaveformStageView(
-                            deckAName: viewModel.deckA.track?.title ?? "",
-                            deckBName: viewModel.deckB.track?.title ?? "",
-                            historyA: viewModel.deckA.waveformHistory,
-                            historyB: viewModel.deckB.waveformHistory,
-                            localOverviewA: viewModel.deckA.localOverview,
-                            localOverviewB: viewModel.deckB.localOverview,
-                            currentTimeA: viewModel.deckA.currentTime,
-                            durationA: viewModel.deckA.duration,
-                            isPlayingA: viewModel.deckA.isPlaying,
-                            hotCuesA: viewModel.deckA.hotCues,
-                            isTapActiveA: viewModel.deckA.isTapActive,
-                            currentTimeB: viewModel.deckB.currentTime,
-                            durationB: viewModel.deckB.duration,
-                            isPlayingB: viewModel.deckB.isPlaying,
-                            hotCuesB: viewModel.deckB.hotCues,
-                            isTapActiveB: viewModel.deckB.isTapActive,
-                            crossfader: viewModel.masterParams.crossfader,
-                            onSeekA: { viewModel.seek(.a, to: $0) },
-                            onSeekB: { viewModel.seek(.b, to: $0) },
-                            theme: theme
-                        )
-                        .layoutPriority(2)
+                        WaveformStageHost(telemetry: viewModel.telemetry, viewModel: viewModel)
+                            .layoutPriority(2)
                     }
 
                     HStack(alignment: .center, spacing: 14) {
@@ -140,14 +119,7 @@ public struct MainConsoleView: View {
 
             Spacer(minLength: 10)
 
-            GlassVUMeter(
-                leftLevel: viewModel.masterPeakLeft,
-                rightLevel: viewModel.masterPeakRight,
-                segmentCount: 18,
-                accentColor: theme.deckA,
-                isHorizontal: true
-            )
-            .frame(width: 112, height: 14)
+            TopBarVUMeterHost(telemetry: viewModel.telemetry, accentColor: theme.deckA)
 
             Button {
                 viewModel.selectedLibraryTab = .youtubeMusic
@@ -175,7 +147,11 @@ public struct MainConsoleView: View {
                 AudioRoutingPopover(viewModel: viewModel)
             }
 
-            recordButton
+            TopBarRecordButtonHost(
+                telemetry: viewModel.telemetry,
+                isRecording: viewModel.isRecording,
+                action: { viewModel.toggleRecording() }
+            )
 
             Button {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
@@ -198,38 +174,39 @@ public struct MainConsoleView: View {
         .liquidGlassCard(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
     }
 
-    private var recordButton: some View {
-        Button { viewModel.toggleRecording() } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(GlassPalette.crimson)
-                    .frame(width: 8, height: 8)
-                Text(viewModel.isRecording ? Self.format(viewModel.recordingDuration) : "Record")
-                    .font(.system(size: 13, weight: .semibold, design: viewModel.isRecording ? .monospaced : .default))
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-        }
-        .buttonStyle(.plain)
-        .liquidGlassPill(
-            tint: viewModel.isRecording ? GlassPalette.crimson.opacity(0.32) : nil,
-            interactive: true
-        )
-        .help(viewModel.isRecording ? "Stop Recording" : "Record Mix (Cmd+R)")
-    }
-
     // MARK: - Keyboard shortcuts (hidden buttons; text fields / WebView keep their keys)
+
+    private static var isTypingInTextInput: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        if responder is NSTextView { return true }
+        let className = NSStringFromClass(type(of: responder))
+        return className.contains("WKWebView") || className.contains("WKContentView")
+    }
 
     private var shortcutButtons: some View {
         Group {
-            Button("") { viewModel.togglePlayPause(.a) }
+            if !viewModel.showFullLibrarySheet && !viewModel.isLibraryExpanded {
+                Button("") {
+                    guard !Self.isTypingInTextInput else { return }
+                    viewModel.togglePlayPause(.a)
+                }
                 .keyboardShortcut(" ", modifiers: [])
-            Button("") { viewModel.togglePlayPause(.b) }
+                Button("") {
+                    guard !Self.isTypingInTextInput else { return }
+                    viewModel.togglePlayPause(.b)
+                }
                 .keyboardShortcut(" ", modifiers: [.shift])
-            Button("") { viewModel.nudgeCrossfader(delta: -0.08) }
+                Button("") {
+                    guard !Self.isTypingInTextInput else { return }
+                    viewModel.nudgeCrossfader(delta: -0.08)
+                }
                 .keyboardShortcut("[", modifiers: [])
-            Button("") { viewModel.nudgeCrossfader(delta: 0.08) }
+                Button("") {
+                    guard !Self.isTypingInTextInput else { return }
+                    viewModel.nudgeCrossfader(delta: 0.08)
+                }
                 .keyboardShortcut("]", modifiers: [])
+            }
             Button("") { viewModel.toggleRecording() }
                 .keyboardShortcut("r", modifiers: [.command])
             Button("") {
@@ -257,5 +234,100 @@ public struct MainConsoleView: View {
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "00:00" }
         return String(format: "%02d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+}
+
+@MainActor
+private struct AmbientBackdropHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    var crossfader: Float
+    var isPlayingA: Bool
+    var isPlayingB: Bool
+    var theme: StudioColorTheme
+
+    var body: some View {
+        AmbientGlassBackdrop(
+            crossfader: crossfader,
+            bassEnergyA: telemetry.meterA.lowEnergy,
+            bassEnergyB: telemetry.meterB.lowEnergy,
+            isPlayingA: isPlayingA,
+            isPlayingB: isPlayingB,
+            theme: theme
+        )
+    }
+}
+
+@MainActor
+private struct TopBarVUMeterHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    var accentColor: Color
+
+    var body: some View {
+        GlassVUMeter(
+            leftLevel: telemetry.masterPeakLeft,
+            rightLevel: telemetry.masterPeakRight,
+            segmentCount: 18,
+            accentColor: accentColor,
+            isHorizontal: true
+        )
+        .frame(width: 112, height: 14)
+    }
+}
+
+@MainActor
+private struct TopBarRecordButtonHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    var isRecording: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(GlassPalette.crimson)
+                    .frame(width: 8, height: 8)
+                Text(isRecording ? MainConsoleView.format(telemetry.recordingDuration) : "Record")
+                    .font(.system(size: 13, weight: .semibold, design: isRecording ? .monospaced : .default))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+        }
+        .buttonStyle(.plain)
+        .liquidGlassPill(
+            tint: isRecording ? GlassPalette.crimson.opacity(0.32) : nil,
+            interactive: true
+        )
+        .help(isRecording ? "Stop Recording" : "Record Mix (Cmd+R)")
+    }
+}
+
+@MainActor
+private struct WaveformStageHost: View {
+    @ObservedObject var telemetry: TelemetryStore
+    @ObservedObject var viewModel: StudioViewModel
+
+    var body: some View {
+        WaveformStageView(
+            deckAName: viewModel.deckA.track?.title ?? "",
+            deckBName: viewModel.deckB.track?.title ?? "",
+            historyA: telemetry.waveformHistoryA,
+            historyB: telemetry.waveformHistoryB,
+            localOverviewA: viewModel.deckA.localOverview,
+            localOverviewB: viewModel.deckB.localOverview,
+            currentTimeA: viewModel.deckA.currentTime,
+            durationA: viewModel.deckA.duration,
+            isPlayingA: viewModel.deckA.isPlaying,
+            hotCuesA: viewModel.deckA.hotCues,
+            isTapActiveA: viewModel.deckA.isTapActive,
+            currentTimeB: viewModel.deckB.currentTime,
+            durationB: viewModel.deckB.duration,
+            isPlayingB: viewModel.deckB.isPlaying,
+            hotCuesB: viewModel.deckB.hotCues,
+            isTapActiveB: viewModel.deckB.isTapActive,
+            crossfader: viewModel.masterParams.crossfader,
+            onSeekA: { viewModel.seek(.a, to: $0) },
+            onSeekB: { viewModel.seek(.b, to: $0) },
+            theme: viewModel.colorTheme
+        )
     }
 }
