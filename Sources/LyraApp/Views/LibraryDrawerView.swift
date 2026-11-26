@@ -304,7 +304,8 @@ public final class SharedYTMusicWebStore: ObservableObject {
               { label: 'Load on Deck 1', fn: () => triggerLoad('A', root, false) },
               { label: 'Load on Deck 2', fn: () => triggerLoad('B', root, false) },
               { label: 'Load & Play on Deck 1', fn: () => triggerLoad('A', root, true) },
-              { label: 'Load & Play on Deck 2', fn: () => triggerLoad('B', root, true) }
+              { label: 'Load & Play on Deck 2', fn: () => triggerLoad('B', root, true) },
+              { label: 'Add to Queue', fn: () => { const info = queueRowInfo(root, null); if (info) postQueueItems([info], ''); } }
             ];
             for (const item of items) {
               const btn = document.createElement('button');
@@ -400,6 +401,113 @@ public final class SharedYTMusicWebStore: ObservableObject {
             });
           }
 
+          // ---- Queue import (Phase B / B2) -------------------------------------
+          const QUEUE_MAX = 500;
+          const NOT_AN_ARTIST = /^(song|video|single|album|ep|playlist|artist|episode|podcast)$/i;
+          const PLAY_COUNT = /^[\\d.,]+[KMB]?\\s+(plays|views)$/i;
+
+          function parseDuration(text){
+            const m = (text || '').trim().match(/^(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})$/);
+            if (!m) return null;
+            return parseInt(m[1] || '0', 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
+          }
+
+          function queueTextOf(el){
+            return (el && (el.textContent || '').trim()) || '';
+          }
+
+          function pageHeaderInfo(){
+            const h = document.querySelector('ytmusic-responsive-header-renderer, ytmusic-detail-header-renderer, ytmusic-immersive-header-renderer, ytmusic-editable-playlist-detail-header-renderer');
+            if (!h) return { title: '', artist: '', art: '' };
+            const img = h.querySelector('img');
+            return {
+              title: queueTextOf(h.querySelector('h1 yt-formatted-string, h1, .title')),
+              artist: queueTextOf(h.querySelector('a[href*="channel/"]')),
+              art: img && img.src && img.src.indexOf('https://') === 0 ? img.src : ''
+            };
+          }
+
+          // One queue entry for a row; null when the row has no playable video.
+          function queueRowInfo(row, albumHeader){
+            const videoID = videoIDFrom(row);
+            if (!videoID) return null;
+            const titleEl = row.querySelector('.title-column yt-formatted-string.title, .title-column .title, yt-formatted-string.title, .title');
+            const title = queueTextOf(titleEl) || meta(row).title;
+
+            // Playlists have an Artist and an Album column; search rows have one "Song • Artist • Album • 3:45" line.
+            let artist = '';
+            let durationSeconds = null;
+            const secondary = row.querySelectorAll('.secondary-flex-columns yt-formatted-string, .secondary-flex-columns .byline');
+            secondary.forEach((el, index) => {
+              queueTextOf(el).split('\\u2022').map(s => s.trim()).filter(Boolean).forEach(part => {
+                const d = parseDuration(part);
+                if (d !== null) { if (durationSeconds === null) durationSeconds = d; return; }
+                if (index === 0 && !artist && !NOT_AN_ARTIST.test(part) && !PLAY_COUNT.test(part)) artist = part;
+              });
+            });
+            if (durationSeconds === null) {
+              durationSeconds = parseDuration(queueTextOf(row.querySelector('.fixed-columns yt-formatted-string, .fixed-column, yt-formatted-string.fixed-column')));
+            }
+            if (!artist && albumHeader) artist = albumHeader.artist;
+
+            const img = row.querySelector('img');
+            let artworkURL = img && img.src && img.src.indexOf('https://') === 0 ? img.src : '';
+            if (!artworkURL && albumHeader) artworkURL = albumHeader.art;
+            if (!artworkURL) artworkURL = 'https://i.ytimg.com/vi/' + videoID + '/hqdefault.jpg';
+            return { videoID, title, artist, durationSeconds, artworkURL };
+          }
+
+          function postQueueItems(items, source){
+            window.webkit.messageHandlers.lyra.postMessage({ action: 'queueItems', source: source || '', items });
+          }
+
+          function isQueueablePage(){
+            const p = location.pathname;
+            return p === '/playlist' || p === '/library/songs' || /^\\/browse\\/(MPRE|VL|OLAK)/.test(p);
+          }
+
+          // Called from Swift (the "Queue Playlist" button). Scrolls the page so lazily loaded
+          // rows appear, collects up to QUEUE_MAX tracks, then posts them back through the bridge.
+          // Returns true when a scan started.
+          window.__lyraQueuePage = function(){
+            if (location.hostname !== 'music.youtube.com' || !isQueueablePage() || window.__lyraQueueBusy) return false;
+            window.__lyraQueueBusy = true;
+            (async () => {
+              try {
+                const header = pageHeaderInfo();
+                const albumHeader = /^\\/browse\\/MPRE/.test(location.pathname) ? header : null;
+                const seen = new Map();
+                let stable = 0;
+                let lastCount = -1;
+                let firstRow = null;
+                for (let pass = 0; pass < 40 && seen.size < QUEUE_MAX && stable < 3; pass++) {
+                  let lastRow = null;
+                  document.querySelectorAll('ytmusic-responsive-list-item-renderer').forEach(row => {
+                    firstRow = firstRow || row;
+                    lastRow = row;
+                    if (seen.size >= QUEUE_MAX) return;
+                    const info = queueRowInfo(row, albumHeader);
+                    if (info && !seen.has(info.videoID)) seen.set(info.videoID, info);
+                  });
+                  stable = seen.size === lastCount ? stable + 1 : 0;
+                  lastCount = seen.size;
+                  if (lastRow && stable < 3 && seen.size < QUEUE_MAX) {
+                    lastRow.scrollIntoView({ block: 'end' });
+                    await new Promise(resolve => setTimeout(resolve, 450));
+                  }
+                }
+                if (firstRow) firstRow.scrollIntoView({ block: 'start' });
+                postQueueItems(Array.from(seen.values()), header.title);
+              } catch (err) {
+                postQueueItems([], '');
+              } finally {
+                window.__lyraQueueBusy = false;
+              }
+            })();
+            return true;
+          };
+          // ----------------------------------------------------------------------
+
           function scan(){
             if (location.hostname !== 'music.youtube.com') return;
             document.querySelectorAll(ROW_SELECTOR).forEach(bindRowInteractions);
@@ -429,6 +537,18 @@ public final class SharedYTMusicWebStore: ObservableObject {
         private var popupWindows: [WKWebView: NSWindow] = [:]
         private var signInWindow: NSWindow?
         private var signInWebView: WKWebView?
+
+        /// Asks the page script to collect the playlist / album tracks and send them back as `queueItems`.
+        public func requestQueueScan() {
+            guard let webView else { return }
+            viewModel?.statusMessage = "Scanning page for tracks…"
+            webView.evaluateJavaScript("window.__lyraQueuePage ? window.__lyraQueuePage() : false") { [weak self] result, _ in
+                let started = (result as? Bool) == true
+                Task { @MainActor [weak self] in
+                    if !started { self?.viewModel?.statusMessage = "Open a YouTube Music playlist or album first, then Queue Playlist" }
+                }
+            }
+        }
 
         public func openNativeSignInWindow() {
             if let existing = signInWindow, existing.isVisible {
@@ -502,6 +622,15 @@ public final class SharedYTMusicWebStore: ObservableObject {
             case "dragEnd":
                 viewModel?.isDraggingYouTubeTrack = false
                 viewModel?.draggedTrackTitle = ""
+
+            case "queueItems":
+                // Untrusted page data: validated, capped and de-duplicated before it touches the queue.
+                guard let viewModel else { return }
+                let items = QueueImportParser.youtubeItems(
+                    from: body["items"] as? [Any] ?? [],
+                    isValidVideoID: StudioViewModel.isValidYouTubeVideoID
+                )
+                QueueIntake.add(items, from: QueueImportParser.clean(body["source"] as? String), to: viewModel)
 
             case "copyLink":
                 if let urlString = body["url"] as? String, !urlString.isEmpty {
@@ -620,6 +749,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
 public struct LibraryDrawerView: View {
     @ObservedObject public var viewModel: StudioViewModel
     public var isFullOverlay: Bool = false
+    @ObservedObject private var queue: QueueModel
 
     @State private var pasteText = ""
     @State private var localSearchText = ""
@@ -633,6 +763,7 @@ public struct LibraryDrawerView: View {
     public init(viewModel: StudioViewModel, isFullOverlay: Bool = false) {
         self.viewModel = viewModel
         self.isFullOverlay = isFullOverlay
+        self.queue = viewModel.queue
     }
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
@@ -650,7 +781,12 @@ public struct LibraryDrawerView: View {
                             case .youtubeMusic: youTubeTab
                             case .localFiles: localTab
                             case .history: historyTab
-                            case .queue: Text("Queue") // Phase B / B2 replaces with QueuePanelView
+                            case .queue:
+                                QueuePanelView(
+                                    viewModel: viewModel,
+                                    nowPlayingA: viewModel.deckA.track?.id,
+                                    nowPlayingB: viewModel.deckB.track?.id
+                                )
                             }
                         }
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -725,6 +861,7 @@ public struct LibraryDrawerView: View {
                 dockTabButton(.youtubeMusic, title: "YouTube Music", systemImage: "music.note.tv")
                 dockTabButton(.localFiles, title: "Local Files", systemImage: "folder")
                 dockTabButton(.history, title: "Mix History", systemImage: "clock.arrow.circlepath")
+                dockTabButton(.queue, title: queueTabLabel, systemImage: "list.number")
             }
 
             Spacer()
@@ -769,7 +906,12 @@ public struct LibraryDrawerView: View {
     private var crateSummary: String {
         let localCount = viewModel.localLibraryFiles.count
         let historyCount = viewModel.history.count
-        return "\(localCount) Local • \(historyCount) History"
+        return "\(localCount) Local • \(historyCount) History • \(queue.upcoming.count) Queued"
+    }
+
+    private var queueTabLabel: String {
+        let queued = queue.upcoming.count
+        return queued > 0 ? "Queue \(queued)" : "Queue"
     }
 
     // MARK: - Expanded / Full Overlay Header
@@ -805,11 +947,12 @@ public struct LibraryDrawerView: View {
                 options: [
                     (value: LibraryTab.youtubeMusic, label: "YouTube Music"),
                     (value: LibraryTab.localFiles, label: "Local Files"),
-                    (value: LibraryTab.history, label: "Mix History")
+                    (value: LibraryTab.history, label: "Mix History"),
+                    (value: LibraryTab.queue, label: queueTabLabel)
                 ],
                 height: 26
             )
-            .frame(maxWidth: 400)
+            .frame(maxWidth: 540)
 
             Spacer()
 
@@ -959,6 +1102,8 @@ public struct LibraryDrawerView: View {
                 .hardwarePill(tint: nil, interactive: true)
             }
 
+            queuePlaylistControl
+
             Spacer(minLength: 4)
 
             TextField("Paste YT link…", text: $pasteText)
@@ -969,6 +1114,41 @@ public struct LibraryDrawerView: View {
             loadButton("→ 1", deck: .a)
             loadButton("→ 2", deck: .b)
         }
+    }
+
+    /// "Queue Playlist": asks the page script of the pane showing the playlist / album to send its tracks.
+    @ViewBuilder
+    private var queuePlaylistControl: some View {
+        let label = Label("Queue Playlist", systemImage: "text.badge.plus")
+            .font(.system(size: 11.5, weight: .semibold))
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+        if layoutMode == .split {
+            Menu {
+                Button("From Library Pane") { queuePlaylist(from: .library) }
+                Button("From Search Pane") { queuePlaylist(from: .search) }
+            } label: {
+                label.hardwarePill(tint: nil, interactive: true)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .help("Add every track of the open playlist or album to the queue")
+        } else {
+            Button {
+                queuePlaylist(from: layoutMode == .search ? .search : .library)
+            } label: {
+                label
+            }
+            .buttonStyle(.plain)
+            .hardwarePill(tint: nil, interactive: true)
+            .help("Add every track of the open playlist or album to the queue")
+        }
+    }
+
+    private func queuePlaylist(from pane: YTMusicPane) {
+        let store = SharedYTMusicWebStore.shared
+        store.setViewModel(viewModel)
+        store.coordinator(for: pane).requestQueueScan()
     }
 
     private var dropZoneStrip: some View {
@@ -1191,6 +1371,18 @@ public struct LibraryDrawerView: View {
 
                 TextField("Search local tracks…", text: $localSearchText)
                     .textFieldStyle(.roundedBorder)
+
+                Button {
+                    QueueIntake.addLocal(filteredLocalFiles, to: viewModel)
+                } label: {
+                    Label("Queue All", systemImage: "text.badge.plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                }
+                .buttonStyle(.plain)
+                .hardwarePill(tint: nil, interactive: true)
+                .disabled(filteredLocalFiles.isEmpty)
                 Spacer()
                 Text("\(filteredLocalFiles.count) tracks")
                     .font(.system(size: 12, weight: .medium))
@@ -1216,8 +1408,15 @@ public struct LibraryDrawerView: View {
                                 .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
+                        localQueuePill(url: url)
                         localLoadPill("→ Deck A", deck: .a, url: url)
                         localLoadPill("→ Deck B", deck: .b, url: url)
+                    }
+                    .contextMenu {
+                        Button("Add to Queue") { QueueIntake.addLocal([url], to: viewModel) }
+                        Divider()
+                        Button("Load on Deck A") { viewModel.loadLocalFile(deck: .a, url: url) }
+                        Button("Load on Deck B") { viewModel.loadLocalFile(deck: .b, url: url) }
                     }
                     .listRowBackground(Color.white.opacity(0.03))
                 }
@@ -1233,6 +1432,20 @@ public struct LibraryDrawerView: View {
         localSearchText.isEmpty
             ? viewModel.localLibraryFiles
             : viewModel.localLibraryFiles.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(localSearchText) }
+    }
+
+    private func localQueuePill(url: URL) -> some View {
+        Button {
+            QueueIntake.addLocal([url], to: viewModel)
+        } label: {
+            Label("Queue", systemImage: "plus")
+                .font(.system(size: 11.5, weight: .semibold))
+                .padding(.horizontal, 11)
+                .frame(height: 34)
+        }
+        .buttonStyle(.plain)
+        .hardwarePill(tint: nil, interactive: true)
+        .help("Add to the end of the queue")
     }
 
     private func localLoadPill(_ title: String, deck: DeckID, url: URL) -> some View {
