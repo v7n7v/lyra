@@ -78,7 +78,7 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isRecording: Bool = false
     @Published public var recordingDuration: Double = 0
     @Published public var lastRecordingURL: URL?
-    @Published public var isLibraryExpanded: Bool = false
+    @Published public var isLibraryExpanded: Bool = true
     @Published public var selectedLibraryTab: LibraryTab = .youtubeMusic
     @Published public var isCompactMode: Bool = false
     @Published public var isAutoTransitioning: Bool = false

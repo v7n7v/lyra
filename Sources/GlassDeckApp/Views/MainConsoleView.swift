@@ -25,13 +25,17 @@ public struct MainConsoleView: View {
                     theme: theme
                 )
 
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     topBar
                         .layoutPriority(2)
 
                     if !viewModel.isCompactMode {
-                        WaveformStageHost(telemetry: viewModel.telemetry, viewModel: viewModel)
-                            .layoutPriority(2)
+                        WaveformStageHost(
+                            telemetry: viewModel.telemetry,
+                            viewModel: viewModel,
+                            expandedMode: !viewModel.isLibraryExpanded && proxy.size.height >= 900
+                        )
+                        .layoutPriority(2)
                     }
 
                     HStack(alignment: .center, spacing: 14) {
@@ -42,11 +46,14 @@ public struct MainConsoleView: View {
                         DeckView(deck: .b, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
                     }
-                    .frame(maxHeight: viewModel.isLibraryExpanded ? nil : .infinity, alignment: .center)
                     .layoutPriority(1)
 
+                    if !viewModel.isLibraryExpanded {
+                        Spacer(minLength: 8)
+                    }
+
                     LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
-                        .frame(maxHeight: viewModel.isLibraryExpanded ? .infinity : 54)
+                        .frame(maxWidth: .infinity, maxHeight: viewModel.isLibraryExpanded ? .infinity : 54)
                         .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
                 }
                 .padding(.top, 26)
@@ -185,7 +192,7 @@ public struct MainConsoleView: View {
 
     private var shortcutButtons: some View {
         Group {
-            if !viewModel.showFullLibrarySheet && !viewModel.isLibraryExpanded {
+            if !viewModel.showFullLibrarySheet {
                 Button("") {
                     guard !Self.isTypingInTextInput else { return }
                     viewModel.togglePlayPause(.a)
@@ -305,6 +312,7 @@ private struct TopBarRecordButtonHost: View {
 private struct WaveformStageHost: View {
     @ObservedObject var telemetry: TelemetryStore
     @ObservedObject var viewModel: StudioViewModel
+    var expandedMode: Bool = false
 
     var body: some View {
         WaveformStageView(
@@ -327,7 +335,8 @@ private struct WaveformStageHost: View {
             crossfader: viewModel.masterParams.crossfader,
             onSeekA: { viewModel.seek(.a, to: $0) },
             onSeekB: { viewModel.seek(.b, to: $0) },
-            theme: viewModel.colorTheme
+            theme: viewModel.colorTheme,
+            expandedMode: expandedMode
         )
     }
 }

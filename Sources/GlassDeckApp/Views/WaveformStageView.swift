@@ -24,6 +24,7 @@ public struct WaveformStageView: View {
     public var onSeekA: (Double) -> Void
     public var onSeekB: (Double) -> Void
     public var theme: StudioColorTheme
+    public var expandedMode: Bool
 
     public init(
         deckAName: String, deckBName: String,
@@ -33,7 +34,8 @@ public struct WaveformStageView: View {
         currentTimeB: Double, durationB: Double, isPlayingB: Bool, hotCuesB: [Int: HotCue], isTapActiveB: Bool,
         crossfader: Float,
         onSeekA: @escaping (Double) -> Void, onSeekB: @escaping (Double) -> Void,
-        theme: StudioColorTheme = .prismNeon
+        theme: StudioColorTheme = .prismNeon,
+        expandedMode: Bool = false
     ) {
         self.deckAName = deckAName
         self.deckBName = deckBName
@@ -55,10 +57,11 @@ public struct WaveformStageView: View {
         self.onSeekA = onSeekA
         self.onSeekB = onSeekB
         self.theme = theme
+        self.expandedMode = expandedMode
     }
 
     public var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: expandedMode ? 6 : 4) {
             DeckWaveformLane(
                 deckLabel: "DECK A",
                 name: deckAName,
@@ -72,6 +75,7 @@ public struct WaveformStageView: View {
                 lowColor: theme.deckASecondary,
                 midColor: theme.deckA,
                 emphasis: 1 - Double(max(crossfader, 0)) * 0.25,
+                expandedMode: expandedMode,
                 onSeek: onSeekA
             )
             Rectangle()
@@ -90,12 +94,14 @@ public struct WaveformStageView: View {
                 lowColor: theme.deckBSecondary,
                 midColor: theme.deckB,
                 emphasis: 1 - Double(max(-crossfader, 0)) * 0.25,
+                expandedMode: expandedMode,
                 onSeek: onSeekB
             )
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, expandedMode ? 8 : 6)
         .liquidGlassCard(tint: nil, cornerRadius: 22)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expandedMode)
     }
 }
 
@@ -113,6 +119,7 @@ private struct DeckWaveformLane: View {
     var lowColor: Color
     var midColor: Color
     var emphasis: Double
+    var expandedMode: Bool
     var onSeek: (Double) -> Void
 
     private var isLocal: Bool { overview != nil }
@@ -123,14 +130,14 @@ private struct DeckWaveformLane: View {
     }
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: expandedMode ? 3 : 2) {
             header
                 .frame(height: 16)
             waveformCanvas
-                .frame(height: 28)
+                .frame(height: expandedMode ? 74 : 28)
                 .opacity(0.68 + emphasis * 0.32)
             scrubber
-                .frame(height: 11)
+                .frame(height: expandedMode ? 20 : 11)
         }
     }
 
@@ -195,13 +202,22 @@ private struct DeckWaveformLane: View {
         let slices = displayedSlices()
         guard !slices.isEmpty, size.width > 0, size.height > 0 else { return }
         let midY = size.height / 2
+        if expandedMode {
+            var guide = Path()
+            for factor in [CGFloat(0.25), CGFloat(0.75)] {
+                let y = size.height * factor
+                guide.move(to: CGPoint(x: 0, y: y))
+                guide.addLine(to: CGPoint(x: size.width, y: y))
+            }
+            context.stroke(guide, with: .color(.white.opacity(0.05)), lineWidth: 0.75)
+        }
         var baseline = Path()
         baseline.move(to: CGPoint(x: 0, y: midY))
         baseline.addLine(to: CGPoint(x: size.width, y: midY))
         context.stroke(baseline, with: .color(.white.opacity(0.12)), lineWidth: 0.75)
 
         let columnWidth = size.width / CGFloat(slices.count)
-        let barWidth = max(columnWidth * 0.72, 1)
+        let barWidth = max(columnWidth * (expandedMode ? 0.76 : 0.72), 1)
         for (index, slice) in slices.enumerated() {
             let x = CGFloat(index) * columnWidth + (columnWidth - barWidth) / 2
             let low = CGFloat(min(max(slice.low, 0), 1))
@@ -231,12 +247,13 @@ private struct DeckWaveformLane: View {
     private func displayedSlices() -> [WaveformSlice] {
         if let overview, !overview.slices.isEmpty {
             let total = overview.slices.count
-            let windowCount = min(total, max(72, total / 10))
+            let targetWindow = expandedMode ? max(144, total / 7) : max(72, total / 10)
+            let windowCount = min(total, targetWindow)
             let center = Int(progress * Double(total))
             let start = min(max(center - windowCount / 2, 0), max(total - windowCount, 0))
             return Array(overview.slices[start..<min(start + windowCount, total)])
         }
-        return Array(history.suffix(112))
+        return Array(history.suffix(expandedMode ? 200 : 112))
     }
 
     private var scrubber: some View {
