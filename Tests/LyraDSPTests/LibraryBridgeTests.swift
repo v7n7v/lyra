@@ -191,6 +191,13 @@ final class LibraryBridgeTests: XCTestCase {
             LibraryBridge.adapterStatus(service: nil, message: "adapter:no-media"),
             "The streaming service's player changed; this Lyra version can't control it (no-media)"
         )
+        // The helper's format names the service first: the code is the part after it.
+        XCTAssertEqual(
+            LibraryBridge.adapterStatus(service: .appleMusic, message: "adapter:appleMusic:no-media"),
+            "Apple Music's player changed; this Lyra version can't control it (no-media)"
+        )
+        XCTAssertTrue(LibraryBridge.adapterStatus(service: .spotify, message: "adapter:spotify:off-player")?
+            .contains("sign in to Spotify") == true)
         XCTAssertNotNil(LibraryBridge.adapterStatus(service: .spotify, message: "adapter:"))
         XCTAssertNil(LibraryBridge.adapterStatus(service: .spotify, message: "Failed to load page"))
     }

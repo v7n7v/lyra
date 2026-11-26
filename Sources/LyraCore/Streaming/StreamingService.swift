@@ -94,6 +94,16 @@ public enum StreamingService: String, Codable, Sendable, CaseIterable, Identifia
         }
     }
 
+    /// Whether Lyra's mix recorder may run while a track from this service is on a deck. Apple Music and
+    /// Spotify audio is DRM-protected and their terms forbid recording it, so their tracks block the
+    /// recorder (plan AS7: live playback only). YouTube keeps the v1.0 behaviour.
+    public var allowsMixRecording: Bool {
+        switch self {
+        case .youtubeMusic: return true
+        case .appleMusic, .spotify: return false
+        }
+    }
+
     /// Prefix for CueStore / analysis keys. YouTube keeps bare video IDs so existing memories survive.
     public var keyPrefix: String {
         switch self {

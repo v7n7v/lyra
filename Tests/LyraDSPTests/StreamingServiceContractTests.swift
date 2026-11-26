@@ -51,6 +51,12 @@ final class StreamingServiceContractTests: XCTestCase {
         XCTAssertEqual(roundTrip, sp)
     }
 
+    func testProtectedServicesBlockMixRecording() {
+        XCTAssertTrue(StreamingService.youtubeMusic.allowsMixRecording, "v1.0 behaviour kept")
+        XCTAssertFalse(StreamingService.appleMusic.allowsMixRecording)
+        XCTAssertFalse(StreamingService.spotify.allowsMixRecording)
+    }
+
     func testExclusiveStreamingFlags() {
         XCTAssertFalse(StreamingService.youtubeMusic.exclusiveStreaming, "both decks played YouTube at once live")
         XCTAssertTrue(StreamingService.spotify.exclusiveStreaming)

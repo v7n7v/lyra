@@ -141,6 +141,23 @@ Nothing in the engine, the autopilot or the queue changes.
 4. **Security review:** allow-lists, bridge origins, what crosses IPC, and a grep for disk writes of audio (AS7).
 5. **Full test run** with 0 warnings; a release build without dev hooks; the README updated ("uses your own subscriptions; live playback only, nothing is recorded") (AS8).
 
+### 6.1 Live results (2026-11-26, after the merge)
+
+Run with dev hooks: `LYRA_QUEUE="am=697195462|One More Time:sp=6dOtVTDdiauQNBQEDOtlAB|Birds of a Feather" LYRA_AUTOPILOT_START=1`.
+
+| Check | Result |
+|---|---|
+| Spotify on a deck (AS2/AS4) | **Pass.** Deck A, with helper A's existing Spotify session: title and duration (210 s) reported about 2 s after the navigation; the playhead advanced for 30+ s; the capture fed the beat tracker (105 BPM, the song's tempo). |
+| Apple Music on a deck | **Blocked on sign-in.** The page's MusicKit is complete (probed: `setQueue`, `seekToTime`, `play`, version 2646.4), but helper A has no authorized Apple Music session, so nothing was queued. The deck now says so ("not signed in") instead of "player changed". |
+| Split view, Apple Music and Spotify tabs | Added (1789bf8); the user still has to sign in to see it filled. |
+| AS7 security | Pass: entitlements unchanged since v1.0; bridge messages origin-checked; only session domains cross IPC; the mix recorder (the only audio writer) is now refused while an Apple Music or Spotify track is on a deck, and a running recording stops when one loads. |
+| AS1, AS3, AS5, AS6 | Open: they need the user signed in on both services. |
+
+Bugs found live and fixed:
+1. **Stale page reports at a service switch.** `WKWebView.url` names the new page before the old document goes away, and a late `didFinish` from the replaced page (the startup YouTube page) ran the new service's load script on the old document. The helper now acts only on the load's own `WKNavigation` and polls a stream only after it finishes. Symptoms: the deck title reverted to the previous YouTube song, and Apple Music loads never ran.
+2. **Adapter error codes hidden.** The helper sends `adapter:<service>:<code>`, the app parsed `adapter:<code>`, so every deck showed "(applemusic)". The parser accepts both; `off-player` maps to a sign-in hint.
+3. **Apple Music self-test** reports distinct codes (`no-musickit`, `no-player-instance`, `no-player-api`, `not-signed-in`, `no-metadata`) and finds an instance through `getInstances()` too.
+
 ## 7. Risks
 | Risk | Likelihood | Mitigation |
 |---|---|---|

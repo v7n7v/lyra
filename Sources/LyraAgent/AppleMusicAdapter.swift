@@ -32,7 +32,11 @@ public struct AppleMusicAdapter: ServiceAdapter {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const getMK = () => {
       try {
-        return (window.MusicKit && typeof window.MusicKit.getInstance === 'function') ? (window.MusicKit.getInstance() || null) : null;
+        const MK = window.MusicKit;
+        if (!MK) return null;
+        let m = typeof MK.getInstance === 'function' ? MK.getInstance() : null;
+        if (!m && typeof MK.getInstances === 'function') { const all = MK.getInstances() || []; m = all[0] || null; }
+        return m || null;
       } catch (e) { return null; }
     };
     const media = () => {
@@ -252,22 +256,31 @@ public struct AppleMusicAdapter: ServiceAdapter {
         """
     }
 
-    /// `{ ok, code, detail }` with stable codes: `ok`, `no-player-api` (no MusicKit instance),
-    /// `no-media` (no tracked audio element), `no-metadata` (neither Media Session nor now-playing item has a title).
+    /// `{ ok, code, detail }` with stable codes: `ok`, `no-musickit`, `no-player-instance`, `no-player-api` (incomplete instance),
+    /// `no-media` (no tracked audio element), `not-signed-in` (nothing loaded, MusicKit unauthorized),
+    /// `no-metadata` (neither Media Session nor now-playing item has a title).
     public var selfTestScript: String {
         """
         (() => {
           \(Self.prelude)
           const done = (ok, code, detail) => JSON.stringify({ ok, code, detail });
           const mk = getMK();
-          if (!mk || typeof mk.setQueue !== 'function' || typeof mk.seekToTime !== 'function') {
-            return done(false, 'no-player-api', 'MusicKit.getInstance() is missing or incomplete');
+          if (!window.MusicKit) return done(false, 'no-musickit', 'the page has no MusicKit global');
+          if (!mk) return done(false, 'no-player-instance', 'MusicKit has no configured instance');
+          if (typeof mk.setQueue !== 'function' || typeof mk.seekToTime !== 'function') {
+            return done(false, 'no-player-api', 'the MusicKit instance lacks setQueue / seekToTime');
           }
           if (!media()) return done(false, 'no-media', 'no audio element has been created by the page');
           let title = '';
           try { const m = navigator.mediaSession && navigator.mediaSession.metadata; title = (m && m.title) || ''; } catch (e) {}
           try { if (!title && mk.nowPlayingItem) title = (mk.nowPlayingItem.attributes && mk.nowPlayingItem.attributes.name) || mk.nowPlayingItem.title || ''; } catch (e) {}
-          if (!title) return done(false, 'no-metadata', 'no title in Media Session or MusicKit');
+          if (!title) {
+            // Nothing queued and no authorized user: the load failed because nobody is signed in.
+            let authorized = true;
+            try { authorized = mk.isAuthorized !== false; } catch (e) {}
+            if (!authorized) return done(false, 'not-signed-in', 'MusicKit is not authorized');
+            return done(false, 'no-metadata', 'no title in Media Session or MusicKit');
+          }
           return done(true, 'ok', '');
         })()
         """

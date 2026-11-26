@@ -333,6 +333,7 @@ public final class StudioViewModel: ObservableObject {
                         let st = self.deckState(d)
                         var line = "\(d.rawValue):\(st.track?.title.prefix(24) ?? "-")\(st.isPlaying ? "▶" : "⏸")"
                         line += String(format: "{%.0f/%.0fs r%.3f}", st.currentTime, st.duration, self.playbackRate(d))
+                        if let status = self.deckAdapterStatus[d] { line += "[\(status)]" }
                         if let beat = self.liveBeat(d) {
                             line += String(format: "[live %.0fbpm c%.1f]", beat.bpm, beat.confidence)
                         }
@@ -947,6 +948,11 @@ public final class StudioViewModel: ObservableObject {
             return
         }
 
+        // Protected streams are never recorded: close a running recording before this track's audio arrives.
+        if isRecording, !service.allowsMixRecording {
+            toggleRecording()
+            statusMessage = "Recording stopped: \(service.displayName) tracks are live playback only"
+        }
         persistLearnedWaveformIfNeeded(for: deck)
         learningBuffers[deck] = nil
         learningBufferDirty[deck] = false
@@ -1450,6 +1456,13 @@ public final class StudioViewModel: ObservableObject {
 
     // MARK: Recording
 
+    /// The first service on a deck whose audio must not be recorded, if any.
+    var recordingBlockingService: StreamingService? {
+        DeckID.allCases.lazy
+            .compactMap { self.deckState($0).track?.source.streamingService }
+            .first { !$0.allowsMixRecording }
+    }
+
     public func toggleRecording() {
         if isRecording {
             lastRecordingURL = engine.stopRecording() ?? lastRecordingURL
@@ -1459,6 +1472,10 @@ public final class StudioViewModel: ObservableObject {
                 statusMessage = "Recording saved: \(url.lastPathComponent)"
             }
         } else {
+            if let service = recordingBlockingService {
+                statusMessage = "Recording is off while a \(service.displayName) track is on a deck (live playback only)"
+                return
+            }
             do {
                 _ = try engine.startRecording()
                 isRecording = true

@@ -5,7 +5,7 @@
 <h1 align="center">Lyra</h1>
 
 <p align="center">
-  <b>A native macOS DJ app for your local music, with YouTube Music built in.</b><br>
+  <b>A native macOS DJ app for your local music, with YouTube Music, Apple Music and Spotify built in.</b><br>
   Two decks, a hardware-style mixer, 20 studio effects and buttery-smooth platters.
 </p>
 
@@ -23,14 +23,14 @@
 
 ## Why Lyra
 
-Lyra is a DJ console that lives entirely on your Mac. Drop in your own MP3, WAV, AIFF or M4A files, or pull tracks straight from **YouTube Music**: both play through the same mixer, EQ and effects. No accounts, no cloud, no subscription: just open it and mix.
+Lyra is a DJ console that lives entirely on your Mac. Drop in your own MP3, WAV, AIFF or M4A files, or pull tracks straight from **YouTube Music**, **Apple Music** or **Spotify** with your own subscription: everything plays through the same mixer, EQ and effects. No Lyra account, no cloud: just open it and mix.
 
 It is built natively for macOS in Swift with a real-time audio engine and Core Animation rendering, so platters spin at a steady 33⅓ rpm and waveforms glide without stutter.
 
 ## Features
 
 **Decks**
-- Two decks, each playing a **local file** or a **YouTube Music** track
+- Two decks, each playing a **local file** or a track from **YouTube Music**, **Apple Music** or **Spotify** (either deck, any service)
 - Spinning platters you can grab to scrub and nudge: clean black vinyl by default, album art optional
 - Tempo fader (±15%), pitch-bend nudges, **TAP** tempo, one-click **SYNC**, automatic BPM detection for local files
 - 4 hot cues per deck, remembered per track, plus a cue-return button
@@ -48,10 +48,10 @@ It is built natively for macOS in Swift with a real-time audio engine and Core A
 - One-tap moves: **Bass Drop**, **Echo Freeze**, **Vinyl Brake**
 
 **Studio**
-- Record your mix to WAV (`~/Music/Lyra Recordings`)
+- Record your mix to WAV (`~/Music/Lyra Recordings`); recording is off while an Apple Music or Spotify track is on a deck
 - Cast the live mix to Chromecast and Google Home speakers on your network
 - MIDI controller support with MIDI Learn
-- Mix history and a built-in YouTube Music browser with drag-to-deck
+- Mix history and built-in YouTube Music, Apple Music and Spotify browsers (split Library / Search panes) with drag-to-deck
 
 <p align="center">
   <img src="docs/images/lyra-deck-mixer.png" width="820" alt="Deck and mixer close-up: hot cues, effects and LED-lit hardware controls">
@@ -76,7 +76,7 @@ shasum -a 256 -c Lyra-1.0.0-macOS.zip.sha256
 
 | Permission | Why |
 |---|---|
-| **System Audio Recording** | YouTube Music plays inside two small helper players that belong to Lyra. Lyra captures *only those helpers'* audio so it can run them through the mixer. It never records your microphone or other apps. |
+| **System Audio Recording** | Streaming tracks play inside two small helper players that belong to Lyra. Lyra captures *only those helpers'* audio so it can run them through the mixer. It never records your microphone or other apps. |
 | **Local Network** | Only used to find and cast to Chromecast / Google Home speakers. |
 
 ## Using YouTube Music
@@ -84,6 +84,15 @@ shasum -a 256 -c Lyra-1.0.0-macOS.zip.sha256
 Click **YouTube Music** in the top bar and sign in once (optional; it unlocks your library and playlists). Then drag a song onto a deck, use **→ 1 / → 2**, or paste a YouTube link. Your sign-in stays in macOS WebKit storage on your Mac, and Lyra never sees or stores your password.
 
 > Lyra is an independent project and is not affiliated with, endorsed by or sponsored by YouTube or Google. YouTube and YouTube Music are trademarks of Google LLC. Use it for personal mixing, and respect YouTube's Terms of Service and the rights of artists.
+
+## Using Apple Music and Spotify
+
+Click **+** next to the Library tabs and add **Apple Music** or **Spotify**, then sign in once in that tab with your own subscription (email sign-in is the most reliable). Both decks pick up the sign-in. Hover a song and click **A**, **B** or **+Queue**, or drag it onto a deck; **Queue Playlist** queues a whole playlist or album. Each tab opens with a Library pane and a Search pane side by side.
+
+- Playback is live only: Lyra never records, caches or saves Apple Music or Spotify audio, and the mix recorder stays off while one of their tracks is on a deck.
+- Apple Music and Spotify allow one stream per account at a time, so Autopilot never overlaps two tracks from the same one of these services: it cuts or echoes out instead. Transitions between different services (or to YouTube and local files) blend as usual.
+
+> Lyra is not affiliated with, endorsed by or sponsored by Apple or Spotify. Apple Music is a trademark of Apple Inc.; Spotify is a trademark of Spotify AB. Use them for personal mixing and follow their terms of service.
 
 ## Keyboard shortcuts
 
@@ -98,10 +107,10 @@ Click **YouTube Music** in the top bar and sign in once (optional; it unlocks yo
 
 ## Privacy & security
 
-- **No accounts, analytics or telemetry.** Lyra talks only to YouTube / Google (when you use YouTube Music) and to the Cast device you pick.
+- **No accounts, analytics or telemetry.** Lyra talks only to the streaming services you use (YouTube / Google, Apple, Spotify) and to the Cast device you pick.
 - **Hardened runtime** with a single entitlement (audio input, for the deck players' audio). App Transport Security stays on; plain HTTP is allowed only for the local-network Cast stream.
 - The app and its helper players talk over owner-only (`0600`) sockets in your private temp folder, and each end verifies the other process before sharing anything.
-- Helper players only load YouTube and Google sign-in pages, and they quit the moment Lyra quits or crashes.
+- Helper players only load the allow-listed domains of the service they are playing (plus its sign-in pages), and they quit the moment Lyra quits or crashes. Only that service's session cookies are passed to them.
 - The Cast stream sits behind a random per-session URL, so other devices on your network can't open it.
 
 See [SECURITY.md](SECURITY.md) for the full security model and how to report a vulnerability.
@@ -126,9 +135,9 @@ Run the tests with `swift test`. `./Scripts/package_release.sh <version>` builds
 | `LyraApp` | SwiftUI and AppKit interface, view model, MIDI |
 | `LyraDSP` | Real-time audio engine: local player, Core Audio process taps, EQ / filter / FX, mixer, recorder, Cast streaming |
 | `LyraCore` | Shared models, settings and cue storage, IPC |
-| `LyraAgent` | The helper app: one hidden WebKit YouTube Music player per deck |
+| `LyraAgent` | The helper app: one hidden WebKit player per deck, with a small adapter per streaming service |
 
-Each deck's YouTube player runs in its own helper process, so Lyra can capture each deck's audio separately with a Core Audio process tap and feed it into the mixer alongside local files. The render path runs on pre-allocated buffers with no allocation, locking or disk I/O, and the platters, waveforms and meters are drawn by Core Animation so the UI stays smooth.
+Each deck's streaming player runs in its own helper process, so Lyra can capture each deck's audio separately with a Core Audio process tap and feed it into the mixer alongside local files. The render path runs on pre-allocated buffers with no allocation, locking or disk I/O, and the platters, waveforms and meters are drawn by Core Animation so the UI stays smooth.
 
 ## License
 

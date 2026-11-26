@@ -309,7 +309,12 @@ final class StreamAdaptersTests: XCTestCase {
             let dict = try decode(evaluate(AppleMusicAdapter().selfTestScript, setup: setup))
             return (dict["ok"] as? Bool ?? true, dict["code"] as? String ?? "")
         }
-        XCTAssertEqual(try code("").1, "no-player-api")
+        XCTAssertEqual(try code("").1, "no-musickit")
+        XCTAssertEqual(try code("window.MusicKit = { getInstance: () => null };").1, "no-player-instance")
+        XCTAssertEqual(try code("window.MusicKit = { getInstance: () => ({}) };").1, "no-player-api")
+        // An instance reachable only through getInstances() still counts.
+        XCTAssertEqual(try code("window.MusicKit = { getInstance: () => null, getInstances: () => [{ setQueue() {}, seekToTime() {} }] };").1,
+                       "no-media")
         let mk = "window.MusicKit = { getInstance: () => ({ setQueue() {}, seekToTime() {}, nowPlayingItem: { attributes: { name: 'S' } } }) };"
         XCTAssertEqual(try code(mk).1, "no-media")
         let ok = try code(mk + "window.__lyraActiveMedia = () => ({ duration: 100 });")
@@ -317,6 +322,8 @@ final class StreamAdaptersTests: XCTestCase {
         XCTAssertTrue(ok.0)
         XCTAssertEqual(try code("window.MusicKit = { getInstance: () => ({ setQueue() {}, seekToTime() {} }) }; window.__lyraActiveMedia = () => ({});").1,
                        "no-metadata")
+        XCTAssertEqual(try code("window.MusicKit = { getInstance: () => ({ isAuthorized: false, setQueue() {}, seekToTime() {} }) }; window.__lyraActiveMedia = () => ({});").1,
+                       "not-signed-in")
     }
 
     func testAppleMusicSignedIn() throws {

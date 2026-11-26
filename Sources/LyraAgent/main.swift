@@ -52,6 +52,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private var loadToken = 0
     /// A non-YouTube navigation is under way: run `pendingAfterLoadScript` and the post-load steps at didFinish.
     private var streamPostLoadPending = false
+    /// The navigation started by the current stream load (didFinish of any other navigation is ignored).
+    private var pendingStreamNavigation: WKNavigation?
     private var pendingAfterLoadScript: String?
     private var streamSeeksIssued = 0
     /// Volume the page's media element is held at for non-YouTube services (1.0: level stays in Lyra's mixer).
@@ -467,6 +469,11 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private func pollStreamState() {
         let service = currentService
         let token = loadToken
+        // While a service switch is still navigating, the web view shows the previous service's page:
+        // its media element and Media Session belong to the old track and must not be reported as this one.
+        // WKWebView's url already names the new page while the old document is still shown, so also wait
+        // for the navigation to finish (streamPostLoadPending clears in handleStreamDidFinish).
+        guard isOnPlayerPage(of: service), !streamPostLoadPending else { return }
         refreshStreamMetadataIfNeeded()
         webView.evaluateJavaScript(Self.streamProbeJS) { [weak self] result, _ in
             MainActor.assumeIsolated {
@@ -758,6 +765,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         signInActive = false
         pendingAfterLoadScript = nil
         streamPostLoadPending = false
+        pendingStreamNavigation = nil
         loadToken &+= 1
 
         switch adapter.loadPlan(trackID: trackID, autoPlay: autoPlay, startSeconds: start, pageIsOnService: onService) {
@@ -768,7 +776,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             }
             pendingAfterLoadScript = afterLoadScript
             streamPostLoadPending = true
-            webView.load(URLRequest(url: url))
+            pendingStreamNavigation = webView.load(URLRequest(url: url))
             // If the page never reaches the player (for example a redirect to a login page), say so.
             let token = loadToken
             Task { @MainActor [weak self] in
@@ -784,9 +792,13 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     }
 
     /// Runs when a non-YouTube navigation finishes on the service's player origin.
-    private func handleStreamDidFinish() {
+    private func handleStreamDidFinish(_ navigation: WKNavigation?) {
+        // Only the load's own navigation counts: a late didFinish of the page being replaced (e.g. the
+        // startup YouTube page) already sees the new URL in webView.url, but its document is the old one.
+        if let expected = pendingStreamNavigation, navigation !== expected { return }
         guard streamPostLoadPending, isOnPlayerPage(of: currentService) else { return }
         streamPostLoadPending = false
+        pendingStreamNavigation = nil
         if let script = pendingAfterLoadScript {
             pendingAfterLoadScript = nil
             evaluate(script)
@@ -1116,7 +1128,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }   // pop-ups manage themselves
         if currentService != .youtubeMusic {
-            handleStreamDidFinish()
+            handleStreamDidFinish(navigation)
             handleSignInProgress()
             return
         }
