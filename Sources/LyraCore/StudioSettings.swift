@@ -1,0 +1,131 @@
+import Foundation
+
+/// Persistent user-configurable studio playback, Auto-Mix, and FX bank settings.
+public struct StudioSettings: Codable, Sendable, Equatable {
+    public var defaultStartOffsetSeconds: Double
+    public var autoPlayOnLoad: Bool
+    public var autoMixFadeInSeconds: Double
+    public var autoMixCenterHoldSeconds: Double
+    public var autoMixFadeOutSeconds: Double
+    public var autoMixBassSwap: Bool
+    public var autoMixEchoTail: Bool
+    public var autoMixAutoPauseOutgoing: Bool
+    public var favoriteFXSlots: [DeckFXMode]
+    /// Draw the loaded track's album art on the platter (off = clean vinyl).
+    public var platterShowsAlbumArt: Bool
+
+    public var totalAutoMixSeconds: Double {
+        autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
+    }
+
+    public init(
+        defaultStartOffsetSeconds: Double = 7.0,
+        autoPlayOnLoad: Bool = false,
+        autoMixFadeInSeconds: Double = 4.5,
+        autoMixCenterHoldSeconds: Double = 2.0,
+        autoMixFadeOutSeconds: Double = 4.5,
+        autoMixBassSwap: Bool = true,
+        autoMixEchoTail: Bool = true,
+        autoMixAutoPauseOutgoing: Bool = true,
+        favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots,
+        platterShowsAlbumArt: Bool = false
+    ) {
+        self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
+        self.autoPlayOnLoad = autoPlayOnLoad
+        self.autoMixFadeInSeconds = min(max(autoMixFadeInSeconds, 0.5), 12)
+        self.autoMixCenterHoldSeconds = min(max(autoMixCenterHoldSeconds, 0), 6)
+        self.autoMixFadeOutSeconds = min(max(autoMixFadeOutSeconds, 0.5), 12)
+        self.autoMixBassSwap = autoMixBassSwap
+        self.autoMixEchoTail = autoMixEchoTail
+        self.autoMixAutoPauseOutgoing = autoMixAutoPauseOutgoing
+        self.favoriteFXSlots = Self.normalizedSlots(favoriteFXSlots)
+        self.platterShowsAlbumArt = platterShowsAlbumArt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let startOffset = try c.decodeIfPresent(Double.self, forKey: .defaultStartOffsetSeconds) ?? 7.0
+        let autoPlay = try c.decodeIfPresent(Bool.self, forKey: .autoPlayOnLoad) ?? false
+        let fadeIn = try c.decodeIfPresent(Double.self, forKey: .autoMixFadeInSeconds) ?? 4.5
+        let hold = try c.decodeIfPresent(Double.self, forKey: .autoMixCenterHoldSeconds) ?? 2.0
+        let fadeOut = try c.decodeIfPresent(Double.self, forKey: .autoMixFadeOutSeconds) ?? 4.5
+        let bassSwap = try c.decodeIfPresent(Bool.self, forKey: .autoMixBassSwap) ?? true
+        let echoTail = try c.decodeIfPresent(Bool.self, forKey: .autoMixEchoTail) ?? true
+        let autoPause = try c.decodeIfPresent(Bool.self, forKey: .autoMixAutoPauseOutgoing) ?? true
+        let slots = try c.decodeIfPresent([DeckFXMode].self, forKey: .favoriteFXSlots) ?? DeckFXMode.defaultFavoriteSlots
+        let platterArt = try c.decodeIfPresent(Bool.self, forKey: .platterShowsAlbumArt) ?? false
+
+        self.init(
+            defaultStartOffsetSeconds: startOffset,
+            autoPlayOnLoad: autoPlay,
+            autoMixFadeInSeconds: fadeIn,
+            autoMixCenterHoldSeconds: hold,
+            autoMixFadeOutSeconds: fadeOut,
+            autoMixBassSwap: bassSwap,
+            autoMixEchoTail: echoTail,
+            autoMixAutoPauseOutgoing: autoPause,
+            favoriteFXSlots: slots,
+            platterShowsAlbumArt: platterArt
+        )
+    }
+
+    private static func normalizedSlots(_ raw: [DeckFXMode]) -> [DeckFXMode] {
+        var result = Array(raw.prefix(4))
+        for fallback in DeckFXMode.defaultFavoriteSlots where result.count < 4 {
+            result.append(fallback)
+        }
+        return result
+    }
+}
+
+/// Thread-safe JSON persistence store for `StudioSettings`.
+public final class StudioSettingsStore: @unchecked Sendable {
+    private let storageURL: URL
+    private let lock = NSLock()
+
+    public init(storageURL: URL? = nil) {
+        if let storageURL {
+            self.storageURL = storageURL
+        } else {
+            self.storageURL = LyraPaths.applicationSupport.appendingPathComponent("settings.json")
+        }
+    }
+
+    public func load() -> StudioSettings {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: storageURL),
+              let decoded = try? JSONDecoder().decode(StudioSettings.self, from: data) else {
+            return StudioSettings()
+        }
+        return decoded
+    }
+
+    public func save(_ settings: StudioSettings) {
+        lock.lock()
+        defer { lock.unlock() }
+        let dir = storageURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(settings) else { return }
+        try? data.write(to: storageURL, options: .atomic)
+    }
+}
+
+/// Shared on-disk locations.
+public enum LyraPaths {
+    /// `~/Library/Application Support/Lyra`. On first use, data from the app's
+    /// earlier name (`…/GlassDeck`) is moved here so cues and settings carry over.
+    public static let applicationSupport: URL = {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let current = base.appendingPathComponent("Lyra", isDirectory: true)
+        let legacy = base.appendingPathComponent("GlassDeck", isDirectory: true)
+        if !fm.fileExists(atPath: current.path), fm.fileExists(atPath: legacy.path) {
+            try? fm.moveItem(at: legacy, to: current)
+        }
+        try? fm.createDirectory(at: current, withIntermediateDirectories: true)
+        return current
+    }()
+}

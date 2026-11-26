@@ -1,0 +1,1784 @@
+import Combine
+import CoreAudio
+import Foundation
+import QuartzCore
+import LyraCore
+import LyraDSP
+
+// MARK: - Library tab
+
+public enum LibraryTab: String, CaseIterable, Identifiable {
+    case youtubeMusic = "YouTube Music"
+    case localFiles = "Local Files"
+    case history = "Mix History"
+
+    public var id: String { rawValue }
+}
+
+// MARK: - Per-deck UI state
+
+public struct DeckUIState: Equatable {
+    public let id: DeckID
+    public var track: TrackMetadata?
+    public var isPlaying: Bool = false
+    public var currentTime: Double = 0
+    public var duration: Double = 0
+    public var playbackRate: Double = 1.0
+    public var params: DeckChannelParams = DeckChannelParams()
+    public var meter: DeckMeterSnapshot = DeckMeterSnapshot()
+    public var waveformHistory: [WaveformSlice]
+    public var localOverview: LocalTrackOverview? = nil
+    public var learnedWaveform: [WaveformSlice]? = nil
+    public var hotCues: [Int: HotCue] = [:]
+    public var manualBPM: Double? = nil
+    public var isAgentConnected: Bool = false
+    public var isTapActive: Bool = false
+    public var isShowingAgentWindow: Bool = false
+
+    public var displayBPM: Double { manualBPM ?? track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0) }
+    public var isLocalMode: Bool { if case .localFile = track?.source { return true }; return false }
+
+    public init(id: DeckID) {
+        self.id = id
+        self.waveformHistory = Array(repeating: WaveformSlice(), count: 240)
+    }
+
+    // LocalTrackOverview is not Equatable, so equality compares identity of
+    // the loaded overview by path/duration instead of the slices payload.
+    public static func == (lhs: DeckUIState, rhs: DeckUIState) -> Bool {
+        lhs.id == rhs.id
+            && lhs.track == rhs.track
+            && lhs.isPlaying == rhs.isPlaying
+            && lhs.currentTime == rhs.currentTime
+            && lhs.duration == rhs.duration
+            && lhs.playbackRate == rhs.playbackRate
+            && lhs.params == rhs.params
+            && lhs.meter == rhs.meter
+            && lhs.waveformHistory == rhs.waveformHistory
+            && lhs.localOverview?.path == rhs.localOverview?.path
+            && lhs.localOverview?.duration == rhs.localOverview?.duration
+            && lhs.learnedWaveform == rhs.learnedWaveform
+            && lhs.hotCues == rhs.hotCues
+            && lhs.manualBPM == rhs.manualBPM
+            && lhs.isAgentConnected == rhs.isAgentConnected
+            && lhs.isTapActive == rhs.isTapActive
+            && lhs.isShowingAgentWindow == rhs.isShowingAgentWindow
+    }
+}
+
+// MARK: - View model
+
+@MainActor
+public final class StudioViewModel: ObservableObject {
+    @Published public var deckA = DeckUIState(id: .a)
+    @Published public var deckB = DeckUIState(id: .b)
+    @Published public var masterParams = MasterMixerParams()
+    @Published public var masterPeakLeft: Float = 0
+    @Published public var masterPeakRight: Float = 0
+    @Published public var outputDevices: [AudioDeviceInfo] = []
+    @Published public var selectedMasterDeviceID: AudioDeviceID?
+    @Published public var selectedCueDeviceID: AudioDeviceID?
+    @Published public var isRecording: Bool = false
+    @Published public var recordingDuration: Double = 0
+    @Published public var lastRecordingURL: URL?
+    @Published public var isLibraryExpanded: Bool = true
+    @Published public var selectedLibraryTab: LibraryTab = .youtubeMusic
+    @Published public var isCompactMode: Bool = false
+    @Published public var isAutoTransitioning: Bool = false
+    @Published public var autoTransitionProgress: Double = 0
+    @Published public var autoTransitionDuration: Double = 6.0
+    @Published public var history: [MixHistoryEntry] = []
+    @Published public var localLibraryFiles: [URL] = []
+    @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
+    @Published public var colorTheme: StudioColorTheme = .prismNeon
+    @Published public var showFullLibrarySheet: Bool = false
+    @Published public var activeStuntLabel: String? = nil
+    @Published public var deckATapPID: Int32? = nil
+    @Published public var deckBTapPID: Int32? = nil
+    @Published public var isDraggingYouTubeTrack: Bool = false
+    @Published public var draggedTrackTitle: String = ""
+    @Published public var isYouTubeSignedIn: Bool = false
+    @Published public var settings: StudioSettings
+    @Published public var showSettings: Bool = false
+
+    public let telemetry = TelemetryStore()
+    public let midiController = CoreMIDIController()
+    public let castManager = GoogleCastManager()
+
+    private let engine = DualDeckAudioEngine()
+    private let cueStore = CueStore()
+    private let settingsStore = StudioSettingsStore()
+
+    private var serverA: DeckIPCServer?
+    private var serverB: DeckIPCServer?
+    private var agentProcessA: Process?
+    private var agentProcessB: Process?
+    private var agentPIDs: [DeckID: Int32] = [:]
+
+    private var telemetryTask: Task<Void, Never>?
+    private var autoTransitionTask: Task<Void, Never>?
+    private var stuntTask: Task<Void, Never>?
+    private var stuntRestoreAction: (() -> Void)?
+    private var handshakeTask: Task<Void, Never>?
+    private var handshakeQueue: [DeckID] = []
+    private var lastHandshakeAttempt: [DeckID: Date] = [:]
+    private var transportGraceUntil: [DeckID: Date] = [:]
+    private var lastPublishedPlayheadAt: [DeckID: Date] = [:]
+    private var learningBuffers: [DeckID: [WaveformSlice]] = [:]
+    private var learningBufferDirty: [DeckID: Bool] = [.a: false, .b: false]
+    private var lastLearnedPublishAt: [DeckID: Date] = [:]
+    private var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
+    private var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
+    private var liveDeckParams: [DeckID: DeckChannelParams] = [.a: DeckChannelParams(), .b: DeckChannelParams()]
+    private var liveMasterParams = MasterMixerParams()
+    private var lastRateIPCSentAt: [DeckID: CFTimeInterval] = [:]
+    private var lastRateUIPublishedAt: [DeckID: CFTimeInterval] = [:]
+    private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
+    private var isStarted = false
+
+    public init() {
+        self.settings = settingsStore.load()
+        midiController.onControlChange = { [weak self] target, value in
+            Task { @MainActor [weak self] in
+                self?.handleMIDIControl(target, value: value)
+            }
+        }
+        midiController.onTrigger = { [weak self] target in
+            Task { @MainActor [weak self] in
+                self?.handleMIDITrigger(target)
+            }
+        }
+    }
+
+    deinit {
+        telemetryTask?.cancel()
+        autoTransitionTask?.cancel()
+        stuntTask?.cancel()
+        handshakeTask?.cancel()
+    }
+
+    // MARK: Lifecycle
+
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+
+        do {
+            try engine.start()
+        } catch {
+            statusMessage = "Audio engine failed: \(error.localizedDescription)"
+        }
+        liveDeckParams[.a] = deckA.params
+        liveDeckParams[.b] = deckB.params
+        liveMasterParams = masterParams
+        engine.updateDeckParams(.a, deckA.params)
+        engine.updateDeckParams(.b, deckB.params)
+        engine.updateMasterParams(masterParams)
+
+        // Stop deck helpers orphaned by a previous crash so they can't keep playing.
+        for pid in ProcessTree.orphanedDeckHelpers() {
+            kill(pid, SIGTERM)
+        }
+
+        startIPCServer(for: .a)
+        startIPCServer(for: .b)
+        spawnAgent(for: .a)
+        spawnAgent(for: .b)
+
+        refreshAudioDevices()
+        history = cueStore.recentHistory(limit: 100)
+        startTelemetryLoop()
+
+        castManager.attachEngine(engine)
+        castManager.startDiscovery()
+
+        #if DEBUG
+        // Debug-only test hooks (compiled out of release builds):
+        //   LYRA_AUTOLOAD_A / LYRA_AUTOLOAD_B=<audio file>  load + play a local file
+        //   LYRA_AUTOPLAY=1                                      press play on loaded decks
+        let env = ProcessInfo.processInfo.environment
+        let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
+            .compactMap { deck, key in env[key].map { (deck, $0) } }
+            .filter { FileManager.default.fileExists(atPath: $0.1) }
+        //   LYRA_DEMO=1   stage a screenshot scene: collapsed library, hot cues, lit FX
+        if env["LYRA_DEMO"] != nil {
+            isLibraryExpanded = false
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                guard let self else { return }
+                for (deck, marks) in [(DeckID.a, [16.0, 47.0, 78.0]), (DeckID.b, [31.0, 62.0])] {
+                    for (slot, seconds) in marks.enumerated() {
+                        self.seek(deck, to: seconds)
+                        self.triggerHotCue(deck, slot: slot)
+                    }
+                }
+                self.seek(.a, to: 94)
+                self.seek(.b, to: 121)
+                self.updateDeckParams(.b) { $0.fxEnabled = true; $0.fxWet = 0.35 }
+                self.updateDeckParams(.a) { $0.cueEnabled = true }
+                self.updateMasterParams { $0.crossfader = -0.2 }
+            }
+        }
+        if env["LYRA_AUTOPLAY"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                guard let self else { return }
+                for deck in DeckID.allCases where !self.deckState(deck).isPlaying && self.deckState(deck).track != nil {
+                    self.togglePlayPause(deck)
+                }
+            }
+        }
+        if !autoloads.isEmpty {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                for (deck, path) in autoloads {
+                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: true)
+                }
+            }
+        }
+        #endif
+    }
+
+    public func shutdown() {
+        persistLearnedWaveformIfNeeded(for: .a)
+        persistLearnedWaveformIfNeeded(for: .b)
+        castManager.stopCasting()
+        castManager.stopDiscovery()
+        autoTransitionTask?.cancel()
+        autoTransitionTask = nil
+        isAutoTransitioning = false
+        stuntTask?.cancel()
+        stuntTask = nil
+        stuntRestoreAction = nil
+        activeStuntLabel = nil
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        handshakeQueue.removeAll()
+        lastHandshakeAttempt.removeAll()
+        deckATapPID = nil
+        deckBTapPID = nil
+        telemetryTask?.cancel()
+        telemetryTask = nil
+
+        if isRecording {
+            lastRecordingURL = engine.stopRecording() ?? lastRecordingURL
+            isRecording = false
+            recordingDuration = 0
+        }
+
+        serverA?.send(.shutdown)
+        serverB?.send(.shutdown)
+        agentProcessA?.terminate()
+        agentProcessB?.terminate()
+        agentProcessA = nil
+        agentProcessB = nil
+        agentPIDs.removeAll()
+
+        serverA?.stop()
+        serverB?.stop()
+        serverA = nil
+        serverB = nil
+
+        engine.stop()
+        isStarted = false
+        deckA.isAgentConnected = false
+        deckB.isAgentConnected = false
+        deckA.isTapActive = false
+        deckB.isTapActive = false
+    }
+
+    // MARK: IPC servers & agent processes
+
+    private func server(for deck: DeckID) -> DeckIPCServer? {
+        deck == .a ? serverA : serverB
+    }
+
+    private func startIPCServer(for deck: DeckID) {
+        guard server(for: deck) == nil else { return }
+        let server = DeckIPCServer(socketPath: deck.socketPath) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleAgentEvent(event)
+            }
+        }
+        do {
+            try server.start()
+        } catch {
+            statusMessage = "Deck \(deck.rawValue) IPC failed: \(error.localizedDescription)"
+        }
+        if deck == .a { serverA = server } else { serverB = server }
+    }
+
+    private func spawnAgent(for deck: DeckID) {
+        if let existing = deck == .a ? agentProcessA : agentProcessB, existing.isRunning {
+            existing.terminate()
+        }
+        guard let executable = agentExecutableURL(for: deck) else {
+            statusMessage = "LyraAgent\(deck.rawValue) helper not found — build the app bundle"
+            return
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--deck", deck.rawValue]
+        process.standardOutput = FileHandle.standardOutput
+        process.standardError = FileHandle.standardError
+        do {
+            try process.run()
+            server(for: deck)?.expectPeer(pid: process.processIdentifier)
+            if deck == .a { agentProcessA = process } else { agentProcessB = process }
+        } catch {
+            statusMessage = "Failed to launch Deck \(deck.rawValue) agent: \(error.localizedDescription)"
+        }
+    }
+
+    /// Locates the bundled helper app, falling back to a sibling
+    /// `LyraAgent` binary for unbundled development runs.
+    private func agentExecutableURL(for deck: DeckID) -> URL? {
+        let fileManager = FileManager.default
+        let name = "LyraAgent\(deck.rawValue)"
+        let bundled = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/\(name).app/Contents/MacOS/\(name)")
+        if fileManager.isExecutableFile(atPath: bundled.path) { return bundled }
+
+        if let executableURL = Bundle.main.executableURL {
+            let sibling = executableURL.deletingLastPathComponent()
+                .appendingPathComponent("LyraAgent")
+            if fileManager.isExecutableFile(atPath: sibling.path) { return sibling }
+        }
+        return nil
+    }
+
+    private func handleAgentEvent(_ event: AgentEvent) {
+        switch event {
+        case .ready(let deck, let pid):
+            agentPIDs[deck] = pid
+            modifyDeck(deck) { state in
+                state.isAgentConnected = true
+            }
+            if !deckState(deck).isLocalMode {
+                engine.setDeckMode(deck, isLocal: false)
+                // Schedule sequential A -> B silent WebAudio handshake once DOM + WebAudio settle.
+                enqueueHandshake(decks: [deck], delaySeconds: 1.8, bypassCooldown: true)
+            }
+            statusMessage = "Deck \(deck.rawValue) agent connected"
+
+        case .playbackState(let deck, let isPlaying, let currentTime, let duration,
+                            let playbackRate, let title, let artist, let artworkURL, let videoID):
+            let currentState = deckState(deck)
+            guard !currentState.isLocalMode else { return }
+
+            let effectiveDuration = duration > 0 ? duration : currentState.duration
+            telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
+            if (activePitchBend[deck] ?? 0) == 0 {
+                telemetry.updatePlaybackRate(deck: deck, rate: playbackRate)
+            }
+
+            let now = Date()
+            let inGrace = now < (transportGraceUntil[deck] ?? .distantPast)
+            let effectiveIsPlaying = inGrace ? currentState.isPlaying : isPlaying
+            let playChanged = effectiveIsPlaying != currentState.isPlaying
+            let rateChanged = abs(currentState.playbackRate - playbackRate) > 0.0005
+            let durationChanged = duration > 0 && abs(currentState.duration - duration) > 0.5
+            let titleChanged = !title.isEmpty && currentState.track?.title != title
+            let artistChanged = !title.isEmpty && !artist.isEmpty && currentState.track?.artist != artist
+            let artworkChanged = !title.isEmpty && artworkURL != nil && currentState.track?.artworkURL != artworkURL
+            let trackWasNil = !title.isEmpty && currentState.track == nil
+            let timePublishDue = !effectiveIsPlaying
+                ? abs(currentState.currentTime - currentTime) > 0.08
+                : (now.timeIntervalSince(lastPublishedPlayheadAt[deck] ?? .distantPast) >= 2.0
+                    && abs(currentState.currentTime - currentTime) > 0.25)
+
+            let needsDeckMutation = playChanged
+                || rateChanged
+                || durationChanged
+                || titleChanged
+                || artistChanged
+                || artworkChanged
+                || trackWasNil
+                || timePublishDue
+
+            guard needsDeckMutation else { return }
+
+            let wasPlaying = currentState.isPlaying
+            var metadataChanged = false
+            modifyDeck(deck) { state in
+                if !inGrace {
+                    state.isPlaying = isPlaying
+                }
+                if timePublishDue || playChanged {
+                    state.currentTime = currentTime
+                    lastPublishedPlayheadAt[deck] = now
+                }
+                if duration > 0 { state.duration = duration }
+                if rateChanged {
+                    state.playbackRate = playbackRate
+                }
+                guard !title.isEmpty else { return }
+                if var track = state.track {
+                    if track.title != title || (!artist.isEmpty && track.artist != artist) {
+                        metadataChanged = true
+                    }
+                    track.title = title
+                    if !artist.isEmpty { track.artist = artist }
+                    if let artworkURL { track.artworkURL = artworkURL }
+                    if duration > 0 { track.duration = duration }
+                    state.track = track
+                } else {
+                    metadataChanged = true
+                    state.track = TrackMetadata(
+                        id: videoID ?? title,
+                        title: title,
+                        artist: artist,
+                        artworkURL: artworkURL,
+                        duration: duration,
+                        source: .youtubeMusic(
+                            videoID: videoID ?? "",
+                            url: videoID.map { "https://music.youtube.com/watch?v=\($0)" } ?? ""
+                        )
+                    )
+                }
+            }
+            if wasPlaying && !deckState(deck).isPlaying {
+                persistLearnedWaveformIfNeeded(for: deck)
+            }
+            if metadataChanged, deckState(deck).isPlaying {
+                updateCastMetadataIfActive(for: deck)
+            }
+
+        case .audioProcessesChanged(let deck, _):
+            guard agentPIDs[deck] != nil, !deckState(deck).isLocalMode else { return }
+            let tappedIDs = engine.tappedObjectIDs(for: deck)
+            let tapAlive = engine.isTapActive(for: deck)
+                && !tappedIDs.isEmpty
+                && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+            if !tapAlive {
+                enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: false)
+            }
+
+        case .error(let deck, let message):
+            statusMessage = "Deck \(deck.rawValue): \(message)"
+        }
+    }
+
+    // MARK: Deck state helpers
+
+    public func deckState(_ deck: DeckID) -> DeckUIState {
+        deck == .a ? deckA : deckB
+    }
+
+    private func modifyDeck(_ deck: DeckID, _ mutate: (inout DeckUIState) -> Void) {
+        if deck == .a { mutate(&deckA) } else { mutate(&deckB) }
+    }
+
+    private func applyStoredMemory(for deck: DeckID, trackID: String) {
+        guard let memory = cueStore.memory(for: trackID) else { return }
+        modifyDeck(deck) { state in
+            state.hotCues = memory.hotCues
+            // A user-set tempo always wins; otherwise prefer the fresh detector
+            // estimate over legacy auto-saved values.
+            let userSet = memory.bpmIsUserSet == true
+            state.manualBPM = (userSet || state.track?.detectedBPM == nil) ? memory.savedBPM : nil
+            state.learnedWaveform = memory.learnedWaveform
+            if memory.trimDB != 0 {
+                state.params.trimDB = memory.trimDB
+            }
+        }
+        if let saved = memory.learnedWaveform, saved.count == 360 {
+            learningBuffers[deck] = saved
+            learningBufferDirty[deck] = false
+        }
+        liveDeckParams[deck] = deckState(deck).params
+    }
+
+    // MARK: Mixer parameters
+
+    public func liveDeckChannelParams(_ deck: DeckID) -> DeckChannelParams {
+        liveDeckParams[deck] ?? deckState(deck).params
+    }
+
+    public func liveMasterMixerParams() -> MasterMixerParams {
+        liveMasterParams
+    }
+
+    public func updateDeckParams(_ deck: DeckID, _ mutate: (inout DeckChannelParams) -> Void) {
+        updateDeckParamsLive(deck, isFinal: true, mutate)
+    }
+
+    public func updateDeckParamsLive(_ deck: DeckID, isFinal: Bool, _ mutate: (inout DeckChannelParams) -> Void) {
+        let old = liveDeckParams[deck] ?? deckState(deck).params
+        var updated = old
+        mutate(&updated)
+        liveDeckParams[deck] = updated
+        engine.updateDeckParams(deck, updated)
+
+        let discreteChanged = old.killHigh != updated.killHigh
+            || old.killMid != updated.killMid
+            || old.killLow != updated.killLow
+            || old.cueEnabled != updated.cueEnabled
+            || old.fxEnabled != updated.fxEnabled
+            || old.fxMode != updated.fxMode
+            || old.fxBeatFraction != updated.fxBeatFraction
+            || (old.channelFader > 0.05) != (updated.channelFader > 0.05)
+
+        if isFinal || discreteChanged {
+            modifyDeck(deck) { $0.params = updated }
+        }
+    }
+
+    public func updateMasterParams(_ mutate: (inout MasterMixerParams) -> Void) {
+        updateMasterParamsLive(isFinal: true, mutate)
+    }
+
+    public func updateMasterParamsLive(isFinal: Bool, _ mutate: (inout MasterMixerParams) -> Void) {
+        let old = liveMasterParams
+        var updated = old
+        mutate(&updated)
+        liveMasterParams = updated
+        engine.updateMasterParams(updated)
+
+        let oldOnAirA = old.crossfader < 0.95
+        let newOnAirA = updated.crossfader < 0.95
+        let oldOnAirB = old.crossfader > -0.95
+        let newOnAirB = updated.crossfader > -0.95
+
+        if isFinal || old.crossfaderCurve != updated.crossfaderCurve || oldOnAirA != newOnAirA || oldOnAirB != newOnAirB {
+            masterParams = updated
+        }
+    }
+
+    public func nudgeCrossfader(delta: Float) {
+        updateMasterParams { params in
+            params.crossfader = min(1, max(-1, params.crossfader + delta))
+        }
+    }
+
+    // MARK: Transport
+
+    public func togglePlayPause(_ deck: DeckID) {
+        let state = deckState(deck)
+        if state.isLocalMode {
+            let player = engine.localPlayer(for: deck)
+            player.isPlaying = !player.isPlaying
+            modifyDeck(deck) { $0.isPlaying = player.isPlaying }
+            if player.isPlaying {
+                updateCastMetadataIfActive(for: deck)
+            }
+        } else {
+            let shouldPlay = !state.isPlaying
+            modifyDeck(deck) { $0.isPlaying = shouldPlay }
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
+            server(for: deck)?.send(shouldPlay ? .play : .pause)
+            if shouldPlay {
+                updateCastMetadataIfActive(for: deck)
+            } else {
+                persistLearnedWaveformIfNeeded(for: deck)
+            }
+        }
+    }
+
+    public func seek(_ deck: DeckID, to seconds: Double) {
+        let clamped = max(0, seconds)
+        telemetry.updatePlayhead(deck: deck, currentTime: clamped, duration: deckState(deck).duration)
+        lastPublishedPlayheadAt[deck] = Date()
+        modifyDeck(deck) { $0.currentTime = clamped }
+        if deckState(deck).isLocalMode {
+            engine.localPlayer(for: deck).seek(to: clamped)
+        } else {
+            server(for: deck)?.send(.seek(seconds: clamped))
+        }
+    }
+
+    public func setPlaybackRate(_ deck: DeckID, rate: Double) {
+        setPlaybackRateLive(deck, rate: rate, isFinal: true)
+    }
+
+    public func setPlaybackRateLive(_ deck: DeckID, rate: Double, isFinal: Bool) {
+        let clamped = min(1.5, max(0.5, rate))
+        if (activePitchBend[deck] ?? 0) == 0 {
+            basePlaybackRate[deck] = clamped
+        }
+        telemetry.updatePlaybackRate(deck: deck, rate: clamped)
+
+        let now = CACurrentMediaTime()
+        if deckState(deck).isLocalMode {
+            engine.localPlayer(for: deck).playbackRate = clamped
+        } else if isFinal || (now - (lastRateIPCSentAt[deck] ?? 0)) >= 0.045 {
+            lastRateIPCSentAt[deck] = now
+            server(for: deck)?.send(.setPlaybackRate(clamped))
+        }
+
+        if isFinal || (now - (lastRateUIPublishedAt[deck] ?? 0)) >= 0.065 {
+            lastRateUIPublishedAt[deck] = now
+            modifyDeck(deck) { $0.playbackRate = clamped }
+        }
+    }
+
+    /// 1-click tempo sync matching `deck` effective BPM to the opposite deck.
+    public func syncTempo(_ deck: DeckID) {
+        let otherDeck: DeckID = deck == .a ? .b : .a
+        let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
+        let ownBaseBPM = max(40.0, deckState(deck).displayBPM)
+        let newRate = min(1.25, max(0.75, targetEffectiveBPM / ownBaseBPM))
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = newRate
+        setPlaybackRate(deck, rate: newRate)
+        statusMessage = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
+    }
+
+    /// Momentary pitch-bend nudge (`±deltaRate` while held, `0` on release).
+    public func setPitchBend(_ deck: DeckID, deltaRate: Double) {
+        if abs(deltaRate) > 0.0001 {
+            if (activePitchBend[deck] ?? 0) == 0 {
+                basePlaybackRate[deck] = telemetry.playbackRate(for: deck)
+            }
+            activePitchBend[deck] = deltaRate
+            let base = basePlaybackRate[deck] ?? telemetry.playbackRate(for: deck)
+            let bent = min(1.5, max(0.5, base + deltaRate))
+            telemetry.updatePlaybackRate(deck: deck, rate: bent)
+            modifyDeck(deck) { $0.playbackRate = bent }
+            if deckState(deck).isLocalMode {
+                engine.localPlayer(for: deck).playbackRate = bent
+            } else {
+                server(for: deck)?.send(.setPlaybackRate(bent))
+            }
+        } else {
+            guard (activePitchBend[deck] ?? 0) != 0 else { return }
+            activePitchBend[deck] = 0
+            let restored = basePlaybackRate[deck] ?? 1.0
+            setPlaybackRate(deck, rate: restored)
+        }
+    }
+
+    public func cueReturn(_ deck: DeckID) {
+        let position = deckState(deck).hotCues[0]?.positionSeconds ?? 0
+        seek(deck, to: position)
+    }
+
+    public func triggerHotCue(_ deck: DeckID, slot: Int) {
+        let state = deckState(deck)
+        if let cue = state.hotCues[slot] {
+            seek(deck, to: cue.positionSeconds)
+            if state.isLocalMode {
+                engine.localPlayer(for: deck).isPlaying = true
+                modifyDeck(deck) { $0.isPlaying = true }
+            } else {
+                server(for: deck)?.send(.play)
+            }
+        } else {
+            guard let track = state.track else { return }
+            let liveTime = telemetry.playhead(for: deck).currentTime
+            let cuePosition = liveTime > 0 ? liveTime : state.currentTime
+            let cue = HotCue(slot: slot, positionSeconds: cuePosition)
+            modifyDeck(deck) { $0.hotCues[slot] = cue }
+            cueStore.setHotCue(trackID: track.id, title: track.title, artist: track.artist, cue: cue)
+        }
+    }
+
+    public func clearHotCue(_ deck: DeckID, slot: Int) {
+        modifyDeck(deck) { $0.hotCues.removeValue(forKey: slot) }
+        if let trackID = deckState(deck).track?.id {
+            cueStore.clearHotCue(trackID: trackID, slot: slot)
+        }
+    }
+
+    public func tapBPM(_ deck: DeckID) {
+        let now = Date()
+        var taps = tapTimes[deck] ?? []
+        if let last = taps.last, now.timeIntervalSince(last) > 2.0 {
+            taps.removeAll()
+        }
+        taps.append(now)
+        taps = Array(taps.suffix(6))
+        tapTimes[deck] = taps
+
+        guard taps.count >= 2 else { return }
+        let intervals = zip(taps.dropFirst(), taps).map { $0.timeIntervalSince($1) }
+        let recent = Array(intervals.suffix(4))
+        guard !recent.isEmpty else { return }
+        let bpm = 60.0 / (recent.reduce(0, +) / Double(recent.count))
+        guard bpm >= 40, bpm <= 240 else { return }
+        modifyDeck(deck) { $0.manualBPM = bpm }
+        if let trackID = deckState(deck).track?.id {
+            cueStore.setSavedBPM(trackID: trackID, bpm: bpm)
+        }
+    }
+
+    // MARK: Settings & 20-FX Slot Bank
+
+    public func updateSettings(_ mutate: (inout StudioSettings) -> Void) {
+        mutate(&settings)
+        if settings.favoriteFXSlots.count != 4 {
+            var normalized = Array(settings.favoriteFXSlots.prefix(4))
+            for fallback in DeckFXMode.defaultFavoriteSlots where normalized.count < 4 {
+                normalized.append(fallback)
+            }
+            settings.favoriteFXSlots = normalized
+        }
+        settingsStore.save(settings)
+    }
+
+    public func setFXSlot(index: Int, mode: DeckFXMode) {
+        guard index >= 0, index < 4 else { return }
+        updateSettings { s in
+            s.favoriteFXSlots[index] = mode
+        }
+    }
+
+    public func selectFXSlot(deck: DeckID, slotIndex: Int) {
+        let slots = settings.favoriteFXSlots
+        guard slotIndex >= 0, slotIndex < slots.count else { return }
+        let mode = slots[slotIndex]
+        updateDeckParams(deck) { params in
+            if params.fxMode == mode && !params.fxEnabled {
+                params.fxEnabled = true
+            } else {
+                params.fxMode = mode
+            }
+        }
+    }
+
+    // MARK: Loading tracks
+
+    public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil) {
+        guard Self.isValidYouTubeVideoID(videoID) else {
+            statusMessage = "Ignored an invalid YouTube video ID"
+            return
+        }
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+
+        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let startOffset = max(0, settings.defaultStartOffsetSeconds)
+        let url = "https://music.youtube.com/watch?v=\(videoID)"
+        let track = TrackMetadata(
+            id: videoID.isEmpty ? url : videoID,
+            title: title,
+            artist: artist,
+            artworkURL: artworkURL,
+            source: .youtubeMusic(videoID: videoID, url: url)
+        )
+        engine.localPlayer(for: deck).unload()
+        engine.setDeckMode(deck, isLocal: false)
+        if shouldAutoPlay {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+        }
+        telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: 0)
+        telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
+        lastPublishedPlayheadAt[deck] = Date()
+        modifyDeck(deck) { state in
+            state.track = track
+            state.currentTime = startOffset
+            state.duration = 0
+            state.playbackRate = 1.0
+            state.isPlaying = shouldAutoPlay
+            state.localOverview = nil
+            state.learnedWaveform = nil
+            state.hotCues = [:]
+            state.manualBPM = nil
+        }
+        applyStoredMemory(for: deck, trackID: track.id)
+        engine.updateDeckParams(deck, deckState(deck).params)
+        server(for: deck)?.send(.loadYouTube(videoID: videoID, url: url, autoPlay: shouldAutoPlay, startSeconds: startOffset))
+        let tappedIDs = engine.tappedObjectIDs(for: deck)
+        let tapAlive = engine.isTapActive(for: deck)
+            && !tappedIDs.isEmpty
+            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+        if !tapAlive {
+            enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: true)
+        }
+        cueStore.recordHistory(deck: deck, track: track)
+        history = cueStore.recentHistory(limit: 100)
+        statusMessage = shouldAutoPlay
+            ? "Deck \(deck.rawValue): \(title)"
+            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(title)"
+        if shouldAutoPlay {
+            updateCastMetadataIfActive(for: deck)
+        }
+    }
+
+    /// Parses dropped `lyra://load?...` payloads or YouTube / YouTube Music URLs and loads them onto `deck`.
+    @discardableResult
+    public func handleDroppedURLOrText(deck: DeckID, text: String) -> Bool {
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+
+        for candidate in lines {
+            if let components = URLComponents(string: candidate),
+               components.scheme?.lowercased() == "lyra" {
+                let items = components.queryItems ?? []
+                if let videoID = items.first(where: { $0.name == "v" })?.value, !videoID.isEmpty {
+                    let rawTitle = items.first(where: { $0.name == "title" })?.value ?? ""
+                    let title = rawTitle.isEmpty ? "YouTube Track" : rawTitle
+                    let artist = items.first(where: { $0.name == "artist" })?.value ?? ""
+                    let rawArt = items.first(where: { $0.name == "art" })?.value
+                    let artworkURL = (rawArt?.isEmpty == false)
+                        ? rawArt
+                        : "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+                    loadYouTubeTrack(
+                        deck: deck,
+                        videoID: videoID,
+                        title: title,
+                        artist: artist,
+                        artworkURL: artworkURL,
+                        autoPlay: nil
+                    )
+                    isDraggingYouTubeTrack = false
+                    draggedTrackTitle = ""
+                    return true
+                }
+            }
+
+            if let videoID = Self.extractYouTubeVideoID(from: candidate) {
+                loadYouTubeTrack(
+                    deck: deck,
+                    videoID: videoID,
+                    title: "YouTube Track",
+                    artist: "",
+                    artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
+                    autoPlay: nil
+                )
+                isDraggingYouTubeTrack = false
+                draggedTrackTitle = ""
+                return true
+            }
+        }
+        return false
+    }
+
+    /// YouTube video IDs are exactly 11 URL-safe base64 characters. Anything else
+    /// is rejected before it reaches a URL or the agent.
+    public static func isValidYouTubeVideoID(_ id: String) -> Bool {
+        id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil
+    }
+
+    public static func extractYouTubeVideoID(from text: String) -> String? {
+        extractYouTubeVideoIDCandidate(from: text).flatMap { isValidYouTubeVideoID($0) ? $0 : nil }
+    }
+
+    private static func extractYouTubeVideoIDCandidate(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil {
+            return trimmed
+        }
+        if let components = URLComponents(string: trimmed) {
+            if let v = components.queryItems?.first(where: { $0.name == "v" })?.value, v.count == 11 {
+                return v
+            }
+            let parts = components.path.split(separator: "/").map(String.init)
+            if components.host?.contains("youtu.be") == true, let first = parts.first, first.count == 11 {
+                return first
+            }
+            if let idx = parts.firstIndex(of: "shorts") ?? parts.firstIndex(of: "embed"),
+               idx + 1 < parts.count, parts[idx + 1].count == 11 {
+                return parts[idx + 1]
+            }
+        }
+        return nil
+    }
+
+    public func loadLocalFile(deck: DeckID, url: URL, autoPlay: Bool? = nil) {
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+
+        do {
+            let overview = try engine.loadLocalTrack(deck: deck, url: url)
+            let startOffset = min(max(0, settings.defaultStartOffsetSeconds), max(0, overview.duration - 1.0))
+            let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+            let player = engine.localPlayer(for: deck)
+            player.seek(to: startOffset)
+            player.isPlaying = shouldAutoPlay
+
+            let track = TrackMetadata(
+                id: url.path,
+                title: overview.title,
+                artist: overview.artist,
+                duration: overview.duration,
+                source: .localFile(path: url.path),
+                detectedBPM: overview.estimatedBPM > 0 ? overview.estimatedBPM : nil
+            )
+            telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: overview.duration)
+            telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
+            lastPublishedPlayheadAt[deck] = Date()
+            modifyDeck(deck) { state in
+                state.track = track
+                state.localOverview = overview
+                state.learnedWaveform = nil
+                state.duration = overview.duration
+                state.currentTime = startOffset
+                state.playbackRate = 1.0
+                state.isPlaying = shouldAutoPlay
+                state.isTapActive = false
+                state.hotCues = [:]
+                state.manualBPM = nil
+            }
+            applyStoredMemory(for: deck, trackID: track.id)
+            engine.updateDeckParams(deck, deckState(deck).params)
+            cueStore.recordHistory(deck: deck, track: track)
+            history = cueStore.recentHistory(limit: 100)
+            statusMessage = shouldAutoPlay
+                ? "Deck \(deck.rawValue): \(overview.title)"
+                : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(overview.title)"
+            if shouldAutoPlay {
+                updateCastMetadataIfActive(for: deck)
+            }
+        } catch {
+            statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    private static func formatSeconds(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    public func addLocalFiles(_ urls: [URL]) {
+        let supportedExts: Set<String> = ["mp3", "wav", "flac", "m4a", "aiff", "aif", "aac", "caf"]
+        let fm = FileManager.default
+        var discovered: [URL] = []
+
+        for url in urls {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                if let enumerator = fm.enumerator(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for case let fileURL as URL in enumerator {
+                        if supportedExts.contains(fileURL.pathExtension.lowercased()) {
+                            discovered.append(fileURL)
+                        }
+                    }
+                }
+            } else if supportedExts.contains(url.pathExtension.lowercased()) {
+                discovered.append(url)
+            }
+        }
+
+        for url in discovered where !localLibraryFiles.contains(url) {
+            localLibraryFiles.append(url)
+        }
+        localLibraryFiles.sort { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    // MARK: Agents
+
+    /// Only YouTube/Google session cookies are shared with the deck agents.
+    public func syncCookiesToAgents(_ cookies: [SerializableCookie]) {
+        let scoped = cookies.filter { Self.isYouTubeSessionDomain($0.domain) }
+        serverA?.send(.syncCookies(scoped))
+        serverB?.send(.syncCookies(scoped))
+    }
+
+    public static func isYouTubeSessionDomain(_ domain: String) -> Bool {
+        let host = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+        return ["youtube.com", "google.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    public func updateYouTubeSignInStatus(from cookies: [SerializableCookie], domSignedIn: Bool? = nil) {
+        let authCookieNames: Set<String> = [
+            "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "LOGIN_INFO"
+        ]
+        let hasAuthCookie = cookies.contains { cookie in
+            authCookieNames.contains(cookie.name)
+                && (cookie.domain.contains("youtube.com") || cookie.domain.contains("google.com"))
+        }
+        let signedIn = (domSignedIn == true) || hasAuthCookie
+        if isYouTubeSignedIn != signedIn {
+            isYouTubeSignedIn = signedIn
+        }
+    }
+
+    private func updateCastMetadataIfActive(for deck: DeckID) {
+        guard castManager.activeDevice != nil,
+              let track = deckState(deck).track,
+              !track.title.isEmpty else { return }
+        castManager.updateNowPlayingMetadata(title: track.title, artist: track.artist)
+    }
+
+    public func toggleAgentWindow(_ deck: DeckID) {
+        let newValue = !deckState(deck).isShowingAgentWindow
+        modifyDeck(deck) { $0.isShowingAgentWindow = newValue }
+        server(for: deck)?.send(.showWindow(newValue))
+    }
+
+    // MARK: Audio devices
+
+    public func refreshAudioDevices() {
+        outputDevices = AudioDeviceManager.outputDevices()
+        if selectedMasterDeviceID == nil {
+            selectedMasterDeviceID = AudioDeviceManager.defaultOutputDeviceID()
+        }
+        if let selectedMasterDeviceID,
+           !outputDevices.contains(where: { $0.id == selectedMasterDeviceID }) {
+            self.selectedMasterDeviceID = AudioDeviceManager.defaultOutputDeviceID()
+        }
+        if let selectedCueDeviceID,
+           !outputDevices.contains(where: { $0.id == selectedCueDeviceID }) {
+            self.selectedCueDeviceID = nil
+        }
+    }
+
+    public func selectMasterDevice(_ id: AudioDeviceID) {
+        selectedMasterDeviceID = id
+        do {
+            try engine.setMasterOutputDevice(id)
+        } catch {
+            statusMessage = "Master device failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func selectCueDevice(_ id: AudioDeviceID?) {
+        selectedCueDeviceID = id
+        do {
+            try engine.setCueOutputDevice(id)
+        } catch {
+            statusMessage = "Cue device failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Recording
+
+    public func toggleRecording() {
+        if isRecording {
+            lastRecordingURL = engine.stopRecording() ?? lastRecordingURL
+            isRecording = false
+            recordingDuration = 0
+            if let url = lastRecordingURL {
+                statusMessage = "Recording saved: \(url.lastPathComponent)"
+            }
+        } else {
+            do {
+                _ = try engine.startRecording()
+                isRecording = true
+            } catch {
+                statusMessage = "Recording failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: 3-Phase Plateau Auto Transition
+
+    public func triggerSmartAutoTransition() {
+        guard !isAutoTransitioning else { return }
+        let outgoing: DeckID = liveMasterParams.crossfader <= 0 ? .a : .b
+        let incoming: DeckID = outgoing == .a ? .b : .a
+        let startCrossfader = liveMasterParams.crossfader
+        let targetCrossfader: Float = outgoing == .a ? 1.0 : -1.0
+        let originalOutgoing = liveDeckChannelParams(outgoing)
+        let originalIncoming = liveDeckChannelParams(incoming)
+
+        let fadeIn = max(0.5, settings.autoMixFadeInSeconds)
+        let hold = max(0.0, settings.autoMixCenterHoldSeconds)
+        let fadeOut = max(0.5, settings.autoMixFadeOutSeconds)
+        let totalMix = fadeIn + hold + fadeOut
+        let restoreDuration = 0.8
+        let bassSwap = settings.autoMixBassSwap
+        let echoTail = settings.autoMixEchoTail
+        let autoPauseOutgoing = settings.autoMixAutoPauseOutgoing
+
+        isAutoTransitioning = true
+        autoTransitionProgress = 0
+        activeStuntLabel = "AUTO-MIX • BLENDING"
+        statusMessage = "Auto-Mix blending into center..."
+
+        // Start the incoming deck if it is loaded but paused.
+        if let incomingTrack = deckState(incoming).track, incomingTrack.source != .empty,
+           !deckState(incoming).isPlaying {
+            if deckState(incoming).isLocalMode {
+                engine.localPlayer(for: incoming).isPlaying = true
+                modifyDeck(incoming) { $0.isPlaying = true }
+            } else {
+                transportGraceUntil[incoming] = Date().addingTimeInterval(0.6)
+                server(for: incoming)?.send(.play)
+                modifyDeck(incoming) { $0.isPlaying = true }
+            }
+            updateCastMetadataIfActive(for: incoming)
+        }
+
+        autoTransitionTask?.cancel()
+        autoTransitionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+            var didPauseOutgoing = false
+            var tick = 0
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= totalMix + restoreDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+
+                if elapsed <= fadeIn {
+                    // Phase 1: Fade smoothly into dead center (0.0).
+                    let raw = min(1, elapsed / fadeIn)
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    if syncUI {
+                        self.autoTransitionProgress = elapsed / totalMix
+                    }
+                    if self.activeStuntLabel != "AUTO-MIX • BLENDING" {
+                        self.activeStuntLabel = "AUTO-MIX • BLENDING"
+                    }
+                    self.updateMasterParamsLive(isFinal: syncUI) { params in
+                        params.crossfader = startCrossfader + (0.0 - startCrossfader) * eased
+                    }
+                    if bassSwap {
+                        self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
+                            params.eqLow = originalOutgoing.eqLow * (1.0 - 0.20 * eased)
+                        }
+                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
+                            params.eqLow = originalIncoming.eqLow * (0.45 * eased)
+                        }
+                    }
+                } else if elapsed <= fadeIn + hold {
+                    // Phase 2: Hold steady at 0.0 center 50/50 blend while crossing bass over.
+                    let raw = hold > 0 ? min(1, (elapsed - fadeIn) / hold) : 1.0
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    if syncUI {
+                        self.autoTransitionProgress = elapsed / totalMix
+                    }
+                    if self.activeStuntLabel != "AUTO-MIX • CENTER HOLD" {
+                        self.activeStuntLabel = "AUTO-MIX • CENTER HOLD"
+                        self.statusMessage = "Auto-Mix holding 50/50 blend in center..."
+                    }
+                    self.updateMasterParamsLive(isFinal: syncUI) { $0.crossfader = 0.0 }
+                    if bassSwap {
+                        self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
+                            params.eqLow = originalOutgoing.eqLow * (0.80 - 0.55 * eased)
+                        }
+                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
+                            params.eqLow = originalIncoming.eqLow * (0.45 + 0.50 * eased)
+                        }
+                    }
+                } else if elapsed <= totalMix {
+                    // Phase 3: Smooth glide from center 0.0 to incoming deck.
+                    let raw = min(1, (elapsed - fadeIn - hold) / fadeOut)
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    if syncUI {
+                        self.autoTransitionProgress = elapsed / totalMix
+                    }
+                    if self.activeStuntLabel != "AUTO-MIX • COMPLETING" {
+                        self.activeStuntLabel = "AUTO-MIX • COMPLETING"
+                        self.statusMessage = "Auto-Mix gliding to Deck \(incoming.rawValue)..."
+                    }
+                    self.updateMasterParamsLive(isFinal: syncUI) { params in
+                        params.crossfader = 0.0 + targetCrossfader * eased
+                    }
+                    self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
+                        if bassSwap {
+                            params.eqLow = originalOutgoing.eqLow * (0.25 * (1.0 - eased))
+                        }
+                        if echoTail && raw > 0.35 {
+                            let tailT = Float((raw - 0.35) / 0.65)
+                            params.fxMode = .echoOut
+                            params.fxEnabled = true
+                            params.fxWet = min(1.0, originalOutgoing.fxWet + tailT * 0.45)
+                        }
+                    }
+                    if bassSwap {
+                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
+                            params.eqLow = originalIncoming.eqLow * (0.95 + 0.05 * eased)
+                        }
+                    }
+                } else {
+                    // Restore phase: pause outgoing deck if enabled, and restore EQ/FX cleanly.
+                    if autoPauseOutgoing && !didPauseOutgoing {
+                        didPauseOutgoing = true
+                        if self.deckState(outgoing).isPlaying {
+                            if self.deckState(outgoing).isLocalMode {
+                                self.engine.localPlayer(for: outgoing).isPlaying = false
+                                self.modifyDeck(outgoing) { $0.isPlaying = false }
+                            } else {
+                                self.transportGraceUntil[outgoing] = Date().addingTimeInterval(0.6)
+                                self.server(for: outgoing)?.send(.pause)
+                                self.modifyDeck(outgoing) { $0.isPlaying = false }
+                            }
+                        }
+                    }
+                    let raw = min(1, (elapsed - totalMix) / restoreDuration)
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    let peakTailWet = min(1.0, originalOutgoing.fxWet + (echoTail ? 0.45 : 0))
+                    self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
+                        params.eqLow = originalOutgoing.eqLow * eased
+                        if echoTail {
+                            params.fxWet = peakTailWet * (1 - eased) + originalOutgoing.fxWet * eased
+                            if raw >= 1 {
+                                params.fxMode = originalOutgoing.fxMode
+                                params.fxEnabled = originalOutgoing.fxEnabled
+                            }
+                        }
+                    }
+                    self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
+                        params.eqLow = originalIncoming.eqLow
+                    }
+                }
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    break
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateMasterParamsLive(isFinal: true) { $0.crossfader = targetCrossfader }
+            self.updateDeckParamsLive(outgoing, isFinal: true) { params in
+                params.eqLow = originalOutgoing.eqLow
+                params.fxMode = originalOutgoing.fxMode
+                params.fxWet = originalOutgoing.fxWet
+                params.fxEnabled = originalOutgoing.fxEnabled
+            }
+            self.updateDeckParamsLive(incoming, isFinal: true) { $0.eqLow = originalIncoming.eqLow }
+            self.autoTransitionProgress = 1
+            self.isAutoTransitioning = false
+            self.activeStuntLabel = nil
+            self.autoTransitionTask = nil
+            self.statusMessage = "Auto-Mix complete — Deck \(incoming.rawValue) on air"
+        }
+    }
+
+    // MARK: Club Performance Stunts & Themes
+
+    public func cycleColorTheme() {
+        let all = StudioColorTheme.allCases
+        guard let idx = all.firstIndex(of: colorTheme) else {
+            colorTheme = .prismNeon
+            return
+        }
+        colorTheme = all[(idx + 1) % all.count]
+    }
+
+    public func triggerBassDrop(_ deck: DeckID) {
+        prepareNewStunt()
+        let original = liveDeckChannelParams(deck)
+        let buildDuration = 1.6
+
+        activeStuntLabel = "DROP • DECK \(deck.rawValue)"
+        statusMessage = "Bass Drop building on Deck \(deck.rawValue)..."
+
+        stuntRestoreAction = { [weak self] in
+            self?.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.filter = original.filter
+                params.eqLow = original.eqLow
+                params.killLow = original.killLow
+            }
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+            var tick = 0
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= buildDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+
+                let raw = min(1.0, elapsed / buildDuration)
+                let eased = Float(raw * raw)
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
+                    params.filter = original.filter + (0.90 - original.filter) * eased
+                    params.eqLow = original.eqLow * (1.0 - eased * 0.85)
+                    params.killLow = raw > 0.72
+                }
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.filter = 0.0
+                params.killLow = false
+                params.eqLow = max(original.eqLow, 1.0)
+            }
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = "DROP • DECK \(deck.rawValue)"
+            self.statusMessage = "Bass Drop landed on Deck \(deck.rawValue)"
+
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+        }
+    }
+
+    public func triggerEchoFreeze(_ deck: DeckID) {
+        prepareNewStunt()
+        let original = liveDeckChannelParams(deck)
+        let fadeOutDuration = 0.65
+        let floatDuration = 1.15
+        let restoreDuration = 0.45
+
+        activeStuntLabel = "ECHO • DECK \(deck.rawValue)"
+        statusMessage = "Echo Freeze floating on Deck \(deck.rawValue)..."
+
+        updateDeckParamsLive(deck, isFinal: true) { params in
+            params.fxMode = .echoOut
+            params.fxEnabled = true
+            params.fxWet = 0.72
+        }
+
+        stuntRestoreAction = { [weak self] in
+            self?.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.channelFader = original.channelFader
+                params.fxMode = original.fxMode
+                params.fxWet = original.fxWet
+                params.fxEnabled = original.fxEnabled
+            }
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+            var tick = 0
+
+            // Drop channel fader smoothly so the echo tail floats over the room.
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= fadeOutDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+                let raw = Float(min(1.0, elapsed / fadeOutDuration))
+                let eased = raw * raw * (3 - 2 * raw)
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
+                    params.channelFader = original.channelFader * (1.0 - eased)
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParamsLive(deck, isFinal: true) { $0.channelFader = 0.0 }
+
+            do {
+                try await Task.sleep(nanoseconds: UInt64(floatDuration * 1_000_000_000))
+            } catch {
+                return
+            }
+
+            // Smoothly restore fader & original FX state.
+            let restoreStart = Date()
+            tick = 0
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(restoreStart)
+                if elapsed >= restoreDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+                let raw = Float(min(1.0, elapsed / restoreDuration))
+                let eased = raw * raw * (3 - 2 * raw)
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
+                    params.channelFader = original.channelFader * eased
+                    params.fxWet = 0.72 * (1.0 - eased) + original.fxWet * eased
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.channelFader = original.channelFader
+                params.fxMode = original.fxMode
+                params.fxWet = original.fxWet
+                params.fxEnabled = original.fxEnabled
+            }
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+            self.statusMessage = "Echo Freeze restored on Deck \(deck.rawValue)"
+        }
+    }
+
+    public func triggerVinylBrake(_ deck: DeckID) {
+        prepareNewStunt()
+        let startRate = telemetry.playbackRate(for: deck)
+        let brakeDuration = 1.2
+
+        activeStuntLabel = "BRAKE • DECK \(deck.rawValue)"
+        statusMessage = "Vinyl Brake on Deck \(deck.rawValue)..."
+
+        stuntRestoreAction = { [weak self] in
+            self?.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let start = Date()
+            var tick = 0
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= brakeDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+                let raw = min(1.0, elapsed / brakeDuration)
+                let eased = raw * (2.0 - raw)
+                let rate = startRate + (0.5 - startRate) * eased
+                self.setPlaybackRateLive(deck, rate: rate, isFinal: syncUI)
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            if self.deckState(deck).isLocalMode {
+                self.engine.localPlayer(for: deck).isPlaying = false
+                self.modifyDeck(deck) { $0.isPlaying = false }
+            } else {
+                self.transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+                self.server(for: deck)?.send(.pause)
+                self.modifyDeck(deck) { $0.isPlaying = false }
+            }
+
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled else { return }
+            self.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+            self.statusMessage = "Vinyl Brake complete on Deck \(deck.rawValue)"
+        }
+    }
+
+    private func prepareNewStunt() {
+        stuntTask?.cancel()
+        stuntTask = nil
+        stuntRestoreAction?()
+        stuntRestoreAction = nil
+    }
+
+    // MARK: Telemetry & Deterministic WebKit GPU Handshake
+
+    private var tapRetryCounter: Int = 0
+
+    public func relockAudioTaps() {
+        lastHandshakeAttempt.removeAll()
+        enqueueHandshake(decks: [.a, .b], delaySeconds: 0.05, bypassCooldown: true)
+        statusMessage = "Re-locking WebKit GPU audio taps..."
+    }
+
+    private func enqueueHandshake(decks: [DeckID], delaySeconds: Double = 0, bypassCooldown: Bool = false) {
+        let now = Date()
+        for deck in decks {
+            guard !deckState(deck).isLocalMode else { continue }
+            if !bypassCooldown, let last = lastHandshakeAttempt[deck], now.timeIntervalSince(last) < 6.0 {
+                continue
+            }
+            if !handshakeQueue.contains(deck) {
+                handshakeQueue.append(deck)
+            }
+        }
+        guard handshakeTask == nil, !handshakeQueue.isEmpty else { return }
+        handshakeTask = Task { @MainActor [weak self] in
+            await self?.runHandshakeLoop(initialDelay: delaySeconds)
+        }
+    }
+
+    private func runHandshakeLoop(initialDelay: Double) async {
+        if initialDelay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000))
+        }
+
+        while !Task.isCancelled && !handshakeQueue.isEmpty {
+            let deck = handshakeQueue.removeFirst()
+            guard !deckState(deck).isLocalMode, agentPIDs[deck] != nil else { continue }
+
+            lastHandshakeAttempt[deck] = Date()
+            await performSingleDeckHandshake(deck)
+
+            if !handshakeQueue.isEmpty && !Task.isCancelled {
+                // Allow this deck's WebAudio pulse to return kAudioProcessPropertyIsRunningOutput to 0 before the next deck pulses.
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
+        }
+
+        handshakeTask = nil
+    }
+
+    private func performSingleDeckHandshake(_ deck: DeckID) async {
+        let otherDeck: DeckID = deck == .a ? .b : .a
+        let otherClaimed = Set(engine.tappedObjectIDs(for: otherDeck))
+        let ownExisting = Set(engine.tappedObjectIDs(for: deck))
+        let baselineRunning = Set(AudioDeviceManager.runningWebKitGPUProcesses().map(\.objectID))
+
+        let pulseDurationMs = 700
+        let pulseStart = Date()
+        server(for: deck)?.send(.pulseAudioHandshake(durationMs: pulseDurationMs))
+
+        var candidate: AudioProcessInfo?
+        for _ in 0..<24 {
+            if Task.isCancelled { return }
+            let running = AudioDeviceManager.runningWebKitGPUProcesses()
+            if let fresh = running.first(where: { !otherClaimed.contains($0.objectID) && !baselineRunning.contains($0.objectID) }) {
+                candidate = fresh
+                break
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        if candidate == nil {
+            let running = AudioDeviceManager.runningWebKitGPUProcesses()
+            if let existing = running.first(where: { ownExisting.contains($0.objectID) && !otherClaimed.contains($0.objectID) }) {
+                candidate = existing
+            } else if deckState(deck).isPlaying,
+                      let fallback = running.first(where: { !otherClaimed.contains($0.objectID) }) {
+                candidate = fallback
+            }
+        }
+
+        if let candidate {
+            let attached = engine.attachProcessTap(deck: deck, processObjectIDs: [candidate.objectID], pids: [candidate.pid])
+            if deck == .a {
+                deckATapPID = attached ? candidate.pid : nil
+            } else {
+                deckBTapPID = attached ? candidate.pid : nil
+            }
+            modifyDeck(deck) { $0.isTapActive = attached }
+            statusMessage = attached
+                ? "Deck \(deck.rawValue) audio tap locked (GPU PID \(candidate.pid))"
+                : "Deck \(deck.rawValue) tap standby — grant System Audio Recording in Privacy & Security"
+        } else {
+            if deck == .a { deckATapPID = nil } else { deckBTapPID = nil }
+            modifyDeck(deck) { $0.isTapActive = false }
+        }
+
+        let elapsed = Date().timeIntervalSince(pulseStart)
+        let remaining = Double(pulseDurationMs) / 1000.0 + 0.05 - elapsed
+        if remaining > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
+    }
+
+    private func startTelemetryLoop() {
+        telemetryTask?.cancel()
+        telemetryTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.refreshTelemetry()
+                self.tapRetryCounter += 1
+                // Every ~1.5s, ensure CoreAudio Process Taps remain attached and alive.
+                if self.tapRetryCounter >= 90 {
+                    self.tapRetryCounter = 0
+                    for deck in DeckID.allCases {
+                        guard self.agentPIDs[deck] != nil, !self.deckState(deck).isLocalMode else { continue }
+                        let tappedIDs = self.engine.tappedObjectIDs(for: deck)
+                        let tapAlive = self.engine.isTapActive(for: deck)
+                            && !tappedIDs.isEmpty
+                            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+                        let activePID = tapAlive ? self.engine.tappedPIDs(for: deck).first : nil
+                        if deck == .a {
+                            if self.deckATapPID != activePID { self.deckATapPID = activePID }
+                        } else {
+                            if self.deckBTapPID != activePID { self.deckBTapPID = activePID }
+                        }
+                        if self.deckState(deck).isTapActive != tapAlive {
+                            self.modifyDeck(deck) { $0.isTapActive = tapAlive }
+                        }
+                        if !tapAlive {
+                            self.enqueueHandshake(decks: [deck], delaySeconds: 0, bypassCooldown: false)
+                        }
+                    }
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func refreshTelemetry() {
+        let snapshot = engine.telemetrySnapshot()
+        telemetry.update(from: snapshot, isPlayingA: deckA.isPlaying, isPlayingB: deckB.isPlaying)
+        if isRecording != snapshot.isRecording {
+            isRecording = snapshot.isRecording
+        }
+
+        applyTelemetry(snapshot.deckA, slice: snapshot.latestSliceA, deck: .a)
+        applyTelemetry(snapshot.deckB, slice: snapshot.latestSliceB, deck: .b)
+    }
+
+    private func applyTelemetry(_ meter: DeckMeterSnapshot, slice: WaveformSlice, deck: DeckID) {
+        let currentState = deckState(deck)
+        let isLocal = currentState.isLocalMode
+        let expectedTapActive = isLocal ? false : meter.isTapActive
+        let now = Date()
+
+        if let player = isLocal ? engine.localPlayer(for: deck) : nil {
+            let playerPlaying = player.isPlaying
+            let playerTime = player.currentTime
+            let playerDuration = player.duration
+            let effectiveDuration = playerDuration > 0 ? playerDuration : currentState.duration
+            let playerRate = player.playbackRate
+
+            telemetry.updatePlayhead(deck: deck, currentTime: playerTime, duration: effectiveDuration)
+            if (activePitchBend[deck] ?? 0) == 0 {
+                telemetry.updatePlaybackRate(deck: deck, rate: playerRate)
+            }
+
+            let timePublishDue = !playerPlaying
+                ? abs(currentState.currentTime - playerTime) > 0.08
+                : (now.timeIntervalSince(lastPublishedPlayheadAt[deck] ?? .distantPast) >= 2.0
+                    && abs(currentState.currentTime - playerTime) > 0.25)
+
+            let needsUpdate =
+                currentState.isTapActive != expectedTapActive
+                || currentState.isPlaying != playerPlaying
+                || (playerDuration > 0 && abs(currentState.duration - playerDuration) > 0.5)
+                || abs(currentState.playbackRate - playerRate) > 0.0005
+                || timePublishDue
+
+            if needsUpdate {
+                modifyDeck(deck) { state in
+                    state.isTapActive = expectedTapActive
+                    state.isPlaying = playerPlaying
+                    if timePublishDue || state.isPlaying != currentState.isPlaying {
+                        state.currentTime = playerTime
+                        lastPublishedPlayheadAt[deck] = now
+                    }
+                    if playerDuration > 0 { state.duration = playerDuration }
+                    state.playbackRate = playerRate
+                }
+            }
+        } else {
+            if currentState.isTapActive != expectedTapActive {
+                modifyDeck(deck) { state in
+                    state.isTapActive = expectedTapActive
+                }
+            }
+            if currentState.isPlaying {
+                recordLearnedWaveformSlice(for: deck, slice: slice, now: now)
+            }
+        }
+    }
+
+    private func recordLearnedWaveformSlice(for deck: DeckID, slice: WaveformSlice, now: Date) {
+        let (playheadTime, duration) = telemetry.playhead(for: deck)
+        guard duration > 5.0, playheadTime >= 0 else { return }
+
+        var buffer = learningBuffers[deck] ?? Array(repeating: WaveformSlice(), count: 360)
+        if buffer.count != 360 {
+            buffer = Array(repeating: WaveformSlice(), count: 360)
+        }
+
+        let idx = min(359, max(0, Int((playheadTime / duration) * 360.0)))
+        let existing = buffer[idx]
+        if existing.peak < 0.005 || slice.peak > existing.peak {
+            buffer[idx] = WaveformSlice(
+                low: max(existing.low, slice.low),
+                mid: max(existing.mid, slice.mid),
+                high: max(existing.high, slice.high),
+                peak: max(existing.peak, slice.peak)
+            )
+            learningBuffers[deck] = buffer
+            learningBufferDirty[deck] = true
+        }
+
+        if learningBufferDirty[deck] == true,
+           now.timeIntervalSince(lastLearnedPublishAt[deck] ?? .distantPast) >= 2.5 {
+            lastLearnedPublishAt[deck] = now
+            modifyDeck(deck) { state in
+                state.learnedWaveform = buffer
+            }
+        }
+    }
+
+    private func persistLearnedWaveformIfNeeded(for deck: DeckID) {
+        guard learningBufferDirty[deck] == true,
+              let buffer = learningBuffers[deck],
+              let track = deckState(deck).track,
+              !track.id.isEmpty,
+              !deckState(deck).isLocalMode else { return }
+        cueStore.setLearnedWaveform(
+            trackID: track.id,
+            title: track.title,
+            artist: track.artist,
+            slices: buffer
+        )
+        learningBufferDirty[deck] = false
+        modifyDeck(deck) { state in
+            state.learnedWaveform = buffer
+        }
+    }
+
+    // MARK: MIDI mapping
+
+    private func handleMIDIControl(_ target: MIDIControlTarget, value: Float) {
+        let clamped = min(1, max(0, value))
+        switch target {
+        case .crossfader:
+            updateMasterParams { $0.crossfader = clamped * 2 - 1 }
+        case .masterVolume:
+            updateMasterParams { $0.masterVolume = clamped * 1.25 }
+        case .cueVolume:
+            updateMasterParams { $0.cueVolume = clamped * 1.25 }
+        case .cueMasterMix:
+            updateMasterParams { $0.cueMasterMix = clamped }
+        case .deckAFader:
+            updateDeckParams(.a) { $0.channelFader = clamped }
+        case .deckBFader:
+            updateDeckParams(.b) { $0.channelFader = clamped }
+        case .deckAEQLow:
+            updateDeckParams(.a) { $0.eqLow = clamped * 2 }
+        case .deckAEQMid:
+            updateDeckParams(.a) { $0.eqMid = clamped * 2 }
+        case .deckAEQHigh:
+            updateDeckParams(.a) { $0.eqHigh = clamped * 2 }
+        case .deckAFilter:
+            updateDeckParams(.a) { $0.filter = clamped * 2 - 1 }
+        case .deckAFXWet:
+            updateDeckParams(.a) { params in
+                params.fxWet = clamped
+                params.fxEnabled = clamped > 0.01
+            }
+        case .deckBEQLow:
+            updateDeckParams(.b) { $0.eqLow = clamped * 2 }
+        case .deckBEQMid:
+            updateDeckParams(.b) { $0.eqMid = clamped * 2 }
+        case .deckBEQHigh:
+            updateDeckParams(.b) { $0.eqHigh = clamped * 2 }
+        case .deckBFilter:
+            updateDeckParams(.b) { $0.filter = clamped * 2 - 1 }
+        case .deckBFXWet:
+            updateDeckParams(.b) { params in
+                params.fxWet = clamped
+                params.fxEnabled = clamped > 0.01
+            }
+        case .deckAPlay, .deckACue, .deckBPlay, .deckBCue:
+            break // Trigger targets are handled via onTrigger.
+        }
+    }
+
+    private func handleMIDITrigger(_ target: MIDIControlTarget) {
+        switch target {
+        case .deckAPlay: togglePlayPause(.a)
+        case .deckBPlay: togglePlayPause(.b)
+        case .deckACue: cueReturn(.a)
+        case .deckBCue: cueReturn(.b)
+        default: break
+        }
+    }
+}

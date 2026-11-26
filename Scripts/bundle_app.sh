@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+# Builds Lyra.app (main app + two isolated YouTube deck helper apps).
+#
+#   ./Scripts/bundle_app.sh [release|debug]
+#
+# Environment:
+#   SIGN_IDENTITY   codesign identity. Unset: use the first local
+#                   "Apple Development"/"Developer ID" identity (keeps macOS
+#                   permissions stable across rebuilds), else ad-hoc.
+#                   "-" forces ad-hoc signing (used for public releases).
+#   LYRA_VERSION    CFBundleShortVersionString (default 1.0.0)
+#   LYRA_UNIVERSAL  1 = build a universal (arm64 + x86_64) binary
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,38 +20,39 @@ if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
 fi
 
 CONFIG="${1:-release}"
-echo "▶ Building Lyra ($CONFIG)..."
-swift build -c "$CONFIG"
+VERSION="${LYRA_VERSION:-1.0.0}"
+BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
+ARCH_FLAGS=()
+if [[ "${LYRA_UNIVERSAL:-0}" == "1" ]]; then
+    ARCH_FLAGS=(--arch arm64 --arch x86_64)
+fi
 
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+echo "▶ Building Lyra $VERSION ($CONFIG)..."
+swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
+BIN_DIR="$(swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
 APP_DIR="$ROOT_DIR/Lyra.app"
 
 rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR/Contents/MacOS"
-mkdir -p "$APP_DIR/Contents/Resources"
-mkdir -p "$APP_DIR/Contents/Helpers"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Helpers"
+cp "$BIN_DIR/Lyra" "$APP_DIR/Contents/MacOS/Lyra"
 
-cp "$BIN_DIR/GlassDeckApp" "$APP_DIR/Contents/MacOS/GlassDeckApp"
-
+# App icon from the 1024px master (regenerate with Scripts/render_icon.swift).
 if [[ -f "$ROOT_DIR/Assets/AppIconSource.png" ]]; then
     ICON_TMP="$(mktemp -d)"
     ICONSET_DIR="$ICON_TMP/AppIcon.iconset"
     mkdir -p "$ICONSET_DIR"
-    sips -z 16 16     "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_16x16.png" >/dev/null
-    sips -z 32 32     "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_16x16@2x.png" >/dev/null
-    sips -z 32 32     "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_32x32.png" >/dev/null
-    sips -z 64 64     "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_32x32@2x.png" >/dev/null
-    sips -z 128 128   "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_128x128.png" >/dev/null
-    sips -z 256 256   "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_128x128@2x.png" >/dev/null
-    sips -z 256 256   "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_256x256.png" >/dev/null
-    sips -z 512 512   "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_256x256@2x.png" >/dev/null
-    sips -z 512 512   "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_512x512.png" >/dev/null
-    sips -z 1024 1024 "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_512x512@2x.png" >/dev/null
+    for SIZE in 16 32 128 256 512; do
+        sips -z "$SIZE" "$SIZE" "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_${SIZE}x${SIZE}.png" >/dev/null
+        DOUBLE=$((SIZE * 2))
+        sips -z "$DOUBLE" "$DOUBLE" "$ROOT_DIR/Assets/AppIconSource.png" --out "$ICONSET_DIR/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
+    done
     iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
     rm -rf "$ICON_TMP"
 fi
 
-cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+# Bundle identifiers keep the app's original "com.glassdeck" prefix so existing
+# installs keep their macOS permissions and YouTube sign-in.
+cat > "$APP_DIR/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -48,7 +60,7 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>GlassDeckApp</string>
+    <string>Lyra</string>
     <key>CFBundleIdentifier</key>
     <string>com.glassdeck.studio</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -62,52 +74,54 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUMBER}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Lyra captures real-time audio from its Deck A and Deck B YouTube Music players so it can run 3-band Kill EQ, resonant filters, FX, crossfading, and headphone cueing.</string>
+    <string>Lyra captures the audio of its own Deck A and Deck B YouTube Music players so it can run them through the mixer: EQ, filters, FX, crossfading and headphone cueing.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Lyra uses audio capture permissions solely to route internal Deck A and Deck B audio through the mixer.</string>
+    <string>Lyra only uses audio capture to route its own Deck A and Deck B audio through the mixer. It never records your microphone.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Lyra discovers Google Home and Chromecast devices on your local Wi-Fi to cast your live DJ mix over the air.</string>
+    <string>Lyra discovers Google Home and Chromecast devices on your local network so you can cast your live mix.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_googlecast._tcp</string>
     </array>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>
+        <!-- Plain HTTP only for the local-network Cast stream; everything else must be HTTPS. -->
+        <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
 </dict>
 </plist>
 EOF
 
-# Auto-detect stable Apple Development / Developer ID signing identity (prevents TCC re-prompts on rebuild).
+# Signing identity (see header). The identity's name is never printed.
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
         | awk '/"Apple Development:|"Developer ID Application:/ { print $2; exit }' || true)"
 fi
-if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+if [[ -z "${SIGN_IDENTITY:-}" || "$SIGN_IDENTITY" == "-" ]]; then
     SIGN_IDENTITY="-"
-    SIGN_LABEL="ad-hoc (-)"
+    SIGN_LABEL="ad-hoc"
 else
-    SIGN_LABEL="$(security find-identity -v -p codesigning 2>/dev/null \
-        | awk -v sha="$SIGN_IDENTITY" '$2 == sha { sub(/^[^"]*"/, ""); sub(/"$/, ""); print; exit }' || true)"
-    SIGN_LABEL="${SIGN_LABEL:-$SIGN_IDENTITY}"
+    SIGN_LABEL="local developer identity"
 fi
 
-# Package two isolated Deck Helper apps with distinct bundle IDs so macOS WebKit GPU audio processes stay isolated.
+# Two isolated deck helper apps with distinct bundle IDs so each deck's WebKit
+# audio process can be tapped separately.
 for DECK in A B; do
     LOWER="$(echo "$DECK" | tr '[:upper:]' '[:lower:]')"
-    HELPER_APP="$APP_DIR/Contents/Helpers/GlassDeckAgent${DECK}.app"
+    HELPER_APP="$APP_DIR/Contents/Helpers/LyraAgent${DECK}.app"
     mkdir -p "$HELPER_APP/Contents/MacOS"
-    cp "$BIN_DIR/GlassDeckAgent" "$HELPER_APP/Contents/MacOS/GlassDeckAgent${DECK}"
+    cp "$BIN_DIR/LyraAgent" "$HELPER_APP/Contents/MacOS/LyraAgent${DECK}"
 
     cat > "$HELPER_APP/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -115,32 +129,30 @@ for DECK in A B; do
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>GlassDeckAgent${DECK}</string>
+    <string>LyraAgent${DECK}</string>
     <key>CFBundleIdentifier</key>
     <string>com.glassdeck.agent.${LOWER}</string>
     <key>CFBundleName</key>
-    <string>GlassDeckAgent${DECK}</string>
+    <string>Lyra Deck ${DECK}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
-    </dict>
 </dict>
 </plist>
 EOF
-    codesign --force --sign "$SIGN_IDENTITY" "$HELPER_APP" >/dev/null
+    codesign --force --options runtime --sign "$SIGN_IDENTITY" "$HELPER_APP" >/dev/null
 done
 
-codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR" >/dev/null
-echo "🔐 Signed Lyra.app with: $SIGN_LABEL"
+codesign --force --options runtime \
+    --entitlements "$ROOT_DIR/Scripts/Lyra.entitlements" \
+    --sign "$SIGN_IDENTITY" "$APP_DIR" >/dev/null
+codesign --verify --deep --strict "$APP_DIR"
+echo "🔐 Signed Lyra.app (hardened runtime, $SIGN_LABEL)"
 echo "✅ Bundled Lyra.app at $APP_DIR"

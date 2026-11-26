@@ -1,0 +1,190 @@
+import Foundation
+
+/// Thread-safe, JSON-file-backed store for per-track DJ memory and mix history.
+///
+/// Persists hot cues, saved BPM, and gain trim per track, plus a capped mix
+/// history, to `~/Library/Application Support/Lyra/library_memory.json`
+/// by default. Every mutation is written atomically (`.atomic`), so a crash
+/// mid-write never leaves a torn file. All public API is serialized with an
+/// `NSLock`; the store is safe to call from any thread or queue.
+public final class CueStore: @unchecked Sendable {
+
+    /// On-disk schema for `library_memory.json`.
+    private struct LibraryFile: Codable {
+        var tracks: [String: TrackMemory] = [:]
+        var history: [MixHistoryEntry] = []
+    }
+
+    /// Maximum number of history entries retained on disk.
+    private static let maxHistoryEntries = 500
+
+    private let storageURL: URL
+    private let lock = NSLock()
+    private var file: LibraryFile
+
+    /// Creates a store at `storageURL`, or at the default Lyra location when `nil`.
+    ///
+    /// The containing directory is created automatically. A missing or
+    /// unreadable file starts empty; a corrupt file is left untouched until
+    /// the first mutation overwrites it.
+    public init(storageURL: URL? = nil) {
+        self.storageURL = storageURL ?? Self.defaultStorageURL()
+
+        let directory = self.storageURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        if let data = try? Data(contentsOf: self.storageURL),
+           let decoded = try? Self.makeDecoder().decode(LibraryFile.self, from: data) {
+            self.file = decoded
+        } else {
+            self.file = LibraryFile()
+        }
+    }
+
+    /// The default `~/Library/Application Support/Lyra/library_memory.json` location.
+    public static func defaultStorageURL() -> URL {
+        LyraPaths.applicationSupport.appendingPathComponent("library_memory.json")
+    }
+
+    // MARK: - Track memory
+
+    /// Returns the stored memory for `trackID`, or `nil` if the track has none.
+    public func memory(for trackID: String) -> TrackMemory? {
+        lock.lock()
+        defer { lock.unlock() }
+        return file.tracks[trackID]
+    }
+
+    /// Stores (or replaces) the hot cue in `cue.slot` for a track, creating its memory if needed.
+    public func setHotCue(trackID: String, title: String, artist: String, cue: HotCue) {
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        memory.hotCues[cue.slot] = cue
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// Removes the hot cue in `slot` for a track. A no-op when the track or slot is unknown.
+    public func clearHotCue(trackID: String, slot: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var memory = file.tracks[trackID], memory.hotCues[slot] != nil else { return }
+        memory.hotCues.removeValue(forKey: slot)
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// Stores a user-confirmed BPM override for a track, creating its memory if needed.
+    public func setSavedBPM(trackID: String, bpm: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        memory.savedBPM = bpm
+        memory.bpmIsUserSet = true
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// Stores a per-track gain trim (in dB) for a track, creating its memory if needed.
+    public func setTrimDB(trackID: String, trimDB: Float) {
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        memory.trimDB = trimDB
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// Stores a progressively learned waveform overview for a streamed track.
+    public func setLearnedWaveform(trackID: String, title: String, artist: String, slices: [WaveformSlice]) {
+        guard !trackID.isEmpty, !slices.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        memory.learnedWaveform = slices
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// All stored track memories, most recently played first.
+    public func allTrackMemories() -> [TrackMemory] {
+        lock.lock()
+        defer { lock.unlock() }
+        return file.tracks.values.sorted { $0.lastPlayed > $1.lastPlayed }
+    }
+
+    // MARK: - Mix history
+
+    /// Records that `track` played on `deck`, and refreshes that track's memory.
+    ///
+    /// History is capped at the most recent `maxHistoryEntries` entries.
+    public func recordHistory(deck: DeckID, track: TrackMetadata) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let now = Date()
+        file.history.append(MixHistoryEntry(deck: deck, track: track, playedAt: now))
+        if file.history.count > Self.maxHistoryEntries {
+            file.history.removeFirst(file.history.count - Self.maxHistoryEntries)
+        }
+
+        var memory = memoryLocked(for: track.id)
+        if !track.title.isEmpty { memory.title = track.title }
+        if !track.artist.isEmpty { memory.artist = track.artist }
+        memory.lastPlayed = now
+        file.tracks[track.id] = memory
+
+        saveLocked()
+    }
+
+    /// The most recent history entries, newest first.
+    public func recentHistory(limit: Int = 50) -> [MixHistoryEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        let sorted = file.history.sorted { $0.playedAt > $1.playedAt }
+        return Array(sorted.prefix(max(0, limit)))
+    }
+
+    // MARK: - Persistence (call with `lock` held)
+
+    /// Returns the track's memory, inserting a fresh one when absent. Caller must hold `lock`.
+    private func memoryLocked(for trackID: String) -> TrackMemory {
+        if let existing = file.tracks[trackID] { return existing }
+        return TrackMemory(trackID: trackID)
+    }
+
+    /// Atomically writes the current state to disk. Caller must hold `lock`.
+    ///
+    /// Write failures are swallowed: in-memory state stays authoritative and
+    /// the next mutation retries the write.
+    private func saveLocked() {
+        do {
+            try FileManager.default.createDirectory(
+                at: storageURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try Self.makeEncoder().encode(file)
+            try data.write(to: storageURL, options: [.atomic])
+        } catch {
+            // Non-fatal by design; see doc comment above.
+        }
+    }
+
+    private static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}

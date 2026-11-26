@@ -2,25 +2,25 @@
 import PackageDescription
 
 let package = Package(
-    name: "GlassDeck",
+    name: "Lyra",
     platforms: [
         .macOS("26.0")
     ],
     products: [
-        .library(name: "GlassDeckCore", targets: ["GlassDeckCore"]),
-        .library(name: "GlassDeckDSP", targets: ["GlassDeckDSP"]),
-        .executable(name: "GlassDeckAgent", targets: ["GlassDeckAgent"]),
-        .executable(name: "GlassDeckApp", targets: ["GlassDeckApp"])
+        .library(name: "LyraCore", targets: ["LyraCore"]),
+        .library(name: "LyraDSP", targets: ["LyraDSP"]),
+        .executable(name: "LyraAgent", targets: ["LyraAgent"]),
+        .executable(name: "Lyra", targets: ["LyraApp"])
     ],
     targets: [
         .target(
-            name: "GlassDeckCore",
-            path: "Sources/GlassDeckCore"
+            name: "LyraCore",
+            path: "Sources/LyraCore"
         ),
         .target(
-            name: "GlassDeckDSP",
-            dependencies: ["GlassDeckCore"],
-            path: "Sources/GlassDeckDSP",
+            name: "LyraDSP",
+            dependencies: ["LyraCore"],
+            path: "Sources/LyraDSP",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
@@ -29,18 +29,18 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "GlassDeckAgent",
-            dependencies: ["GlassDeckCore"],
-            path: "Sources/GlassDeckAgent",
+            name: "LyraAgent",
+            dependencies: ["LyraCore"],
+            path: "Sources/LyraAgent",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("WebKit")
             ]
         ),
         .executableTarget(
-            name: "GlassDeckApp",
-            dependencies: ["GlassDeckCore", "GlassDeckDSP"],
-            path: "Sources/GlassDeckApp",
+            name: "LyraApp",
+            dependencies: ["LyraCore", "LyraDSP"],
+            path: "Sources/LyraApp",
             linkerSettings: [
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AppKit"),
@@ -52,9 +52,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "GlassDeckDSPTests",
-            dependencies: ["GlassDeckCore", "GlassDeckDSP"],
-            path: "Tests/GlassDeckDSPTests"
+            name: "LyraDSPTests",
+            dependencies: ["LyraCore", "LyraDSP"],
+            path: "Tests/LyraDSPTests"
         )
     ]
 )
