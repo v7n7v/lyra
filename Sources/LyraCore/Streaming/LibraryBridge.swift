@@ -108,7 +108,9 @@ public enum LibraryBridge {
         if components.scheme?.lowercased() == "lyra" {
             guard let raw = items.first(where: { $0.name == "service" })?.value,
                   let service = StreamingService(rawValue: raw), service != .youtubeMusic,
-                  let id = (items.first(where: { $0.name == "id" }) ?? items.first(where: { $0.name == "trackID" }))?.value,
+                  // The Library page scripts send `v=` (like YouTube's links); `id` / `trackID` also accepted.
+                  let id = (items.first(where: { $0.name == "v" }) ?? items.first(where: { $0.name == "id" })
+                            ?? items.first(where: { $0.name == "trackID" }))?.value,
                   service.isValidTrackID(id) else { return nil }
             return (service, id)
         }

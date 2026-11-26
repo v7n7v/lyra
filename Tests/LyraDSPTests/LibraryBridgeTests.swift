@@ -153,6 +153,12 @@ final class LibraryBridgeTests: XCTestCase {
     // MARK: Dropped links
 
     func testDroppedStreamingLinks() {
+        // The exact payload the Library page scripts put on a drag (ServicePageScripts.payloadURL).
+        let dragged = LibraryBridge.droppedTrack(from: "lyra://load?service=spotify&v=\(spotifyID)&title=X&artist=Y&art=")
+        XCTAssertEqual(dragged?.service, .spotify)
+        XCTAssertEqual(dragged?.trackID, spotifyID)
+        XCTAssertEqual(LibraryBridge.droppedTrack(from: "lyra://load?service=appleMusic&v=1440857786&title=&artist=&art=")?.trackID,
+                       "1440857786")
         XCTAssertEqual(LibraryBridge.droppedTrack(from: "https://open.spotify.com/track/\(spotifyID)?si=abc")?.service, .spotify)
         XCTAssertEqual(LibraryBridge.droppedTrack(from: "https://open.spotify.com/intl-de/track/\(spotifyID)")?.trackID, spotifyID)
         XCTAssertEqual(LibraryBridge.droppedTrack(from: "spotify:track:\(spotifyID)")?.trackID, spotifyID)
