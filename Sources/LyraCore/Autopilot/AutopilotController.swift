@@ -66,7 +66,8 @@ public final class AutopilotController: ObservableObject {
     /// start of the skip transition (time to load the incoming deck).
     public var skipLeadSeconds: Double = 4
     /// A load that has not returned after this long is abandoned and the item skipped (R10).
-    public var loadTimeoutSeconds: Double = 25
+    /// (Longer than the host's own 25 s wait for a deck whose helper has to switch streaming service.)
+    public var loadTimeoutSeconds: Double = 30
     /// Phase-lock trim limits: wider while the incoming deck is inaudible (review decision).
     public var inaudibleLockTrim: Double = 0.03
     public var audibleLockTrim: Double = 0.006
@@ -172,7 +173,10 @@ public final class AutopilotController: ObservableObject {
                 let snap = host.transitionSnapshot()
                 let started = snap.beat >= a.activationBeat || snap.finished
                 host.cancelTransition()
-                if a.streamStarted, !started { host.setPlaying(a.incoming, false) }   // muted, nobody would hear it
+                if a.streamStarted, !started {   // muted, nobody would hear it
+                    host.setPlaying(a.incoming, false)
+                    resumeOutgoingPausedByUs(a, host: host)
+                }
                 finalizeCancel(outgoing: a.outgoing, started: started, normalize: false)
             } else if hadPreparedCurve {
                 host.restoreAfterTransition()
@@ -332,6 +336,12 @@ public final class AutopilotController: ObservableObject {
         var streamStarted = false
         var streamPlayAt = 0.0
         var streamStartedAt: Double?
+        /// Plan §4: outgoing and incoming share a one-stream-per-account service. The outgoing is paused
+        /// by us at the moment the incoming starts (never overlapped).
+        var noOverlap = false
+        /// True once WE paused the outgoing deck for a no-overlap transition. It is not a user pause and
+        /// must be resumed if the transition is torn down before the incoming is audible.
+        var outgoingPausedByUs = false
         var phaseLock: PhaseLockController?
         var lastPhaseLockTime: Double?
         var lastIncomingRate: Double?
@@ -761,7 +771,10 @@ public final class AutopilotController: ObservableObject {
     }
 
     private func streamLeadTrackSeconds(_ p: Prep) -> Double {
-        guard !p.incomingItem.source.isLocal, p.plan.recipe.requiresBeatMatch, p.plan.mixPoint.isBeatMatched else { return 0 }
+        // No overlap: the incoming can't be pre-rolled audibly (or inaudibly) next to the outgoing stream, so it
+        // starts exactly at its start beat.
+        guard !p.incomingItem.source.isLocal, !Self.isNoOverlapPair(p.outgoingItem, p.incomingItem),
+              p.plan.recipe.requiresBeatMatch, p.plan.mixPoint.isBeatMatched else { return 0 }
         return max(0, min(streamLeadSeconds, p.plan.incomingStartSeconds))
     }
 
@@ -806,9 +819,13 @@ public final class AutopilotController: ObservableObject {
         var constraints = TransitionConstraints()
         constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
         constraints.maxLengthBeats = skipRequested ? 16 : max(8, min(32, settings.preferredLengthBeats))
+        // Plan §4: one stream per account (Spotify, Apple Music): the pair must never overlap. The selector then
+        // allows only a quick cut or an echo out, with no pre-roll and no beat-matching into the stream.
+        let noOverlap = Self.isNoOverlapPair(out, inc)
+        constraints.noOverlap = noOverlap
         var incPlanned = incA
         if !inc.source.isLocal {
-            if beatMatchStreamingIncoming {
+            if beatMatchStreamingIncoming && !noOverlap {
                 // A stream entering at its very first phrase would start ~0 s before it is heard: no time for
                 // its live beat tracker or the phase lock (live session: a steady 0.4-beat flam).
                 constraints.minimumIncomingEntrySeconds = streamLeadSeconds
@@ -830,6 +847,12 @@ public final class AutopilotController: ObservableObject {
                                            constraints: constraints, outgoingPlaybackRate: rate)
         }
         return plan
+    }
+
+    /// Plan §4: both items come from the same streaming service and that service allows one stream per account.
+    static func isNoOverlapPair(_ out: QueueItem, _ inc: QueueItem) -> Bool {
+        guard let service = out.source.service, service == inc.source.service else { return false }
+        return service.exclusiveStreaming
     }
 
     private func summaryText(_ p: Prep) -> String {
@@ -1044,6 +1067,7 @@ public final class AutopilotController: ObservableObject {
             outgoingGridBPM: p.outgoingAnalysis?.grid?.bpm, incomingGridBPM: p.incomingAnalysis?.grid?.bpm,
             outgoingAnalysis: p.outgoingAnalysis, incomingAnalysis: p.incomingAnalysis,
             incomingStartAt: loaded?.startAt ?? p.plan.incomingStartSeconds, streamIncoming: streamIncoming)
+        a.noOverlap = Self.isNoOverlapPair(p.outgoingItem, p.incomingItem)
         if streamIncoming {
             let incomingRate = max(0.1, p.plan.recipe.tempo.incomingRate)
             let startTime = (Double(startFrame) + p.plan.recipe.incomingStartBeat * framesPerBeat) / sr
@@ -1085,7 +1109,9 @@ public final class AutopilotController: ObservableObject {
 
         if !started {
             // Armed but not yet running: the user may still change their mind.
-            if !host.isPlaying(a.outgoing), host.position(a.outgoing).current < host.position(a.outgoing).duration - 0.5 {
+            // (An outgoing deck we paused ourselves for a no-overlap start is not a user pause.)
+            if !a.outgoingPausedByUs, !host.isPlaying(a.outgoing),
+               host.position(a.outgoing).current < host.position(a.outgoing).duration - 0.5 {
                 abortArmed(a, host: host, reason: "paused by user", now: now)
                 return
             }
@@ -1096,7 +1122,7 @@ public final class AutopilotController: ObservableObject {
         }
 
         // Rates the scheduler wants forwarded to tap decks.
-        if !host.isLocal(a.outgoing), let r = snap.requestedOutgoingRate, abs(r - host.playbackRate(a.outgoing)) > 1e-4 {
+        if !host.isLocal(a.outgoing), !a.outgoingPausedByUs, let r = snap.requestedOutgoingRate, abs(r - host.playbackRate(a.outgoing)) > 1e-4 {
             host.setRate(a.outgoing, r)
         }
 
@@ -1115,8 +1141,20 @@ public final class AutopilotController: ObservableObject {
         // Start the stream so it reaches its start position at the incoming-start beat.
         if !a.streamStarted, now >= a.streamPlayAt {
             let startTime = (Double(a.startFrame) + plan.recipe.incomingStartBeat * a.framesPerBeat) / sr
-            let wanted = min(plan.incomingStartSeconds,
-                             max(0, plan.incomingStartSeconds - (startTime - now - streamStartLatencySeconds) * incomingRate))
+            // No overlap: the incoming starts exactly at its start position, never earlier (no pre-roll).
+            let wanted = a.noOverlap
+                ? plan.incomingStartSeconds
+                : min(plan.incomingStartSeconds,
+                      max(0, plan.incomingStartSeconds - (startTime - now - streamStartLatencySeconds) * incomingRate))
+            if a.noOverlap {
+                // One stream per account: the outgoing stops at the moment the incoming starts (log order:
+                // pause first). Lyra's own echo FX keeps ringing from the engine's delay line.
+                // NOTE (unverified, orchestrator checks live): whether merely LOADING a paused track on the
+                // second deck already pauses the first deck's stream on these services. If it does, the
+                // outgoing is cut at load time and this policy needs a later load (see plan §4 live check).
+                host.setPlaying(a.outgoing, false)
+                a.outgoingPausedByUs = true
+            }
             if abs(wanted - host.position(a.incoming).current) > 0.03 { host.seek(a.incoming, to: wanted) }
             host.setRate(a.incoming, incomingRate)
             a.lastIncomingRate = incomingRate
@@ -1211,7 +1249,9 @@ public final class AutopilotController: ObservableObject {
         host.adoptTransitionFinalState()
         host.restoreAfterTransition()
         curvePrepared = false
-        host.setPlaying(a.outgoing, false)
+        // A no-overlap outgoing was already paused by us when the incoming started: don't pause it twice,
+        // and never restart it.
+        if !a.outgoingPausedByUs { host.setPlaying(a.outgoing, false) }
         host.setRate(a.outgoing, 1.0)
         queueAccess.markPlayed(a.incomingItem.id)
         history.append(a.plan.choice.signature)
@@ -1249,7 +1289,10 @@ public final class AutopilotController: ObservableObject {
     private func cancelArmed(_ a: Active, host: AutopilotDeckHost) {
         host.cancelTransition()
         finalizeCancel(outgoing: a.outgoing, started: false, normalize: false)
-        if a.streamStarted { host.setPlaying(a.incoming, false) }
+        if a.streamStarted {
+            host.setPlaying(a.incoming, false)
+            resumeOutgoingPausedByUs(a, host: host)
+        }
         active = nil
         // A local incoming deck stays loaded (re-plan re-checks its position); a stream that already
         // started playing is reloaded.
@@ -1266,6 +1309,7 @@ public final class AutopilotController: ObservableObject {
 
     private func abortTransition(_ a: Active, host: AutopilotDeckHost, started: Bool, reason: String, normalize: Bool, now: Double) {
         if started, host.isPlaying(a.incoming) { host.setPlaying(a.incoming, false) }
+        resumeOutgoingPausedByUs(a, host: host)
         finalizeCancel(outgoing: a.outgoing, started: started, normalize: normalize)
         active = nil
         prep = nil
@@ -1281,6 +1325,7 @@ public final class AutopilotController: ObservableObject {
         let started = snap.beat >= a.activationBeat
         host.cancelTransition()
         host.setPlaying(a.incoming, false)
+        resumeOutgoingPausedByUs(a, host: host)
         finalizeCancel(outgoing: a.outgoing, started: started, normalize: true)
         let attempts = failedAttempts[a.incomingItem.id, default: 0] + 1
         failedAttempts[a.incomingItem.id] = attempts
@@ -1296,6 +1341,14 @@ public final class AutopilotController: ObservableObject {
         holdOffUntil = now + 1.5
         setSummary(nil)
         recover(reason, now: now)
+    }
+
+    /// A no-overlap transition paused the outgoing deck when the incoming started. When the transition is torn
+    /// down instead of completing, the incoming is stopped and nobody would be left playing (and the outgoing
+    /// would look "paused by user" forever), so the outgoing carries on from where we paused it.
+    private func resumeOutgoingPausedByUs(_ a: Active, host: AutopilotDeckHost) {
+        guard a.outgoingPausedByUs else { return }
+        host.setPlaying(a.outgoing, true)
     }
 
     /// Completes a cancel once the render thread has processed it: adopt the held values,

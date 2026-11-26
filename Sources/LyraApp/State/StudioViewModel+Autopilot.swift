@@ -276,10 +276,8 @@ extension StudioViewModel: AutopilotDeckHost {
             ok = await loadLocalForAutopilot(item, path: path, deck: deck, startAt: seconds, autoPlay: autoPlay)
         case .youtube(let videoID):
             ok = await loadYouTubeForAutopilot(item, videoID: videoID, deck: deck, startAt: seconds, autoPlay: autoPlay)
-        case .stream:
-            // Phase D scaffold: S4 dispatches other services through `loadStreamTrack` (15 s wait on a switch).
-            statusMessage = "Autopilot: \(item.source.service?.displayName ?? "this service") is not available yet"
-            ok = false
+        case .stream(let service, let trackID):
+            ok = await loadStreamForAutopilot(item, service: service, trackID: trackID, deck: deck, startAt: seconds, autoPlay: autoPlay)
         }
         if ok { autopilotHostItems[deck] = item }
         return ok
@@ -342,6 +340,50 @@ extension StudioViewModel: AutopilotDeckHost {
         while CACurrentMediaTime() < deadline {
             guard deckLoadGeneration[deck] == generation else { return false }
             if agentReportedVideoID[deck] == videoID, telemetry.playhead(for: deck).duration > 0 { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return false }
+        }
+        statusMessage = "Autopilot: Deck \(deck.rawValue) did not report \(item.title) in time"
+        return false
+    }
+
+    /// Phase D: loads a track of a non-YouTube streaming service (Apple Music, Spotify, ...) on `deck`,
+    /// mirroring `loadYouTubeForAutopilot`: `loadStreamTrack` drives the helper, then we wait until the
+    /// helper reports THIS track (its service track ID, without the CueStore key prefix) with a known duration.
+    ///
+    /// The wait is 15 s when the deck's helper is already on this service (a track change inside the page),
+    /// and 25 s when it has to navigate first: the previous track was on another service, was a local file
+    /// (the helper's page is then unknown), or nothing was loaded (a cold helper loads the web player).
+    private func loadStreamForAutopilot(_ item: QueueItem, service: StreamingService, trackID: String,
+                                        deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
+        guard service.isValidTrackID(trackID) else {
+            statusMessage = "Autopilot: skipped an invalid \(service.displayName) track ID"
+            return false
+        }
+        // Decide the patience before the load replaces the deck's track.
+        let previous = deckState(deck)
+        let sameServiceAsBefore = !previous.isLocalMode && previous.track?.source.streamingService == service
+        let waitSeconds: Double = sameServiceAsBefore ? 15 : 25
+
+        updateDeckParams(deck) { $0.trimDB = 0 }
+        loadStreamTrack(
+            deck: deck,
+            service: service,
+            trackID: trackID,
+            title: item.title,
+            artist: item.artist,
+            artworkURL: item.artworkURL,
+            autoPlay: autoPlay,
+            startAt: startAt
+        )
+        // Never accept the previous track's report: the new one must arrive after this load started.
+        agentReportedVideoID[deck] = nil
+        let generation = deckLoadGeneration[deck] ?? 0
+
+        let deadline = CACurrentMediaTime() + waitSeconds
+        while CACurrentMediaTime() < deadline {
+            guard deckLoadGeneration[deck] == generation else { return false }   // superseded by another load
+            if agentReportedVideoID[deck] == trackID, telemetry.playhead(for: deck).duration > 0 { return true }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
