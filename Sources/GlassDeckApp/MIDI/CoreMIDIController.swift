@@ -104,6 +104,8 @@ public final class CoreMIDIController: ObservableObject {
     private var connectedSources = Set<MIDIEndpointRef>()
 
     public init() {
+        loadBindings()
+
         var createdClient = MIDIClientRef()
         let clientStatus = MIDIClientCreateWithBlock(
             "GlassDeck MIDI" as CFString,
@@ -198,6 +200,43 @@ public final class CoreMIDIController: ObservableObject {
     public func clearBinding(for target: MIDIControlTarget) {
         bindings.removeValue(forKey: target)
         if learningTarget == target { learningTarget = nil }
+        saveBindings()
+    }
+
+    // MARK: Persistence
+
+    private static var bindingsFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("GlassDeck", isDirectory: true)
+            .appendingPathComponent("midi_bindings.json")
+    }
+
+    private func loadBindings() {
+        let url = Self.bindingsFileURL
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONDecoder().decode([String: MIDIBinding].self, from: data) else {
+            return
+        }
+        var restored: [MIDIControlTarget: MIDIBinding] = [:]
+        for (key, binding) in raw {
+            if let target = MIDIControlTarget(rawValue: key) {
+                restored[target] = binding
+            }
+        }
+        bindings = restored
+    }
+
+    private func saveBindings() {
+        let url = Self.bindingsFileURL
+        let directory = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let payload = Dictionary(uniqueKeysWithValues: bindings.map { ($0.key.rawValue, $0.value) })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(payload) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     // MARK: Message handling (main actor)
@@ -213,6 +252,7 @@ public final class CoreMIDIController: ObservableObject {
                 number: message.number
             )
             learningTarget = nil
+            saveBindings()
             lastMIDIActivity = "Bound \(target.displayName) → \(kind) \(message.number) ch \(message.channel + 1)"
             return
         }

@@ -90,6 +90,10 @@ public final class StudioViewModel: ObservableObject {
     @Published public var colorTheme: StudioColorTheme = .prismNeon
     @Published public var showFullLibrarySheet: Bool = false
     @Published public var activeStuntLabel: String? = nil
+    @Published public var deckATapPID: Int32? = nil
+    @Published public var deckBTapPID: Int32? = nil
+    @Published public var isDraggingYouTubeTrack: Bool = false
+    @Published public var draggedTrackTitle: String = ""
 
     public let midiController = CoreMIDIController()
 
@@ -106,6 +110,9 @@ public final class StudioViewModel: ObservableObject {
     private var autoTransitionTask: Task<Void, Never>?
     private var stuntTask: Task<Void, Never>?
     private var stuntRestoreAction: (() -> Void)?
+    private var handshakeTask: Task<Void, Never>?
+    private var handshakeQueue: [DeckID] = []
+    private var lastHandshakeAttempt: [DeckID: Date] = [:]
     private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
     private var isStarted = false
 
@@ -126,6 +133,7 @@ public final class StudioViewModel: ObservableObject {
         telemetryTask?.cancel()
         autoTransitionTask?.cancel()
         stuntTask?.cancel()
+        handshakeTask?.cancel()
     }
 
     // MARK: Lifecycle
@@ -161,6 +169,12 @@ public final class StudioViewModel: ObservableObject {
         stuntTask = nil
         stuntRestoreAction = nil
         activeStuntLabel = nil
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        handshakeQueue.removeAll()
+        lastHandshakeAttempt.removeAll()
+        deckATapPID = nil
+        deckBTapPID = nil
         telemetryTask?.cancel()
         telemetryTask = nil
 
@@ -259,8 +273,8 @@ public final class StudioViewModel: ObservableObject {
             }
             if !deckState(deck).isLocalMode {
                 engine.setDeckMode(deck, isLocal: false)
-                let attached = engine.attachProcessTap(deck: deck, rootPID: pid)
-                modifyDeck(deck) { $0.isTapActive = attached }
+                // Schedule sequential A -> B silent WebAudio handshake once DOM + WebAudio settle.
+                enqueueHandshake(decks: [deck], delaySeconds: 1.8, bypassCooldown: true)
             }
             statusMessage = "Deck \(deck.rawValue) agent connected"
 
@@ -295,9 +309,14 @@ public final class StudioViewModel: ObservableObject {
             }
 
         case .audioProcessesChanged(let deck, _):
-            guard let pid = agentPIDs[deck], !deckState(deck).isLocalMode else { return }
-            let attached = engine.attachProcessTap(deck: deck, rootPID: pid)
-            modifyDeck(deck) { $0.isTapActive = attached }
+            guard agentPIDs[deck] != nil, !deckState(deck).isLocalMode else { return }
+            let tappedIDs = engine.tappedObjectIDs(for: deck)
+            let tapAlive = engine.isTapActive(for: deck)
+                && !tappedIDs.isEmpty
+                && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+            if !tapAlive {
+                enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: false)
+            }
 
         case .error(let deck, let message):
             statusMessage = "Deck \(deck.rawValue): \(message)"
@@ -452,13 +471,88 @@ public final class StudioViewModel: ObservableObject {
         applyStoredMemory(for: deck, trackID: track.id)
         engine.updateDeckParams(deck, deckState(deck).params)
         server(for: deck)?.send(.loadYouTube(videoID: videoID, url: url, autoPlay: autoPlay))
-        if let pid = agentPIDs[deck] {
-            let attached = engine.attachProcessTap(deck: deck, rootPID: pid)
-            modifyDeck(deck) { $0.isTapActive = attached }
+        let tappedIDs = engine.tappedObjectIDs(for: deck)
+        let tapAlive = engine.isTapActive(for: deck)
+            && !tappedIDs.isEmpty
+            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+        if !tapAlive {
+            enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: true)
         }
         cueStore.recordHistory(deck: deck, track: track)
         history = cueStore.recentHistory(limit: 100)
         statusMessage = "Deck \(deck.rawValue): \(title)"
+    }
+
+    /// Parses dropped `glassdeck://load?...` payloads or YouTube / YouTube Music URLs and loads them onto `deck`.
+    @discardableResult
+    public func handleDroppedURLOrText(deck: DeckID, text: String) -> Bool {
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+
+        for candidate in lines {
+            if let components = URLComponents(string: candidate),
+               components.scheme?.lowercased() == "glassdeck" {
+                let items = components.queryItems ?? []
+                if let videoID = items.first(where: { $0.name == "v" })?.value, !videoID.isEmpty {
+                    let rawTitle = items.first(where: { $0.name == "title" })?.value ?? ""
+                    let title = rawTitle.isEmpty ? "YouTube Track" : rawTitle
+                    let artist = items.first(where: { $0.name == "artist" })?.value ?? ""
+                    let rawArt = items.first(where: { $0.name == "art" })?.value
+                    let artworkURL = (rawArt?.isEmpty == false)
+                        ? rawArt
+                        : "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+                    loadYouTubeTrack(
+                        deck: deck,
+                        videoID: videoID,
+                        title: title,
+                        artist: artist,
+                        artworkURL: artworkURL,
+                        autoPlay: false
+                    )
+                    isDraggingYouTubeTrack = false
+                    draggedTrackTitle = ""
+                    return true
+                }
+            }
+
+            if let videoID = Self.extractYouTubeVideoID(from: candidate) {
+                loadYouTubeTrack(
+                    deck: deck,
+                    videoID: videoID,
+                    title: "YouTube Track",
+                    artist: "",
+                    artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
+                    autoPlay: false
+                )
+                isDraggingYouTubeTrack = false
+                draggedTrackTitle = ""
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func extractYouTubeVideoID(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil {
+            return trimmed
+        }
+        if let components = URLComponents(string: trimmed) {
+            if let v = components.queryItems?.first(where: { $0.name == "v" })?.value, v.count == 11 {
+                return v
+            }
+            let parts = components.path.split(separator: "/").map(String.init)
+            if components.host?.contains("youtu.be") == true, let first = parts.first, first.count == 11 {
+                return first
+            }
+            if let idx = parts.firstIndex(of: "shorts") ?? parts.firstIndex(of: "embed"),
+               idx + 1 < parts.count, parts[idx + 1].count == 11 {
+                return parts[idx + 1]
+            }
+        }
+        return nil
     }
 
     public func loadLocalFile(deck: DeckID, url: URL) {
@@ -897,9 +991,107 @@ public final class StudioViewModel: ObservableObject {
         stuntRestoreAction = nil
     }
 
-    // MARK: Telemetry
+    // MARK: Telemetry & Deterministic WebKit GPU Handshake
 
     private var tapRetryCounter: Int = 0
+
+    public func relockAudioTaps() {
+        lastHandshakeAttempt.removeAll()
+        enqueueHandshake(decks: [.a, .b], delaySeconds: 0.05, bypassCooldown: true)
+        statusMessage = "Re-locking WebKit GPU audio taps..."
+    }
+
+    private func enqueueHandshake(decks: [DeckID], delaySeconds: Double = 0, bypassCooldown: Bool = false) {
+        let now = Date()
+        for deck in decks {
+            guard !deckState(deck).isLocalMode else { continue }
+            if !bypassCooldown, let last = lastHandshakeAttempt[deck], now.timeIntervalSince(last) < 6.0 {
+                continue
+            }
+            if !handshakeQueue.contains(deck) {
+                handshakeQueue.append(deck)
+            }
+        }
+        guard handshakeTask == nil, !handshakeQueue.isEmpty else { return }
+        handshakeTask = Task { @MainActor [weak self] in
+            await self?.runHandshakeLoop(initialDelay: delaySeconds)
+        }
+    }
+
+    private func runHandshakeLoop(initialDelay: Double) async {
+        if initialDelay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000))
+        }
+
+        while !Task.isCancelled && !handshakeQueue.isEmpty {
+            let deck = handshakeQueue.removeFirst()
+            guard !deckState(deck).isLocalMode, agentPIDs[deck] != nil else { continue }
+
+            lastHandshakeAttempt[deck] = Date()
+            await performSingleDeckHandshake(deck)
+
+            if !handshakeQueue.isEmpty && !Task.isCancelled {
+                // Allow this deck's WebAudio pulse to return kAudioProcessPropertyIsRunningOutput to 0 before the next deck pulses.
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
+        }
+
+        handshakeTask = nil
+    }
+
+    private func performSingleDeckHandshake(_ deck: DeckID) async {
+        let otherDeck: DeckID = deck == .a ? .b : .a
+        let otherClaimed = Set(engine.tappedObjectIDs(for: otherDeck))
+        let ownExisting = Set(engine.tappedObjectIDs(for: deck))
+        let baselineRunning = Set(AudioDeviceManager.runningWebKitGPUProcesses().map(\.objectID))
+
+        let pulseDurationMs = 700
+        let pulseStart = Date()
+        server(for: deck)?.send(.pulseAudioHandshake(durationMs: pulseDurationMs))
+
+        var candidate: AudioProcessInfo?
+        for _ in 0..<24 {
+            if Task.isCancelled { return }
+            let running = AudioDeviceManager.runningWebKitGPUProcesses()
+            if let fresh = running.first(where: { !otherClaimed.contains($0.objectID) && !baselineRunning.contains($0.objectID) }) {
+                candidate = fresh
+                break
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        if candidate == nil {
+            let running = AudioDeviceManager.runningWebKitGPUProcesses()
+            if let existing = running.first(where: { ownExisting.contains($0.objectID) && !otherClaimed.contains($0.objectID) }) {
+                candidate = existing
+            } else if deckState(deck).isPlaying,
+                      let fallback = running.first(where: { !otherClaimed.contains($0.objectID) }) {
+                candidate = fallback
+            }
+        }
+
+        if let candidate {
+            let attached = engine.attachProcessTap(deck: deck, processObjectIDs: [candidate.objectID], pids: [candidate.pid])
+            if deck == .a {
+                deckATapPID = attached ? candidate.pid : nil
+            } else {
+                deckBTapPID = attached ? candidate.pid : nil
+            }
+            modifyDeck(deck) { $0.isTapActive = attached }
+            statusMessage = attached
+                ? "Deck \(deck.rawValue) audio tap locked (GPU PID \(candidate.pid))"
+                : "Deck \(deck.rawValue) tap standby — grant System Audio Recording in Privacy & Security"
+        } else {
+            if deck == .a { deckATapPID = nil } else { deckBTapPID = nil }
+            modifyDeck(deck) { $0.isTapActive = false }
+        }
+
+        let elapsed = Date().timeIntervalSince(pulseStart)
+        let remaining = Double(pulseDurationMs) / 1000.0 + 0.05 - elapsed
+        if remaining > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
+    }
 
     private func startTelemetryLoop() {
         telemetryTask?.cancel()
@@ -908,15 +1100,26 @@ public final class StudioViewModel: ObservableObject {
                 guard let self else { return }
                 self.refreshTelemetry()
                 self.tapRetryCounter += 1
-                // Every ~1.5s, ensure CoreAudio Process Taps attach/refresh once WebKit's GPU audio process registers.
+                // Every ~1.5s, ensure CoreAudio Process Taps remain attached and alive.
                 if self.tapRetryCounter >= 90 {
                     self.tapRetryCounter = 0
                     for deck in DeckID.allCases {
-                        if let pid = self.agentPIDs[deck], !self.deckState(deck).isLocalMode {
-                            let attached = self.engine.attachProcessTap(deck: deck, rootPID: pid)
-                            if self.deckState(deck).isTapActive != attached {
-                                self.modifyDeck(deck) { $0.isTapActive = attached }
-                            }
+                        guard self.agentPIDs[deck] != nil, !self.deckState(deck).isLocalMode else { continue }
+                        let tappedIDs = self.engine.tappedObjectIDs(for: deck)
+                        let tapAlive = self.engine.isTapActive(for: deck)
+                            && !tappedIDs.isEmpty
+                            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+                        let activePID = tapAlive ? self.engine.tappedPIDs(for: deck).first : nil
+                        if deck == .a {
+                            if self.deckATapPID != activePID { self.deckATapPID = activePID }
+                        } else {
+                            if self.deckBTapPID != activePID { self.deckBTapPID = activePID }
+                        }
+                        if self.deckState(deck).isTapActive != tapAlive {
+                            self.modifyDeck(deck) { $0.isTapActive = tapAlive }
+                        }
+                        if !tapAlive {
+                            self.enqueueHandshake(decks: [deck], delaySeconds: 0, bypassCooldown: false)
                         }
                     }
                 }

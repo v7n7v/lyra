@@ -177,6 +177,7 @@ public enum AgentCommand: Codable, Sendable, Equatable {
     case setPlaybackRate(Double)
     case setVolume(Double)
     case syncCookies([SerializableCookie])
+    case pulseAudioHandshake(durationMs: Int)
     case requestState
     case showWindow(Bool)
     case shutdown

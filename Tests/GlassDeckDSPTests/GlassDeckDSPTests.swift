@@ -99,6 +99,40 @@ final class GlassDeckDSPTests: XCTestCase {
         XCTAssertEqual(rb.availableToReadFrames, 0)
     }
 
+    func testRingBufferDiscardPreservesNewestAndWraparound() {
+        let rb = SPSCRingBuffer(capacityFrames: 16)
+        // Advance write/read indices near wraparound first.
+        var warmup = [Float](repeating: 0, count: 12 * 2)
+        for f in 0..<12 { warmup[f * 2] = Float(f); warmup[f * 2 + 1] = -Float(f) }
+        _ = warmup.withUnsafeBufferPointer { rb.writeInterleaved($0.baseAddress!, frameCount: 12) }
+        var dump = [Float](repeating: 0, count: 12 * 2)
+        _ = dump.withUnsafeMutableBufferPointer { rb.readInterleaved(into: $0.baseAddress!, frameCount: 12) }
+
+        // Write 14 frames across the wraparound boundary (indices 12..15, 0..9).
+        var input = [Float](repeating: 0, count: 14 * 2)
+        for f in 0..<14 {
+            input[f * 2] = Float(100 + f)
+            input[f * 2 + 1] = -Float(100 + f)
+        }
+        let written = input.withUnsafeBufferPointer { rb.writeInterleaved($0.baseAddress!, frameCount: 14) }
+        XCTAssertEqual(written, 14)
+        XCTAssertEqual(rb.availableToReadFrames, 14)
+
+        // Discard oldest 9 frames; newest 5 frames (109..113) must remain intact.
+        let discarded = rb.discard(frames: 9)
+        XCTAssertEqual(discarded, 9)
+        XCTAssertEqual(rb.availableToReadFrames, 5)
+
+        var out = [Float](repeating: 0, count: 5 * 2)
+        let read = out.withUnsafeMutableBufferPointer { rb.readInterleaved(into: $0.baseAddress!, frameCount: 5) }
+        XCTAssertEqual(read, 5)
+        for f in 0..<5 {
+            XCTAssertEqual(out[f * 2], Float(109 + f), accuracy: 1e-6)
+            XCTAssertEqual(out[f * 2 + 1], -Float(109 + f), accuracy: 1e-6)
+        }
+        XCTAssertEqual(rb.discard(frames: 10), 0)
+    }
+
     // MARK: - CrossfaderMath
 
     func testCrossfaderSmoothBlend() {
@@ -354,5 +388,28 @@ final class GlassDeckDSPTests: XCTestCase {
         XCTAssertGreaterThan(slice.high, slice.mid)
         XCTAssertGreaterThan(slice.high, 0.7)
         XCTAssertGreaterThan(meter.highEnergy, meter.lowEnergy)
+    }
+
+    func testAnalyzerFiniteAcross64ConsecutiveCalls() {
+        let an = LiveAnalyzer(sampleRate: 48000, fftSize: 1024)
+        let (l, r) = makeStereoSine(freq: 125, frames: 512, amplitude: 0.6)
+        for call in 0..<64 {
+            let gain: Float = (call % 8 == 0) ? 1.0 : 0.25
+            var scaledL = l.map { $0 * gain }
+            var scaledR = r.map { $0 * gain }
+            scaledL.withUnsafeMutableBufferPointer { lp in
+                scaledR.withUnsafeMutableBufferPointer { rp in
+                    an.process(left: lp.baseAddress!, right: rp.baseAddress!, frameCount: 512)
+                }
+            }
+            let (meter, slice) = an.snapshot(isTapActive: true)
+            XCTAssertTrue(meter.peakLeft.isFinite && meter.peakRight.isFinite)
+            XCTAssertTrue(meter.rmsLeft.isFinite && meter.rmsRight.isFinite)
+            XCTAssertTrue(meter.lowEnergy.isFinite && meter.midEnergy.isFinite && meter.highEnergy.isFinite)
+            XCTAssertTrue(meter.estimatedBPM.isFinite)
+            XCTAssertGreaterThanOrEqual(meter.estimatedBPM, 75)
+            XCTAssertLessThanOrEqual(meter.estimatedBPM, 165)
+            XCTAssertTrue(slice.low.isFinite && slice.mid.isFinite && slice.high.isFinite && slice.peak.isFinite)
+        }
     }
 }

@@ -2,6 +2,20 @@ import Foundation
 import CoreAudio
 import GlassDeckCore
 
+public struct AudioProcessInfo: Sendable, Equatable, Hashable {
+    public let objectID: AudioObjectID
+    public let pid: Int32
+    public let bundleID: String
+    public let isRunningOutput: Bool
+
+    public init(objectID: AudioObjectID, pid: Int32, bundleID: String, isRunningOutput: Bool) {
+        self.objectID = objectID
+        self.pid = pid
+        self.bundleID = bundleID
+        self.isRunningOutput = isRunningOutput
+    }
+}
+
 /// CoreAudio hardware enumeration and audio-process object lookup.
 ///
 /// All entry points are synchronous HAL queries intended for control-thread
@@ -91,15 +105,41 @@ public enum AudioDeviceManager {
         }
     }
 
+    /// Queries CoreAudio for all `com.apple.WebKit.GPU` XPC audio processes.
+    public static func webKitGPUProcesses() -> [AudioProcessInfo] {
+        allAudioProcesses(includeBundleID: true, includeRunningOutput: true).compactMap { entry in
+            guard entry.bundleID == "com.apple.WebKit.GPU" else { return nil }
+            return AudioProcessInfo(
+                objectID: entry.objectID,
+                pid: entry.pid,
+                bundleID: entry.bundleID ?? "",
+                isRunningOutput: entry.isRunningOutput
+            )
+        }
+    }
+
+    /// Queries CoreAudio for `com.apple.WebKit.GPU` audio processes currently
+    /// producing audio output (`kAudioProcessPropertyIsRunningOutput != 0`).
+    public static func runningWebKitGPUProcesses() -> [AudioProcessInfo] {
+        webKitGPUProcesses().filter { $0.isRunningOutput }
+    }
+
+    /// Returns `true` if `objectID` is still present in `kAudioHardwarePropertyProcessObjectList`.
+    public static func isProcessObjectAlive(_ objectID: AudioObjectID) -> Bool {
+        guard objectID != AudioObjectID(kAudioObjectUnknown) else { return false }
+        return processObjectList().contains(objectID)
+    }
+
     // MARK: - Process list plumbing
 
     private struct ProcessEntry {
         var objectID: AudioObjectID
         var pid: Int32
         var bundleID: String?
+        var isRunningOutput: Bool
     }
 
-    private static func allAudioProcesses(includeBundleID: Bool) -> [ProcessEntry] {
+    private static func processObjectList() -> [AudioObjectID] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -115,17 +155,28 @@ public enum AudioDeviceManager {
         guard AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &objectIDs
         ) == noErr else { return [] }
+        return objectIDs
+    }
 
+    private static func allAudioProcesses(
+        includeBundleID: Bool,
+        includeRunningOutput: Bool = false
+    ) -> [ProcessEntry] {
+        let objectIDs = processObjectList()
         var entries: [ProcessEntry] = []
         entries.reserveCapacity(objectIDs.count)
         for objectID in objectIDs where objectID != kAudioObjectUnknown {
             guard let pid = int32Property(objectID, kAudioProcessPropertyPID) else { continue }
+            let running = includeRunningOutput
+                ? ((uint32Property(objectID, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0)
+                : false
             entries.append(ProcessEntry(
                 objectID: objectID,
                 pid: pid,
                 bundleID: includeBundleID
                     ? stringProperty(objectID, kAudioProcessPropertyBundleID)
-                    : nil
+                    : nil,
+                isRunningOutput: running
             ))
         }
         return entries
@@ -180,6 +231,20 @@ public enum AudioDeviceManager {
         )
         var value: Int32 = 0
         var dataSize = UInt32(MemoryLayout<Int32>.size)
+        guard AudioObjectGetPropertyData(objectID, &address, 0, nil, &dataSize, &value) == noErr else {
+            return nil
+        }
+        return value
+    }
+
+    private static func uint32Property(_ objectID: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: UInt32 = 0
+        var dataSize = UInt32(MemoryLayout<UInt32>.size)
         guard AudioObjectGetPropertyData(objectID, &address, 0, nil, &dataSize, &value) == noErr else {
             return nil
         }

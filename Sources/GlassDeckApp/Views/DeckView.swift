@@ -18,6 +18,7 @@ public struct DeckView: View {
     @State private var lastDragAngle: Double? = nil
     @State private var lastTranslationWidth: CGFloat = 0
     @State private var scrubTargetTime: Double = 0
+    @State private var isDropTargeted: Bool = false
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
         case fxRack = "FX"
@@ -64,10 +65,32 @@ public struct DeckView: View {
         }
         .padding(16)
         .liquidGlassCard(tint: nil, cornerRadius: 26)
+        .overlay {
+            if isDropTargeted {
+                dropTargetOverlay
+            }
+        }
         .clipped()
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
+    }
+
+    private var dropTargetOverlay: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return ZStack {
+            cardShape
+                .fill(Color.black.opacity(0.32))
+            cardShape
+                .strokeBorder(accent.opacity(0.75), lineWidth: 1.5)
+            Label("Drop to Load \(deck.displayName)", systemImage: "arrow.down.circle.fill")
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .liquidGlassPill(tint: accent.opacity(0.24), interactive: false)
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: - Header
@@ -786,18 +809,65 @@ public struct DeckView: View {
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-            return false
+        if let fileProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
+            fileProvider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL?
+                if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
+                else if let u = item as? URL { url = u }
+                else if let str = item as? String { url = URL(string: str) }
+                else { url = nil }
+                guard let url else { return }
+                Task { @MainActor in
+                    if url.isFileURL {
+                        viewModel.loadLocalFile(deck: deck, url: url)
+                    } else {
+                        _ = viewModel.handleDroppedURLOrText(deck: deck, text: url.absoluteString)
+                    }
+                }
+            }
+            return true
         }
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            let url: URL?
-            if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
-            else if let u = item as? URL { url = u }
-            else { url = nil }
-            guard let url else { return }
-            Task { @MainActor in viewModel.loadLocalFile(deck: deck, url: url) }
+
+        if let urlProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) }) {
+            urlProvider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
+                let text: String?
+                if let u = item as? URL {
+                    text = u.absoluteString
+                } else if let data = item as? Data {
+                    text = URL(dataRepresentation: data, relativeTo: nil)?.absoluteString
+                        ?? String(data: data, encoding: .utf8)
+                } else if let str = item as? String {
+                    text = str
+                } else {
+                    text = nil
+                }
+                guard let text else { return }
+                Task { @MainActor in
+                    if let url = URL(string: text), url.isFileURL {
+                        viewModel.loadLocalFile(deck: deck, url: url)
+                    } else {
+                        _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
+                    }
+                }
+            }
+            return true
         }
-        return true
+
+        if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) }) {
+            textProvider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
+                let text: String?
+                if let str = item as? String { text = str }
+                else if let data = item as? Data { text = String(data: data, encoding: .utf8) }
+                else { text = nil }
+                guard let text else { return }
+                Task { @MainActor in
+                    _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
+                }
+            }
+            return true
+        }
+
+        return false
     }
 
     static func format(_ seconds: Double) -> String {

@@ -205,24 +205,47 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     public func attachProcessTap(deck: DeckID, rootPID: Int32) -> Bool {
         let pids = ProcessTree.descendantPIDs(of: rootPID)
         guard !pids.isEmpty else { return false }
-        let objectIDs = AudioDeviceManager.processObjectIDs(forPIDs: pids).sorted()
-        guard !objectIDs.isEmpty else { return false }
+        let objectIDs = AudioDeviceManager.processObjectIDs(forPIDs: pids)
+        return attachProcessTap(deck: deck, processObjectIDs: objectIDs, pids: pids)
+    }
+
+    /// Directly attaches a deck's CoreAudio Process Tap to explicit process
+    /// object IDs (for example `com.apple.WebKit.GPU` XPC objects discovered via
+    /// the deterministic audio handshake).
+    @discardableResult
+    public func attachProcessTap(deck: DeckID, processObjectIDs: [AudioObjectID], pids: [Int32]) -> Bool {
+        let normalizedIDs = processObjectIDs.filter { $0 != AudioObjectID(kAudioObjectUnknown) }.sorted()
+        guard !normalizedIDs.isEmpty else { return false }
 
         let chain = chain(for: deck)
         stateLock.lock()
         let currentObjects = deck == .a ? tappedObjectsA : tappedObjectsB
         stateLock.unlock()
-        if currentObjects == objectIDs, chain.tapCapture.isRunning { return true }
+        if currentObjects == normalizedIDs, chain.tapCapture.isRunning { return true }
 
         do {
-            try chain.tapCapture.startTapping(processObjectIDs: objectIDs, pids: pids)
+            try chain.tapCapture.startTapping(processObjectIDs: normalizedIDs, pids: pids)
         } catch {
             return false
         }
         stateLock.lock()
-        if deck == .a { tappedObjectsA = objectIDs } else { tappedObjectsB = objectIDs }
+        if deck == .a { tappedObjectsA = normalizedIDs } else { tappedObjectsB = normalizedIDs }
         stateLock.unlock()
         return true
+    }
+
+    public func tappedObjectIDs(for deck: DeckID) -> [AudioObjectID] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return deck == .a ? tappedObjectsA : tappedObjectsB
+    }
+
+    public func tappedPIDs(for deck: DeckID) -> [Int32] {
+        chain(for: deck).tapCapture.tappedPIDs
+    }
+
+    public func isTapActive(for deck: DeckID) -> Bool {
+        chain(for: deck).tapCapture.isRunning
     }
 
     public func detachProcessTap(deck: DeckID) {
@@ -539,6 +562,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         if isLocal {
             chain.localPlayer.render(left: left, right: right, frameCount: frameCount)
         } else if let tapBase = tapInterleaved.baseAddress {
+            // Latency cap (B2 fix): trim backlog above ~60 ms down to ~40 ms at 48 kHz.
+            let avail = chain.tapRing.availableToReadFrames
+            if avail > 2880 {
+                chain.tapRing.discard(frames: avail - 1920)
+            }
             let read = chain.tapRing.readInterleaved(into: tapBase, frameCount: frameCount)
             for frame in 0..<frameCount {
                 if frame < read {

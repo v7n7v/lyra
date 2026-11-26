@@ -28,9 +28,14 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     private var lastPIDs: [Int32] = []
     private var pendingAutoPlay = false
     private var lastPlaybackSignature = ""
+    private var activityToken: NSObjectProtocol?
 
     init(deck: DeckID) {
         self.deck = deck
+        self.activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "GlassDeck live audio deck \(deck.rawValue)"
+        )
 
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -246,11 +251,61 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                 window.orderOut(nil)
             }
 
+        case .pulseAudioHandshake(let durationMs):
+            pulseWebAudioHandshake(durationMs: durationMs)
+
         case .shutdown:
             processTimer?.invalidate()
             playbackTimer?.invalidate()
             ipcClient?.disconnect()
+            endActivityToken()
             NSApp.terminate(nil)
+        }
+    }
+
+    private func pulseWebAudioHandshake(durationMs: Int) {
+        let clampedMs = max(100, min(5000, durationMs))
+        let script = """
+        (() => {
+          try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            if (!window.__gdHandshakeCtx || window.__gdHandshakeCtx.state === 'closed') {
+              window.__gdHandshakeCtx = new AC();
+            }
+            const ctx = window.__gdHandshakeCtx;
+            const firePulse = () => {
+              try {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = 20;
+                gain.gain.value = 0.0002;
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                setTimeout(() => {
+                  try { osc.stop(); } catch (_) {}
+                  try { osc.disconnect(); } catch (_) {}
+                  try { gain.disconnect(); } catch (_) {}
+                }, \(clampedMs));
+              } catch (_) {}
+            };
+            if (ctx.state === 'suspended') {
+              ctx.resume().then(firePulse).catch(() => {});
+            } else {
+              firePulse();
+            }
+          } catch (_) {}
+        })();
+        """
+        evaluate(script)
+    }
+
+    private func endActivityToken() {
+        if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
         }
     }
 
@@ -322,6 +377,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         processTimer?.invalidate()
         playbackTimer?.invalidate()
         ipcClient?.disconnect()
+        endActivityToken()
     }
 }
 

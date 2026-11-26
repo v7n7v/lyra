@@ -107,23 +107,38 @@ public struct AudioRoutingPopover: View {
 
     private var tapSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("CoreAudio Process Tap", systemImage: "waveform.badge.mic")
-                .font(.system(size: 11, weight: .black))
-            HStack(spacing: 8) {
-                tapBadge(.a)
-                tapBadge(.b)
+            HStack {
+                Label("CoreAudio Process Tap", systemImage: "waveform.badge.mic")
+                    .font(.system(size: 11, weight: .black))
                 Spacer()
                 Button {
                     viewModel.refreshAudioDevices()
                 } label: {
-                    Label("Refresh Devices", systemImage: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .bold))
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .liquidGlassPill(tint: .cyan.opacity(0.22), interactive: true)
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .liquidGlassPill(tint: nil, interactive: true)
                 }
                 .buttonStyle(.plain)
             }
-            Text("YouTube deck audio is captured per-process. If a tap shows Standby, grant GlassDeck “System Audio Recording” in System Settings → Privacy & Security, then relaunch the deck agents.")
+
+            VStack(alignment: .leading, spacing: 6) {
+                tapBadge(.a)
+                tapBadge(.b)
+            }
+
+            Button {
+                viewModel.relockAudioTaps()
+            } label: {
+                Label("Re-lock Audio Taps", systemImage: "lock.rotation")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .liquidGlassPill(tint: nil, interactive: true)
+            }
+            .buttonStyle(.plain)
+
+            Text("YouTube deck audio is captured per-process. If a tap shows Waiting for tap, grant GlassDeck “System Audio Recording” in System Settings → Privacy & Security, then click Re-lock Audio Taps.")
                 .font(.system(size: 9)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -132,15 +147,36 @@ public struct AudioRoutingPopover: View {
     private func tapBadge(_ deck: DeckID) -> some View {
         let state = viewModel.deckState(deck)
         let active = state.isTapActive
-        return HStack(spacing: 5) {
-            Circle().fill(active ? Color.green : Color.secondary)
-                .frame(width: 6, height: 6)
-                .shadow(color: .green.opacity(active ? 0.8 : 0), radius: 4)
-            Text("Deck \(deck.rawValue): \(active ? "Tap Active" : (state.isAgentConnected ? "Tap Standby" : "Agent Offline"))")
-                .font(.system(size: 9, weight: .bold))
+        let tapPID = deck == .a ? viewModel.deckATapPID : viewModel.deckBTapPID
+        let dotColor: Color = active ? GlassPalette.emerald : Color.white.opacity(0.45)
+        let statusText: String
+        if active {
+            if let tapPID {
+                statusText = "Locked • GPU PID \(tapPID)"
+            } else {
+                statusText = "Tap Active"
+            }
+        } else if state.isAgentConnected {
+            statusText = "Waiting for tap"
+        } else {
+            statusText = "Agent Offline"
         }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .liquidGlassPill(tint: (active ? Color.green : Color.white).opacity(0.15), interactive: false)
+
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6.5, height: 6.5)
+            Text("Deck \(deck.rawValue):")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+            Text(statusText)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(active ? GlassPalette.emerald : Color.white.opacity(0.65))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .liquidGlassPill(tint: active ? GlassPalette.emerald.opacity(0.14) : nil, interactive: false)
     }
 
     // MARK: - MIDI

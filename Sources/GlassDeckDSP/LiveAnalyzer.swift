@@ -24,8 +24,10 @@ public final class LiveAnalyzer: @unchecked Sendable {
     // Onset-flux BPM estimation.
     private var prevEnergy: Double = 0
     private var fluxHistory: [Float]
+    private var orderedFlux: [Float]
     private var fluxWrite: Int = 0
     private var fluxCount: Int = 0
+    private var bpmProcessCounter: Int = 0
     private var hopSeconds: Double = 512.0 / 48000.0
     private var estimatedBPM: Double = 120
 
@@ -44,6 +46,7 @@ public final class LiveAnalyzer: @unchecked Sendable {
         self.realPart = Array(repeating: 0, count: size / 2)
         self.imagPart = Array(repeating: 0, count: size / 2)
         self.fluxHistory = Array(repeating: 0, count: 1024)
+        self.orderedFlux = Array(repeating: 0, count: 1024)
     }
 
     deinit {
@@ -51,13 +54,14 @@ public final class LiveAnalyzer: @unchecked Sendable {
     }
 
     public func reset() {
-        ring = Array(repeating: 0, count: fftSize)
+        for i in ring.indices { ring[i] = 0 }
         ringWrite = 0; ringFilled = 0
         peakL = 0; peakR = 0; rmsL = 0; rmsR = 0
         lowE = 0; midE = 0; highE = 0
-        prevEnergy = 0; fluxCount = 0; fluxWrite = 0
+        prevEnergy = 0; fluxCount = 0; fluxWrite = 0; bpmProcessCounter = 0
         estimatedBPM = 120
-        fluxHistory = Array(repeating: 0, count: fluxHistory.count)
+        for i in fluxHistory.indices { fluxHistory[i] = 0 }
+        for i in orderedFlux.indices { orderedFlux[i] = 0 }
     }
 
     public func process(left: UnsafePointer<Float>, right: UnsafePointer<Float>, frameCount: Int) {
@@ -87,7 +91,10 @@ public final class LiveAnalyzer: @unchecked Sendable {
         fluxHistory[fluxWrite] = flux
         fluxWrite = (fluxWrite + 1) % fluxHistory.count
         if fluxCount < fluxHistory.count { fluxCount += 1 }
-        updateBPMEstimate()
+        bpmProcessCounter &+= 1
+        if bpmProcessCounter % 16 == 0 {
+            updateBPMEstimate()
+        }
 
         computeBands()
     }
@@ -139,16 +146,16 @@ public final class LiveAnalyzer: @unchecked Sendable {
         let lagMin = Swift.max(1, Int(periodMin / hopSeconds))
         let lagMax = Swift.min(fluxCount - 1, Int(periodMax / hopSeconds))
         guard lagMax > lagMin else { return }
-        // Ordered flux.
-        var ordered = [Float](repeating: 0, count: fluxCount)
-        let s = (fluxWrite - fluxCount + fluxHistory.count) % fluxHistory.count
-        for i in 0..<fluxCount { ordered[i] = fluxHistory[(s + i) % fluxHistory.count] }
+        // Copy ordered flux into pre-allocated scratch buffer (zero RT heap allocation).
+        let count = Swift.min(fluxCount, orderedFlux.count)
+        let s = (fluxWrite - count + fluxHistory.count) % fluxHistory.count
+        for i in 0..<count { orderedFlux[i] = fluxHistory[(s + i) % fluxHistory.count] }
         var bestLag = lagMin; var bestVal: Double = -1
         for lag in lagMin...lagMax {
             var sum: Double = 0
-            let limit = fluxCount - lag
+            let limit = count - lag
             if limit <= 0 { continue }
-            for i in 0..<limit { sum += Double(ordered[i] * ordered[i + lag]) }
+            for i in 0..<limit { sum += Double(orderedFlux[i] * orderedFlux[i + lag]) }
             sum /= Double(limit)
             if sum > bestVal { bestVal = sum; bestLag = lag }
         }

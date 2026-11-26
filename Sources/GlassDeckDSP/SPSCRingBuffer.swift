@@ -66,6 +66,19 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         return toRead
     }
 
+    @discardableResult
+    public func discard(frames: Int) -> Int {
+        guard frames > 0 else { return 0 }
+        let r = readIndex.load(ordering: .relaxed)
+        let w = writeIndex.load(ordering: .acquiring)
+        let avail = Swift.max(0, w &- r)
+        let toDiscard = Swift.min(frames, avail)
+        if toDiscard > 0 {
+            readIndex.store(r &+ toDiscard, ordering: .releasing)
+        }
+        return toDiscard
+    }
+
     public func clear() {
         readIndex.store(0, ordering: .releasing)
         writeIndex.store(0, ordering: .releasing)
