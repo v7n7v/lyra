@@ -182,12 +182,11 @@ public final class GoogleCastManager: ObservableObject {
     @Published public var activeDevice: CastDevice? = nil
     @Published public var state: CastConnectionState = .idle
     @Published public var muteLocalSpeakersWhileCasting: Bool = true {
-        didSet {
-            if activeDevice != nil {
-                engine?.setCastStreaming(active: true, muteLocalSpeakers: muteLocalSpeakersWhileCasting)
-            }
-        }
+        didSet { applyLocalMute() }
     }
+    /// User-chosen names for Cast devices (device ID -> name), kept on this Mac only.
+    @Published public private(set) var deviceAliases: [String: String] =
+        (UserDefaults.standard.dictionary(forKey: GoogleCastManager.aliasesKey) as? [String: String]) ?? [:]
     @Published public var lowLatencyTurboMode: Bool = true {
         didSet {
             httpServer?.setTurboMode(lowLatencyTurboMode)
@@ -202,8 +201,48 @@ public final class GoogleCastManager: ObservableObject {
     private var endpointProbes: [String: NWConnection] = [:]
     private var httpServer: CastAudioHTTPServer?
     private var castSession: CastV2Session?
+    /// The TV opened Lyra's audio stream / reported PLAYING. Local speakers are muted (if the user
+    /// wants that) only once both are true, so a cast that never starts never silences the Mac.
+    private var streamConnected = false
+    private var receiverPlaying = false
+    private var watchdog: Task<Void, Never>?
+    private var sessionGeneration = 0
+    private static let aliasesKey = "lyra.cast.deviceAliases"
+    /// Seconds the TV gets to open the stream after the load, and to start playing after opening it.
+    private static let connectTimeout: Double = 15
+    private static let startTimeout: Double = 15
 
     public init() {}
+
+    // MARK: - Device names
+
+    /// The name shown for `device`: the user's alias, else the name the device advertises.
+    public func displayName(for device: CastDevice) -> String {
+        let alias = deviceAliases[device.id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return alias.isEmpty ? device.name : alias
+    }
+
+    /// Renames `device` in Lyra (not on the device itself). An empty name restores the advertised one.
+    public func renameDevice(_ device: CastDevice, to name: String) {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        var aliases = deviceAliases
+        if trimmed.isEmpty || trimmed == device.name { aliases.removeValue(forKey: device.id) } else { aliases[device.id] = trimmed }
+        deviceAliases = aliases
+        UserDefaults.standard.set(aliases, forKey: Self.aliasesKey)
+        if activeDevice?.id == device.id {
+            switch state {
+            case .casting: state = .casting(displayName(for: device))
+            case .connecting: state = .connecting(displayName(for: device))
+            default: break
+            }
+        }
+    }
+
+    private func applyLocalMute() {
+        guard activeDevice != nil else { return }
+        let confirmed = streamConnected && receiverPlaying
+        engine?.setCastStreaming(active: true, muteLocalSpeakers: confirmed && muteLocalSpeakersWhileCasting)
+    }
 
     public func attachEngine(_ engine: DualDeckAudioEngine) {
         self.engine = engine
@@ -271,10 +310,16 @@ public final class GoogleCastManager: ObservableObject {
         }
 
         stopCasting(preserveDiscoveryState: true)
-        state = .connecting(device.name)
+        let name = displayName(for: device)
+        state = .connecting(name)
         activeDevice = device
+        streamConnected = false
+        receiverPlaying = false
+        sessionGeneration += 1
+        let generation = sessionGeneration
 
-        engine.setCastStreaming(active: true, muteLocalSpeakers: muteLocalSpeakersWhileCasting)
+        // Feed the stream, but keep the Mac audible until the TV is confirmed playing (applyLocalMute).
+        engine.setCastStreaming(active: true, muteLocalSpeakers: false)
 
         // Unguessable per-session path: only the Cast device we hand this URL to
         // can open the stream; any other request on the LAN gets a 404.
@@ -284,6 +329,13 @@ public final class GoogleCastManager: ObservableObject {
         }
         let streamPath = "/\(tokenBytes.map { String(format: "%02x", $0) }.joined())/lyra-live.wav"
         let server = CastAudioHTTPServer(engine: engine, lowLatencyTurboMode: lowLatencyTurboMode, streamPath: streamPath)
+        server.onStreamOpened = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionGeneration == generation else { return }
+                self.streamConnected = true
+                self.updateConfirmedState()
+            }
+        }
         httpServer = server
         server.start { [weak self] portResult in
             Task { @MainActor [weak self] in
@@ -301,12 +353,11 @@ public final class GoogleCastManager: ObservableObject {
         }
     }
 
-    public func updateNowPlayingMetadata(title: String, artist: String) {
-        guard activeDevice != nil, let streamURL = localStreamURL else { return }
-        let displayTitle = title.isEmpty ? "Lyra Live Mix" : title
-        let displayArtist = artist.isEmpty ? "Lyra" : artist
-        castSession?.updateMetadata(streamURL: streamURL, title: displayTitle, artist: displayArtist)
-    }
+    /// Track changes no longer reach the TV: the Default Media Receiver can only change a live stream's
+    /// title by re-loading it, which makes the TV reopen the stream (a gap, and with a second
+    /// connection briefly reading the same buffer, the TV starved and stuck). The TV keeps showing
+    /// the title it was given when casting started.
+    public func updateNowPlayingMetadata(title: String, artist: String) {}
 
     public func resyncLiveEdge() {
         guard activeDevice != nil else { return }
@@ -319,6 +370,10 @@ public final class GoogleCastManager: ObservableObject {
     }
 
     private func stopCasting(preserveDiscoveryState: Bool) {
+        watchdog?.cancel()
+        watchdog = nil
+        streamConnected = false
+        receiverPlaying = false
         castSession?.stop()
         castSession = nil
         httpServer?.stop()
@@ -341,24 +396,62 @@ public final class GoogleCastManager: ObservableObject {
             lowLatencyTurboMode: lowLatencyTurboMode,
             engine: engine
         )
+        let generation = sessionGeneration
         session.onStateChange = { [weak self] newState in
             Task { @MainActor [weak self] in
-                guard let self, self.activeDevice?.id == device.id else { return }
+                guard let self, self.activeDevice?.id == device.id, self.sessionGeneration == generation else { return }
+                let name = self.displayName(for: device)
                 switch newState {
-                case .casting:
-                    self.state = .casting(device.name)
+                case .loaded:
+                    self.state = .connecting(name)
+                case .playing:
+                    self.receiverPlaying = true
+                    self.updateConfirmedState()
                 case .failed(let message):
                     self.stopCasting()
                     self.state = .error(message)
+                case .ended(let message):
+                    self.stopCasting()
+                    self.state = .error(message.replacingOccurrences(of: "{device}", with: name))
                 case .closed:
-                    if self.activeDevice?.id == device.id {
-                        self.stopCasting()
-                    }
+                    self.stopCasting()
                 }
             }
         }
         castSession = session
         session.start()
+        armWatchdog(device: device, generation: generation)
+    }
+
+    /// Both halves confirmed (the TV opened the stream and reports PLAYING): now it is really casting.
+    private func updateConfirmedState() {
+        guard let device = activeDevice else { return }
+        applyLocalMute()
+        if streamConnected && receiverPlaying {
+            state = .casting(displayName(for: device))
+        }
+    }
+
+    /// Fails the cast with a clear reason when the TV never opens the stream or never starts playing it,
+    /// instead of leaving the TV stuck and the Mac muted.
+    private func armWatchdog(device: CastDevice, generation: Int) {
+        watchdog?.cancel()
+        watchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.connectTimeout))
+            guard let self, !Task.isCancelled, self.sessionGeneration == generation else { return }
+            let name = self.displayName(for: device)
+            if !self.streamConnected {
+                self.stopCasting()
+                self.state = .error("\(name) didn't connect to Lyra's audio stream. Make sure the TV and this Mac are on the same network, then try again.")
+                return
+            }
+            try? await Task.sleep(for: .seconds(Self.startTimeout))
+            guard !Task.isCancelled, self.sessionGeneration == generation else { return }
+            if !self.receiverPlaying {
+                self.stopCasting()
+                self.state = .error("\(name) received Lyra's stream but didn't start playing. Try casting again.")
+            }
+        }
     }
 
     // MARK: - Bonjour Endpoint & TXT Parsing
@@ -512,6 +605,11 @@ private final class CastAudioHTTPServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.lyra.cast.http")
     private var listener: NWListener?
     private var activeConnections: [ObjectIdentifier: CastStreamClient] = [:]
+    /// Called (on the server queue) when a client opens the stream path.
+    var onStreamOpened: (@Sendable () -> Void)?
+    /// The one client currently streaming. The cast buffer is single-consumer: a second reader would
+    /// take every other chunk and starve both, so a newly opened stream replaces the previous one.
+    private var streamingClient: ObjectIdentifier?
     private var lowLatencyTurboMode: Bool
     private let streamPath: String
 
@@ -586,6 +684,15 @@ private final class CastAudioHTTPServer: @unchecked Sendable {
             streamPath: streamPath
         ) { [weak self] id in
             self?.activeConnections.removeValue(forKey: id)
+            if self?.streamingClient == id { self?.streamingClient = nil }
+        }
+        client.onStreamRequested = { [weak self] id in
+            guard let self else { return }
+            if let previous = self.streamingClient, previous != id {
+                self.activeConnections[previous]?.stop()
+            }
+            self.streamingClient = id
+            self.onStreamOpened?()
         }
         activeConnections[ObjectIdentifier(client)] = client
         client.start()
@@ -599,6 +706,8 @@ private final class CastStreamClient: @unchecked Sendable {
     private let onClosed: @Sendable (ObjectIdentifier) -> Void
 
     private var timer: DispatchSourceTimer?
+    /// Called on the server queue before streaming starts (the server makes this the only reader).
+    var onStreamRequested: ((ObjectIdentifier) -> Void)?
     private var inFlightSends: Int = 0
     private var stopped = false
     private var lowLatencyTurboMode: Bool
@@ -669,6 +778,7 @@ private final class CastStreamClient: @unchecked Sendable {
             let requestLine = req.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? ""
             let parts = requestLine.split(separator: " ")
             if parts.count == 3, parts[0] == "GET", parts[1] == self.streamPath, parts[2].hasPrefix("HTTP/1.") {
+                self.onStreamRequested?(ObjectIdentifier(self))
                 self.sendWAVResponseHeader()
             } else {
                 self.sendNotFound()
@@ -747,8 +857,13 @@ private final class CastStreamClient: @unchecked Sendable {
 
 private final class CastV2Session: @unchecked Sendable {
     enum SessionEvent: Sendable {
-        case casting
+        /// The receiver app is up and the stream was handed to it.
+        case loaded
+        /// The receiver reports PLAYING.
+        case playing
         case failed(String)
+        /// The session ended on the TV side ("{device}" is replaced with its name).
+        case ended(String)
         case closed
     }
 
@@ -767,6 +882,7 @@ private final class CastV2Session: @unchecked Sendable {
     private var transportID: String?
     private var mediaSessionID: Int?
     private var hasPerformedStartupCatchUp = false
+    private var reportedPlaying = false
     private var requestID: Int = 1
     private var stopped = false
     private let sourceID = "sender-lyra"
@@ -838,16 +954,6 @@ private final class CastV2Session: @unchecked Sendable {
             }
         }
         conn.start(queue: queue)
-    }
-
-    func updateMetadata(streamURL: String, title: String, artist: String) {
-        queue.async { [weak self] in
-            guard let self, !self.stopped, let transportID = self.transportID else { return }
-            self.title = title
-            self.artist = artist
-            self.hasPerformedStartupCatchUp = false
-            self.sendLoad(to: transportID, streamURL: streamURL)
-        }
     }
 
     func stop() {
@@ -931,16 +1037,43 @@ private final class CastV2Session: @unchecked Sendable {
                 return
             }
             if let decoded = CastV2Codec.decodeCastMessagePayload(data!) {
-                self.handleMessage(namespace: decoded.namespace, payloadUTF8: decoded.payloadUTF8)
+                self.handleMessage(namespace: decoded.namespace, sourceID: decoded.sourceID, payloadUTF8: decoded.payloadUTF8)
             }
             self.receiveHeader()
         }
     }
 
-    private func handleMessage(namespace: String, payloadUTF8: String) {
+    private func handleMessage(namespace: String, sourceID: String, payloadUTF8: String) {
         guard let jsonData = payloadUTF8.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               let type = obj["type"] as? String else { return }
+
+        // The receiver app closed our virtual connection (session stopped on the TV or by another sender).
+        if namespace == "urn:x-cast:com.google.cast.tp.connection", type == "CLOSE",
+           let transportID, sourceID == transportID {
+            onStateChange?(.ended("Casting to {device} was stopped on the TV."))
+            stop()
+            return
+        }
+
+        // Another app took over the TV (e.g. someone cast Spotify or YouTube to it).
+        if namespace == "urn:x-cast:com.google.cast.receiver", type == "RECEIVER_STATUS", let transportID,
+           let status = obj["status"] as? [String: Any] {
+            let apps = status["applications"] as? [[String: Any]] ?? []
+            if !apps.contains(where: { ($0["transportId"] as? String) == transportID }) {
+                let other = apps.first.flatMap { $0["displayName"] as? String }
+                onStateChange?(.ended(other.map { "{device} switched to \($0)." } ?? "Casting to {device} ended."))
+                stop()
+                return
+            }
+        }
+
+        if namespace == "urn:x-cast:com.google.cast.media",
+           ["LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST", "INVALID_PLAYER_STATE"].contains(type) {
+            onStateChange?(.failed("{device} couldn't play Lyra's stream (\(type)).".replacingOccurrences(of: "{device}", with: "The TV")))
+            stop()
+            return
+        }
 
         if namespace == "urn:x-cast:com.google.cast.tp.heartbeat", type == "PING" {
             sendRaw(
@@ -965,7 +1098,7 @@ private final class CastV2Session: @unchecked Sendable {
                 json: "{\"type\":\"CONNECT\"}"
             )
             sendLoad(to: newTransportID, streamURL: streamURL)
-            onStateChange?(.casting)
+            onStateChange?(.loaded)
             return
         }
 
@@ -976,6 +1109,22 @@ private final class CastV2Session: @unchecked Sendable {
                 mediaSessionID = sid
             }
             let playerState = first["playerState"] as? String ?? ""
+            if playerState == "PLAYING", !reportedPlaying {
+                reportedPlaying = true
+                onStateChange?(.playing)
+            }
+            if playerState == "IDLE", let reason = first["idleReason"] as? String {
+                if reason == "ERROR" {
+                    onStateChange?(.failed("The TV hit an error playing Lyra's stream."))
+                    stop()
+                    return
+                }
+                if reportedPlaying, ["INTERRUPTED", "CANCELLED", "FINISHED"].contains(reason) {
+                    onStateChange?(.ended("Casting to {device} stopped."))
+                    stop()
+                    return
+                }
+            }
             if playerState == "PLAYING", !hasPerformedStartupCatchUp, lowLatencyTurboMode {
                 hasPerformedStartupCatchUp = true
                 performLiveEdgeCatchUp()
@@ -1009,12 +1158,6 @@ private final class CastV2Session: @unchecked Sendable {
                 "contentId": streamURL,
                 "streamType": "LIVE",
                 "contentType": "audio/wav",
-                "liveSeekableRange": [
-                    "start": 0,
-                    "end": 0,
-                    "isMovingWindow": true,
-                    "isLiveDone": false
-                ],
                 "metadata": [
                     "metadataType": 3,
                     "title": title,

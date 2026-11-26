@@ -9,26 +9,25 @@ public struct GoogleCastPopover: View {
     @ObservedObject public var viewModel: StudioViewModel
     @ObservedObject private var castManager: GoogleCastManager
 
+    /// The device being renamed, and the name being typed.
+    @State private var renamingDeviceID: String?
+    @State private var renameText = ""
+    @FocusState private var renameFieldFocused: Bool
+
     public init(viewModel: StudioViewModel) {
         self.viewModel = viewModel
         self.castManager = viewModel.castManager
     }
 
-    private var activeTrackTitle: String {
-        let primaryDeck: DeckID = viewModel.masterParams.crossfader <= 0 ? .a : .b
-        let fallbackDeck: DeckID = primaryDeck == .a ? .b : .a
-        if let title = viewModel.deckState(primaryDeck).track?.title, !title.isEmpty {
-            return title
-        }
-        if let title = viewModel.deckState(fallbackDeck).track?.title, !title.isEmpty {
-            return title
-        }
-        return "Lyra Live Mix"
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
+            if case .error(let message) = castManager.state {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(StudioPalette.crimson)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider().opacity(0.35)
             speakerMuteRow
             turboLowLatencyRow
@@ -113,8 +112,8 @@ public struct GoogleCastPopover: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .hardwarePill(tint: StudioPalette.emerald.opacity(0.22), interactive: false)
-        case .error(let message):
-            Text(message)
+        case .error:
+            Text("Cast failed")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(StudioPalette.crimson)
                 .lineLimit(1)
@@ -243,22 +242,49 @@ public struct GoogleCastPopover: View {
                             .frame(width: 24)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(device.name)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                            Text(device.model.isEmpty ? device.host : device.model)
+                            if renamingDeviceID == device.id {
+                                TextField("Name", text: $renameText)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .focused($renameFieldFocused)
+                                    .onSubmit { commitRename(device) }
+                                    .onExitCommand { renamingDeviceID = nil }
+                            } else {
+                                Text(castManager.displayName(for: device))
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            Text(deviceSubtitle(device))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
 
-                        Spacer()
+                        Spacer(minLength: 4)
+
+                        Button {
+                            if renamingDeviceID == device.id {
+                                commitRename(device)
+                            } else {
+                                renameText = castManager.displayName(for: device)
+                                renamingDeviceID = device.id
+                                renameFieldFocused = true
+                            }
+                        } label: {
+                            Image(systemName: renamingDeviceID == device.id ? "checkmark" : "pencil")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 26, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .help(renamingDeviceID == device.id ? "Save name" : "Rename this device in Lyra")
 
                         Button {
                             if isActive {
                                 castManager.stopCasting()
                             } else {
-                                castManager.startCasting(to: device, trackTitle: activeTrackTitle)
+                                // The TV keeps this title for the whole cast (track changes don't reload
+                                // the stream), so a fixed title is never stale.
+                                castManager.startCasting(to: device, trackTitle: "Lyra Live Mix")
                             }
                         } label: {
                             Text(isActive ? "Disconnect" : "Cast")
@@ -281,6 +307,17 @@ public struct GoogleCastPopover: View {
                 }
             }
         }
+    }
+
+    private func deviceSubtitle(_ device: CastDevice) -> String {
+        let kind = device.model.isEmpty ? device.host : device.model
+        let renamed = castManager.displayName(for: device) != device.name
+        return renamed ? "\(device.name) · \(kind)" : kind
+    }
+
+    private func commitRename(_ device: CastDevice) {
+        castManager.renameDevice(device, to: renameText)
+        renamingDeviceID = nil
     }
 
     // MARK: - LAN Stream Badge
