@@ -53,7 +53,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LyraDSPTests",
-            dependencies: ["LyraCore", "LyraDSP"],
+            dependencies: ["LyraCore", "LyraDSP", "LyraAgent"],
             path: "Tests/LyraDSPTests"
         )
     ]
