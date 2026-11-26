@@ -779,6 +779,7 @@ public struct LibraryDrawerView: View {
                         Group {
                             switch viewModel.selectedLibraryTab {
                             case .youtubeMusic: youTubeTab
+                            case .service(let service): serviceTab(service)
                             case .localFiles: localTab
                             case .history: historyTab
                             case .queue:
@@ -857,11 +858,9 @@ public struct LibraryDrawerView: View {
             .buttonStyle(.plain)
             .hardwarePill(tint: nil, interactive: true)
 
-            HStack(spacing: 6) {
-                dockTabButton(.youtubeMusic, title: "YouTube Music", systemImage: "music.note.tv")
-                dockTabButton(.localFiles, title: "Local Files", systemImage: "folder")
-                dockTabButton(.history, title: "Mix History", systemImage: "clock.arrow.circlepath")
-                dockTabButton(.queue, title: queueTabLabel, systemImage: "list.number")
+            ViewThatFits(in: .horizontal) {
+                dockTabs(compact: false)
+                dockTabs(compact: true)
             }
 
             Spacer()
@@ -886,21 +885,39 @@ public struct LibraryDrawerView: View {
         }
     }
 
-    private func dockTabButton(_ tab: LibraryTab, title: String, systemImage: String) -> some View {
-        let isSelected = viewModel.selectedLibraryTab == tab
+    /// The dock's tab buttons. `compact` shows service tabs as icons only so three services still fit.
+    private func dockTabs(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            ForEach(viewModel.libraryTabItems(queueLabel: queueTabLabel)) { item in
+                dockTabButton(item, iconOnly: compact && item.tab.streamingService != nil)
+            }
+            ServicesAddMenu(viewModel: viewModel)
+        }
+    }
+
+    private func dockTabButton(_ item: LibraryTabItem, iconOnly: Bool) -> some View {
+        let isSelected = viewModel.selectedLibraryTab == item.tab
         return Button {
-            viewModel.selectedLibraryTab = tab
+            viewModel.selectedLibraryTab = item.tab
             withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                 viewModel.isLibraryExpanded = true
             }
         } label: {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
+            Group {
+                if iconOnly {
+                    Image(systemName: item.symbol)
+                } else {
+                    Label(item.title, systemImage: item.symbol)
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, iconOnly ? 10 : 12)
+            .frame(height: 34)
         }
         .buttonStyle(.plain)
         .hardwarePill(tint: isSelected ? Color.white.opacity(0.14) : nil, interactive: true)
+        .help(item.title)
     }
 
     private var crateSummary: String {
@@ -916,11 +933,17 @@ public struct LibraryDrawerView: View {
 
     // MARK: - Expanded / Full Overlay Header
 
+    /// True while a non-YouTube service tab is selected (the header's YouTube sign-in wording doesn't apply).
+    private var headerServiceIsNotYouTube: Bool {
+        if let service = viewModel.selectedLibraryTab.streamingService { return service != .youtubeMusic }
+        return false
+    }
+
     private var expandedHeader: some View {
         HStack(spacing: 12) {
             if isFullOverlay {
                 Label(
-                    viewModel.isYouTubeSignedIn ? "Music Crate" : "Music Crate & YouTube Sign-In",
+                    (viewModel.isYouTubeSignedIn || headerServiceIsNotYouTube) ? "Music Crate" : "Music Crate & YouTube Sign-In",
                     systemImage: "music.note.list"
                 )
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -942,32 +965,28 @@ public struct LibraryDrawerView: View {
                 .hardwarePill(tint: nil, interactive: true)
             }
 
-            HardwareSegmented(
-                selection: $viewModel.selectedLibraryTab,
-                options: [
-                    (value: LibraryTab.youtubeMusic, label: "YouTube Music"),
-                    (value: LibraryTab.localFiles, label: "Local Files"),
-                    (value: LibraryTab.history, label: "Mix History"),
-                    (value: LibraryTab.queue, label: queueTabLabel)
-                ],
-                height: 26
-            )
-            .frame(maxWidth: 540)
+            LibraryTabBar(viewModel: viewModel, queueLabel: queueTabLabel)
 
             Spacer()
 
             if isFullOverlay {
                 Button {
-                    libraryCommand = .syncCookies
-                    viewModel.statusMessage = viewModel.isYouTubeSignedIn
-                        ? "YouTube Music crate updated"
-                        : "Synced YouTube Music login to Deck A & Deck B"
+                    if let service = viewModel.selectedLibraryTab.streamingService, service != .youtubeMusic {
+                        // A service tab: copy its session (cookies + storage) to both decks.
+                        ServiceLibraryStore.shared.browser(for: service, viewModel: viewModel).scheduleSessionCapture()
+                        viewModel.statusMessage = "\(service.displayName) crate updated; syncing login to Deck A & Deck B"
+                    } else {
+                        libraryCommand = .syncCookies
+                        viewModel.statusMessage = viewModel.isYouTubeSignedIn
+                            ? "YouTube Music crate updated"
+                            : "Synced YouTube Music login to Deck A & Deck B"
+                    }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                         viewModel.showFullLibrarySheet = false
                     }
                 } label: {
                     Label(
-                        viewModel.isYouTubeSignedIn ? "Done" : "Done & Sync Login to Decks",
+                        (viewModel.isYouTubeSignedIn || headerServiceIsNotYouTube) ? "Done" : "Done & Sync Login to Decks",
                         systemImage: "checkmark.circle.fill"
                     )
                     .font(.system(size: 12.5, weight: .semibold))
@@ -978,13 +997,16 @@ public struct LibraryDrawerView: View {
                 .hardwarePill(tint: StudioPalette.emerald.opacity(0.28), interactive: true)
             } else {
                 Button {
-                    viewModel.selectedLibraryTab = .youtubeMusic
+                    // Stay on the current service tab; other tabs open the YouTube Music crate as before.
+                    if viewModel.selectedLibraryTab.streamingService == nil {
+                        viewModel.selectedLibraryTab = .youtubeMusic
+                    }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                         viewModel.showFullLibrarySheet = true
                     }
                 } label: {
                     Label(
-                        viewModel.isYouTubeSignedIn ? "Expand Crate" : "Sign In / Expand",
+                        (viewModel.isYouTubeSignedIn || headerServiceIsNotYouTube) ? "Expand Crate" : "Sign In / Expand",
                         systemImage: "arrow.up.left.and.arrow.down.right"
                     )
                     .font(.system(size: 12, weight: .semibold))
@@ -993,6 +1015,88 @@ public struct LibraryDrawerView: View {
                 }
                 .buttonStyle(.plain)
                 .hardwarePill(tint: theme.deckA.opacity(0.16), interactive: true)
+            }
+        }
+    }
+
+    // MARK: - Streaming service crate (Apple Music, Spotify)
+
+    private func serviceBrowser(_ service: StreamingService) -> ServiceLibraryBrowser {
+        ServiceLibraryStore.shared.browser(for: service, viewModel: viewModel)
+    }
+
+    @ViewBuilder
+    private func serviceTab(_ service: StreamingService) -> some View {
+        if !viewModel.settings.enabledServices.contains(service) {
+            // The service was removed while its tab was selected: fall back to YouTube Music.
+            Color.clear.onAppear { viewModel.selectedLibraryTab = .youtubeMusic }
+        } else {
+            VStack(spacing: 8) {
+                serviceToolbar(service)
+
+                if isFullOverlay || viewModel.isDraggingYouTubeTrack {
+                    dropZoneStrip
+                }
+
+                if !isFullOverlay && viewModel.showFullLibrarySheet {
+                    VStack(spacing: 8) {
+                        Image(systemName: service.symbolName)
+                            .font(.system(size: 24))
+                            .foregroundStyle(.secondary)
+                        Text("\(service.displayName) is open in the full-height crate sheet")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16))
+                } else {
+                    ServiceBrowserWebView(service: service, viewModel: viewModel)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                        )
+                }
+            }
+        }
+    }
+
+    private func serviceToolbar(_ service: StreamingService) -> some View {
+        HStack(spacing: 8) {
+            Label(service.displayName, systemImage: service.symbolName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 4)
+
+            navButton("chevron.left") { serviceBrowser(service).goBack() }
+            navButton("chevron.right") { serviceBrowser(service).goForward() }
+            navButton("arrow.clockwise") { serviceBrowser(service).reload() }
+            navButton("house") { serviceBrowser(service).goHome() }
+
+            ServiceAccountMenu(viewModel: viewModel, service: service)
+
+            Button {
+                serviceBrowser(service).requestQueuePlaylist()
+            } label: {
+                Label("Queue Playlist", systemImage: "text.badge.plus")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+            }
+            .buttonStyle(.plain)
+            .hardwarePill(tint: nil, interactive: true)
+            .help("Add every track of the open \(service.displayName) playlist or album to the queue")
+
+            Spacer(minLength: 4)
+
+            if !viewModel.serviceSignedIn.contains(service) {
+                Text("Sign in to browse your library and play on the decks")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }

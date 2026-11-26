@@ -188,7 +188,7 @@ public struct DeckView: View {
                     .frame(width: 32, height: 32)
                     .hardware3DKeycap(cornerRadius: 16)
             }
-            .help("Show/Hide YT Agent Window")
+            .help("Show/Hide Streaming Helper Window")
         }
         .buttonStyle(.plain)
         .frame(height: 38)
@@ -198,17 +198,10 @@ public struct DeckView: View {
     private var sourcePill: some View {
         switch state.track?.source {
         case .youtubeMusic:
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(StudioPalette.emerald)
-                    .frame(width: 6, height: 6)
-                Text("YouTube Music")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.88))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .hardwarePill(tint: nil, interactive: false)
+            servicePill(.youtubeMusic)
+
+        case .stream(let service, _, _):
+            servicePill(service)
 
         case .localFile:
             HStack(spacing: 5) {
@@ -231,6 +224,28 @@ public struct DeckView: View {
                 .padding(.vertical, 5)
                 .hardwarePill(tint: nil, interactive: false)
         }
+    }
+
+    /// The deck's streaming service: its name, with the service symbol for services other than YouTube Music.
+    private func servicePill(_ service: StreamingService) -> some View {
+        HStack(spacing: 5) {
+            if service == .youtubeMusic {
+                Circle()
+                    .fill(StudioPalette.emerald)
+                    .frame(width: 6, height: 6)
+            } else {
+                Image(systemName: service.symbolName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(StudioPalette.emerald)
+            }
+            Text(service.displayName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.88))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .hardwarePill(tint: nil, interactive: false)
     }
 
     // MARK: - 206pt Platter Disk + Now Playing Glass Showcase
@@ -258,7 +273,9 @@ public struct DeckView: View {
         let titleText = hasTrack ? (state.track?.title ?? "Untitled Track") : "No Track Loaded"
         let artistText = state.track?.artist.isEmpty == false
             ? (state.track?.artist ?? "")
-            : (hasTrack ? "Unknown Artist" : "Drop audio or drag from YouTube Music")
+            : (hasTrack ? "Unknown Artist" : (viewModel.settings.enabledServices.count > 1
+                ? "Drop audio or drag from your Library"
+                : "Drop audio or drag from YouTube Music"))
         let statusCaption = state.isPlaying ? "NOW PLAYING" : (hasTrack ? "CUED" : "READY TO MIX")
         let artShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
@@ -318,11 +335,22 @@ public struct DeckView: View {
                     .minimumScaleFactor(0.78)
                     .layoutPriority(1)
 
-                Text(artistText)
-                    .font(.system(size: isCompact ? 12.5 : 15, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.76))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if let adapterStatus = viewModel.deckAdapterStatus[deck] {
+                    // A streaming adapter problem takes the artist line (same size: no layout jump).
+                    Label(adapterStatus, systemImage: "exclamationmark.triangle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.system(size: isCompact ? 12.5 : 15, weight: .medium))
+                        .foregroundStyle(StudioPalette.amber)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(adapterStatus)
+                } else {
+                    Text(artistText)
+                        .font(.system(size: isCompact ? 12.5 : 15, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
 
                 if isCompact { analysisBadges }
 

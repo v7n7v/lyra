@@ -7,13 +7,38 @@ import LyraDSP
 
 // MARK: - Library tab
 
-public enum LibraryTab: String, CaseIterable, Identifiable {
-    case youtubeMusic = "YouTube Music"
-    case localFiles = "Local Files"
-    case history = "Mix History"
-    case queue = "Queue"
+public enum LibraryTab: Hashable, Identifiable {
+    case youtubeMusic
+    case localFiles
+    case history
+    case queue
+    /// A non-YouTube streaming service's Library browser (Phase D). Build one with
+    /// `LibraryTab.streaming(_:)`, so YouTube Music always maps to `.youtubeMusic`.
+    case service(StreamingService)
 
-    public var id: String { rawValue }
+    /// The tab that browses `service` (YouTube Music keeps its original case).
+    public static func streaming(_ service: StreamingService) -> LibraryTab {
+        service == .youtubeMusic ? .youtubeMusic : .service(service)
+    }
+
+    /// The streaming service this tab browses; nil for Local Files, Mix History and Queue.
+    public var streamingService: StreamingService? {
+        switch self {
+        case .youtubeMusic: return .youtubeMusic
+        case .service(let service): return service
+        case .localFiles, .history, .queue: return nil
+        }
+    }
+
+    public var id: String {
+        switch self {
+        case .youtubeMusic: return "youtubeMusic"
+        case .localFiles: return "localFiles"
+        case .history: return "history"
+        case .queue: return "queue"
+        case .service(let service): return "service.\(service.rawValue)"
+        }
+    }
 }
 
 // MARK: - Per-deck UI state
@@ -99,6 +124,11 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isDraggingYouTubeTrack: Bool = false
     @Published public var draggedTrackTitle: String = ""
     @Published public var isYouTubeSignedIn: Bool = false
+    /// Per-deck status line for a streaming adapter problem (e.g. "Spotify's player changed; …").
+    /// Cleared when a new track is loaded on the deck or the deck plays again.
+    @Published public internal(set) var deckAdapterStatus: [DeckID: String] = [:]
+    /// Best-effort sign-in hint per non-YouTube service, from the Library's session cookies.
+    @Published public internal(set) var serviceSignedIn: Set<StreamingService> = []
     @Published public var settings: StudioSettings
     @Published public var showSettings: Bool = false
 
@@ -138,7 +168,13 @@ public final class StudioViewModel: ObservableObject {
     /// Last agent playhead report per YouTube deck, to extrapolate between reports.
     var agentPlayheadStamp: [DeckID: (time: Double, rate: Double, at: CFTimeInterval)] = [:]
     /// Video ID the agent most recently reported per deck (load completion check).
+    /// For a streaming deck this holds the service's own track ID (no key prefix).
     var agentReportedVideoID: [DeckID: String] = [:]
+    /// The newest session (cookies + web storage) the Library captured per service. Held in memory only,
+    /// so a helper that connects after the capture (or restarts) can be brought up to date.
+    private var sessionCache: [StreamingService: (cookies: [SerializableCookie], storage: [String: [String: String]])] = [:]
+    /// The streaming track the Library page was last dragging, for drops whose payload carries no usable ID.
+    private var lastStreamDrag: (service: StreamingService, trackID: String, title: String, at: Date)?
     var autopilotCancellables = Set<AnyCancellable>()
     var analysisRefreshTask: Task<Void, Never>?
 
@@ -235,7 +271,8 @@ public final class StudioViewModel: ObservableObject {
             .compactMap { deck, key in env[key].map { (deck, $0) } }
             .filter { FileManager.default.fileExists(atPath: $0.1) }
         //   LYRA_QUEUE=<entry>:<entry>:…    replace the queue; an entry is a local file path
-        //                                    or yt=<videoID>[|Title] for a YouTube track
+        //                                    or yt=<videoID>[|Title] for a YouTube track,
+        //                                    am=<id>[|Title] for Apple Music, sp=<id>[|Title] for Spotify
         //   LYRA_AUTOPILOT_START=1           start autopilot once the queue is set
         //   LYRA_AUTOPILOT_SKIP_EVERY=<s>    call skipToNext() every s seconds (fast transition testing)
         //   LYRA_AUTOPILOT_LOG=1             log autopilot phase / plan changes to stderr
@@ -246,6 +283,15 @@ public final class StudioViewModel: ObservableObject {
                     guard let id = parts.first, Self.isValidYouTubeVideoID(id) else { return nil }
                     return QueueItem(source: .youtube(videoID: id), title: parts.count > 1 ? parts[1] : id,
                                      artist: "YouTube Music")
+                }
+                // am=<id>|Title (Apple Music) and sp=<id>|Title (Spotify): streaming tracks on other services.
+                for (prefix, service) in [("am=", StreamingService.appleMusic), ("sp=", StreamingService.spotify)]
+                where entry.hasPrefix(prefix) {
+                    let parts = entry.dropFirst(prefix.count).split(separator: "|", maxSplits: 1).map(String.init)
+                    guard let id = parts.first, service.isValidTrackID(id) else { return nil }
+                    return QueueItem(source: .stream(service: service, trackID: id),
+                                     title: parts.count > 1 ? parts[1] : id,
+                                     artist: service.displayName)
                 }
                 guard FileManager.default.fileExists(atPath: entry) else { return nil }
                 return QueueItem(source: .local(path: entry),
@@ -274,48 +320,6 @@ public final class StudioViewModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(after))
                 FileHandle.standardError.write(Data("[dev] simulating a silent output stall\n".utf8))
                 self?.engine.simulateSilentOutputStallForTesting()
-            }
-        }
-        //   LYRA_SPIKE_SERVICE=applemusic or spotify: Deck A's helper hosts that web player (streaming-service test):
-        //                                    log capture level / position / rate; 20 s into playback set the
-        //                                    rate to 0.95 for 15 s.
-        if env["LYRA_SPIKE_SERVICE"] != nil {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(2))
-                guard let self else { return }
-                if self.deckState(.a).isLocalMode || self.deckState(.a).track == nil {
-                    // Stream mode for Deck A; the test helper ignores the YouTube load itself.
-                    self.loadYouTubeTrack(deck: .a, videoID: "yhKSV2aE3lU", title: "Streaming test",
-                                          artist: "", artworkURL: nil, autoPlay: false, startAt: 0)
-                }
-                var playingSince: Double?
-                var rateStep = 0
-                var last = ""
-                while true {
-                    try? await Task.sleep(for: .seconds(1))
-                    let st = self.deckState(.a)
-                    let meter = self.engine.telemetrySnapshot().deckA
-                    let stats = self.engine.tapStreamStats(for: .a)
-                    let now = CACurrentMediaTime()
-                    if st.isPlaying { playingSince = playingSince ?? now } else { playingSince = nil; rateStep = 0 }
-                    if let since = playingSince {
-                        if rateStep == 0, now - since >= 20 { self.setPlaybackRate(.a, rate: 0.95); rateStep = 1
-                            FileHandle.standardError.write(Data("[spike app] rate -> 0.95\n".utf8)) }
-                        if rateStep == 1, now - since >= 35 { self.setPlaybackRate(.a, rate: 1.0); rateStep = 2
-                            FileHandle.standardError.write(Data("[spike app] rate -> 1.00\n".utf8)) }
-                    }
-                    var line = String(format: "A %@ %@ t=%.1f/%.0f reportedRate=%.3f tap=%@ peak=%.3f rms=%.3f",
-                                      st.isPlaying ? "▶" : "⏸", String(st.track?.title.prefix(30) ?? "-"),
-                                      st.currentTime, st.duration, self.telemetry.playbackRate(for: .a),
-                                      meter.isTapActive ? "on" : "off",
-                                      max(meter.peakLeft, meter.peakRight), max(meter.rmsLeft, meter.rmsRight))
-                    if let beat = self.liveBeat(.a) { line += String(format: " live=%.1fbpm c%.2f", beat.bpm, beat.confidence) }
-                    line += " underruns=\(stats.underrunCount)"
-                    if line != last {
-                        last = line
-                        FileHandle.standardError.write(Data("[spike app] \(line)\n".utf8))
-                    }
-                }
             }
         }
         if env["LYRA_AUTOPILOT_LOG"] != nil {
@@ -517,11 +521,20 @@ public final class StudioViewModel: ObservableObject {
                 enqueueHandshake(decks: [deck], delaySeconds: 1.8, bypassCooldown: true)
             }
             statusMessage = "Deck \(deck.rawValue) agent connected"
+            // A helper that connects after the Library captured a session (startup, restart) still needs it.
+            for (service, session) in sessionCache {
+                server(for: deck)?.send(.syncSession(service: service, cookies: session.cookies, storage: session.storage))
+            }
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
-                            let playbackRate, let title, let artist, let artworkURL, let videoID, _):
+                            let playbackRate, let title, let artist, let artworkURL, let videoID, let reportedService):
             let currentState = deckState(deck)
             guard !currentState.isLocalMode else { return }
+            // A report from another service than the one loaded here is a stale page (a service switch is
+            // still navigating); it must not touch the deck. Older helpers send no service: accepted.
+            if let reportedService, let loadedService = currentState.track?.source.streamingService,
+               reportedService != loadedService { return }
+            if isPlaying, deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
 
             let effectiveDuration = duration > 0 ? duration : currentState.duration
             telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
@@ -583,16 +596,30 @@ public final class StudioViewModel: ObservableObject {
                     state.track = track
                 } else {
                     metadataChanged = true
+                    let service = reportedService ?? .youtubeMusic
+                    let source: DeckSource
+                    let trackKey: String
+                    if service == .youtubeMusic {
+                        trackKey = videoID ?? title
+                        source = .youtubeMusic(
+                            videoID: videoID ?? "",
+                            url: videoID.map { "https://music.youtube.com/watch?v=\($0)" } ?? ""
+                        )
+                    } else {
+                        trackKey = videoID.map { service.keyPrefix + $0 } ?? title
+                        source = .stream(
+                            service: service,
+                            trackID: videoID ?? "",
+                            url: (videoID.flatMap { service.trackURL(id: $0) } ?? service.homeURL).absoluteString
+                        )
+                    }
                     state.track = TrackMetadata(
-                        id: videoID ?? title,
+                        id: trackKey,
                         title: title,
                         artist: artist,
                         artworkURL: artworkURL,
                         duration: duration,
-                        source: .youtubeMusic(
-                            videoID: videoID ?? "",
-                            url: videoID.map { "https://music.youtube.com/watch?v=\($0)" } ?? ""
-                        )
+                        source: source
                     )
                 }
             }
@@ -614,7 +641,14 @@ public final class StudioViewModel: ObservableObject {
             }
 
         case .error(let deck, let message):
-            statusMessage = "Deck \(deck.rawValue): \(message)"
+            // Adapter problems (a streaming page changed, signed out, …) get a clear per-deck line built
+            // from the stable code only; the page-derived detail is never shown.
+            if let status = LibraryBridge.adapterStatus(service: deckState(deck).track?.source.streamingService, message: message) {
+                deckAdapterStatus[deck] = status
+                statusMessage = "Deck \(deck.rawValue): \(status)"
+            } else {
+                statusMessage = "Deck \(deck.rawValue): \(message)"
+            }
         }
     }
 
@@ -898,9 +932,9 @@ public final class StudioViewModel: ObservableObject {
 
     // MARK: Loading tracks
 
-    /// Phase D entry point: loads a track of any streaming service on `deck`. Scaffold: YouTube goes
-    /// through `loadYouTubeTrack`; S3 implements the other services (deck state with
-    /// `DeckSource.stream`, `.loadTrack` to the helper, memory under `service.keyPrefix + trackID`).
+    /// Phase D entry point: loads a track of any streaming service on `deck`. YouTube goes through
+    /// `loadYouTubeTrack` unchanged; other services mirror its deck handling with `DeckSource.stream`,
+    /// `.loadTrack` to the helper and memory keyed `service.keyPrefix + trackID`.
     public func loadStreamTrack(deck: DeckID, service: StreamingService, trackID: String, title: String,
                                 artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
         guard service.isValidTrackID(trackID) else {
@@ -910,8 +944,71 @@ public final class StudioViewModel: ObservableObject {
         if service == .youtubeMusic {
             loadYouTubeTrack(deck: deck, videoID: trackID, title: title, artist: artist, artworkURL: artworkURL,
                              autoPlay: autoPlay, startAt: startAt)
-        } else {
-            statusMessage = "\(service.displayName) decks are not available yet"
+            return
+        }
+
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+        deckAdapterStatus[deck] = nil
+
+        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let startOffset = max(0, startAt ?? settings.defaultStartOffsetSeconds)
+        let url = (service.trackURL(id: trackID) ?? service.homeURL).absoluteString
+        let displayTitle = title.isEmpty ? "\(service.displayName) Track" : title
+        let track = TrackMetadata(
+            id: service.keyPrefix + trackID,
+            title: displayTitle,
+            artist: artist,
+            artworkURL: artworkURL,
+            source: .stream(service: service, trackID: trackID, url: url)
+        )
+        engine.localPlayer(for: deck).unload()
+        engine.setDeckMode(deck, isLocal: false)
+        engine.resetLiveAnalysis(for: deck)
+        // The helper's reports carry the service's own ID (no prefix); autopilot waits on this value.
+        agentReportedVideoID[deck] = nil
+        agentPlayheadStamp[deck] = nil
+        deckLoadGeneration[deck, default: 0] += 1
+        if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        if shouldAutoPlay {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+        }
+        telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: 0)
+        telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
+        lastPublishedPlayheadAt[deck] = Date()
+        modifyDeck(deck) { state in
+            state.track = track
+            state.currentTime = startOffset
+            state.duration = 0
+            state.playbackRate = 1.0
+            state.isPlaying = shouldAutoPlay
+            state.localOverview = nil
+            state.learnedWaveform = nil
+            state.hotCues = [:]
+            state.manualBPM = nil
+        }
+        applyStoredMemory(for: deck, trackID: track.id)
+        engine.updateDeckParams(deck, deckState(deck).params)
+        refreshDeckAnalysis(deck)
+        server(for: deck)?.send(.loadTrack(service: service, trackID: trackID, autoPlay: shouldAutoPlay, startSeconds: startOffset))
+        let tappedIDs = engine.tappedObjectIDs(for: deck)
+        let tapAlive = engine.isTapActive(for: deck)
+            && !tappedIDs.isEmpty
+            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+        if !tapAlive {
+            enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: true)
+        }
+        cueStore.recordHistory(deck: deck, track: track)
+        history = cueStore.recentHistory(limit: 100)
+        statusMessage = shouldAutoPlay
+            ? "Deck \(deck.rawValue): \(displayTitle)"
+            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(displayTitle)"
+        if shouldAutoPlay {
+            updateCastMetadataIfActive(for: deck)
         }
     }
 
@@ -920,6 +1017,7 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Ignored an invalid YouTube video ID"
             return
         }
+        deckAdapterStatus[deck] = nil
         persistLearnedWaveformIfNeeded(for: deck)
         learningBuffers[deck] = nil
         learningBufferDirty[deck] = false
@@ -991,6 +1089,16 @@ public final class StudioViewModel: ObservableObject {
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
 
         for candidate in lines {
+            // Phase D: a Spotify / Apple Music track link (or a lyra://load link naming a service).
+            if let dropped = LibraryBridge.droppedTrack(from: candidate) {
+                let dragTitle = recentStreamDragTitle(service: dropped.service, trackID: dropped.trackID)
+                loadStreamTrack(
+                    deck: deck, service: dropped.service, trackID: dropped.trackID,
+                    title: dragTitle ?? "", artist: "", artworkURL: nil, autoPlay: nil
+                )
+                endStreamDrag()
+                return true
+            }
             if let components = URLComponents(string: candidate),
                components.scheme?.lowercased() == "lyra" {
                 let items = components.queryItems ?? []
@@ -1030,7 +1138,47 @@ public final class StudioViewModel: ObservableObject {
                 return true
             }
         }
+        // Nothing parseable: a drop right after a Library page started dragging a streaming track
+        // (its payload carried no usable link) loads that track.
+        if !lines.isEmpty, let drag = lastStreamDrag, Date().timeIntervalSince(drag.at) < 4 {
+            loadStreamTrack(deck: deck, service: drag.service, trackID: drag.trackID,
+                            title: drag.title, artist: "", artworkURL: nil, autoPlay: nil)
+            endStreamDrag()
+            return true
+        }
         return false
+    }
+
+    // MARK: Streaming drag state (Library page -> deck drop)
+
+    /// A Library page started dragging a track. `trackID` (optional) lets a drop load it exactly.
+    func beginStreamDrag(service: StreamingService, title: String, trackID: String?) {
+        draggedTrackTitle = title
+        isDraggingYouTubeTrack = true
+        if let trackID {
+            lastStreamDrag = (service, trackID, title, Date())
+        } else {
+            lastStreamDrag = nil
+        }
+    }
+
+    /// The drag ended (dropped or cancelled). The remembered track survives a few seconds, because the
+    /// drop's pasteboard is read asynchronously, possibly after the page's `dragend`.
+    func finishStreamDragUI() {
+        isDraggingYouTubeTrack = false
+        draggedTrackTitle = ""
+    }
+
+    private func recentStreamDragTitle(service: StreamingService, trackID: String) -> String? {
+        guard let drag = lastStreamDrag, drag.service == service, drag.trackID == trackID,
+              Date().timeIntervalSince(drag.at) < 4 else { return nil }
+        return drag.title
+    }
+
+    private func endStreamDrag() {
+        lastStreamDrag = nil
+        isDraggingYouTubeTrack = false
+        draggedTrackTitle = ""
     }
 
     /// YouTube video IDs are exactly 11 URL-safe base64 characters. Anything else
@@ -1076,6 +1224,7 @@ public final class StudioViewModel: ObservableObject {
 
     /// State reset shared by every local load (manual and autopilot) before the file is decoded.
     func resetDeckForLocalLoad(_ deck: DeckID) {
+        if deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
         persistLearnedWaveformIfNeeded(for: deck)
         learningBuffers[deck] = nil
         learningBufferDirty[deck] = false
@@ -1180,6 +1329,56 @@ public final class StudioViewModel: ObservableObject {
         let scoped = cookies.filter { Self.isYouTubeSessionDomain($0.domain) }
         serverA?.send(.syncCookies(scoped))
         serverB?.send(.syncCookies(scoped))
+    }
+
+    /// Phase D: copies a streaming service's session (cookies + web storage captured from the Library)
+    /// to both deck helpers. Only the service's session domains and player origins are kept. Values are
+    /// never logged. The newest capture is cached in memory for helpers that connect later.
+    public func syncSessionToAgents(service: StreamingService, cookies: [SerializableCookie], storage: [String: [String: String]]) {
+        let scopedCookies = LibraryBridge.sessionCookies(cookies, for: service)
+        let scopedStorage = storage.filter { service.isPlayerOrigin(host: $0.key) }
+        if let cached = sessionCache[service], cached.cookies == scopedCookies, cached.storage == scopedStorage { return }
+        sessionCache[service] = (scopedCookies, scopedStorage)
+        let command = AgentCommand.syncSession(service: service, cookies: scopedCookies, storage: scopedStorage)
+        serverA?.send(command)
+        serverB?.send(command)
+        updateServiceSignInHint(service: service, cookies: scopedCookies)
+    }
+
+    /// Updates the "signed in" hint for a non-YouTube service from its session cookies.
+    func updateServiceSignInHint(service: StreamingService, cookies: [SerializableCookie]) {
+        guard service != .youtubeMusic else { return }
+        let signedIn = LibraryBridge.looksSignedIn(service: service, cookies: cookies)
+        if signedIn != serviceSignedIn.contains(service) {
+            if signedIn { serviceSignedIn.insert(service) } else { serviceSignedIn.remove(service) }
+        }
+    }
+
+    /// Fallback when a session can't be synced: both helpers show their window on the service's sign-in page.
+    public func signInOnDecks(_ service: StreamingService) {
+        server(for: .a)?.send(.signIn(service: service))
+        server(for: .b)?.send(.signIn(service: service))
+        statusMessage = "Sign in to \(service.displayName) in the Deck A and Deck B windows"
+    }
+
+    // MARK: Services (Library tabs)
+
+    /// Adds a streaming service's Library tab and selects it. YouTube Music is always present.
+    public func addService(_ service: StreamingService) {
+        guard !settings.enabledServices.contains(service) else { return }
+        updateSettings { $0.enabledServices.append(service) }
+        selectedLibraryTab = .streaming(service)
+        isLibraryExpanded = true
+    }
+
+    /// Removes a service's Library tab (not YouTube Music) and releases its web view.
+    public func removeService(_ service: StreamingService) {
+        guard service != .youtubeMusic, settings.enabledServices.contains(service) else { return }
+        updateSettings { $0.enabledServices.removeAll { $0 == service } }
+        if selectedLibraryTab == .streaming(service) { selectedLibraryTab = .youtubeMusic }
+        sessionCache[service] = nil
+        serviceSignedIn.remove(service)
+        ServiceLibraryStore.shared.release(service)
     }
 
     public static func isYouTubeSessionDomain(_ domain: String) -> Bool {
