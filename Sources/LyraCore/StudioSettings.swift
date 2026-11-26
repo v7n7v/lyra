@@ -15,6 +15,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var platterShowsAlbumArt: Bool
     /// Autopilot DJ options (style, energy arc, blend length, …). Older settings files without them decode to defaults.
     public var autopilot: AutopilotSettings
+    /// Streaming services with a Library tab and a deck player (Phase D). YouTube Music is always on;
+    /// older settings files without the key decode to just YouTube Music.
+    public var enabledServices: [StreamingService]
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -31,7 +34,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         autoMixAutoPauseOutgoing: Bool = true,
         favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots,
         platterShowsAlbumArt: Bool = false,
-        autopilot: AutopilotSettings = AutopilotSettings()
+        autopilot: AutopilotSettings = AutopilotSettings(),
+        enabledServices: [StreamingService] = [.youtubeMusic]
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -44,6 +48,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.favoriteFXSlots = Self.normalizedSlots(favoriteFXSlots)
         self.platterShowsAlbumArt = platterShowsAlbumArt
         self.autopilot = Self.sanitized(autopilot)
+        self.enabledServices = Self.normalizedServices(enabledServices)
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,6 +65,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let platterArt = try c.decodeIfPresent(Bool.self, forKey: .platterShowsAlbumArt) ?? false
         // `try?` so a damaged or partial autopilot block resets only itself, never the whole file.
         let autopilot = (try? c.decodeIfPresent(AutopilotSettings.self, forKey: .autopilot)) ?? AutopilotSettings()
+        // Decoded as raw strings so a service this build doesn't know (a newer file) is skipped, not fatal.
+        let serviceNames = (try? c.decodeIfPresent([String].self, forKey: .enabledServices)) ?? nil
+        let services = serviceNames?.compactMap(StreamingService.init(rawValue:)) ?? [.youtubeMusic]
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -72,8 +80,17 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             autoMixAutoPauseOutgoing: autoPause,
             favoriteFXSlots: slots,
             platterShowsAlbumArt: platterArt,
-            autopilot: autopilot
+            autopilot: autopilot,
+            enabledServices: services
         )
+    }
+
+    /// De-duplicated, in order, with YouTube Music always present (first when it was missing).
+    private static func normalizedServices(_ raw: [StreamingService]) -> [StreamingService] {
+        var result: [StreamingService] = []
+        for service in raw where !result.contains(service) { result.append(service) }
+        if !result.contains(.youtubeMusic) { result.insert(.youtubeMusic, at: 0) }
+        return result
     }
 
     /// Keeps persisted autopilot values inside ranges the controller can honour.
