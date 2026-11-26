@@ -58,3 +58,24 @@ Some claims below are marked *unconfirmed*: none of the sources checked establis
 | Now | iTunes Search API for queue metadata and artwork (no previews) | Medium |
 | Paid Developer account | MusicKit catalog/library search for metadata; ShazamKit identification | Medium. Needs Developer ID signing instead of ad-hoc. |
 | Apple partnership only | Real Apple Music streaming decks with tempo, FX and analysis | The only route to parity with djay or Serato; there is no public process. |
+
+## Update: live test of web players as decks (2026-11-26)
+The YouTube approach (a hidden web view per deck, signed in as the user, captured with a process tap) was tested against the real services. The test used `LYRA_SPIKE_SERVICE=applemusic|spotify` in dev builds, with the user signed in to their own accounts.
+
+| Check | Apple Music (music.apple.com) | Spotify (open.spotify.com) |
+|---|---|---|
+| Copy protection in WKWebView | FairPlay `com.apple.fps` 1.0–3.0 ✅. Widevine ✗ (unused). | Same: Spotify uses FairPlay here ✅ (`encrypted: true`). |
+| Full tracks, not previews | ✅ 1:59 track, streamed from `aod-ssl.itunes.apple.com` | ✅ 2:58 track ("luther") |
+| Media element | `<audio>` in the page | `<video>` **not in the page**: found by a document-start script that records every created or played media element |
+| Process-tap capture | ✅ no underruns while playing | ✅ no underruns while playing (27 while idle on the login page; harmless) |
+| Playback rate 0.95× | ✅ held. Live tracker 108.2 → 102.5 BPM | ✅ held. Live tracker 138 ↔ 131.1 BPM |
+| Now-playing metadata | `navigator.mediaSession.metadata` | `navigator.mediaSession.metadata` |
+
+**Conclusion:** both services can drive Lyra decks the same way YouTube Music does. They share the same limits: no offline analysis (live tracking only), and beat-matched blends into them are off by default (plan decision 7).
+
+**Notes for the real integration:**
+- Set the player volume to 1.0 (Apple Music's was 0.5).
+- Read title and artist from Media Session.
+- Find the media element with the document-start tracker, not DOM queries.
+- Sign-in pop-ups (Google, Apple, Facebook SSO) need a `WKUIDelegate`. Email login works without one.
+- The terms caveat from section 5 applies equally to every web-player deck: live use only, never record, cache or offline-analyse the audio.

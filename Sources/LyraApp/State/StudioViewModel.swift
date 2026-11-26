@@ -276,7 +276,7 @@ public final class StudioViewModel: ObservableObject {
                 self?.engine.simulateSilentOutputStallForTesting()
             }
         }
-        //   LYRA_SPIKE_SERVICE=applemusic   Deck A's helper hosts music.apple.com (streaming-service test):
+        //   LYRA_SPIKE_SERVICE=applemusic or spotify: Deck A's helper hosts that web player (streaming-service test):
         //                                    log capture level / position / rate; 20 s into playback set the
         //                                    rate to 0.95 for 15 s.
         if env["LYRA_SPIKE_SERVICE"] != nil {

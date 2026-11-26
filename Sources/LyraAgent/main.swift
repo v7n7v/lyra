@@ -47,6 +47,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         configuration.allowsAirPlayForMediaPlayback = false
         configuration.websiteDataStore = WKWebsiteDataStore.default()
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
+        if Self.isSpike(deck) {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: Self.spikeMediaTracker, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
 
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 640, height: 480),
@@ -61,7 +65,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             backing: .buffered,
             defer: false
         )
-        window.title = Self.isSpike(deck) ? "Lyra Deck \(deck.rawValue) — Apple Music (test)" : "Lyra Deck \(deck.rawValue) — YouTube Music"
+        let spike = Self.isSpike(deck) ? Self.spikeService.flatMap { Self.spikeServices[$0] } : nil
+        window.title = spike.map { "Lyra Deck \(deck.rawValue) — \($0.name) (test)" } ?? "Lyra Deck \(deck.rawValue) — YouTube Music"
         window.contentView = webView
         window.isReleasedWhenClosed = false
         window.center()
@@ -71,10 +76,20 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         super.init()
 
         webView.navigationDelegate = self
-        if Self.isSpike(deck) {
-            webView.load(URLRequest(url: URL(string: "https://music.apple.com")!))
+        if let spike {
+            webView.load(URLRequest(url: URL(string: spike.url)!))
             window.makeKeyAndOrderFront(nil)           // visible, so the user can sign in
             NSApp.activate(ignoringOtherApps: true)
+            // The studio window comes up after the helper: bring the sign-in window back on top.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.window.setContentSize(NSSize(width: 900, height: 760))
+                    self?.window.center()
+                    self?.window.level = .floating
+                    self?.window.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
             startSpikeProbe()
         } else {
             webView.load(URLRequest(url: URL(string: "https://music.youtube.com")!))
@@ -90,22 +105,52 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     static func isAllowedNavigation(_ url: URL) -> Bool {
         if url.absoluteString == "about:blank" { return true }
         guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
-        let domains = spikeService == "applemusic"
-            ? ["apple.com", "mzstatic.com", "apple-cloudkit.com", "icloud.com", "cdn-apple.com", "aaplimg.com"]
-            : ["youtube.com", "youtu.be", "google.com", "googleusercontent.com"]
+        let domains = spikeService.flatMap { spikeServices[$0]?.domains }
+            ?? ["youtube.com", "youtu.be", "google.com", "googleusercontent.com"]
         return domains.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     // MARK: Streaming-service test (dev builds only)
 
     #if DEBUG || LYRA_DEV_HOOKS
-    /// LYRA_SPIKE_SERVICE=applemusic: Deck A hosts music.apple.com instead of YouTube Music, to test whether
+    /// LYRA_SPIKE_SERVICE=applemusic or spotify: Deck A hosts that web player instead of YouTube Music, to test whether
     /// another streaming web player can drive a deck (copy-protected playback, capture, rate).
     nonisolated static let spikeService = ProcessInfo.processInfo.environment["LYRA_SPIKE_SERVICE"]
     #else
     nonisolated static let spikeService: String? = nil
     #endif
-    static func isSpike(_ deck: DeckID) -> Bool { spikeService == "applemusic" && deck == .a }
+    static func isSpike(_ deck: DeckID) -> Bool { spikeService.map { spikeServices[$0] != nil } == true && deck == .a }
+
+    /// Test services: start page, window name and the only domains the page may navigate to.
+    nonisolated static let spikeServices: [String: (url: String, name: String, domains: [String])] = [
+        "applemusic": ("https://music.apple.com", "Apple Music",
+                       ["apple.com", "mzstatic.com", "apple-cloudkit.com", "icloud.com", "cdn-apple.com", "aaplimg.com"]),
+        // Spotify's sign-in can hand off to Google, Apple or Facebook.
+        "spotify": ("https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "Spotify",
+                    ["spotify.com", "scdn.co", "spotifycdn.com", "spotifycdn.net", "pscdn.co", "spotify.net",
+                     "google.com", "gstatic.com", "apple.com", "facebook.com"]),
+    ]
+
+    /// Injected at document start in test mode: remembers every audio/video element the page creates or
+    /// plays, including ones never attached to the DOM, and exposes the one that is playing.
+    static let spikeMediaTracker = """
+    (() => {
+      const seen = new Set();
+      const origPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () { seen.add(this); return origPlay.apply(this, arguments); };
+      const origCreate = Document.prototype.createElement;
+      Document.prototype.createElement = function (tag, opts) {
+        const el = origCreate.call(this, tag, opts);
+        if (/^(audio|video)$/i.test(String(tag))) seen.add(el);
+        return el;
+      };
+      window.__lyraAllMedia = () => Array.from(new Set([...document.querySelectorAll('audio, video'), ...seen]));
+      window.__lyraActiveMedia = () => {
+        const all = window.__lyraAllMedia();
+        return all.find(e => !e.paused && !e.ended) || all.find(e => e.currentTime > 0) || all[0] || null;
+      };
+    })();
+    """
 
     private var spikeTimer: Timer?
     private var spikeLastLine = ""
@@ -123,7 +168,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     private var spikeProbedDRM = false
 
     private func spikeTick() {
-        if !spikeProbedDRM, webView.url?.host?.hasSuffix("apple.com") == true, !webView.isLoading {
+        if !spikeProbedDRM, webView.url != nil, !webView.isLoading {
             spikeProbedDRM = true
             let probe = """
             const out = { MediaKeys: typeof window.MediaKeys, WebKitMediaKeys: typeof window.WebKitMediaKeys,
@@ -150,10 +195,11 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         }
         let media = """
         (() => {
-          const els = Array.from(document.querySelectorAll('audio, video'));
+          const els = window.__lyraAllMedia ? window.__lyraAllMedia() : Array.from(document.querySelectorAll('audio, video'));
           const list = els.map(e => ({ tag: e.tagName.toLowerCase(), paused: e.paused,
             t: Math.round(e.currentTime * 10) / 10, dur: isFinite(e.duration) ? Math.round(e.duration) : null,
-            rate: e.playbackRate, src: (e.currentSrc || '').slice(0, 24), encrypted: !!e.mediaKeys,
+            rate: e.playbackRate, src: (e.currentSrc || '').slice(0, 24), encrypted: !!(e.mediaKeys || e.webkitKeys),
+            inPage: e.isConnected,
             volume: e.volume, muted: e.muted }));
           const now = (navigator.mediaSession && navigator.mediaSession.metadata)
             ? navigator.mediaSession.metadata.title + ' — ' + navigator.mediaSession.metadata.artist : '';
@@ -283,7 +329,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         let script = """
         (() => {
           const mp = document.getElementById('movie_player');
-          const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+          const v = (window.__lyraActiveMedia && window.__lyraActiveMedia())
+            || document.querySelector('#movie_player video, video.html5-main-video, video');
           const el = v || document.querySelector('video, audio');
           const isPlaying = (mp && typeof mp.getPlayerState === 'function')
             ? (mp.getPlayerState() === 1)
@@ -384,7 +431,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     func handle(_ command: AgentCommand) {
         switch command {
         case .loadYouTube(let videoID, let url, let autoPlay, let startSeconds):
-            if Self.isSpike(deck) { return }            // the test page stays on Apple Music
+            if Self.isSpike(deck) { return }            // the test page stays on the service under test
             desiredPlaybackRate = nil
             pendingAutoPlay = autoPlay
             pendingStartSeconds = max(0, startSeconds)
@@ -447,7 +494,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             evaluate("""
             (() => {
               window.__lyraRate = \(rate);
-              const v = document.querySelector('#movie_player video, video.html5-main-video, video, audio');
+              const v = (window.__lyraActiveMedia && window.__lyraActiveMedia())
+                || document.querySelector('#movie_player video, video.html5-main-video, video, audio');
               if (!v) return;
               if (!v.__lyraRateHook) {
                 v.__lyraRateHook = true;
