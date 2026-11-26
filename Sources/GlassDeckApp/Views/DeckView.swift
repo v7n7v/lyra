@@ -61,19 +61,60 @@ public struct DeckView: View {
             lowerCreativeSection
         }
         .padding(16)
+        .background(deckWholeCardArtworkAtmosphere)
         .liquidGlassCard(tint: nil, cornerRadius: 26)
         .overlay {
             if isDropTargeted {
                 dropTargetOverlay
             }
         }
-        .clipped()
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
         .task(id: state.track?.source) {
             await loadLocalArtwork()
         }
+    }
+
+    @ViewBuilder
+    private var deckWholeCardArtworkAtmosphere: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        let hasArt = localArtworkImage != nil || DeckView.highResArtworkURL(from: state.track?.artworkURL) != nil
+        Color.clear
+            .overlay {
+                if hasArt {
+                    DeckArtworkView(
+                        artworkURL: state.track?.artworkURL,
+                        localArtwork: localArtworkImage,
+                        cornerRadius: 0,
+                        placeholderSize: 28,
+                        accent: accent,
+                        showPlaceholderIcon: false
+                    )
+                    .scaleEffect(1.30)
+                    .blur(radius: 44)
+                    .saturation(1.15)
+                    .opacity(state.isPlaying ? 0.22 : 0.15)
+                }
+            }
+            .overlay {
+                LinearGradient(
+                    colors: [Color.black.opacity(0.32), Color.black.opacity(0.42)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+            .overlay {
+                RadialGradient(
+                    colors: [Color.clear, Color.black.opacity(0.22)],
+                    center: .center,
+                    startRadius: 60,
+                    endRadius: 340
+                )
+            }
+            .clipShape(cardShape)
+            .animation(.easeInOut(duration: 0.65), value: state.track?.id)
+            .allowsHitTesting(false)
     }
 
     private var dropTargetOverlay: some View {
@@ -210,48 +251,48 @@ public struct DeckView: View {
     }
 
     private var nowPlayingShowcase: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let hasTrack = state.track != nil && state.track?.title.isEmpty == false
         let titleText = hasTrack ? (state.track?.title ?? "Untitled Track") : "No Track Loaded"
         let artistText = state.track?.artist.isEmpty == false
             ? (state.track?.artist ?? "")
             : (hasTrack ? "Unknown Artist" : "Drop audio or drag from YouTube Music")
         let statusCaption = state.isPlaying ? "NOW PLAYING" : (hasTrack ? "CUED" : "READY TO MIX")
+        let artShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
-        return HStack(spacing: 12) {
+        return HStack(alignment: .center, spacing: 14) {
             DeckArtworkView(
                 artworkURL: state.track?.artworkURL,
                 localArtwork: localArtworkImage,
-                cornerRadius: 14,
-                placeholderSize: 32,
+                cornerRadius: 16,
+                placeholderSize: 34,
                 accent: accent,
                 showPlaceholderIcon: true
             )
-            .frame(width: 104, height: 104)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(width: 108, height: 108)
+            .background(Color.white.opacity(0.05), in: artShape)
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                artShape
                     .strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.36), Color.white.opacity(0.08)],
+                            colors: [Color.white.opacity(0.40), Color.white.opacity(0.08)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
                         lineWidth: 0.75
                     )
             }
-            .shadow(color: Color.black.opacity(0.42), radius: 8, y: 3)
+            .shadow(color: Color.black.opacity(0.45), radius: 12, y: 5)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(state.isPlaying ? accent : Color.white.opacity(0.38))
                         .frame(width: 5.5, height: 5.5)
 
                     Text(statusCaption)
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .tracking(0.9)
-                        .foregroundStyle(state.isPlaying ? Color.white.opacity(0.90) : Color.white.opacity(0.55))
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(1.0)
+                        .foregroundStyle(state.isPlaying ? Color.white.opacity(0.92) : Color.white.opacity(0.55))
 
                     if state.isPlaying {
                         MiniEqualizerBars(isPlaying: true, accent: accent)
@@ -261,63 +302,32 @@ public struct DeckView: View {
                 }
 
                 Text(titleText)
-                    .font(.system(size: 21, weight: .bold, design: .rounded))
-                    .tracking(-0.3)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .tracking(-0.35)
                     .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.68))
                     .lineLimit(2)
-                    .minimumScaleFactor(0.80)
+                    .minimumScaleFactor(0.78)
                     .layoutPriority(1)
 
                 Text(artistText)
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.74))
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.76))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if let album = state.track?.album, !album.isEmpty {
                     Text(album)
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.46))
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.48))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(10)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                Color.black.opacity(0.24)
-                DeckArtworkView(
-                    artworkURL: state.track?.artworkURL,
-                    localArtwork: localArtworkImage,
-                    cornerRadius: 0,
-                    placeholderSize: 28,
-                    accent: accent,
-                    showPlaceholderIcon: false
-                )
-                .opacity(0.28)
-                .blur(radius: 26)
-                .scaleEffect(1.18)
-                Color.black.opacity(0.42)
-            }
-            .allowsHitTesting(false)
-        }
-        .glassEffect(.regular, in: shape)
-        .clipShape(shape)
-        .overlay {
-            shape
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.34), Color.white.opacity(0.08), Color.clear],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
-                )
-                .allowsHitTesting(false)
-        }
     }
 
     private var bpmAndTempoStrip: some View {
@@ -1054,11 +1064,7 @@ private struct DeckArtworkView: View {
                     .foregroundStyle(Color.white.opacity(0.48))
             }
         } else {
-            LinearGradient(
-                colors: [accent.opacity(0.14), Color.black.opacity(0.22)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Color.clear
         }
     }
 }
