@@ -10,6 +10,8 @@
 #                   "-" forces ad-hoc signing (used for public releases).
 #   LYRA_VERSION    CFBundleShortVersionString (default 1.0.0)
 #   LYRA_UNIVERSAL  1 = build a universal (arm64 + x86_64) binary
+#   LYRA_DEV_HOOKS  1 = compile the test hooks (LYRA_AUTOLOAD_A/B, LYRA_DEMO, …) into
+#                   an optimized build for local performance testing. Never set for releases.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,6 +27,9 @@ BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
 ARCH_FLAGS=()
 if [[ "${LYRA_UNIVERSAL:-0}" == "1" ]]; then
     ARCH_FLAGS=(--arch arm64 --arch x86_64)
+fi
+if [[ "${LYRA_DEV_HOOKS:-0}" == "1" ]]; then
+    ARCH_FLAGS+=(-Xswiftc -DLYRA_DEV_HOOKS)
 fi
 
 echo "▶ Building Lyra $VERSION ($CONFIG)..."

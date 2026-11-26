@@ -7,3 +7,4 @@ dist/
 DerivedData/
 GlassDeck.app/
 Lyra.app/
+.claude/worktrees/

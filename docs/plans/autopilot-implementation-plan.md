@@ -1,6 +1,6 @@
 # Autopilot DJ: implementation plan
 
-Status: **Phase A in progress** (swarm round 1). Owner: orchestrator (Claude Opus 5.5).
+Status: **Phase A merged** (swarm round 1, reviewed); Phase B next. Owner: orchestrator (Claude Opus 5.5).
 Builders: Claude Sonnet 5.5 agents, one per work package, each in its own git worktree.
 
 ## 1. Goal
@@ -267,6 +267,27 @@ Tests:
 - Smart order on 12 synthetic tracks yields a mean pair score ≥ 20% better than random order, with pins respected.
 - Every kind's recipe passes the validator.
 - R1, R2, R4, R6, R7 and R9 checks.
+
+## 4a. Phase A results (orchestrator review, merged to `main`)
+
+| WP | Result | Notes from review |
+|---|---|---|
+| WP1 beat grid and phrases | ✅ all targets met | BPM within ±0.001 on synthetic material; first beat within ~1 ms; drift tracked within 1.9 ms; a 6-minute track analyzes in 0.09 s (release). Known limits: downbeat is a heuristic on steady four-on-the-floor tracks with no arrangement change; 4/4 only; validated on synthetic audio and Apple Loops, not yet on full real tracks. |
+| WP2 key, energy, loudness | ✅ all targets met | BS.1770-4 within 0.2 LU. Key: 24/24 exact on synthetic material; relative major/minor confusion on ambiguous pop progressions (12/24). Energy score depends on absolute level, so recalibrate on real tracks in Phase B. Vocal presence is a heuristic. |
+| WP3 transition scheduler | ✅ all targets met | Automation is frame-exact (pieces split at breakpoints and events); zero allocations in render, measured with malloc counters; cancel holds values with no jump. Publish ordering is correct (finals written before the release store). |
+| WP4 drift reader and live tracking | ✅ except one target that was infeasible as specified | Reader holds 20 ms ± 5 ms with zero discards; tracker within ±0.05 BPM, phase ≤ 2.2 ms (synthetic). The PhaseLock "< 5 ms within 8 beats" target is physically impossible at the ±0.6% clamp (minimum 5.8 s). **Decision:** allow ±1.5% while the incoming deck is inaudible (pre-roll), ±0.6% once audible. |
+| WP5 planner | ✅ all in-scope targets met | All 9 kinds validate across 1,944 builds; R1, R2, R4, R6, R7, R8 and R9 enforced; smart order runs in 8 ms for 200 tracks (release). |
+
+Merged result: 163 tests pass, 0 warnings (debug and release, clean build).
+Audio-thread profile with two YouTube decks streaming: ~1% of samples in Lyra code (renderMaster plus analyzers).
+
+**Contract decisions from the review (applied in Phase B):**
+1. **Half- and double-time matching.** Add `TempoPlan.incomingBeatRatio` (1, 2 or 0.5) so these pairs can be beat-matched instead of falling back to an echo-out (WP5 request).
+2. **Lane baseline semantics.** The controller **normalizes both decks before arming**: outgoing at unity (fader 1, EQ 1, filter 0, FX wet 0), incoming muted with neutral EQ. The scheduler's baseline capture then equals what the planner assumes.
+3. **Beat axis.** It's the audio clock at the outgoing deck's start tempo (constant `framesPerBeat`). For `tempoRampBlend`, lanes follow the clock, and the next transition models the changed outgoing rate.
+4. **Spinback.** Local decks need `LocalDeckPlayer` rates down to 0.1 during automation (the clamp is currently 0.5). Tap (YouTube) outgoing decks never get `.spinback`; the selector substitutes echo-out or a brake FX.
+5. **Crossfader curve.** The controller sets `.sharpCut` for the duration of a transition (recipes centre at 0.5 and expect both decks at full level), then restores the user's curve.
+6. **UI state sync.** On `finished`/`cancelled`, the app must adopt `finalParams` before its next `updateDeckParams` call, or stale UI params will undo the transition's end state.
 
 ## 5. Phase B: integration (after the Phase A review gate)
 

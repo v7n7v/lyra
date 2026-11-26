@@ -34,12 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installTerminationSignalHandlers()
-        #if DEBUG
+        #if DEBUG || LYRA_DEV_HOOKS
         startSnapshotHookIfRequested()
         #endif
     }
 
-    #if DEBUG
+    #if DEBUG || LYRA_DEV_HOOKS
     private var snapshotTimer: Timer?
 
     /// Debug-only hook: LYRA_SNAPSHOT_DIR=<dir> writes a PNG of the main window

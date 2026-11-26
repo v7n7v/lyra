@@ -192,7 +192,7 @@ public final class StudioViewModel: ObservableObject {
         castManager.attachEngine(engine)
         castManager.startDiscovery()
 
-        #if DEBUG
+        #if DEBUG || LYRA_DEV_HOOKS
         // Debug-only test hooks (compiled out of release builds):
         //   LYRA_AUTOLOAD_A / LYRA_AUTOLOAD_B=<audio file>  load + play a local file
         //   LYRA_AUTOPLAY=1                                      press play on loaded decks
