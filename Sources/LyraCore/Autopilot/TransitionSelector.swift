@@ -35,6 +35,9 @@ public struct TransitionConstraints: Sendable, Equatable {
     public var maxLengthBeats: Double = 32
     /// Inaudible pre-roll for the incoming deck.
     public var preRollBeats: Double = 8
+    /// Earliest track time (seconds) of the incoming entry phrase. A streaming incoming deck needs room to
+    /// start early and muted so its live beat tracker and phase lock settle before it is heard (0 = no limit).
+    public var minimumIncomingEntrySeconds: Double = 0
     public init() {}
 }
 
@@ -139,7 +142,8 @@ public enum TransitionSelector {
                             constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate)
         var layout = RecipeFactory.layout(kind: choice.kind, lengthBeats: choice.lengthBeats)
         var mix = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: layout,
-                                      minimumConfidence: constraints.minimumGridConfidence)
+                                      minimumConfidence: constraints.minimumGridConfidence,
+                                      minimumIncomingEntrySeconds: constraints.minimumIncomingEntrySeconds)
 
         // A blend needs a beat-matched mix point. If the tracks are too short, shorten, then fall back.
         if isBlend(choice.kind), !mix.isBeatMatched {
@@ -147,7 +151,8 @@ public enum TransitionSelector {
             for length in [16.0, 8.0] where length < choice.lengthBeats {
                 let candidate = RecipeFactory.layout(kind: choice.kind, lengthBeats: length)
                 let m = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: candidate,
-                                            minimumConfidence: constraints.minimumGridConfidence)
+                                            minimumConfidence: constraints.minimumGridConfidence,
+                                      minimumIncomingEntrySeconds: constraints.minimumIncomingEntrySeconds)
                 if m.isBeatMatched {
                     warnings.append("Shortened the \(choice.kind.rawValue) to \(Int(candidate.lengthBeats)) beats to fit the track")
                     choice.lengthBeats = candidate.lengthBeats
@@ -163,7 +168,8 @@ public enum TransitionSelector {
                                           reason: "fallback: the blend did not fit the tracks", features: choice.features)
                 layout = RecipeFactory.layout(kind: .echoOut, lengthBeats: 16)
                 mix = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: layout,
-                                          minimumConfidence: constraints.minimumGridConfidence)
+                                          minimumConfidence: constraints.minimumGridConfidence,
+                                      minimumIncomingEntrySeconds: constraints.minimumIncomingEntrySeconds)
             }
         }
 
@@ -176,7 +182,8 @@ public enum TransitionSelector {
                                        reason: "fallback: the planned recipe failed validation", features: choice.features)
             let cutLayout = RecipeFactory.layout(kind: .quickCut, lengthBeats: 4)
             let cutMix = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: cutLayout,
-                                             minimumConfidence: constraints.minimumGridConfidence)
+                                             minimumConfidence: constraints.minimumGridConfidence,
+                                      minimumIncomingEntrySeconds: constraints.minimumIncomingEntrySeconds)
             plan = assemble(choice: cut, layout: cutLayout, mix: cutMix, outgoing: outAnalysis, incoming: inAnalysis,
                             history: history, constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate,
                             warnings: plan.warnings + ["Recipe failed validation (\(plan.issues.first?.message ?? "")); using a quick cut"])

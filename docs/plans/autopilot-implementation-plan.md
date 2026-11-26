@@ -1,6 +1,6 @@
 # Autopilot DJ: implementation plan
 
-Status: **Phase A and Phase B merged** (reviewed, verified in the live app). Phase C next. Owner: orchestrator (Claude Opus 5.5).
+Status: **Phase A and Phase B merged** (reviewed, verified in the live app with local and YouTube tracks). Phase C next. Owner: orchestrator (Claude Opus 5.5).
 Builders: Claude Sonnet 5.5 agents, one per work package, each in its own git worktree.
 
 ## 1. Goal
@@ -467,12 +467,45 @@ Orchestrator wiring: `AnalysisService.trackRateProvider`, `queue.flush()` and `a
 Result: 238 tests pass; 0 warnings (debug and release).
 
 **Open follow-ups (Phase C or polish):**
-- **YouTube path not yet run live:** the stream pre-roll, phase lock and stall handling have only run against fakes.
+- ~~YouTube path not yet run live~~: done, see 5b.
 - **Half/double-time:** the planner never emits `incomingBeatRatio ≠ 1`.
 - **Spinback on stream decks:** add `TransitionConstraints.outgoingIsStreaming`, so the planner itself avoids spinback there (today the controller substitutes).
 - **UI faders don't animate during a transition:** expose the engine's live automated values.
 - **The deck's large BPM readout** uses the older overview estimate. Show the analysis BPM when it's available.
 - **Energy and key calibration** on real tracks; listening sessions with the user.
+
+### 5b. Live YouTube session (orchestrator, 2026-11-26)
+
+**Setup:** optimized build with dev hooks; YouTube Music tracks from the user's history (Ping Pong Hardwell Remix ≈130 BPM, Better Off Alone ≈135, Self Control ≈107); `LYRA_QUEUE` now accepts `yt=<videoID>|Title`; the log line carries per-deck position, duration, rate, live BPM and confidence, plus `Δphase` (the beat offset between two audible decks).
+
+**Bugs the live runs found, all fixed with regression tests:**
+1. **Paused YouTube loads never reported a duration**, so every pre-roll load timed out and the track was skipped. YouTube Music leaves the `<video>` without media while cued. The agent now falls back to `movie_player.getDuration()`, and autopilot waits up to 15 s for a cold agent.
+2. **Skips kept slipping a phrase**, by 75 s over four slips. A stream's live analysis wobbles (tenths of a BPM, confidence, phase) on every tick, which re-planned the skip each time. Inside the skip lead, each re-plan jumped to the next phrase. Now, inside 15 s of the mix, the plan is kept when only the analysis numbers changed.
+3. **YouTube reset the deck rate to 1.0** on play, buffering and state syncs. The agent now remembers the requested rate and re-applies it (a `ratechange` hook plus a poll check).
+4. **Rapid rate changes made the YouTube stream stutter** (5 s of track in 14 s). Rate commands to stream decks are throttled to at most every 0.5 s, and only for changes ≥ 0.1 %.
+5. **Output stalled when the monitor woke.** The engine never restarted after a device reset, and output went silent. The engine now restarts on `AVAudioEngineConfigurationChange`, and a 1 s watchdog restarts it if the render clock stops. The autopilot cancels and re-plans anything armed on the paused clock. Verified live with `LYRA_SIMULATE_OUTPUT_STALL` (recovered in about 2 s).
+6. **Live analyses stored without a duration** broke the planner's entry rule; the controller now fills in the deck's duration.
+
+**What worked as designed:**
+- the live tracker locked onto running tracks (130/135/107 BPM at 0.8–1.0 confidence);
+- quick cuts were chosen for large tempo gaps (107 → 135) and echo outs for small ones;
+- deck swaps happened on time;
+- load failures fell back to skipping the track.
+
+**Decision 7 (beat-matched blends into streams are off by default).** In four EQ-blend runs between YouTube decks, the incoming deck was −0.5…+0.5 beat out of phase when it became audible. Two causes:
+- WebKit's start latency is unpredictable.
+- The incoming live tracker can't lock during a beatless intro (it read 120–179 BPM on a 130 BPM deck at 0.2–0.7 confidence). Once real beats arrived, the lock pulled −0.40 → 0.00 within a second (run 7), but too late for the start of the blend.
+
+A flammed blend sounds worse than a clean echo out, so `AutopilotController.beatMatchStreamingIncoming = false`. The planner sees a streaming incoming track's grid at zero confidence: its tempo, key and energy still choose among echo out, filter wash and cut on the one, and the stream plays at its own tempo.
+- **Still beat-matched:** local incoming tracks, and streaming *outgoing* decks, whose tracker has been locked for minutes.
+- **Kept behind the flag:** the opt-in path. It enters the stream at a phrase ≥ 12 s in, for a muted run-up; the muted phase trim is widened to ±3 %; and it uses live phase only after a ±3 % tempo-agreement check.
+- **To turn it on by default:** a one-shot seek correction, measured over several seconds of confident beats before audibility, or a gate at the audible entry beat that switches to a filter wash when the lock isn't settled.
+
+Result: 242 tests pass; 0 warnings.
+
+**Apple Music research** (see `docs/research/apple-music-integration.md`):
+- **Shippable now:** importing Music.app playlists through `iTunesLibrary` and playing the user's DRM-free local files on the local decks.
+- **Not available:** streaming Apple Music into decks needs Apple's closed DJ-partner programme.
 
 ## 6. Phase C: polish (after Phase B)
 

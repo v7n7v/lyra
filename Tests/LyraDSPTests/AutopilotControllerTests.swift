@@ -670,6 +670,61 @@ final class AutopilotControllerTests: XCTestCase {
         XCTAssertEqual(beatsFromGrid, beatsFromGrid.rounded(), accuracy: 1e-3, "on the outgoing beat grid")
     }
 
+    /// Live session regression: a YouTube deck's live analysis jitters (tenths of a BPM, confidence, beat phase)
+    /// on every tick. That must not re-plan a skip onto the next phrase over and over (it slipped ~75 s live).
+    func testJitteringLiveAnalysisDoesNotKeepPushingASkipBack() async throws {
+        let rig = Rig()
+        let a = rig.add("StreamOut", local: false, duration: 246,
+                        analysis: makeAnalysis(bpm: 107, key: nil, duration: 246, confidence: 0.9, source: .live))
+        _ = rig.add("StreamIn", local: false, duration: 195,
+                    analysis: makeAnalysis(bpm: 135, key: nil, duration: 195, confidence: 0.9, source: .live))
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 30
+        for _ in 0..<3 { await rig.step(0.1) }
+
+        let skipPosition = rig.host.positionAt(.a)
+        rig.controller.skipToNext()
+        await rig.pump()
+        var tick = 0
+        let armed = await rig.run(timeout: 60) {
+            tick += 1
+            let wobble = Double(tick % 7) - 3                       // -3 … +3
+            rig.provider.live[a.trackID] = makeAnalysis(bpm: 107 + wobble * 0.1, key: nil, duration: 246,
+                                                        firstBeat: 0.2 + wobble * 0.004,
+                                                        confidence: 0.85 + wobble * 0.02, source: .live)
+            return !rig.host.armRecords.isEmpty
+        }
+        XCTAssertTrue(armed, "skip must arm despite live jitter (log: \(rig.host.log.suffix(6)))")
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let positionAtStart = arm.positionOutgoing + Double(Int64(arm.startFrame) - Int64(arm.frame)) / 48000 * arm.rateOutgoing
+        let phrase = 32 * 60.0 / 107
+        XCTAssertLessThan(positionAtStart - skipPosition, phrase + 12,
+                          "it mixes at the nearest phrase after the skip, not several phrases later")
+    }
+
+    /// The output device was reset (a monitor waking) and the engine clock paused: an armed transition is
+    /// cancelled and the controller plans and arms again from the decks' current positions.
+    func testAudioClockInterruptionCancelsTheArmAndReplans() async throws {
+        let rig = Rig()
+        _ = localPair(rig)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        XCTAssertFalse(rig.host.log.contains("scheduler finished"))
+        let firstStart = try XCTUnwrap(rig.host.armRecords.first?.startFrame)
+
+        rig.controller.audioClockInterrupted()
+        XCTAssertEqual(rig.host.log.last(where: { $0 == "cancelTransition" }), "cancelTransition")
+        XCTAssertEqual(rig.controller.phase, .recovering(reason: "audio device reset"))
+
+        let rearmed = await rig.run(timeout: 60) { rig.host.armRecords.count >= 2 }
+        XCTAssertTrue(rearmed, "it arms again after the interruption (log: \(rig.host.log.suffix(6)))")
+        XCTAssertGreaterThan(try XCTUnwrap(rig.host.armRecords.last?.startFrame), firstStart - 1)
+        let finished = await rig.run(timeout: 120) { rig.host.log.contains("scheduler finished") }
+        XCTAssertTrue(finished, "and the re-planned transition completes")
+    }
+
     func testUserPauseHoldsAutopilotUntilPlaybackResumes() async throws {
         let rig = Rig()
         _ = localPair(rig)
@@ -802,8 +857,24 @@ final class AutopilotControllerTests: XCTestCase {
         return (a, b)
     }
 
+    /// Default policy (live tests): no beat-matched blend into a stream; the transition doesn't depend on its phase.
+    func testStreamingIncomingIsNotBeatMatchedByDefault() async throws {
+        let rig = Rig()
+        XCTAssertFalse(rig.controller.beatMatchStreamingIncoming)
+        _ = streamSetup(rig, bAnalysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64, source: .live))
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        let recipe = try XCTUnwrap(rig.host.armRecords.first?.recipe)
+        XCTAssertFalse(recipe.requiresBeatMatch, "\(recipe.kind) into a stream must not need beat-match")
+        XCTAssertFalse(TransitionSelector.isBlend(recipe.kind), "no blend into a stream: \(recipe.summary)")
+        XCTAssertEqual(recipe.tempo.incomingRate, 1, "the stream plays at its own tempo")
+    }
+
     func testStreamingIncomingGetsTempoRateAndPhaseLockCommands() async throws {
         let rig = Rig()
+        rig.controller.beatMatchStreamingIncoming = true      // the opt-in stream beat-match path
         // The stream's cached analysis has a 64-beat intro so there is room to lead (>12 s of audio).
         _ = streamSetup(rig, bAnalysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64))
         rig.host.streamPhaseOffsetBeats[.b] = 0.12            // the stream is audibly late/early by 0.12 beat
@@ -833,12 +904,15 @@ final class AutopilotControllerTests: XCTestCase {
         // Played about `latency + lead` ahead of the incoming start so it arrives on its position.
         let startFrameOfIncoming = Int64(arm.startFrame) - Int64(8 * arm.framesPerBeat)
         XCTAssertLessThan(Int64(playB.frame), startFrameOfIncoming)
-        // Corrections stay inside the clamps (±1.5% pre-roll, ±0.6% audible) around the tempo rate.
+        // Corrections stay inside the clamps (pre-roll, audible) around the tempo rate.
         let beat0Frame = arm.startFrame
         for r in bRates.dropFirst() {
             let rel = r.rate / incomingRate - 1
-            if r.frame >= beat0Frame { XCTAssertLessThanOrEqual(abs(rel), 0.0061, "audible clamp, rate \(r.rate)") }
-            else { XCTAssertLessThanOrEqual(abs(rel), 0.0151, "pre-roll clamp, rate \(r.rate)") }
+            if r.frame >= beat0Frame {
+                XCTAssertLessThanOrEqual(abs(rel), rig.controller.audibleLockTrim + 1e-4, "audible clamp, rate \(r.rate)")
+            } else {
+                XCTAssertLessThanOrEqual(abs(rel), rig.controller.inaudibleLockTrim + 1e-4, "pre-roll clamp, rate \(r.rate)")
+            }
         }
         // The stream was ahead (positive offset): the controller slowed it first.
         let firstCorrection = try XCTUnwrap(bRates.dropFirst().first)
@@ -849,6 +923,7 @@ final class AutopilotControllerTests: XCTestCase {
 
     func testStreamingPhaseErrorShrinksUnderControl() async throws {
         let rig = Rig()
+        rig.controller.beatMatchStreamingIncoming = true      // the opt-in stream beat-match path
         _ = streamSetup(rig, bAnalysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64))
         rig.host.streamPhaseOffsetBeats[.b] = 0.1
         await rig.startAndPlayFirst()
@@ -898,6 +973,7 @@ final class AutopilotControllerTests: XCTestCase {
 
     func testStalledStreamCancelsKeepsOutgoingPlayingRetriesThenSkips() async throws {
         let rig = Rig()
+        rig.controller.beatMatchStreamingIncoming = true      // the opt-in stream beat-match path
         let (_, b) = streamSetup(rig, bAnalysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64))
         let c = rig.add("Charlie", duration: 200, analysis: makeAnalysis(bpm: 128, key: "8A", firstPhrase: 32))
         await rig.startAndPlayFirst()

@@ -174,6 +174,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         stateLock.unlock()
 
         startCueEngineIfNeeded()
+        installInterruptionRecovery()
     }
 
     public func stop() {
@@ -183,6 +184,87 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         stateLock.lock()
         engineRunning = false
         stateLock.unlock()
+    }
+
+    // MARK: - Output interruption recovery
+
+    /// Called on the main queue after the engine restarted its output because the device was reset or
+    /// the render clock stopped (a monitor or TV waking, a device re-plugged, a sample-rate change).
+    /// The engine-frame clock paused during the gap: anything scheduled on it must be re-planned.
+    public var onAudioClockInterrupted: (@Sendable () -> Void)?
+    private var configurationObservers: [NSObjectProtocol] = []
+    private var watchdog: DispatchSourceTimer?
+    private var watchdogLastFrame: UInt64 = 0
+    private var watchdogStalledTicks = 0
+    private var lastRecoveryUptime: TimeInterval = 0
+
+    /// AVAudioEngine stops itself on a device configuration change and expects the client to restart it;
+    /// some resets (a DisplayPort/HDMI sink re-initialising) stop the render callback without a
+    /// notification, so a once-a-second watchdog also restarts the output if the clock stops advancing.
+    private func installInterruptionRecovery() {
+        guard configurationObservers.isEmpty else { return }
+        for engine in [masterEngine, cueEngine] {
+            let token = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recoverOutput() }
+            }
+            configurationObservers.append(token)
+        }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.watchdogTick() }
+        }
+        timer.resume()
+        watchdog = timer
+    }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// Test hook: stops the master output without a configuration notification, the way a DisplayPort
+    /// sink waking from sleep does, so the watchdog path can be exercised in the live app.
+    public func simulateSilentOutputStallForTesting() {
+        if masterEngine.isRunning { masterEngine.stop() }
+    }
+    #endif
+
+    @MainActor
+    private func watchdogTick() {
+        stateLock.lock()
+        let running = engineRunning
+        stateLock.unlock()
+        let frame = engineFrame
+        defer { watchdogLastFrame = frame }
+        guard running, frame == watchdogLastFrame else {
+            watchdogStalledTicks = 0
+            return
+        }
+        watchdogStalledTicks += 1
+        // Two silent seconds, and at most one attempt every 5 s while the device stays away.
+        if watchdogStalledTicks >= 2, ProcessInfo.processInfo.systemUptime - lastRecoveryUptime >= 5 {
+            watchdogStalledTicks = 0
+            recoverOutput()
+        }
+    }
+
+    @MainActor
+    private func recoverOutput() {
+        stateLock.lock()
+        let running = engineRunning
+        let masterDevice = masterDeviceID
+        stateLock.unlock()
+        guard running else { return }
+        lastRecoveryUptime = ProcessInfo.processInfo.systemUptime
+        if masterEngine.isRunning { masterEngine.stop() }
+        if let masterDevice {
+            // The chosen device may have vanished; then the engine follows the system default.
+            try? applyOutputDevice(masterDevice, to: masterEngine)
+        }
+        masterEngine.prepare()
+        try? masterEngine.start()
+        if cueEngine.isRunning { cueEngine.stop() }
+        startCueEngineIfNeeded()
+        onAudioClockInterrupted?()
     }
 
     // MARK: - Deck control

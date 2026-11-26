@@ -34,6 +34,15 @@ extension StudioViewModel {
         let controller = autopilot
         controller.host = self
         controller.analysis = analysisService
+        // The output device was reset (e.g. a monitor waking): the engine restarted itself, and anything
+        // the autopilot scheduled on the paused engine clock has to be planned again.
+        engine.onAudioClockInterrupted = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.autopilot.audioClockInterrupted()
+                self.statusMessage = "Audio output was interrupted and has been restarted"
+            }
+        }
         analysisService.trackPositionProvider = { [weak self] deck in
             guard let self else { return nil }
             return MainActor.assumeIsolated {
@@ -321,8 +330,9 @@ extension StudioViewModel: AutopilotDeckHost {
         )
         let generation = deckLoadGeneration[deck] ?? 0
 
-        // Wait (up to 8 s) until the agent reports this video with a known duration.
-        let deadline = CACurrentMediaTime() + 8
+        // Wait (up to 15 s: a cold agent first has to load YouTube Music) until the agent
+        // reports this video with a known duration.
+        let deadline = CACurrentMediaTime() + 15
         while CACurrentMediaTime() < deadline {
             guard deckLoadGeneration[deck] == generation else { return false }
             if agentReportedVideoID[deck] == videoID, telemetry.playhead(for: deck).duration > 0 { return true }

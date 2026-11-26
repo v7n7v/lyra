@@ -68,8 +68,16 @@ public final class AutopilotController: ObservableObject {
     /// A load that has not returned after this long is abandoned and the item skipped (R10).
     public var loadTimeoutSeconds: Double = 25
     /// Phase-lock trim limits: wider while the incoming deck is inaudible (review decision).
-    public var inaudibleLockTrim: Double = 0.015
+    public var inaudibleLockTrim: Double = 0.03
     public var audibleLockTrim: Double = 0.006
+    /// Beat-matched blends INTO a streaming (YouTube) deck. Off by default: a stream's audio only exists
+    /// as it plays (WebKit start delay is unpredictable) and its live beat tracker can't lock on a beatless
+    /// intro, so in live tests the incoming entered anywhere from -0.5 to +0.5 beat out of phase. With it
+    /// off, streams come in with transitions that don't depend on their phase. Local incoming tracks
+    /// (exact grid and position) and streaming OUTGOING decks (long-locked tracker) still beat-match.
+    public var beatMatchStreamingIncoming = false
+    /// Shortest interval between rate commands to a streaming incoming deck (seconds).
+    public var streamRateUpdateInterval: Double = 0.5
 
     // MARK: Internal state
 
@@ -176,6 +184,27 @@ public final class AutopilotController: ObservableObject {
     }
 
     /// Starts the next transition as soon as musically possible (next phrase, shortened to 16 beats).
+    /// The engine's audio clock stopped and restarted (the output device was reset, e.g. a monitor
+    /// waking from sleep). Timing armed on engine frames before the gap is meaningless (stream decks
+    /// kept playing in real time), so cancel any armed or running transition and plan again from the
+    /// decks' current positions.
+    public func audioClockInterrupted() {
+        guard isEnabled, let host else { return }
+        let now = Double(host.engineFrame) / max(1, host.sampleRate)
+        let reason = "audio device reset"
+        if let a = active {
+            let snap = host.transitionSnapshot()
+            if snap.beat >= a.activationBeat, !snap.finished {
+                host.cancelTransition()
+                abortTransition(a, host: host, started: true, reason: reason, normalize: true, now: now)
+            } else if !snap.finished {
+                abortArmed(a, host: host, reason: reason, now: now)
+            }
+        } else {
+            prep = nil
+        }
+    }
+
     public func skipToNext() {
         guard isEnabled, let host else { return }
         if let a = active {
@@ -306,6 +335,7 @@ public final class AutopilotController: ObservableObject {
         var phaseLock: PhaseLockController?
         var lastPhaseLockTime: Double?
         var lastIncomingRate: Double?
+        var lastIncomingRateAt: Double = -.infinity
         var stall: (position: Double, since: Double)?
     }
 
@@ -602,7 +632,8 @@ public final class AutopilotController: ObservableObject {
         let key = makeKey(out: item, inc: next, outA: planOut, incA: planInc,
                           rate: rate, bothLocal: bothLocal, strip: strip, skip: skipRequested)
 
-        if prep == nil || prep?.key != key || prep?.outgoing != deck {
+        if prep == nil || prep?.key != key || prep?.outgoing != deck,
+           !keepPlanDespiteAnalysisJitter(newKey: key, deck: deck, positionSeconds: pos.current, rate: rate, sampleRate: sr) {
             let plan = makePlan(out: item, inc: next, outA: planOut, incA: planInc,
                                 outDuration: pos.duration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
                                 rate: rate, bothLocal: bothLocal)
@@ -611,7 +642,9 @@ public final class AutopilotController: ObservableObject {
                          outgoingAnalysis: planOut, incomingAnalysis: planInc,
                          skip: skipRequested, trackSecondsPerBeat: spb, settingsKey: settingsKey())
             if skipRequested {
-                p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate, leadWall: skipLeadSeconds,
+                // A streaming incoming deck also needs its muted run-up before the start beat.
+                p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate,
+                                leadWall: skipLeadSeconds + streamLeadWall(p),
                                 duration: pos.duration, pullEarlier: true)
             }
             prep = p
@@ -670,6 +703,27 @@ public final class AutopilotController: ObservableObject {
             let seconds = (max(0, geometry.toBeatZero) * 10).rounded() / 10
             publish(.playing(secondsToMix: seconds), now: now)
         }
+    }
+
+    /// Wall seconds before activation inside which a plan is no longer rebuilt just because the analysis moved.
+    private static let analysisFreezeSeconds: Double = 15
+
+    /// A streaming deck's live analysis wobbles (tenths of a BPM, confidence, beat phase) on every tick.
+    /// Close to the mix, rebuilding the plan for that would retime it, and a skip retimed inside its lead
+    /// jumps to the next phrase, again and again. Keep the plan when only the analysis numbers changed
+    /// (same tracks, settings and mode, analysis neither appearing nor disappearing) and the mix is near.
+    /// Beat alignment at arm time comes from the live beat, so the frozen plan stays accurate.
+    private func keepPlanDespiteAnalysisJitter(newKey: PlanKey, deck: DeckID, positionSeconds: Double,
+                                               rate: Double, sampleRate: Double) -> Bool {
+        guard let p = prep, p.outgoing == deck else { return false }
+        var old = p.key
+        guard old.out.present == newKey.out.present, old.out.source == newKey.out.source,
+              old.inc.present == newKey.inc.present, old.inc.source == newKey.inc.source else { return false }
+        old.out = newKey.out
+        old.inc = newKey.inc
+        guard old == newKey else { return false }
+        let g = computeGeometry(p, positionSeconds: positionSeconds, rate: rate, sampleRate: sampleRate)
+        return g.toActivation > -0.25 && g.toActivation <= Self.analysisFreezeSeconds
     }
 
     private struct Geometry {
@@ -741,7 +795,10 @@ public final class AutopilotController: ObservableObject {
 
     private func plannerTrack(_ item: QueueItem, analysis a: TrackAnalysis?, duration: Double) -> PlannerTrack {
         let d = duration > 0 ? duration : (item.durationSeconds ?? a?.durationSeconds ?? 0)
-        return PlannerTrack(id: item.trackID, title: item.title, artist: item.artist, durationSeconds: d, analysis: a)
+        // Live (YouTube) analyses are often stored before the stream reported its duration.
+        var analysis = a
+        if let current = analysis, current.durationSeconds <= 0, d > 0 { analysis?.durationSeconds = d }
+        return PlannerTrack(id: item.trackID, title: item.title, artist: item.artist, durationSeconds: d, analysis: analysis)
     }
 
     private func makePlan(out: QueueItem, inc: QueueItem, outA: TrackAnalysis?, incA: TrackAnalysis?,
@@ -749,8 +806,20 @@ public final class AutopilotController: ObservableObject {
         var constraints = TransitionConstraints()
         constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
         constraints.maxLengthBeats = skipRequested ? 16 : max(8, min(32, settings.preferredLengthBeats))
+        var incPlanned = incA
+        if !inc.source.isLocal {
+            if beatMatchStreamingIncoming {
+                // A stream entering at its very first phrase would start ~0 s before it is heard: no time for
+                // its live beat tracker or the phase lock (live session: a steady 0.4-beat flam).
+                constraints.minimumIncomingEntrySeconds = streamLeadSeconds
+            } else {
+                // Default: no beat-matched blend into a stream (see `beatMatchStreamingIncoming`). Its tempo,
+                // key and energy still shape the choice (echo out, filter wash, cut on the one).
+                incPlanned?.grid?.confidence = 0
+            }
+        }
         let from = plannerTrack(out, analysis: outA, duration: outDuration)
-        let to = plannerTrack(inc, analysis: incA, duration: incDuration)
+        let to = plannerTrack(inc, analysis: incPlanned, duration: incDuration)
         let plan = TransitionSelector.plan(from: from, to: to, style: settings.style, history: history, arc: settings.arc,
                                            constraints: constraints, outgoingPlaybackRate: rate)
         // Decision 4: a streaming outgoing deck can't be spun back. Re-plan without grids (an echo out).
@@ -1051,6 +1120,7 @@ public final class AutopilotController: ObservableObject {
             if abs(wanted - host.position(a.incoming).current) > 0.03 { host.seek(a.incoming, to: wanted) }
             host.setRate(a.incoming, incomingRate)
             a.lastIncomingRate = incomingRate
+            a.lastIncomingRateAt = now
             host.setPlaying(a.incoming, true)
             a.streamStarted = true
             a.streamStartedAt = now
@@ -1084,8 +1154,7 @@ public final class AutopilotController: ObservableObject {
             pl.configuration.maxTrim = inaudible ? inaudibleLockTrim : audibleLockTrim
             let dt = max(0, now - (a.lastPhaseLockTime ?? now))
             if dt > 0,
-               let outPhase = heardPhase(host, deck: a.outgoing, item: a.outgoingItem, analysis: a.outgoingAnalysis, now: now),
-               let inPhase = heardPhase(host, deck: a.incoming, item: a.incomingItem, analysis: a.incomingAnalysis, now: now) {
+               let (outPhase, inPhase) = pairedPhases(host, a) {
                 let effectiveOut = outBPM * host.playbackRate(a.outgoing)
                 lockedRate = pl.update(outgoingPhase: outPhase, incomingPhase: inPhase / max(0.01, plan.recipe.tempo.incomingBeatRatio),
                                        outgoingBPM: effectiveOut, incomingBPM: inBPM, dt: dt)
@@ -1094,20 +1163,43 @@ public final class AutopilotController: ObservableObject {
             a.phaseLock = pl
         }
         let desired = lockedRate ?? snap.requestedIncomingRate
-        if let rate = desired, abs(rate - (a.lastIncomingRate ?? 0)) > 1e-4 {
+        // YouTube's player stutters when its rate changes many times a second: at most every
+        // `streamRateUpdateInterval` and only for a change of 0.1 % or more.
+        if let rate = desired, let last = a.lastIncomingRate,
+           abs(rate - last) >= 0.001, now - a.lastIncomingRateAt >= streamRateUpdateInterval {
             host.setRate(a.incoming, rate)
             a.lastIncomingRate = rate
+            a.lastIncomingRateAt = now
         }
     }
 
-    /// Fractional beat position (0..<1) of a deck as heard on the engine clock, or nil when unknown.
-    private func heardPhase(_ host: AutopilotDeckHost, deck: DeckID, item: QueueItem, analysis a: TrackAnalysis?, now: Double) -> Double? {
-        if host.isLocal(deck) {
-            guard let grid = a?.grid, grid.bpm > 0 else { return nil }
-            let beats = grid.beatIndex(at: host.position(deck).current)
-            return beats - beats.rounded(.down)
-        }
+    /// Beat phases (0..<1) of the outgoing and incoming decks for the phase lock: grid + exact position on
+    /// local decks, the (tempo-checked) live beat on streams. A stream's reported position is too coarse to
+    /// steer on (live session: the lock swung between its clamps and the stream stuttered), so a stream
+    /// without a trustworthy live beat yields nil and the deck simply holds its tempo-matching rate.
+    private func pairedPhases(_ host: AutopilotDeckHost, _ a: Active) -> (Double, Double)? {
+        guard let o = livePhase(host, deck: a.outgoing, analysis: a.outgoingAnalysis),
+              let i = livePhase(host, deck: a.incoming, analysis: a.incomingAnalysis) else { return nil }
+        return (o, i)
+    }
+
+    /// Phase from the deck's beat grid and its (reported) track position.
+    private func gridPhase(_ host: AutopilotDeckHost, deck: DeckID, analysis a: TrackAnalysis?) -> Double? {
+        guard let grid = a?.grid, grid.bpm > 0, grid.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return nil }
+        let beats = grid.beatIndex(at: host.position(deck).current)
+        return beats - beats.rounded(.down)
+    }
+
+    /// Phase from the live beat tracker, only while it is confident and its tempo agrees (±3 %) with what the
+    /// deck should be playing. Beatless intros make the tracker guess wildly (live session: 120…179 BPM on a
+    /// 130 BPM deck), and steering on those guesses throws the lock off by up to half a beat.
+    private func livePhase(_ host: AutopilotDeckHost, deck: DeckID, analysis a: TrackAnalysis?) -> Double? {
+        if host.isLocal(deck) { return gridPhase(host, deck: deck, analysis: a) }
         guard let live = host.liveBeat(deck), live.confidence >= 0.5, live.bpm > 0 else { return nil }
+        if let grid = a?.grid, grid.bpm > 0 {
+            let expected = grid.bpm * max(0.1, host.playbackRate(deck))
+            guard abs(live.bpm / expected - 1) <= 0.03 else { return nil }
+        }
         let sr = max(1, host.sampleRate)
         let elapsed = Double(host.engineFrame) - Double(live.beatEngineFrame)
         let beats = elapsed / (sr * 60.0 / live.bpm)

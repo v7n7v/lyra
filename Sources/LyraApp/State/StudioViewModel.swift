@@ -234,16 +234,24 @@ public final class StudioViewModel: ObservableObject {
         let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
             .compactMap { deck, key in env[key].map { (deck, $0) } }
             .filter { FileManager.default.fileExists(atPath: $0.1) }
-        //   LYRA_QUEUE=<path>:<path>:…      replace the queue with these local files
+        //   LYRA_QUEUE=<entry>:<entry>:…    replace the queue; an entry is a local file path
+        //                                    or yt=<videoID>[|Title] for a YouTube track
         //   LYRA_AUTOPILOT_START=1           start autopilot once the queue is set
         //   LYRA_AUTOPILOT_SKIP_EVERY=<s>    call skipToNext() every s seconds (fast transition testing)
         //   LYRA_AUTOPILOT_LOG=1             log autopilot phase / plan changes to stderr
         if let list = env["LYRA_QUEUE"] {
-            let items = list.split(separator: ":").map(String.init)
-                .filter { FileManager.default.fileExists(atPath: $0) }
-                .map { QueueItem(source: .local(path: $0),
-                                 title: URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent,
-                                 artist: "Lyra Demo") }
+            let items: [QueueItem] = list.split(separator: ":").map(String.init).compactMap { entry in
+                if entry.hasPrefix("yt=") {
+                    let parts = entry.dropFirst(3).split(separator: "|", maxSplits: 1).map(String.init)
+                    guard let id = parts.first, Self.isValidYouTubeVideoID(id) else { return nil }
+                    return QueueItem(source: .youtube(videoID: id), title: parts.count > 1 ? parts[1] : id,
+                                     artist: "YouTube Music")
+                }
+                guard FileManager.default.fileExists(atPath: entry) else { return nil }
+                return QueueItem(source: .local(path: entry),
+                                 title: URL(fileURLWithPath: entry).deletingPathExtension().lastPathComponent,
+                                 artist: "Lyra Demo")
+            }
             let startAutopilot = env["LYRA_AUTOPILOT_START"] != nil
             let skipEvery = env["LYRA_AUTOPILOT_SKIP_EVERY"].flatMap(Double.init)
             Task { @MainActor [weak self] in
@@ -260,6 +268,14 @@ public final class StudioViewModel: ObservableObject {
                 }
             }
         }
+        //   LYRA_SIMULATE_OUTPUT_STALL=<s>   silently stop the master output after s seconds (watchdog test)
+        if let after = env["LYRA_SIMULATE_OUTPUT_STALL"].flatMap(Double.init) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(after))
+                FileHandle.standardError.write(Data("[dev] simulating a silent output stall\n".utf8))
+                self?.engine.simulateSilentOutputStallForTesting()
+            }
+        }
         if env["LYRA_AUTOPILOT_LOG"] != nil {
             Task { @MainActor [weak self] in
                 var last = ""
@@ -269,9 +285,22 @@ public final class StudioViewModel: ObservableObject {
                     let ap = self.autopilot
                     @MainActor func deckLine(_ d: DeckID) -> String {
                         let st = self.deckState(d)
-                        return "\(d.rawValue):\(st.track?.title ?? "-")\(st.isPlaying ? "▶" : "⏸")"
+                        var line = "\(d.rawValue):\(st.track?.title.prefix(24) ?? "-")\(st.isPlaying ? "▶" : "⏸")"
+                        line += String(format: "{%.0f/%.0fs r%.3f}", st.currentTime, st.duration, self.playbackRate(d))
+                        if let beat = self.liveBeat(d) {
+                            line += String(format: "[live %.0fbpm c%.1f]", beat.bpm, beat.confidence)
+                        }
+                        return line
                     }
-                    let line = "phase=\(ap.phase) plan=\(ap.planSummary ?? "-") next=\(ap.nextItem?.title ?? "-") \(deckLine(.a)) \(deckLine(.b))"
+                    var line = "phase=\(ap.phase) plan=\(ap.planSummary ?? "-") next=\(ap.nextItem?.title ?? "-") \(deckLine(.a)) \(deckLine(.b))"
+                    // Both decks audible with live beats: their beat offset (fraction of a beat, ±0.5).
+                    if self.deckState(.a).isPlaying, self.deckState(.b).isPlaying,
+                       let ba = self.liveBeat(.a), let bb = self.liveBeat(.b), ba.bpm > 0 {
+                        let framesPerBeat = 60 / ba.bpm * self.sampleRate
+                        var offset = (Double(bb.beatEngineFrame) - Double(ba.beatEngineFrame)) / framesPerBeat
+                        offset -= offset.rounded()
+                        line += String(format: " Δphase=%+.2f", offset)
+                    }
                     if line != last {
                         last = line
                         let stamp = String(format: "%.2f", Double(self.engine.engineFrame) / 48_000)

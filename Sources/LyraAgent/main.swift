@@ -30,6 +30,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     private var pendingStartSeconds: Double = 0
     private var cuePauseGuardUntil: Date = .distantPast
     private var hasAppliedInitialSeek = false
+    /// The rate the app asked for; re-applied when the page resets it (nil = leave the page alone).
+    private var desiredPlaybackRate: Double?
     private var lastPlaybackSignature = ""
     private var activityToken: NSObjectProtocol?
 
@@ -223,7 +225,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
           return {
             paused: !isPlaying,
             currentTime: el && isFinite(el.currentTime) ? el.currentTime : 0,
-            duration: el && isFinite(el.duration) ? el.duration : 0,
+            // A cued (paused) load leaves the <video> without media, so fall back to the
+            // player API, which knows the duration from the track's metadata.
+            duration: (el && isFinite(el.duration) && el.duration > 0) ? el.duration
+              : ((mp && typeof mp.getDuration === 'function' && isFinite(mp.getDuration())) ? mp.getDuration() : 0),
             playbackRate: el && isFinite(el.playbackRate) ? el.playbackRate : 1,
             title: title,
             artist: artistEl && artistEl.textContent ? artistEl.textContent.trim() : '',
@@ -239,6 +244,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                 let currentTime = (info["currentTime"] as? NSNumber)?.doubleValue ?? 0
                 let duration = (info["duration"] as? NSNumber)?.doubleValue ?? 0
                 let playbackRate = (info["playbackRate"] as? NSNumber)?.doubleValue ?? 1
+                if let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
+                    self.handle(.setPlaybackRate(want))
+                }
                 let title = (info["title"] as? String) ?? ""
                 let artist = (info["artist"] as? String) ?? ""
                 let artworkURL = info["artworkURL"] as? String
@@ -294,6 +302,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     func handle(_ command: AgentCommand) {
         switch command {
         case .loadYouTube(let videoID, let url, let autoPlay, let startSeconds):
+            desiredPlaybackRate = nil
             pendingAutoPlay = autoPlay
             pendingStartSeconds = max(0, startSeconds)
             hasAppliedInitialSeek = false
@@ -347,7 +356,26 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.currentTime=\(seconds);}")
 
         case .setPlaybackRate(let rate):
-            evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.playbackRate=\(rate);}")
+            guard rate.isFinite, rate > 0 else { return }
+            desiredPlaybackRate = rate
+            // YouTube Music's player puts the <video> rate back to its own (1.0) on play, buffering and
+            // state syncs. Remember the wanted rate in the page and re-apply it on every 'ratechange'
+            // (the poll below re-checks too, in case the element was swapped).
+            evaluate("""
+            (() => {
+              window.__lyraRate = \(rate);
+              const v = document.querySelector('#movie_player video, video.html5-main-video, video, audio');
+              if (!v) return;
+              if (!v.__lyraRateHook) {
+                v.__lyraRateHook = true;
+                v.addEventListener('ratechange', () => {
+                  const want = window.__lyraRate;
+                  if (want && Math.abs(v.playbackRate - want) > 1e-4) { v.playbackRate = want; }
+                });
+              }
+              if (Math.abs(v.playbackRate - \(rate)) > 1e-4) { v.playbackRate = \(rate); }
+            })();
+            """)
 
         case .setVolume(let volume):
             let clamped = min(1, max(0, volume))

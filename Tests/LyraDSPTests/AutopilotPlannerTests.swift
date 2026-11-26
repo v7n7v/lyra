@@ -330,6 +330,40 @@ final class AutopilotPlannerTests: XCTestCase {
         XCTAssertEqual(inBeat, 16)
     }
 
+    func testStreamingIncomingEntersAPhraseLateEnoughForAMutedRunUp() {
+        let out = analysis(bpm: 130)
+        let inc = analysis(bpm: 135, source: .live)
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 16)
+        guard case .beatMatched(_, _, let first, _) = MixPointFinder.find(outgoing: out, incoming: inc, layout: layout),
+              case .beatMatched(_, _, let late, let lateSeconds) = MixPointFinder.find(outgoing: out, incoming: inc, layout: layout,
+                                                                                       minimumIncomingEntrySeconds: 12) else {
+            return XCTFail("expected beat-matched mix points")
+        }
+        XCTAssertEqual(first, 0, "without the limit: the first phrase")
+        XCTAssertEqual(late, 32, "the first phrase start at or after 12 s (beat 32 at 135 BPM = 14.4 s)")
+        XCTAssertGreaterThanOrEqual(lateSeconds, 12)
+
+        // The selector forwards the constraint, and the recipe's muted pre-roll starts well into the track.
+        var constraints = TransitionConstraints()
+        constraints.maxSyncRange = 0.08
+        constraints.minimumIncomingEntrySeconds = 12
+        let plan = TransitionSelector.plan(from: track("o", out), to: track("i", inc), style: .classic, history: [], arc: .steady,
+                                           constraints: constraints, outgoingPlaybackRate: 1)
+        XCTAssertTrue(plan.mixPoint.isBeatMatched)
+        XCTAssertGreaterThan(plan.incomingStartSeconds, 8, "room for the stream to run muted before its start beat")
+
+        // As stored live: no phrase map and no duration yet. The limit still applies (first downbeat >= 12 s).
+        var bare = TrackAnalysis(source: .live, durationSeconds: 0,
+                                 grid: BeatGrid(bpm: 135, firstBeatSeconds: 0.14, confidence: 0.99))
+        bare.phrases = nil
+        guard case .beatMatched(_, _, let bareBeat, let bareSeconds) = MixPointFinder.find(
+            outgoing: out, incoming: bare, layout: layout, minimumIncomingEntrySeconds: 12) else {
+            return XCTFail("expected a beat-matched mix point")
+        }
+        XCTAssertGreaterThanOrEqual(bareSeconds, 12)
+        XCTAssertEqual(bareBeat % 4, 0, "on a downbeat")
+    }
+
     func testMixPointOutroFartherFromEndAndTightFit() {
         // Outro starts early (beat 320): a 16-beat blend starts at the first phrase >= 304 -> 320.
         var out = analysis(bpm: 128)

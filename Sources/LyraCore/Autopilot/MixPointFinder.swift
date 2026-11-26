@@ -26,15 +26,18 @@ public enum MixPointFinder {
     /// before the end (snapped to an 8-bar boundary from the first downbeat when one is within 4 bars).
     /// Incoming: the first phrase start (or the first downbeat without a phrase map).
     /// Either grid missing or below `BeatGrid.minimumConfidenceForBeatmatch` returns `.nonBeatmatched`.
+    /// `minimumIncomingEntrySeconds` skips incoming phrase starts earlier than that track time, so a streaming
+    /// incoming deck can start early, muted, long enough for its live beat tracker and phase lock to settle.
     public static func find(outgoing: TrackAnalysis, incoming: TrackAnalysis, layout: RecipeLayout,
-                            minimumConfidence: Double = BeatGrid.minimumConfidenceForBeatmatch) -> MixPoint {
+                            minimumConfidence: Double = BeatGrid.minimumConfidenceForBeatmatch,
+                            minimumIncomingEntrySeconds: Double = 0) -> MixPoint {
         guard let outGrid = outgoing.grid, let inGrid = incoming.grid,
               outGrid.confidence >= minimumConfidence, inGrid.confidence >= minimumConfidence,
               outGrid.bpm > 0, inGrid.bpm > 0,
               let outBeat = outgoingMixBeat(outgoing, grid: outGrid, layout: layout) else {
             return fallback(outgoing: outgoing, incoming: incoming, layout: layout)
         }
-        let inBeat = incomingEntryBeat(incoming, grid: inGrid)
+        let inBeat = incomingEntryBeat(incoming, grid: inGrid, minimumSeconds: minimumIncomingEntrySeconds)
         return .beatMatched(outgoingBeat: outBeat, outgoingSeconds: outGrid.time(ofBeat: Double(outBeat)),
                             incomingBeat: inBeat, incomingSeconds: inGrid.time(ofBeat: Double(inBeat)))
     }
@@ -78,8 +81,20 @@ public enum MixPointFinder {
 
     // MARK: Incoming
 
-    static func incomingEntryBeat(_ track: TrackAnalysis, grid: BeatGrid) -> Int {
-        if let first = track.phrases?.phraseStartBeats.first(where: { $0 >= 0 }) { return first }
+    static func incomingEntryBeat(_ track: TrackAnalysis, grid: BeatGrid, minimumSeconds: Double = 0) -> Int {
+        let starts = track.phrases?.phraseStartBeats.filter { $0 >= 0 } ?? []
+        if minimumSeconds > 0 {
+            // The first phrase start late enough, as long as a 32-beat blend still fits before the end.
+            let latest = track.durationSeconds > 0 ? grid.beatIndex(at: track.durationSeconds) - 32 : .infinity
+            if let hit = starts.first(where: { grid.time(ofBeat: Double($0)) >= minimumSeconds && Double($0) <= latest }) {
+                return hit
+            }
+            if starts.isEmpty {
+                let beat = grid.nextDownbeat(atOrAfter: grid.beatIndex(at: minimumSeconds))
+                if Double(beat) <= latest { return beat }
+            }
+        }
+        if let first = starts.first { return first }
         return grid.nextDownbeat(atOrAfter: 0)
     }
 
