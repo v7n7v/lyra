@@ -11,6 +11,7 @@ public enum LibraryTab: String, CaseIterable, Identifiable {
     case youtubeMusic = "YouTube Music"
     case localFiles = "Local Files"
     case history = "Mix History"
+    case queue = "Queue"
 
     public var id: String { rawValue }
 }
@@ -108,6 +109,15 @@ public final class StudioViewModel: ObservableObject {
     private let engine = DualDeckAudioEngine()
     private let cueStore = CueStore()
     private let settingsStore = StudioSettingsStore()
+
+    // Autopilot (Phase B). `autopilot.host` is set by the AutopilotDeckHost conformance (B4).
+    public let queue = QueueModel(storageURL: LyraPaths.applicationSupport.appendingPathComponent("queue.json"))
+    public private(set) lazy var analysisService = AnalysisService(cueStore: cueStore, engine: engine)
+    public private(set) lazy var autopilot: AutopilotController = {
+        let controller = AutopilotController(queue: queue)
+        controller.analysis = analysisService
+        return controller
+    }()
 
     private var serverA: DeckIPCServer?
     private var serverB: DeckIPCServer?

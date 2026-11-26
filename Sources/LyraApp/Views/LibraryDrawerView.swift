@@ -650,6 +650,7 @@ public struct LibraryDrawerView: View {
                             case .youtubeMusic: youTubeTab
                             case .localFiles: localTab
                             case .history: historyTab
+                            case .queue: Text("Queue") // Phase B / B2 replaces with QueuePanelView
                             }
                         }
                         .frame(width: proxy.size.width, height: proxy.size.height)

@@ -1,6 +1,6 @@
 # Autopilot DJ: implementation plan
 
-Status: **Phase A merged** (swarm round 1, reviewed); Phase B next. Owner: orchestrator (Claude Opus 5.5).
+Status: **Phase A merged** (reviewed). **Phase B in progress** (swarm round 2). Owner: orchestrator (Claude Opus 5.5).
 Builders: Claude Sonnet 5.5 agents, one per work package, each in its own git worktree.
 
 ## 1. Goal
@@ -289,21 +289,162 @@ Audio-thread profile with two YouTube decks streaming: ~1% of samples in Lyra co
 5. **Crossfader curve.** The controller sets `.sharpCut` for the duration of a transition (recipes centre at 0.5 and expect both decks at full level), then restores the user's curve.
 6. **UI state sync.** On `finished`/`cancelled`, the app must adopt `finalParams` before its next `updateDeckParams` call, or stale UI params will undo the transition's end state.
 
-## 5. Phase B: integration (after the Phase A review gate)
+## 5. Phase B: integration (swarm round 2)
 
-- **AnalysisService** (LyraApp):
-  - Runs `TrackAnalyzer` (composition of WP1 + WP2, written by the orchestrator) on a background queue when a local file loads or is queued.
-  - Caches `TrackAnalysis` in `CueStore` (a new optional `analysis` field on `TrackMemory`, versioned).
-  - For YouTube decks, fills grid, energy and loudness from live analysis during pre-roll.
-- **Queue** (LyraApp): a set-list model (local URLs and YouTube video IDs), drag-reorder, Smart Order, pins, a "Queue playlist" import from YouTube Music pages (scrape `ytmusic-responsive-list-item-renderer` rows in the injected library script), and a per-deck "next up" slot.
-- **AutopilotController** (LyraApp), a state machine:
-  `idle → playing → preparing (T−45 s: load next on idle deck, cue-muted, analyze/lock) → armed (recipe compiled, start frame on phrase) → transitioning → swap → playing`.
-  - Fallbacks per R10.
-  - Track-end detection for both deck types.
-  - Forwards YouTube rate requests over IPC.
-  - Loudness auto-trim.
-- **UI:** a queue panel in the library drawer, Autopilot controls in the mixer (on/off, style Classic / Variety / Smart, length, energy arc), the now-transitioning recipe summary, and key/BPM/energy badges on decks and queue rows.
-- **Tests:** controller state-machine tests with fake decks; an end-to-end offline render of a 3-track local autopilot set, scored against R1–R10.
+Scaffold (orchestrator, committed before the swarm):
+- `Sources/LyraCore/Autopilot/AutopilotContracts.swift`: `QueueSource`, `QueueItem`, `AutopilotSettings`, `AutopilotPhase`, `AutopilotTransitionSnapshot`, `AutopilotLiveBeat`, and the protocols **`AutopilotDeckHost`** (decks + engine) and **`AutopilotAnalysisProviding`** (track knowledge). Frozen.
+- Stub classes with frozen public APIs: `QueueModel` (B2), `AutopilotController` (B3), `AnalysisService` (B1).
+- `StudioViewModel` already owns `queue`, `analysisService` and `autopilot`; `LibraryTab.queue` exists, with a placeholder view.
+- `TempoPlan.incomingBeatRatio` is added (review decision 1).
+
+Same common rules as Phase A (section 4). Additionally:
+- Only **B4** may launch the app. Others build and test only.
+- Each package owns exactly the files listed.
+
+### B1: Analysis pipeline and persistence
+Files:
+- `Sources/LyraDSP/Analysis/TrackAnalyzer.swift` (new);
+- `Sources/LyraDSP/Analysis/AnalysisService.swift`;
+- `Sources/LyraCore/Models.swift` (only `TrackMemory`: add `analysis: TrackAnalysis?`, decoding older JSON without it);
+- `Sources/LyraCore/CueStore.swift` (add `analysis(for:)` and `setAnalysis(trackID:title:artist:analysis:)`);
+- `Sources/LyraDSP/LocalDeckPlayer.swift` (only the playback-rate clamp: allow 0.1…1.5 for automation, decision 4);
+- `Tests/LyraDSPTests/AnalysisServiceTests.swift`.
+
+**`TrackAnalyzer.analyze(interleaved:frameCount:sampleRate:) -> TrackAnalysis`** (`.offline`):
+- one mono mixdown;
+- runs BeatGrid, then Phrase + Energy(with grid) + Key + Loudness concurrently (`DispatchQueue.concurrentPerform`);
+- stamps `TrackAnalysis.currentVersion`.
+
+**`AnalysisService`:**
+- **`analyze`** for local items:
+  - decode the file off the main actor at its native rate with AVAudioFile, chunked, as `LocalDeckPlayer.load` does;
+  - analyze, cache in memory and CueStore keyed by `trackID`;
+  - dedupe in-flight requests per trackID;
+  - at most 1 concurrent analysis at `.utility` QoS, so playback never stutters;
+  - skip work when a current-version result exists.
+- **`liveAnalysis`** for streaming decks: build a `.live` `BeatGrid` from `engine.liveBeatEstimate(for:)`:
+  - place it on the track timeline using `trackPositionProvider` and the live frame clock;
+  - confidence comes from the estimate;
+  - merge it with cached key/energy/loudness when present;
+  - store improved grids once confidence ≥ 0.75.
+- **`cachedAnalysis`**: memory, then CueStore, version-checked.
+
+Tests:
+- analysis of a synthetic WAV written to a temp file (grid, key, loudness present);
+- caching and dedupe (two concurrent calls → one decode);
+- version invalidation;
+- `TrackMemory` decoding of old JSON without `analysis`;
+- the live grid placed correctly from a fake estimate.
+
+### B2: Queue and playlist import
+Files:
+- `Sources/LyraCore/Autopilot/QueueModel.swift`;
+- `Sources/LyraApp/Views/QueuePanelView.swift` (new);
+- `Sources/LyraApp/Views/LibraryDrawerView.swift` (Queue tab, import, add-to-queue actions);
+- `Tests/LyraDSPTests/QueueModelTests.swift`.
+
+**`QueueModel`:**
+- full implementation of the frozen API;
+- JSON persistence at `storageURL` (atomic write, debounced ~0.5 s, tolerant decode);
+- `played` tracking;
+- `nextItem(after:)`;
+- `smartOrder(using:arc:)`: build `PlannerTrack`s from `cachedAnalysis`/`analyze` (local), run `SetPlanner.smartOrder` over **upcoming** items only, keep pins at their indices and keep played items where they are.
+
+**`QueuePanelView`:**
+- a row per item: art, title, artist, duration, key (Camelot) and BPM badges when analysis is cached, played items dimmed, pin toggle;
+- drag to reorder, delete, clear;
+- a "Smart Order" button with an energy-arc menu;
+- the item playing now highlighted (match `trackID` against `viewModel.deckA/B.track?.id`);
+- hardware styling via `hardwarePanel`, `hardwarePill`, `hardware3DKeycap`, `ledLegend` and `HardwareSegmented`;
+- no glass.
+
+**`LibraryDrawerView`:**
+- show `QueuePanelView` for `.queue`, and add a Queue dock tab;
+- local files: an "Add to Queue" action (context menu and button);
+- YouTube Music: an injected-script action `queueItems` that scrapes playlist and album pages (`ytmusic-responsive-list-item-renderer` rows: video ID from the `watch?v=` link, title, artist, duration), plus a "Queue Playlist" button in the crate toolbar that asks the active pane's script to send them;
+- validate in Swift: same-origin check (the existing bridge guard), `StudioViewModel.isValidYouTubeVideoID`, cap 500 items;
+- per-item "Add to Queue" in the existing YouTube item context menu.
+
+Tests: add, move, remove, pin, clear; persistence round-trip with corrupt-file tolerance; `nextItem` skipping played items; Smart Order respecting pins and played items, with a fake analysis provider.
+
+### B3: AutopilotController
+Files:
+- `Sources/LyraCore/Autopilot/AutopilotController.swift`;
+- move `Sources/LyraDSP/Analysis/PhaseLockController.swift` to `Sources/LyraCore/Autopilot/PhaseLockController.swift` (`git mv`; it is pure; the Core controller needs it), updating imports in its existing tests;
+- `Tests/LyraDSPTests/AutopilotControllerTests.swift`.
+
+Time base is the **host's audio clock** (`engineFrame / sampleRate`); never `Date()`. That makes it deterministic in tests.
+
+Its own 10 Hz `Timer` while enabled calls `tick()`; tests call `tick()` directly.
+
+State machine, per tick:
+1. **Outgoing.** The playing deck; if both are playing (mid-transition), the transition owner. If nothing is playing and the queue has items: load the first upcoming item on deck A (local items are analyzed first), play it, mark it played → `.playing`.
+2. **Plan.** When the outgoing analysis is known and a next item exists: build `PlannerTrack`s (offline analysis for local items, `liveAnalysis` for streams) and call `TransitionSelector.plan` with `settings.style`, the energy arc, `preferredLengthBeats` and `TransitionConstraints(maxSyncRange: localSyncRange when both decks are local, else 0.08)`. Keep the variety memory across transitions. Re-plan when inputs change (a live grid improves, settings change).
+3. **Preroll.** At `secondsToMix ≤ prerollSeconds`: `host.load(next, on: idle, startAt: plan.incomingStartSeconds, autoPlay: false)` → `.preparing`.
+   - **Local incoming:** positioned exactly; the scheduler starts it at `incomingStartBeat`.
+   - **Streaming incoming:** start it playing muted (prepareForTransition keeps it silent) so live beat tracking runs. Set its rate to `tempo.incomingRate`, then phase-lock with `PhaseLockController`: ±1.5% clamp while inaudible, ±0.6% once audible (review decision). Use `liveBeat` for both decks.
+   - **Loudness:** `setTrim` the incoming deck to `targetLUFS − integratedLUFS` (clamped ±12 dB) when loudness is known.
+4. **Arm.** About 2 beats before `incomingStartBeat`: call `prepareForTransition(outgoing:)` and compute:
+   - `framesPerBeat = sampleRate · 60 / (gridBPM · outgoingRate)`;
+   - `startFrame = engineFrame + (outgoingStartSeconds − currentTrackSeconds) / outgoingRate · sampleRate`;
+   - then `startTransition` → `.armed`. For a non-beatmatched plan, arm at its seconds-based start.
+5. **Transition.** `.transitioning`: forward `requestedOutgoing/IncomingRate` to tap decks via `setRate`.
+   - **On finished:** `adoptTransitionFinalState()`, `restoreAfterTransition()`, stop and park the old outgoing deck, mark the new item played; the incoming deck becomes the outgoing one.
+6. **Fallbacks (R10).**
+   - **Load failure:** skip the item (log the reason in `.recovering`) and try the following one.
+   - **Outgoing within 20 s of its end with nothing armed:** emergency `quickCut`/`echoOut` to whatever is loaded, else let it end → `.waitingForTracks`.
+   - **Stalled streaming incoming** (its position not advancing for 3 s while it should play): cancel, keep the outgoing playing, retry or skip.
+   - **The user pauses the outgoing deck:** autopilot pauses (stays enabled, `.recovering("paused by user")`) until playback resumes.
+7. **`stop()`** cancels any running transition (values held), stops the timer → `.off`. **`skipToNext()`** plans with the nearest upcoming phrase (or now, for non-beatmatched) and a 16-beat length.
+
+Tests (fake host simulating two decks on an advancing audio clock, plus a fake analysis provider):
+- a local→local transition armed at the planned phrase start (startFrame within ±1 frame);
+- queue advance and `markPlayed`;
+- load-failure skip;
+- end-of-queue → `.waitingForTracks`;
+- streaming incoming path: rate set, phase-lock commands issued;
+- `stop()` cancels;
+- `skipToNext`;
+- user pause;
+- stalled stream fallback;
+- settings change re-plans.
+
+Stretch goal: an engine-backed end-to-end test (`DualDeckAudioEngine.renderOfflineForTesting` + temp WAVs) checking R1/R3/R8 on a 3-track local set.
+
+### B4: App glue and controls
+Files:
+- `Sources/LyraApp/State/StudioViewModel.swift` (any change needed; prefer a new file `Sources/LyraApp/State/StudioViewModel+Autopilot.swift` for the conformance, relaxing `private` to internal where needed);
+- `Sources/LyraApp/Views/MixerCenterView.swift`;
+- `Sources/LyraApp/Views/DeckView.swift`;
+- `Sources/LyraCore/StudioSettings.swift` (persist `AutopilotSettings`, decoding old files without it);
+- `Sources/LyraApp/LyraStudioApp.swift` (Autopilot menu items, ⌘⇧A toggle).
+
+**Host conformance:** `StudioViewModel: AutopilotDeckHost` implementing every method on the real engine and decks.
+- `load` uses the existing `loadLocalFile` / `loadYouTubeTrack`; YouTube waits for the agent to report the video (≤ 8 s) before returning.
+- `prepareForTransition` applies decisions 2 and 5; `restoreAfterTransition` restores the curve.
+- `adoptTransitionFinalState` copies `engine.transitionStatus().finalParams` into deck and master state (and `liveDeckParams`) without pushing stale values.
+- `liveBeat` maps `engine.liveBeatEstimate` from the live frame clock to `engineFrame` (they advance together; offset = `engineFrame − liveFrameCounter`) and to track seconds.
+- `setRate` goes through the existing rate path (IPC for YouTube).
+- `setTrim` goes through `updateDeckParams`.
+- At `start()`: set `autopilot.host = self` and `analysisService.trackPositionProvider`.
+- Kick off `analysisService.analyze` in the background when a local file loads.
+
+**Controls:**
+- In the mixer: an Autopilot row in the existing fixed-height performance area (the card size must not change):
+  - an AUTO keycap with a green LED when enabled;
+  - style Classic / Variety / Smart (`HardwareSegmented`);
+  - 16/32-beat length;
+  - an energy-arc menu;
+  - a Skip ⏭ keycap;
+  - a one-line readout of `planSummary`, or the phase (countdown to the mix, "Preparing …", "Mixing 12/32").
+  - Keep the existing manual Auto-Mix working when autopilot is off.
+- On decks: Camelot key and analysis-BPM badges (from cached analysis), and a "NEXT" LED badge on the idle deck when autopilot has prepared it.
+- Settings persist through `StudioSettings`.
+
+**Verify in the app:** run `LYRA_DEV_HOOKS=1 ./Scripts/bundle_app.sh release` with `LYRA_SNAPSHOT_DIR`, `LYRA_AUTOLOAD_A/B` and the two demo tracks. Confirm the controls render at 1320×840 and 1720×1100, with no overlap and the card size constant. Always stop the app with `kill -TERM`.
+
+### Merge order and gate
+B1 → B2 → B3 → B4. Then the orchestrator wires anything left, runs the full build and tests, and runs an **in-app autopilot session** on local demo tracks (snapshots plus log of phases, start frames and recipe summaries) before reporting.
 
 ## 6. Phase C: polish (after Phase B)
 

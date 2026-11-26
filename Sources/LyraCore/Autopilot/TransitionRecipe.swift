@@ -114,11 +114,16 @@ public struct TempoPlan: Codable, Sendable, Equatable {
     /// For `.tempoRampBlend`: glide the outgoing deck's rate toward the incoming
     /// tempo over the blend instead of jumping the incoming.
     public var rampOutgoingToRate: Double?
+    /// Incoming beats per transition beat: 1 normally, 2 when the incoming track is
+    /// matched at double time, 0.5 at half time (review decision 1).
+    public var incomingBeatRatio: Double
 
-    public init(incomingRate: Double, returnToNativeBeats: Double = 0, rampOutgoingToRate: Double? = nil) {
+    public init(incomingRate: Double, returnToNativeBeats: Double = 0, rampOutgoingToRate: Double? = nil,
+                incomingBeatRatio: Double = 1) {
         self.incomingRate = incomingRate
         self.returnToNativeBeats = returnToNativeBeats
         self.rampOutgoingToRate = rampOutgoingToRate
+        self.incomingBeatRatio = incomingBeatRatio
     }
 }
 
