@@ -632,4 +632,147 @@ final class GlassDeckDSPTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(out[0], Float(totalFrames - 2048))
         XCTAssertEqual(out[1], -out[0], accuracy: 1e-6)
     }
+
+    // MARK: - GlassDeck 5.1 Platter Phase-Wrap Continuity & DSP Parameter Smoothing
+
+    @MainActor
+    func testPlatterModularPhaseWrapContinuityAcrossPlayPauseRateAndReverseScrub() {
+        let period = 1.8
+        func positiveMod(_ x: Double, _ m: Double) -> Double {
+            let r = x.truncatingRemainder(dividingBy: m)
+            return r < 0 ? r + m : r
+        }
+
+        struct PlatterPhaseAnchor {
+            var anchorRootTime: Double = 0
+            var anchorOffset: Double = 0
+            var appliedSpeed: Double = 0
+            let period: Double
+
+            func phaseAt(rootTime: Double) -> Double {
+                let r = (anchorOffset + (rootTime - anchorRootTime) * appliedSpeed)
+                    .truncatingRemainder(dividingBy: period)
+                return r < 0 ? r + period : r
+            }
+
+            mutating func setSpeed(_ newSpeed: Double, at rootTime: Double) {
+                let offsetNow = phaseAt(rootTime: rootTime)
+                anchorRootTime = rootTime
+                anchorOffset = offsetNow
+                appliedSpeed = newSpeed
+            }
+
+            mutating func applyScrub(clockwiseRadians: Double) {
+                let deltaOffset = (clockwiseRadians / (2.0 * Double.pi)) * period
+                let r = (anchorOffset + deltaOffset).truncatingRemainder(dividingBy: period)
+                anchorOffset = r < 0 ? r + period : r
+            }
+        }
+
+        var platter = PlatterPhaseAnchor(period: period)
+
+        // Start playback at 1.0x from t = 10.0.
+        platter.setSpeed(1.0, at: 10.0)
+        XCTAssertEqual(platter.phaseAt(rootTime: 10.45), 0.45, accuracy: 1e-12)
+
+        // Pause at t = 10.45; phase must remain frozen during idle wait.
+        platter.setSpeed(0.0, at: 10.45)
+        XCTAssertEqual(platter.phaseAt(rootTime: 15.45), 0.45, accuracy: 1e-12)
+
+        // Resume at 1.25x at t = 15.45; after 1.08s: 0.45 + 1.08 * 1.25 = 1.80 -> wraps to 0.0.
+        platter.setSpeed(1.25, at: 15.45)
+        let wrappedPhase = platter.phaseAt(rootTime: 16.53)
+        XCTAssertTrue(wrappedPhase < 1e-12 || abs(wrappedPhase - period) < 1e-12)
+
+        // Mid-spin rate change at t = 16.90 must preserve exact phase continuity across transition.
+        let beforeRateChange = platter.phaseAt(rootTime: 16.90)
+        platter.setSpeed(0.75, at: 16.90)
+        let afterRateChange = platter.phaseAt(rootTime: 16.90)
+        XCTAssertEqual(beforeRateChange, afterRateChange, accuracy: 1e-12)
+
+        // Pause and reverse-scrub past 0, then forward-scrub past period: must stay in [0, 1.8).
+        platter.setSpeed(0.0, at: 17.30)
+        let preScrub = platter.phaseAt(rootTime: 17.30)
+        // Reverse by a full revolution + 0.5 revolutions -> net -0.5 revolution (-0.9s).
+        platter.applyScrub(clockwiseRadians: -3.0 * Double.pi)
+        let expectedReverse = positiveMod(preScrub - 0.9, period)
+        XCTAssertEqual(platter.phaseAt(rootTime: 18.00), expectedReverse, accuracy: 1e-12)
+        XCTAssertGreaterThanOrEqual(platter.anchorOffset, 0.0)
+        XCTAssertLessThan(platter.anchorOffset, period)
+
+        // Forward-scrub +1.5 revolutions (+0.9s) must return cleanly to preScrub phase.
+        platter.applyScrub(clockwiseRadians: 3.0 * Double.pi)
+        XCTAssertEqual(platter.phaseAt(rootTime: 18.50), preScrub, accuracy: 1e-12)
+    }
+
+    @MainActor
+    func testDSPParameterSmoothingInvariantsDuringRapidLiveSweeps() {
+        let engine = DualDeckAudioEngine()
+        let eq = IsolatorEQ(sampleRate: 48000)
+        let filter = DJFilter(sampleRate: 48000)
+        let blockFrames = 128
+        let (dryL, dryR) = makeStereoSine(freq: 440, frames: blockFrames, amplitude: 0.5)
+
+        var prevLastSampleL: Float = 0
+        for step in 0..<64 {
+            let t = Float(step) / 63.0
+            let crossfader = -1.0 + 2.0 * t
+            let lowGain = 2.0 * (1.0 - t)
+            let filterVal = -1.0 + 2.0 * t
+
+            // Rapid live engine parameter updates must stay bounded and finite.
+            var deckParams = DeckChannelParams()
+            deckParams.eqLow = lowGain
+            deckParams.filter = filterVal
+            deckParams.channelFader = t
+            engine.updateDeckParams(.a, deckParams)
+
+            var masterParams = MasterMixerParams()
+            masterParams.crossfader = crossfader
+            masterParams.crossfaderCurve = .constantPower
+            engine.updateMasterParams(masterParams)
+
+            for curve in CrossfaderCurve.allCases {
+                let (gA, gB) = CrossfaderMath.gains(position: crossfader, curve: curve)
+                XCTAssertTrue(gA.isFinite && gB.isFinite)
+                XCTAssertGreaterThanOrEqual(gA, 0)
+                XCTAssertLessThanOrEqual(gA, 1)
+                XCTAssertGreaterThanOrEqual(gB, 0)
+                XCTAssertLessThanOrEqual(gB, 1)
+                if curve == .constantPower {
+                    XCTAssertEqual(gA * gA + gB * gB, 1.0, accuracy: 1e-5)
+                }
+            }
+
+            var l = dryL
+            var r = dryR
+            l.withUnsafeMutableBufferPointer { lp in
+                r.withUnsafeMutableBufferPointer { rp in
+                    eq.processBuffer(
+                        left: lp.baseAddress!,
+                        right: rp.baseAddress!,
+                        frameCount: blockFrames,
+                        lowGain: lowGain,
+                        midGain: 1.0,
+                        highGain: 1.0
+                    )
+                    filter.processBuffer(
+                        left: lp.baseAddress!,
+                        right: rp.baseAddress!,
+                        frameCount: blockFrames,
+                        filterValue: filterVal,
+                        resonance: 1.4
+                    )
+                }
+            }
+
+            XCTAssertTrue(l.allSatisfy { $0.isFinite && abs($0) <= 4.0 })
+            XCTAssertTrue(r.allSatisfy { $0.isFinite && abs($0) <= 4.0 })
+            if step > 0 {
+                // Consecutive block boundary must not produce unbounded step spikes.
+                XCTAssertLessThan(abs(l[0] - prevLastSampleL), 1.5, "step \(step) boundary jump")
+            }
+            prevLastSampleL = l[blockFrames - 1]
+        }
+    }
 }

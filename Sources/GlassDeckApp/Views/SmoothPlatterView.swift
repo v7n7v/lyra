@@ -3,13 +3,14 @@ import GlassDeckCore
 import QuartzCore
 import SwiftUI
 
-/// Hardware-VSync 120Hz ProMotion GPU `CALayer` DJ turntable platter with:
+/// Out-of-process WindowServer `CABasicAnimation` DJ turntable platter:
+/// - Steady rotation runs on WindowServer's real-time Metal thread (never slows
+///   or stalls during button holds, menus, or SwiftUI layout)
+/// - Exact wrap-safe `CAMediaTiming` phase anchoring across play/pause/rate/scrub
 /// - Static pre-pathed shadows (0.00 ms GPU shadow cost during rotation)
-/// - 24 harmonic vinyl micro-grooves + square aspect-fill cropped album art
-/// - Stationary dual-cone studio specular sheen
-/// - Internal non-rotating 3D `CALayer` center hub + `CATextLayer` time HUD
-///   (updating only when integer seconds change — zero SwiftUI glass-blur stalls)
-/// - Zero-latency native AppKit scratching / nudging
+/// - 48 outer architectural bezel ticks + 60 strobe dots cached in a static bitmap
+/// - Internal non-rotating 3D `CALayer` center hub + `CATextLayer` HUD updated
+///   via a lightweight 10 Hz `.common`-mode Timer ONLY while playing (0% idle CPU)
 @MainActor
 public struct SmoothPlatterView: NSViewRepresentable {
     public var deck: DeckID
@@ -82,21 +83,24 @@ public struct SmoothPlatterView: NSViewRepresentable {
 
 @MainActor
 public final class SmoothPlatterNSView: NSView {
-    // Base static housing & shadow layers (explicit shadowPath = 0ms GPU cost)
+    private static let revolutionDuration: CFTimeInterval = 1.8 // 33.333 RPM = 200 deg/s
+    private static let spinAnimationKey = "platterSpin"
+
+    // Static housing, bezel ticks & shadow layers (explicit shadowPath = 0ms GPU cost)
     private let wellLayer = CALayer()
     private let strobeDotsLayer = CALayer()
     private let strobeRimRingLayer = CAShapeLayer()
     private let discShadowLayer = CALayer()
 
-    // Rotating platter disc (NO shadow on this layer!)
+    // Rotating platter disc driven out-of-process by WindowServer CABasicAnimation
     private let discContainerLayer = CALayer()
     private let discTextureLayer = CALayer()
 
-    // Stationary studio sheen on top of spinning grooves
+    // Stationary dual-cone studio sheen on top of spinning grooves
     private let specularSheenLayer = CAGradientLayer()
     private let sheenMaskLayer = CAShapeLayer()
 
-    // Non-rotating 94pt 3D center hub + progress arc + CATextLayer time HUD
+    // Non-rotating 94pt 3D Center Hub + Progress Ring + CATextLayer HUD
     private let hubLayer = CALayer()
     private let hubSurfaceLayer = CALayer()
     private let progressTrackLayer = CAShapeLayer()
@@ -104,16 +108,19 @@ public final class SmoothPlatterNSView: NSView {
     private let elapsedTextLayer = CATextLayer()
     private let remainingTextLayer = CATextLayer()
 
-    private var displayLink: CADisplayLink?
-    private var lastFrameTimestamp: CFTimeInterval = 0
+    // Lightweight 10 Hz Timer active ONLY while playing
+    private var telemetryTimer: Timer?
+
+    // CAMediaTiming wrap-safe phase anchor state
+    private var anchorRootTime: CFTimeInterval = 0
+    private var anchorOffset: CFTimeInterval = 0
+    private var appliedSpeed: Double = 0
 
     private var deck: DeckID = .a
     private weak var telemetry: TelemetryStore?
     private var fallbackCurrentTime: Double = 0
     private var fallbackDuration: Double = 0
 
-    private var angleDegrees: Double = 0
-    private var velocityDegPerSec: Double = 0
     private var isPlaying: Bool = false
     private var playbackRate: Double = 1.0
     private var isScrubbing: Bool = false
@@ -142,8 +149,8 @@ public final class SmoothPlatterNSView: NSView {
     }
 
     isolated deinit {
-        displayLink?.invalidate()
-        displayLink = nil
+        telemetryTimer?.invalidate()
+        telemetryTimer = nil
     }
 
     public override var intrinsicContentSize: NSSize {
@@ -153,21 +160,21 @@ public final class SmoothPlatterNSView: NSView {
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
-            displayLink?.invalidate()
-            displayLink = nil
+            stopTelemetryTimer()
         }
     }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
-        ensureDisplayLink()
         renderStrobeDots()
         renderDiscTexture()
         renderHubTexture()
         updateTextScale()
+        ensureSpinAnimation()
+        applyMotorSpeed(desiredMotorSpeed, force: true)
         refreshTimeHUD(force: true)
-        updateDisplayLinkPauseState()
+        updateTelemetryTimerState()
     }
 
     public override func layout() {
@@ -201,10 +208,12 @@ public final class SmoothPlatterNSView: NSView {
         let diameterChanged = abs(self.currentDiameter - diameter) > 0.5
         let accentChanged = self.currentAccentColor != accentColor
         let artworkChanged = self.currentArtworkRef !== artworkImage
+        let playingChanged = self.isPlaying != isPlaying
 
         self.currentDiameter = diameter
         self.currentAccentColor = accentColor
         self.currentArtworkRef = artworkImage
+        self.isPlaying = isPlaying
 
         if diameterChanged {
             invalidateIntrinsicContentSize()
@@ -216,17 +225,127 @@ public final class SmoothPlatterNSView: NSView {
         }
         if diameterChanged || accentChanged {
             renderHubTexture()
-            updateAccentRingColors()
+            updateAccentRingColors(energy: 0)
+        } else if playingChanged {
+            updateAccentRingColors(energy: 0)
         }
 
-        if self.isPlaying != isPlaying {
-            self.isPlaying = isPlaying
-            lastFrameTimestamp = 0
-            updateAccentRingColors()
+        if window != nil {
+            ensureSpinAnimation()
+            applyMotorSpeed(desiredMotorSpeed, force: false)
+            updateTelemetryTimerState()
         }
 
         refreshTimeHUD(force: false)
-        updateDisplayLinkPauseState()
+    }
+
+    // MARK: - Out-of-Process CABasicAnimation Motor Control
+
+    private var effectivePlaybackRate: Double {
+        let rate = telemetry?.playbackRate(for: deck) ?? playbackRate
+        return max(0, rate.isFinite ? rate : playbackRate)
+    }
+
+    private var desiredMotorSpeed: Double {
+        (isPlaying && !isScrubbing) ? effectivePlaybackRate : 0.0
+    }
+
+    private static func positiveMod(_ value: Double, _ period: Double) -> Double {
+        let r = value.truncatingRemainder(dividingBy: period)
+        return r < 0 ? r + period : r
+    }
+
+    private func currentRootTime() -> CFTimeInterval {
+        discContainerLayer.superlayer?.convertTime(CACurrentMediaTime(), from: nil) ?? CACurrentMediaTime()
+    }
+
+    private func ensureSpinAnimation() {
+        guard discContainerLayer.animation(forKey: Self.spinAnimationKey) == nil else { return }
+        let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+        anim.fromValue = 0.0
+        anim.toValue = -2.0 * Double.pi
+        anim.duration = Self.revolutionDuration
+        anim.repeatCount = .infinity
+        anim.isRemovedOnCompletion = false
+        anim.timingFunction = CAMediaTimingFunction(name: .linear)
+        anim.beginTime = 0
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        discContainerLayer.add(anim, forKey: Self.spinAnimationKey)
+        CATransaction.commit()
+
+        applyMotorSpeed(desiredMotorSpeed, force: true)
+    }
+
+    private func applyMotorSpeed(_ requestedSpeed: Double, force: Bool = false) {
+        if discContainerLayer.animation(forKey: Self.spinAnimationKey) == nil {
+            let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+            anim.fromValue = 0.0
+            anim.toValue = -2.0 * Double.pi
+            anim.duration = Self.revolutionDuration
+            anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
+            anim.timingFunction = CAMediaTimingFunction(name: .linear)
+            anim.beginTime = 0
+            discContainerLayer.add(anim, forKey: Self.spinAnimationKey)
+        }
+
+        let newSpeed = requestedSpeed > 0.0001 ? requestedSpeed : 0.0
+        if !force && abs(newSpeed - appliedSpeed) <= 0.0002 {
+            return
+        }
+
+        let rootNow = currentRootTime()
+        let elapsed = appliedSpeed > 0.0001 ? max(0, rootNow - anchorRootTime) * appliedSpeed : 0.0
+        let offsetNow = Self.positiveMod(anchorOffset + elapsed, Self.revolutionDuration)
+
+        anchorOffset = offsetNow
+        anchorRootTime = rootNow
+        appliedSpeed = newSpeed
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if newSpeed <= 0.0001 {
+            discContainerLayer.speed = 0
+            discContainerLayer.beginTime = 0
+            discContainerLayer.timeOffset = offsetNow + Self.revolutionDuration
+        } else {
+            discContainerLayer.timeOffset = offsetNow + Self.revolutionDuration
+            discContainerLayer.beginTime = rootNow
+            discContainerLayer.speed = Float(newSpeed)
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: - Lightweight 10Hz Telemetry Timer (Active ONLY While Playing)
+
+    private func updateTelemetryTimerState() {
+        if isPlaying && window != nil {
+            if telemetryTimer == nil {
+                let timer = Timer(timeInterval: 0.10, target: self, selector: #selector(onTelemetryTimer), userInfo: nil, repeats: true)
+                RunLoop.main.add(timer, forMode: .common)
+                telemetryTimer = timer
+            }
+        } else {
+            stopTelemetryTimer()
+        }
+    }
+
+    private func stopTelemetryTimer() {
+        telemetryTimer?.invalidate()
+        telemetryTimer = nil
+    }
+
+    @objc private func onTelemetryTimer() {
+        refreshTimeHUD(force: false)
+        if isPlaying && !isScrubbing {
+            applyMotorSpeed(effectivePlaybackRate, force: false)
+        }
+        if let meter = telemetry?.meter(for: deck) {
+            let energy = Double(min(1, max(0, meter.lowEnergy * 0.5 + meter.midEnergy * 0.3 + meter.highEnergy * 0.2)))
+            updateAccentRingColors(energy: energy)
+        }
     }
 
     // MARK: - Layer Setup & Layout
@@ -262,6 +381,9 @@ public final class SmoothPlatterNSView: NSView {
 
         // 3. Rotating GPU platter disc container (ZERO shadow on this layer!)
         discContainerLayer.shadowOpacity = 0
+        discContainerLayer.speed = 0
+        discContainerLayer.beginTime = 0
+        discContainerLayer.timeOffset = Self.revolutionDuration
         discContainerLayer.addSublayer(discTextureLayer)
         root.addSublayer(discContainerLayer)
 
@@ -317,8 +439,9 @@ public final class SmoothPlatterNSView: NSView {
         root.addSublayer(hubLayer)
 
         updateTextScale()
-        updateAccentRingColors()
+        updateAccentRingColors(energy: 0)
         layoutPlatterLayers()
+        ensureSpinAnimation()
     }
 
     private func updateTextScale() {
@@ -327,14 +450,15 @@ public final class SmoothPlatterNSView: NSView {
         remainingTextLayer.contentsScale = scale
     }
 
-    private func updateAccentRingColors() {
+    private func updateAccentRingColors(energy: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if isScrubbing {
-            strobeRimRingLayer.strokeColor = NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.16, alpha: 0.85).cgColor
+            strobeRimRingLayer.strokeColor = NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.16, alpha: 0.88).cgColor
             strobeRimRingLayer.lineWidth = 2.0
         } else if isPlaying {
-            strobeRimRingLayer.strokeColor = currentAccentColor.withAlphaComponent(0.42).cgColor
+            let alpha = CGFloat(0.28 + min(1, max(0, energy)) * 0.42)
+            strobeRimRingLayer.strokeColor = currentAccentColor.withAlphaComponent(alpha).cgColor
             strobeRimRingLayer.lineWidth = 1.4
         } else {
             strobeRimRingLayer.strokeColor = currentAccentColor.withAlphaComponent(0.16).cgColor
@@ -365,12 +489,12 @@ public final class SmoothPlatterNSView: NSView {
         wellLayer.cornerRadius = wellSize * 0.5
         wellLayer.shadowPath = CGPath(ellipseIn: wellLayer.bounds, transform: nil)
 
-        strobeDotsLayer.bounds = CGRect(x: 0, y: 0, width: wellSize, height: wellSize)
+        strobeDotsLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         strobeDotsLayer.position = center
 
-        strobeRimRingLayer.bounds = CGRect(x: 0, y: 0, width: wellSize, height: wellSize)
+        strobeRimRingLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         strobeRimRingLayer.position = center
-        strobeRimRingLayer.path = CGPath(ellipseIn: strobeRimRingLayer.bounds.insetBy(dx: 1.0, dy: 1.0), transform: nil)
+        strobeRimRingLayer.path = CGPath(ellipseIn: strobeRimRingLayer.bounds.insetBy(dx: 1.5, dy: 1.5), transform: nil)
 
         discShadowLayer.bounds = CGRect(x: 0, y: 0, width: discSize, height: discSize)
         discShadowLayer.position = center
@@ -393,7 +517,6 @@ public final class SmoothPlatterNSView: NSView {
         let hubCenter = CGPoint(x: hubSize * 0.5, y: hubSize * 0.5)
         let ringRadius = hubSize * 0.5 - 2.2
         let arcPath = CGMutablePath()
-        // AppKit non-flipped (+Y up): startAngle = pi/2 (12 o'clock), clockwise = true sweeps clockwise
         arcPath.addArc(
             center: hubCenter,
             radius: ringRadius,
@@ -406,23 +529,16 @@ public final class SmoothPlatterNSView: NSView {
         progressRingLayer.frame = hubLayer.bounds
         progressRingLayer.path = arcPath
 
-        // Position CATextLayers inside the 94pt hub (AppKit +Y up: elapsed sits above remaining)
         elapsedTextLayer.frame = CGRect(x: 4, y: hubSize * 0.5 - 2, width: hubSize - 8, height: 25)
         remainingTextLayer.frame = CGRect(x: 4, y: hubSize * 0.5 - 19, width: hubSize - 8, height: 16)
 
-        applyRotationTransform()
         CATransaction.commit()
     }
 
-    private func applyRotationTransform() {
-        let radians = CGFloat(angleDegrees * .pi / 180.0)
-        discContainerLayer.transform = CATransform3DMakeRotation(radians, 0, 0, -1)
-    }
-
-    // MARK: - High-DPI Cached Textures
+    // MARK: - High-DPI Cached Static Bitmaps
 
     private func renderStrobeDots() {
-        let side = max(60, currentDiameter - 4)
+        let side = max(60, currentDiameter)
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let pixelSide = Int(ceil(side * scale))
         guard pixelSide > 0,
@@ -439,15 +555,33 @@ public final class SmoothPlatterNSView: NSView {
         ctx.scaleBy(x: scale, y: scale)
         let cx = side * 0.5
         let cy = side * 0.5
-        let ringRadius = side * 0.5 - 4.5
 
+        // 48 outer architectural bezel ticks (replaces SwiftUI PlatterBezelTelemetryHost)
+        let tickOuter = side * 0.5 - 2.5
+        let tickInner = tickOuter - 4.5
+        let tickCount = 48
+        for idx in 0..<tickCount {
+            let theta = (Double(idx) / Double(tickCount)) * 2.0 * .pi - .pi * 0.5
+            let isMajor = idx % 4 == 0
+            let r0 = isMajor ? tickInner - 1.5 : tickInner
+            let cosT = CGFloat(cos(theta))
+            let sinT = CGFloat(sin(theta))
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(isMajor ? 0.28 : 0.12).cgColor)
+            ctx.setLineWidth(isMajor ? 1.0 : 0.6)
+            ctx.move(to: CGPoint(x: cx + cosT * r0, y: cy + sinT * r0))
+            ctx.addLine(to: CGPoint(x: cx + cosT * tickOuter, y: cy + sinT * tickOuter))
+            ctx.strokePath()
+        }
+
+        // 60 precision turntable strobe dots inside the rim
+        let dotRingRadius = side * 0.5 - 8.5
         for idx in 0..<60 {
             let theta = (Double(idx) / 60.0) * 2.0 * .pi
             let isMajor = idx % 5 == 0
-            let dotRadius: CGFloat = isMajor ? 1.35 : 0.8
-            let x = cx + CGFloat(cos(theta)) * ringRadius
-            let y = cy + CGFloat(sin(theta)) * ringRadius
-            ctx.setFillColor(NSColor.white.withAlphaComponent(isMajor ? 0.44 : 0.16).cgColor)
+            let dotRadius: CGFloat = isMajor ? 1.2 : 0.7
+            let x = cx + CGFloat(cos(theta)) * dotRingRadius
+            let y = cy + CGFloat(sin(theta)) * dotRingRadius
+            ctx.setFillColor(NSColor.white.withAlphaComponent(isMajor ? 0.42 : 0.16).cgColor)
             ctx.fillEllipse(in: CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2))
         }
 
@@ -483,7 +617,6 @@ public final class SmoothPlatterNSView: NSView {
         ctx.addEllipse(in: rect)
         ctx.clip()
 
-        // Brushed obsidian-glass 3D hub display backing
         if let grad = CGGradient(
             colorsSpace: colorSpace,
             colors: [
@@ -502,7 +635,6 @@ public final class SmoothPlatterNSView: NSView {
             )
         }
 
-        // Subtle glass top highlight crescent
         if let sheen = CGGradient(
             colorsSpace: colorSpace,
             colors: [
@@ -519,12 +651,10 @@ public final class SmoothPlatterNSView: NSView {
             )
         }
 
-        // Chamfered metallic outer rim
         ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.28).cgColor)
         ctx.setLineWidth(1.0)
         ctx.strokeEllipse(in: rect.insetBy(dx: 0.75, dy: 0.75))
 
-        // Inner dark bezel ring
         ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.65).cgColor)
         ctx.setLineWidth(1.2)
         ctx.strokeEllipse(in: rect.insetBy(dx: 4.5, dy: 4.5))
@@ -558,12 +688,10 @@ public final class SmoothPlatterNSView: NSView {
         let center = CGPoint(x: discSize * 0.5, y: discSize * 0.5)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-        // Clip entire disc to perfect circle
         ctx.saveGState()
         ctx.addEllipse(in: rect)
         ctx.clip()
 
-        // Rich brushed-obsidian vinyl gradient
         if let grad = CGGradient(
             colorsSpace: colorSpace,
             colors: [
@@ -583,7 +711,6 @@ public final class SmoothPlatterNSView: NSView {
             )
         }
 
-        // Square-cropped circular album art inside the vinyl disc
         let artSize = currentDiameter * 0.69
         let artRect = CGRect(
             x: center.x - artSize * 0.5,
@@ -622,7 +749,7 @@ public final class SmoothPlatterNSView: NSView {
         }
         ctx.restoreGState()
 
-        // 24 ultra-fine harmonic vinyl micro-grooves across the platter
+        // 24 ultra-fine harmonic vinyl micro-grooves
         let grooveCount = 24
         let minInset: CGFloat = 3.0
         let maxInset: CGFloat = discSize * 0.24
@@ -721,66 +848,17 @@ public final class SmoothPlatterNSView: NSView {
         return String(format: "%02d:%02d", clamped / 60, clamped % 60)
     }
 
-    // MARK: - 120Hz ProMotion CADisplayLink Physics
-
-    private func ensureDisplayLink() {
-        guard displayLink == nil else { return }
-        let link = self.displayLink(target: self, selector: #selector(onDisplayLink(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        displayLink = link
-    }
-
-    private func updateDisplayLinkPauseState() {
-        let shouldRun = isPlaying || abs(velocityDegPerSec) >= 0.05 || isScrubbing
-        displayLink?.isPaused = !shouldRun
-    }
-
-    @objc private func onDisplayLink(_ link: CADisplayLink) {
-        let targetDt = link.targetTimestamp - link.timestamp
-        let now = CACurrentMediaTime()
-        let fallbackDt = lastFrameTimestamp > 0 ? (now - lastFrameTimestamp) : (1.0 / 120.0)
-        lastFrameTimestamp = now
-        let rawDt = (targetDt > 0.001 && targetDt < 0.05) ? targetDt : fallbackDt
-        let dt = min(1.0 / 20.0, max(1.0 / 240.0, rawDt))
-
-        refreshTimeHUD(force: false)
-
-        if isScrubbing {
-            velocityDegPerSec = 0
-            return
-        }
-
-        let targetVelocity = isPlaying ? (200.0 * playbackRate) : 0.0
-        let response = isPlaying ? 18.0 : 11.0
-        let alpha = 1.0 - exp(-response * dt)
-        velocityDegPerSec += (targetVelocity - velocityDegPerSec) * alpha
-
-        if !isPlaying && abs(velocityDegPerSec) < 0.05 {
-            velocityDegPerSec = 0
-            updateDisplayLinkPauseState()
-            return
-        }
-
-        angleDegrees = (angleDegrees + velocityDegPerSec * dt).truncatingRemainder(dividingBy: 360.0)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        applyRotationTransform()
-        CATransaction.commit()
-    }
-
     // MARK: - Zero-Latency AppKit Scratching / Nudging
 
     public override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         isScrubbing = true
-        velocityDegPerSec = 0
         lastDragAngleRad = atan2(Double(pt.y - center.y), Double(pt.x - center.x))
+        applyMotorSpeed(0, force: true)
         window?.invalidateCursorRects(for: self)
         NSCursor.closedHand.set()
-        updateAccentRingColors()
-        updateDisplayLinkPauseState()
+        updateAccentRingColors(energy: 0)
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -803,12 +881,15 @@ public final class SmoothPlatterNSView: NSView {
         }
 
         lastDragAngleRad = currentRad
-        let deltaDeg = clockwiseRad * 180.0 / .pi
-        angleDegrees = (angleDegrees + deltaDeg).truncatingRemainder(dividingBy: 360.0)
+        anchorOffset = Self.positiveMod(
+            anchorOffset + (clockwiseRad / (2.0 * .pi)) * Self.revolutionDuration,
+            Self.revolutionDuration
+        )
+        anchorRootTime = currentRootTime()
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        applyRotationTransform()
+        discContainerLayer.timeOffset = anchorOffset + Self.revolutionDuration
         CATransaction.commit()
 
         let deltaSeconds = (clockwiseRad / (2.0 * .pi)) * 12.0
@@ -821,10 +902,9 @@ public final class SmoothPlatterNSView: NSView {
     public override func mouseUp(with event: NSEvent) {
         isScrubbing = false
         lastDragAngleRad = nil
-        lastFrameTimestamp = 0
+        applyMotorSpeed(desiredMotorSpeed, force: true)
         window?.invalidateCursorRects(for: self)
         NSCursor.openHand.set()
-        updateAccentRingColors()
-        updateDisplayLinkPauseState()
+        updateAccentRingColors(energy: 0)
     }
 }

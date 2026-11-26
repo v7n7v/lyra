@@ -13,9 +13,12 @@ public struct PrismXYPadView: View {
     @Binding public var fxWet: Float
     @Binding public var fxEnabled: Bool
     public let audioEnergy: Float
+    public let onLivePadChange: ((Float, Float, Bool, Bool) -> Void)?
 
     @State private var isLockMode: Bool = false
     @State private var isDragging: Bool = false
+    @State private var dragFilter: Float = 0
+    @State private var dragWet: Float = 0.35
     @State private var trail: [TrailSample] = []
 
     private struct TrailSample: Sendable {
@@ -30,7 +33,8 @@ public struct PrismXYPadView: View {
         filterValue: Binding<Float>,
         fxWet: Binding<Float>,
         fxEnabled: Binding<Bool>,
-        audioEnergy: Float
+        audioEnergy: Float,
+        onLivePadChange: ((Float, Float, Bool, Bool) -> Void)? = nil
     ) {
         self.deck = deck
         self.accentColor = accentColor
@@ -39,6 +43,15 @@ public struct PrismXYPadView: View {
         _fxWet = fxWet
         _fxEnabled = fxEnabled
         self.audioEnergy = audioEnergy
+        self.onLivePadChange = onLivePadChange
+    }
+
+    private var activeFilter: Float {
+        isDragging ? dragFilter : filterValue
+    }
+
+    private var activeWet: Float {
+        isDragging ? dragWet : fxWet
     }
 
     private var clampedEnergy: Double {
@@ -46,12 +59,12 @@ public struct PrismXYPadView: View {
     }
 
     private var isPadActive: Bool {
-        fxEnabled || isDragging || abs(filterValue) > 0.01
+        fxEnabled || isDragging || abs(activeFilter) > 0.01
     }
 
     private var normalizedCursor: CGPoint {
-        let x = CGFloat(min(max((filterValue + 1) * 0.5, 0), 1))
-        let y = CGFloat(min(max(1 - fxWet, 0), 1))
+        let x = CGFloat(min(max((activeFilter + 1) * 0.5, 0), 1))
+        let y = CGFloat(min(max(1 - activeWet, 0), 1))
         return CGPoint(x: x, y: y)
     }
 
@@ -120,9 +133,9 @@ public struct PrismXYPadView: View {
         let energy = clampedEnergy
         let active = isPadActive
         let currentTrail = trail
-        let currentFilter = filterValue
+        let currentFilter = activeFilter
 
-        return TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isDragging && currentTrail.isEmpty && !fxEnabled)) { timeline in
+        return TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isDragging && currentTrail.isEmpty)) { timeline in
             let now = timeline.date.timeIntervalSinceReferenceDate
             Canvas { context, canvasSize in
                 let w = max(1, canvasSize.width)
@@ -156,16 +169,30 @@ public struct PrismXYPadView: View {
                     .onEnded { _ in
                         isDragging = false
                         if !isLockMode {
-                            filterValue = 0
-                            fxEnabled = false
+                            dragFilter = 0
                             trail.removeAll()
+                            if let onLivePadChange {
+                                onLivePadChange(0, dragWet, false, true)
+                            } else {
+                                filterValue = 0
+                                fxEnabled = false
+                            }
+                        } else {
+                            if let onLivePadChange {
+                                onLivePadChange(dragFilter, dragWet, true, true)
+                            }
                         }
                     }
             )
             .onTapGesture(count: 2) {
-                filterValue = 0
-                fxEnabled = false
+                dragFilter = 0
                 trail.removeAll()
+                if let onLivePadChange {
+                    onLivePadChange(0, fxWet, false, true)
+                } else {
+                    filterValue = 0
+                    fxEnabled = false
+                }
             }
             .help("Drag: X = Filter (LPF/HPF), Y = FX Wet · Double-click resets")
     }
@@ -227,15 +254,16 @@ public struct PrismXYPadView: View {
     }
 
     private var telemetryLabel: String {
+        let f = activeFilter
         let filterText: String
-        if filterValue < -0.03 {
-            filterText = String(format: "LPF %.0f%%", abs(filterValue) * 100)
-        } else if filterValue > 0.03 {
-            filterText = String(format: "HPF %.0f%%", filterValue * 100)
+        if f < -0.03 {
+            filterText = String(format: "LPF %.0f%%", abs(f) * 100)
+        } else if f > 0.03 {
+            filterText = String(format: "HPF %.0f%%", f * 100)
         } else {
             filterText = "CENTER"
         }
-        let wetText = String(format: "WET %.0f%%", fxWet * 100)
+        let wetText = String(format: "WET %.0f%%", activeWet * 100)
         return fxEnabled || isDragging ? "\(filterText) · \(wetText)" : "\(filterText) · DRY"
     }
 
@@ -247,10 +275,19 @@ public struct PrismXYPadView: View {
         let nx = min(max(location.x / w, 0), 1)
         let ny = min(max(location.y / h, 0), 1)
 
-        filterValue = Float(nx * 2 - 1)
-        fxWet = Float(1 - ny)
-        if !fxEnabled {
-            fxEnabled = true
+        let newFilter = Float(nx * 2 - 1)
+        let newWet = Float(1 - ny)
+        dragFilter = newFilter
+        dragWet = newWet
+
+        if let onLivePadChange {
+            onLivePadChange(newFilter, newWet, true, false)
+        } else {
+            filterValue = newFilter
+            fxWet = newWet
+            if !fxEnabled {
+                fxEnabled = true
+            }
         }
 
         let now = Date.timeIntervalSinceReferenceDate

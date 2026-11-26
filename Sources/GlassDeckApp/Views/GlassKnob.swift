@@ -15,9 +15,7 @@ public struct GlassKnob: View {
     public var onToggleKill: (() -> Void)? = nil
     public var isMIDILearning: Bool = false
     public var valueFormatter: ((Float) -> String)? = nil
-
-    @State private var isHovering = false
-    @State private var isInteracting = false
+    public var onLiveValueChange: ((Float, Bool) -> Void)? = nil
 
     public init(
         title: String,
@@ -30,7 +28,8 @@ public struct GlassKnob: View {
         isKilled: Bool = false,
         onToggleKill: (() -> Void)? = nil,
         isMIDILearning: Bool = false,
-        valueFormatter: ((Float) -> String)? = nil
+        valueFormatter: ((Float) -> String)? = nil,
+        onLiveValueChange: ((Float, Bool) -> Void)? = nil
     ) {
         self.title = title
         _value = value
@@ -43,6 +42,7 @@ public struct GlassKnob: View {
         self.onToggleKill = onToggleKill
         self.isMIDILearning = isMIDILearning
         self.valueFormatter = valueFormatter
+        self.onLiveValueChange = onLiveValueChange
     }
 
     private var formatted: String {
@@ -60,29 +60,17 @@ public struct GlassKnob: View {
                 size: size,
                 isKilled: isKilled,
                 isMIDILearning: isMIDILearning,
-                onValueChange: { newValue in
-                    value = newValue
-                },
-                onHoverChange: { hovering in
-                    if isHovering != hovering { isHovering = hovering }
-                },
-                onInteractingChange: { interacting in
-                    if isInteracting != interacting { isInteracting = interacting }
+                valueFormatter: valueFormatter,
+                onValueChange: { newValue, isFinal in
+                    if let onLiveValueChange {
+                        onLiveValueChange(newValue, isFinal)
+                    } else {
+                        value = newValue
+                    }
                 }
             )
             .frame(width: size + 8, height: size + 8)
             .help(formatted)
-            .overlay(alignment: .top) {
-                if isHovering || isInteracting {
-                    Text(formatted)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7).padding(.vertical, 2.5)
-                        .liquidGlassPill(interactive: false)
-                        .offset(y: -20)
-                        .allowsHitTesting(false)
-                }
-            }
 
             label
         }
@@ -99,7 +87,6 @@ public struct GlassKnob: View {
                         Circle()
                             .fill(isKilled ? GlassPalette.ledRed : Color.white.opacity(0.18))
                             .frame(width: 5, height: 5)
-                            .shadow(color: isKilled ? GlassPalette.ledRed.opacity(0.95) : .clear, radius: 3)
                         Text(title)
                             .font(.system(size: 9.5, weight: .bold))
                             .tracking(0.4)
@@ -109,7 +96,7 @@ public struct GlassKnob: View {
                     .padding(.vertical, 2)
                     .background {
                         Capsule()
-                            .fill(isKilled ? GlassPalette.ledRed.opacity(0.28) : Color.black.opacity(0.42))
+                            .fill(isKilled ? GlassPalette.ledRed.opacity(0.32) : Color.black.opacity(0.42))
                             .overlay {
                                 Capsule()
                                     .strokeBorder(
@@ -118,7 +105,6 @@ public struct GlassKnob: View {
                                     )
                             }
                     }
-                    .shadow(color: isKilled ? GlassPalette.ledRed.opacity(0.55) : .clear, radius: 4)
                 }
                 .buttonStyle(.plain)
                 .help(isKilled ? "Restore \(title)" : "Kill \(title)")
@@ -153,9 +139,8 @@ private struct HardwareKnobRepresentable: NSViewRepresentable {
     var size: CGFloat
     var isKilled: Bool
     var isMIDILearning: Bool
-    var onValueChange: (Float) -> Void
-    var onHoverChange: (Bool) -> Void
-    var onInteractingChange: (Bool) -> Void
+    var valueFormatter: ((Float) -> String)?
+    var onValueChange: (Float, Bool) -> Void
 
     func makeNSView(context: Context) -> HardwareKnobNSView {
         let view = HardwareKnobNSView()
@@ -168,9 +153,8 @@ private struct HardwareKnobRepresentable: NSViewRepresentable {
             size: size,
             isKilled: isKilled,
             isMIDILearning: isMIDILearning,
-            onValueChange: onValueChange,
-            onHoverChange: onHoverChange,
-            onInteractingChange: onInteractingChange
+            valueFormatter: valueFormatter,
+            onValueChange: onValueChange
         )
         return view
     }
@@ -185,9 +169,8 @@ private struct HardwareKnobRepresentable: NSViewRepresentable {
             size: size,
             isKilled: isKilled,
             isMIDILearning: isMIDILearning,
-            onValueChange: onValueChange,
-            onHoverChange: onHoverChange,
-            onInteractingChange: onInteractingChange
+            valueFormatter: valueFormatter,
+            onValueChange: onValueChange
         )
     }
 }
@@ -202,18 +185,19 @@ private final class HardwareKnobNSView: NSView {
     private var knobSize: CGFloat = 46
     private var isKilled: Bool = false
     private var isMIDILearning: Bool = false
+    private var valueFormatter: ((Float) -> String)?
 
-    private var onValueChange: ((Float) -> Void)?
-    private var onHoverChange: ((Bool) -> Void)?
-    private var onInteractingChange: ((Bool) -> Void)?
+    private var onValueChange: ((Float, Bool) -> Void)?
 
+    private var isHovering = false
     private var isDragging = false
+    private var isScrolling = false
     private var dragStartPoint: NSPoint = .zero
     private var dragStartValue: Float = 0.5
     private var scrollIdleTask: Task<Void, Never>?
     private var trackingAreaRef: NSTrackingArea?
 
-    // Cached CALayer hierarchy (0.0 ms updates, explicit shadowPath).
+    // Cached CALayer hierarchy (0.0 ms updates, explicit shadowPath, zero SwiftUI hover pills).
     private let socketLayer = CALayer()
     private let arcGlowLayer = CAShapeLayer()
     private let arcLayer = CAShapeLayer()
@@ -221,9 +205,12 @@ private final class HardwareKnobNSView: NSView {
     private let capBodyLayer = CALayer()
     private let pointerPivotLayer = CALayer()
     private let pointerBarLayer = CALayer()
+    private let badgeBgLayer = CALayer()
+    private let badgeTextLayer = CATextLayer()
 
     private var lastStaticKey: String = ""
     private var lastLayoutSize: CGSize = .zero
+    private var lastBadgeText: String = ""
 
     override var isFlipped: Bool { true }
 
@@ -269,6 +256,23 @@ private final class HardwareKnobNSView: NSView {
         pointerBarLayer.cornerRadius = 1.2
         pointerPivotLayer.addSublayer(pointerBarLayer)
         root.addSublayer(pointerPivotLayer)
+
+        // Pure CALayer floating value readout badge (0 SwiftUI state diffs, 0 CABackdropLayer).
+        badgeBgLayer.zPosition = 30
+        badgeBgLayer.backgroundColor = NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.94).cgColor
+        badgeBgLayer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        badgeBgLayer.borderWidth = 0.75
+        badgeBgLayer.cornerRadius = 8
+        badgeBgLayer.masksToBounds = false
+        badgeBgLayer.isHidden = true
+
+        badgeTextLayer.alignmentMode = .center
+        badgeTextLayer.foregroundColor = NSColor.white.cgColor
+        badgeTextLayer.font = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .semibold)
+        badgeTextLayer.fontSize = 9.5
+        badgeTextLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        badgeBgLayer.addSublayer(badgeTextLayer)
+        root.addSublayer(badgeBgLayer)
     }
 
     override func updateTrackingAreas() {
@@ -292,6 +296,7 @@ private final class HardwareKnobNSView: NSView {
             lastLayoutSize = bounds.size
             rebuildStaticTexturesIfNeeded(force: true)
             updateDynamicLayers()
+            updateBadgeLayer()
         }
     }
 
@@ -304,9 +309,8 @@ private final class HardwareKnobNSView: NSView {
         size: CGFloat,
         isKilled: Bool,
         isMIDILearning: Bool,
-        onValueChange: @escaping (Float) -> Void,
-        onHoverChange: @escaping (Bool) -> Void,
-        onInteractingChange: @escaping (Bool) -> Void
+        valueFormatter: ((Float) -> String)?,
+        onValueChange: @escaping (Float, Bool) -> Void
     ) {
         self.range = range
         self.defaultValue = defaultValue
@@ -315,49 +319,49 @@ private final class HardwareKnobNSView: NSView {
         self.knobSize = size
         self.isKilled = isKilled
         self.isMIDILearning = isMIDILearning
+        self.valueFormatter = valueFormatter
         self.onValueChange = onValueChange
-        self.onHoverChange = onHoverChange
-        self.onInteractingChange = onInteractingChange
 
-        if !isDragging {
+        if !isDragging && !isScrolling {
             self.currentValue = clamped(value)
         }
 
         rebuildStaticTexturesIfNeeded(force: false)
         updateDynamicLayers()
+        updateBadgeLayer()
     }
 
-    // MARK: - Native AppKit Interaction (0.0 ms latency, zero global monitors)
+    // MARK: - Native AppKit Interaction (0.0 ms latency, zero SwiftUI hover/drag churn)
 
     override func mouseEntered(with event: NSEvent) {
+        isHovering = true
         NSCursor.openHand.set()
-        onHoverChange?(true)
+        updateBadgeLayer()
     }
 
     override func mouseExited(with event: NSEvent) {
+        isHovering = false
         if !isDragging {
             NSCursor.arrow.set()
         }
-        onHoverChange?(false)
+        updateBadgeLayer()
     }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
-            let prev = currentValue
             let next = clamped(defaultValue)
             currentValue = next
             updateDynamicLayers()
+            updateBadgeLayer()
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            if next != prev {
-                onValueChange?(next)
-            }
+            onValueChange?(next, true)
             return
         }
         isDragging = true
         dragStartPoint = convert(event.locationInWindow, from: nil)
         dragStartValue = currentValue
         NSCursor.closedHand.set()
-        onInteractingChange?(true)
+        updateBadgeLayer()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -372,8 +376,9 @@ private final class HardwareKnobNSView: NSView {
         }
         currentValue = next
         updateDynamicLayers()
+        updateBadgeLayer()
         if next != prev {
-            onValueChange?(next)
+            onValueChange?(next, false)
         }
     }
 
@@ -386,7 +391,8 @@ private final class HardwareKnobNSView: NSView {
         } else {
             NSCursor.arrow.set()
         }
-        onInteractingChange?(false)
+        onValueChange?(currentValue, true)
+        updateBadgeLayer()
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -401,18 +407,21 @@ private final class HardwareKnobNSView: NSView {
         if didCrossDefaultCenter(from: prev, to: next) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
+        isScrolling = true
         currentValue = next
         updateDynamicLayers()
+        updateBadgeLayer()
         if next != prev {
-            onValueChange?(next)
+            onValueChange?(next, false)
         }
 
-        onInteractingChange?(true)
         scrollIdleTask?.cancel()
         scrollIdleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled else { return }
-            self?.onInteractingChange?(false)
+            guard !Task.isCancelled, let self else { return }
+            self.isScrolling = false
+            self.onValueChange?(self.currentValue, true)
+            self.updateBadgeLayer()
         }
     }
 
@@ -429,6 +438,37 @@ private final class HardwareKnobNSView: NSView {
 
     private func didCrossDefaultCenter(from prev: Float, to next: Float) -> Bool {
         (prev < defaultValue && next >= defaultValue) || (prev > defaultValue && next <= defaultValue)
+    }
+
+    private func formattedValueString() -> String {
+        valueFormatter?(currentValue) ?? String(format: "%.2f", Double(currentValue))
+    }
+
+    private func updateBadgeLayer() {
+        let visible = isHovering || isDragging || isScrolling
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        badgeBgLayer.isHidden = !visible
+        guard visible else {
+            CATransaction.commit()
+            return
+        }
+
+        let text = formattedValueString()
+        if text != lastBadgeText {
+            lastBadgeText = text
+            badgeTextLayer.string = text
+        }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        badgeTextLayer.contentsScale = scale
+
+        let estWidth = max(36, CGFloat(text.count) * 6.4 + 12)
+        let badgeH: CGFloat = 17
+        let badgeX = (bounds.width - estWidth) * 0.5
+        let badgeY: CGFloat = -19
+        badgeBgLayer.frame = CGRect(x: badgeX, y: badgeY, width: estWidth, height: badgeH)
+        badgeTextLayer.frame = CGRect(x: 0, y: 2.5, width: estWidth, height: badgeH - 3)
+        CATransaction.commit()
     }
 
     private func rebuildStaticTexturesIfNeeded(force: Bool) {
@@ -454,7 +494,6 @@ private final class HardwareKnobNSView: NSView {
         socketLayer.contentsScale = scale
         socketLayer.contents = renderSocketImage(size: bounds.size, scale: scale)
 
-        // 270° arc path: 135° (7:30) clockwise through 270° (12:00) to 405° (4:30) in flipped coords.
         let arcPath = CGMutablePath()
         arcPath.addArc(
             center: center,
@@ -561,16 +600,13 @@ private final class HardwareKnobNSView: NSView {
             height: socketRadius * 2
         )
 
-        // Recessed dark circular well.
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.62).cgColor)
         ctx.fillEllipse(in: socketRect)
 
-        // Subtle socket bevel rim.
         ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
         ctx.setLineWidth(0.9)
         ctx.strokeEllipse(in: socketRect.insetBy(dx: 0.5, dy: 0.5))
 
-        // 11 radial tick marks around 270° sweep.
         let tickRadius = knobSize * 0.5 + 1.5
         for step in 0..<11 {
             let frac = Double(step) / 10.0
@@ -588,7 +624,6 @@ private final class HardwareKnobNSView: NSView {
             ctx.strokePath()
         }
 
-        // 270° dark recessed arc track.
         ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.12).cgColor)
         ctx.setLineWidth(3.0)
         ctx.setLineCap(.round)
@@ -602,7 +637,6 @@ private final class HardwareKnobNSView: NSView {
         ctx.strokePath()
 
         if isBipolar {
-            // 12 o'clock center detent mark.
             ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
             ctx.setLineWidth(2.0)
             let topY = center.y - knobSize * 0.5
@@ -650,7 +684,6 @@ private final class HardwareKnobNSView: NSView {
         let center = CGPoint(x: diameter * 0.5, y: diameter * 0.5)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-        // Outer metallic chamfer ring.
         ctx.saveGState()
         ctx.addEllipse(in: fullRect)
         ctx.clip()
@@ -672,7 +705,6 @@ private final class HardwareKnobNSView: NSView {
         }
         ctx.restoreGState()
 
-        // Inner domed brushed gunmetal cap face.
         let innerRect = fullRect.insetBy(dx: 1.4, dy: 1.4)
         ctx.saveGState()
         ctx.addEllipse(in: innerRect)
@@ -697,12 +729,10 @@ private final class HardwareKnobNSView: NSView {
         }
         ctx.restoreGState()
 
-        // Top-left specular crescent rim.
         ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.34).cgColor)
         ctx.setLineWidth(0.8)
         ctx.strokeEllipse(in: innerRect.insetBy(dx: 0.4, dy: 0.4))
 
-        // Center machined dimple.
         let dimpleR: CGFloat = 2.0
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.55).cgColor)
         ctx.fillEllipse(in: CGRect(x: center.x - dimpleR, y: center.y - dimpleR, width: dimpleR * 2, height: dimpleR * 2))

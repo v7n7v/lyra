@@ -191,8 +191,13 @@ private struct DeckWaveformLane: View {
                 .tracking(0.6)
                 .foregroundStyle(.white.opacity(0.84))
                 .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .liquidGlassPill(interactive: false)
+                .padding(.vertical, 1.5)
+                .background(Color.black.opacity(0.45), in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        .allowsHitTesting(false)
+                }
             DeckLaneTimeReadout(
                 deck: deck,
                 telemetry: telemetry,
@@ -562,6 +567,7 @@ private final class SmoothWaveformNSView: NSView {
     }
 
     private func resolveLivePlayhead(now: CFTimeInterval) -> (Double, Double) {
+        let rate = telemetry?.playbackRate(for: deck) ?? 1.0
         if let telemetry {
             let live = telemetry.playhead(for: deck)
             let effDur = max(duration, max(overview?.duration ?? 0, live.duration))
@@ -571,7 +577,7 @@ private final class SmoothWaveformNSView: NSView {
                     lastObservedLiveWall = now
                 }
                 if isPlaying && effDur > 0 {
-                    let dt = min(max(0, now - lastObservedLiveWall), 0.25)
+                    let dt = min(max(0, now - lastObservedLiveWall), 0.25) * rate
                     return (min(effDur, max(0, live.currentTime + dt)), effDur)
                 }
                 return (live.currentTime, effDur)
@@ -579,7 +585,7 @@ private final class SmoothWaveformNSView: NSView {
         }
         let effDur = max(duration, overview?.duration ?? 0)
         if isPlaying && effDur > 0 {
-            let dt = min(max(0, now - syncWallTime), 0.25)
+            let dt = min(max(0, now - syncWallTime), 0.25) * rate
             return (min(effDur, max(0, currentTime + dt)), effDur)
         }
         return (currentTime, effDur)

@@ -87,13 +87,19 @@ public struct MixerCenterView: View {
                     value: binding(deck, get: { $0.trimDB }, set: { $0.trimDB = $1 }),
                     range: -12...12, defaultValue: 0, isBipolar: true,
                     accentColor: GlassPalette.ledAmber, size: 46,
-                    valueFormatter: { String(format: "%+.0f dB", $0) }
+                    valueFormatter: { String(format: "%+.0f dB", $0) },
+                    onLiveValueChange: { newValue, isFinal in
+                        viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.trimDB = newValue }
+                    }
                 )
                 GlassKnob(
                     title: "FILTER",
                     value: binding(deck, get: { $0.filter }, set: { $0.filter = $1 }),
                     range: -1...1, defaultValue: 0, isBipolar: true,
-                    accentColor: GlassPalette.ledGreen, size: 46
+                    accentColor: GlassPalette.ledGreen, size: 46,
+                    onLiveValueChange: { newValue, isFinal in
+                        viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.filter = newValue }
+                    }
                 )
             }
 
@@ -132,8 +138,8 @@ public struct MixerCenterView: View {
                 range: 0...1,
                 defaultValue: 0.85,
                 enableCenterDetent: false
-            ) { newValue in
-                viewModel.updateDeckParams(deck) { $0.channelFader = newValue }
+            ) { newValue, isFinal in
+                viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.channelFader = newValue }
             }
             .frame(width: 44, height: 138)
             .help("Channel Fader \(deck.rawValue) (double-click resets)")
@@ -152,7 +158,10 @@ public struct MixerCenterView: View {
             value: binding(deck, get: get, set: set),
             range: 0...2, defaultValue: 1.0, isBipolar: true,
             accentColor: accent, size: 44,
-            isKilled: killed, onToggleKill: onKill
+            isKilled: killed, onToggleKill: onKill,
+            onLiveValueChange: { newValue, isFinal in
+                viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { set(&$0, newValue) }
+            }
         )
     }
 
@@ -226,8 +235,8 @@ public struct MixerCenterView: View {
                 range: -1...1,
                 defaultValue: 0,
                 enableCenterDetent: true
-            ) { newPosition in
-                viewModel.updateMasterParams { $0.crossfader = newPosition }
+            ) { newPosition, isFinal in
+                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
             }
             .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
 
@@ -356,7 +365,7 @@ public struct HardwareLinearFader: NSViewRepresentable {
     public var range: ClosedRange<Float>
     public var defaultValue: Float
     public var enableCenterDetent: Bool
-    public var onChange: (Float) -> Void
+    public var onLiveChange: (Float, Bool) -> Void
 
     public init(
         orientation: HardwareLinearFaderOrientation,
@@ -364,14 +373,14 @@ public struct HardwareLinearFader: NSViewRepresentable {
         range: ClosedRange<Float>,
         defaultValue: Float,
         enableCenterDetent: Bool,
-        onChange: @escaping (Float) -> Void
+        onLiveChange: @escaping (Float, Bool) -> Void
     ) {
         self.orientation = orientation
         self.value = value
         self.range = range
         self.defaultValue = defaultValue
         self.enableCenterDetent = enableCenterDetent
-        self.onChange = onChange
+        self.onLiveChange = onLiveChange
     }
 
     public func makeNSView(context: Context) -> HardwareLinearFaderNSView {
@@ -381,7 +390,7 @@ public struct HardwareLinearFader: NSViewRepresentable {
             defaultValue: defaultValue,
             enableCenterDetent: enableCenterDetent
         )
-        view.onChange = onChange
+        view.onLiveChange = onLiveChange
         view.syncExternalValue(value)
         return view
     }
@@ -391,8 +400,8 @@ public struct HardwareLinearFader: NSViewRepresentable {
         nsView.range = range
         nsView.defaultValue = defaultValue
         nsView.enableCenterDetent = enableCenterDetent
-        nsView.onChange = onChange
-        if !nsView.isDragging {
+        nsView.onLiveChange = onLiveChange
+        if !nsView.isDragging && !nsView.isScrolling {
             nsView.syncExternalValue(value)
         }
     }
@@ -404,11 +413,13 @@ public final class HardwareLinearFaderNSView: NSView {
     var range: ClosedRange<Float>
     var defaultValue: Float
     var enableCenterDetent: Bool
-    var onChange: ((Float) -> Void)?
+    var onLiveChange: ((Float, Bool) -> Void)?
 
     private(set) var isDragging = false
+    var isScrolling: Bool { scrollFinalizeTimer != nil }
     private var currentValue: Float
     private var lastDetentSide: Int = 0
+    private var scrollFinalizeTimer: Timer?
 
     private let ticksLayer = CAShapeLayer()
     private let centerNotchLayer = CALayer()
@@ -642,20 +653,23 @@ public final class HardwareLinearFaderNSView: NSView {
     // MARK: - Zero-Latency AppKit Mouse & Scroll Handling
 
     public override func mouseDown(with event: NSEvent) {
+        scrollFinalizeTimer?.invalidate()
+        scrollFinalizeTimer = nil
         if event.clickCount == 2 {
-            applyInteractiveValue(defaultValue, forceHaptic: enableCenterDetent)
+            applyInteractiveValue(defaultValue, isFinal: true, forceHaptic: enableCenterDetent)
             return
         }
         isDragging = true
-        applyPointerEvent(event)
+        applyPointerEvent(event, isFinal: false)
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        applyPointerEvent(event)
+        applyPointerEvent(event, isFinal: false)
     }
 
     public override func mouseUp(with event: NSEvent) {
         isDragging = false
+        onLiveChange?(currentValue, true)
     }
 
     public override func scrollWheel(with event: NSEvent) {
@@ -670,10 +684,21 @@ public final class HardwareLinearFaderNSView: NSView {
         let span = max(0.0001, range.upperBound - range.lowerBound)
         let fine: Float = event.modifierFlags.contains(.option) ? 0.25 : 1.0
         let step = Float(rawDelta) * span * 0.0025 * fine
-        applyInteractiveValue(currentValue + step, forceHaptic: false)
+        applyInteractiveValue(currentValue + step, isFinal: false, forceHaptic: false)
+
+        scrollFinalizeTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.16, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.scrollFinalizeTimer = nil
+                self.onLiveChange?(self.currentValue, true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollFinalizeTimer = timer
     }
 
-    private func applyPointerEvent(_ event: NSEvent) {
+    private func applyPointerEvent(_ event: NSEvent, isFinal: Bool) {
         let loc = convert(event.locationInWindow, from: nil)
         let norm: Float
         switch orientation {
@@ -688,10 +713,10 @@ public final class HardwareLinearFaderNSView: NSView {
         }
         let span = max(0.0001, range.upperBound - range.lowerBound)
         let rawVal = range.lowerBound + norm * span
-        applyInteractiveValue(rawVal, forceHaptic: false)
+        applyInteractiveValue(rawVal, isFinal: isFinal, forceHaptic: false)
     }
 
-    private func applyInteractiveValue(_ rawVal: Float, forceHaptic: Bool) {
+    private func applyInteractiveValue(_ rawVal: Float, isFinal: Bool, forceHaptic: Bool) {
         var nextVal = clamp(rawVal)
         if enableCenterDetent && abs(nextVal - defaultValue) < 0.025 {
             nextVal = defaultValue
@@ -709,7 +734,11 @@ public final class HardwareLinearFaderNSView: NSView {
         layoutDynamicPosition()
         CATransaction.commit()
 
-        onChange?(nextVal)
+        onLiveChange?(nextVal, isFinal)
+    }
+
+    isolated deinit {
+        scrollFinalizeTimer?.invalidate()
     }
 
     private func updateDetentSide(for value: Float) {
@@ -729,16 +758,17 @@ public final class HardwareLinearFaderNSView: NSView {
 
 @MainActor
 private struct MixerVUSpineHost: View {
-    @ObservedObject var telemetry: TelemetryStore
+    let telemetry: TelemetryStore
     var accentColor: Color
 
     var body: some View {
         GlassVUMeter(
-            leftLevel: telemetry.masterPeakLeft,
-            rightLevel: telemetry.masterPeakRight,
+            leftLevel: 0,
+            rightLevel: 0,
             segmentCount: 40,
             accentColor: accentColor,
-            isHorizontal: false
+            isHorizontal: false,
+            telemetry: telemetry
         )
         .frame(width: 36, height: 294)
     }

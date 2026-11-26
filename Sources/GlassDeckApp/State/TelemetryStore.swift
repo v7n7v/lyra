@@ -4,30 +4,40 @@ import QuartzCore
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Isolated telemetry store for meters, 120fps circular waveform buffers, and recording timer.
+/// Zero-churn telemetry store for 120Hz `CADisplayLink` / AppKit native views.
 ///
-/// Native `CADisplayLink` waveform views read `copyRecentSlices(for:count:)`,
-/// `sliceGeneration`, and `lastSliceTimestamp` directly without triggering SwiftUI
-/// `objectWillChange` diffs on `MainConsoleView` or `LibraryDrawerView`.
+/// Meter peaks, waveform circular buffers, playhead clocks, and live playback rates
+/// are non-`@Published` so normal playback emits **0 `objectWillChange` broadcasts/sec**.
+/// Only `recordingDuration` is `@Published`, throttled to 4 Hz while recording.
 @MainActor
 public final class TelemetryStore: ObservableObject {
-    @Published public var masterPeakLeft: Float = 0
-    @Published public var masterPeakRight: Float = 0
-    @Published public var meterA = DeckMeterSnapshot()
-    @Published public var meterB = DeckMeterSnapshot()
-    @Published public var waveformHistoryA: [WaveformSlice] = Array(repeating: WaveformSlice(), count: 240)
-    @Published public var waveformHistoryB: [WaveformSlice] = Array(repeating: WaveformSlice(), count: 240)
+    public private(set) var masterPeakLeft: Float = 0
+    public private(set) var masterPeakRight: Float = 0
+    public private(set) var meterA = DeckMeterSnapshot()
+    public private(set) var meterB = DeckMeterSnapshot()
+
+    public var waveformHistoryA: [WaveformSlice] {
+        copyRecentSlices(for: .a, count: Self.ringCapacity)
+    }
+
+    public var waveformHistoryB: [WaveformSlice] {
+        copyRecentSlices(for: .b, count: Self.ringCapacity)
+    }
+
     @Published public var recordingDuration: Double = 0
 
     public private(set) var sliceGeneration: UInt64 = 0
     public private(set) var lastSliceTimestamp: CFTimeInterval = CACurrentMediaTime()
 
-    // Fast non-@Published playhead clocks read directly by 120Hz CADisplayLink views
-    // (SmoothPlatterView & WaveformStageView) with ZERO SwiftUI objectWillChange churn.
+    // Fast non-@Published playhead and playback-rate clocks read directly by
+    // SmoothPlatterView, WaveformStageView, and HardwareVUMeterNSView.
     public private(set) var playheadTimeA: Double = 0
     public private(set) var durationA: Double = 0
     public private(set) var playheadTimeB: Double = 0
     public private(set) var durationB: Double = 0
+
+    public private(set) var playbackRateA: Double = 1.0
+    public private(set) var playbackRateB: Double = 1.0
 
     private static let ringCapacity = 240
     private var ringA: [WaveformSlice] = Array(repeating: WaveformSlice(), count: TelemetryStore.ringCapacity)
@@ -63,6 +73,26 @@ public final class TelemetryStore: ObservableObject {
         }
     }
 
+    /// Updates a deck's live playback rate without triggering SwiftUI `objectWillChange`.
+    public func updatePlaybackRate(deck: DeckID, rate: Double) {
+        let clamped = rate.isFinite ? min(1.5, max(0.5, rate)) : 1.0
+        if deck == .a {
+            playbackRateA = clamped
+        } else {
+            playbackRateB = clamped
+        }
+    }
+
+    /// Reads a deck's latest playback rate directly (0 SwiftUI overhead).
+    public func playbackRate(for deck: DeckID) -> Double {
+        deck == .a ? playbackRateA : playbackRateB
+    }
+
+    /// Reads a deck's latest meter snapshot directly (0 SwiftUI overhead).
+    public func meter(for deck: DeckID) -> DeckMeterSnapshot {
+        deck == .a ? meterA : meterB
+    }
+
     /// Returns up to `count` most recent live slices in chronological order (oldest → newest)
     /// without subscribing to SwiftUI `ObservableObject` updates.
     public func copyRecentSlices(for deck: DeckID, count: Int) -> [WaveformSlice] {
@@ -82,6 +112,14 @@ public final class TelemetryStore: ObservableObject {
     }
 
     public func update(from snapshot: EngineTelemetrySnapshot, isPlayingA: Bool, isPlayingB: Bool) {
+        if snapshot.isRecording {
+            if abs(snapshot.recordingDuration - recordingDuration) >= 0.25 {
+                recordingDuration = snapshot.recordingDuration
+            }
+        } else if recordingDuration != 0 {
+            recordingDuration = 0
+        }
+
         let hasSignal = isPlayingA
             || isPlayingB
             || snapshot.masterPeakLeft > 0.001
@@ -93,22 +131,14 @@ public final class TelemetryStore: ObservableObject {
             || snapshot.isRecording
 
         guard hasSignal else {
-            let hadNonZero = masterPeakLeft > 0
-                || masterPeakRight > 0
-                || meterA.peakLeft > 0
-                || meterA.peakRight > 0
-                || meterA.lowEnergy > 0
-                || meterB.peakLeft > 0
-                || meterB.peakRight > 0
-                || meterB.lowEnergy > 0
-                || recordingDuration > 0
-            guard hadNonZero else { return }
-
-            masterPeakLeft = 0
-            masterPeakRight = 0
-            meterA = DeckMeterSnapshot(isTapActive: snapshot.deckA.isTapActive)
-            meterB = DeckMeterSnapshot(isTapActive: snapshot.deckB.isTapActive)
-            recordingDuration = 0
+            if masterPeakLeft != 0 || masterPeakRight != 0
+                || meterA.peakLeft != 0 || meterA.peakRight != 0 || meterA.lowEnergy != 0
+                || meterB.peakLeft != 0 || meterB.peakRight != 0 || meterB.lowEnergy != 0 {
+                masterPeakLeft = 0
+                masterPeakRight = 0
+                meterA = DeckMeterSnapshot(isTapActive: snapshot.deckA.isTapActive)
+                meterB = DeckMeterSnapshot(isTapActive: snapshot.deckB.isTapActive)
+            }
             return
         }
 
@@ -123,20 +153,5 @@ public final class TelemetryStore: ObservableObject {
         masterPeakRight = snapshot.masterPeakRight
         meterA = snapshot.deckA
         meterB = snapshot.deckB
-        if snapshot.isRecording {
-            recordingDuration = snapshot.recordingDuration
-        } else if recordingDuration != 0 {
-            recordingDuration = 0
-        }
-
-        if waveformHistoryA.count >= Self.ringCapacity {
-            waveformHistoryA.removeFirst(waveformHistoryA.count - (Self.ringCapacity - 1))
-        }
-        waveformHistoryA.append(snapshot.latestSliceA)
-
-        if waveformHistoryB.count >= Self.ringCapacity {
-            waveformHistoryB.removeFirst(waveformHistoryB.count - (Self.ringCapacity - 1))
-        }
-        waveformHistoryB.append(snapshot.latestSliceB)
     }
 }

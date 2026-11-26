@@ -88,7 +88,7 @@ public enum GlassPalette {
     }
 }
 
-/// Tactile physical 3D DJ hardware keycap press-down animation style.
+/// Tactile physical 3D DJ hardware keycap press-down animation style (zero CoreImage/shadow filters).
 public struct Hardware3DButtonStyle: ButtonStyle {
     public init() {}
 
@@ -96,13 +96,8 @@ public struct Hardware3DButtonStyle: ButtonStyle {
         configuration.label
             .offset(y: configuration.isPressed ? 1.5 : 0)
             .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .brightness(configuration.isPressed ? -0.06 : 0)
-            .shadow(
-                color: Color.black.opacity(configuration.isPressed ? 0.20 : 0.55),
-                radius: configuration.isPressed ? 1.5 : 4.5,
-                y: configuration.isPressed ? 0.5 : 2.5
-            )
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
+            .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
     }
 }
 
@@ -167,24 +162,30 @@ public struct AmbientGlassBackdrop: View {
                 ]
             )
 
-            // Ultra-subtle studio silver-white light diffusion that shifts gracefully with crossfader.
+            // Ultra-subtle studio silver-white light diffusion via zero-blur RadialGradients.
             GeometryReader { proxy in
                 let w = proxy.size.width
                 let h = proxy.size.height
                 let diffX = 0.25 + mix * 0.50
 
                 ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.08 + (energyA + energyB) * 0.03))
-                        .frame(width: w * 0.52, height: w * 0.52)
-                        .blur(radius: 130)
-                        .position(x: w * diffX, y: h * 0.28)
+                    RadialGradient(
+                        colors: [Color.white.opacity(0.08), .clear],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: w * 0.32
+                    )
+                    .frame(width: w * 0.64, height: w * 0.64)
+                    .position(x: w * diffX, y: h * 0.28)
 
-                    Circle()
-                        .fill(theme.fxAccent.opacity(0.07))
-                        .frame(width: w * 0.44, height: w * 0.44)
-                        .blur(radius: 120)
-                        .position(x: w * (1.0 - diffX * 0.45), y: h * 0.72)
+                    RadialGradient(
+                        colors: [theme.fxAccent.opacity(0.07), .clear],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: w * 0.28
+                    )
+                    .frame(width: w * 0.56, height: w * 0.56)
+                    .position(x: w * (1.0 - diffX * 0.45), y: h * 0.72)
                 }
             }
 
@@ -197,8 +198,6 @@ public struct AmbientGlassBackdrop: View {
             )
         }
         .animation(.easeOut(duration: 0.22), value: mix)
-        .animation(.easeOut(duration: 0.18), value: energyA)
-        .animation(.easeOut(duration: 0.18), value: energyB)
         .animation(.easeInOut(duration: 0.30), value: theme)
         .ignoresSafeArea()
     }
@@ -263,7 +262,7 @@ public extension View {
     }
 
     /// Sculpted 3D hardware keycap with recessed outer housing well, beveled face,
-    /// top specular catchlight, and backlit LED strip when active.
+    /// top specular catchlight, and backlit LED strip when active (zero offscreen shadow masks).
     func hardware3DKeycap(
         ledColor: Color? = nil,
         isActive: Bool = false,
@@ -283,7 +282,7 @@ public extension View {
                 ZStack {
                     // Recessed dark housing well.
                     outerShape
-                        .fill(Color.black.opacity(0.55))
+                        .fill(Color.black.opacity(0.58))
                         .overlay {
                             outerShape
                                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 1.0)
@@ -301,7 +300,14 @@ public extension View {
                         )
                         .overlay {
                             if let ledColor, isActive {
-                                capShape.fill(ledColor.opacity(0.14))
+                                capShape.fill(
+                                    RadialGradient(
+                                        colors: [ledColor.opacity(0.24), ledColor.opacity(0.06), .clear],
+                                        center: .bottom,
+                                        startRadius: 2,
+                                        endRadius: 48
+                                    )
+                                )
                             }
                         }
                         .overlay {
@@ -309,9 +315,9 @@ public extension View {
                                 .strokeBorder(
                                     LinearGradient(
                                         colors: [
-                                            .white.opacity(isActive ? 0.42 : 0.30),
-                                            (ledColor != nil && isActive) ? ledColor!.opacity(0.55) : .white.opacity(0.08),
-                                            Color.black.opacity(0.55)
+                                            .white.opacity(isActive ? 0.46 : 0.32),
+                                            (ledColor != nil && isActive) ? ledColor!.opacity(0.58) : .white.opacity(0.08),
+                                            Color.black.opacity(0.60)
                                         ],
                                         startPoint: .top,
                                         endPoint: .bottom
@@ -319,33 +325,33 @@ public extension View {
                                     lineWidth: 0.85
                                 )
                         }
-                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1.5)
                 }
                 .allowsHitTesting(false)
             }
             .overlay(alignment: .bottom) {
                 if let ledColor {
-                    Capsule()
-                        .fill(isActive ? ledColor : Color.black.opacity(0.55))
-                        .frame(height: 2.5)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 3)
-                        .overlay {
-                            if !isActive {
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-                                    .padding(.horizontal, 10)
-                                    .padding(.bottom, 3)
-                            }
+                    ZStack {
+                        if isActive {
+                            Capsule()
+                                .fill(ledColor.opacity(0.32))
+                                .frame(height: 6.5)
+                                .padding(.horizontal, 7)
                         }
-                        .shadow(color: isActive ? ledColor.opacity(0.85) : .clear, radius: 5)
-                        .allowsHitTesting(false)
+                        Capsule()
+                            .fill(isActive ? ledColor : Color.black.opacity(0.55))
+                            .frame(height: 2.5)
+                            .padding(.horizontal, 10)
+                            .overlay {
+                                if !isActive {
+                                    Capsule()
+                                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                                        .padding(.horizontal, 10)
+                                }
+                            }
+                    }
+                    .padding(.bottom, 2)
+                    .allowsHitTesting(false)
                 }
             }
-            .shadow(
-                color: (ledColor != nil && isActive) ? ledColor!.opacity(0.28) : .clear,
-                radius: 7,
-                y: 1
-            )
     }
 }

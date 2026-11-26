@@ -266,7 +266,7 @@ public struct MainConsoleView: View {
 
 @MainActor
 private struct AmbientBackdropHost: View {
-    @ObservedObject var telemetry: TelemetryStore
+    let telemetry: TelemetryStore
     var crossfader: Float
     var isPlayingA: Bool
     var isPlayingB: Bool
@@ -275,8 +275,8 @@ private struct AmbientBackdropHost: View {
     var body: some View {
         AmbientGlassBackdrop(
             crossfader: crossfader,
-            bassEnergyA: telemetry.meterA.lowEnergy,
-            bassEnergyB: telemetry.meterB.lowEnergy,
+            bassEnergyA: 0,
+            bassEnergyB: 0,
             isPlayingA: isPlayingA,
             isPlayingB: isPlayingB,
             theme: theme
@@ -286,16 +286,17 @@ private struct AmbientBackdropHost: View {
 
 @MainActor
 private struct TopBarVUMeterHost: View {
-    @ObservedObject var telemetry: TelemetryStore
+    let telemetry: TelemetryStore
     var accentColor: Color
 
     var body: some View {
         GlassVUMeter(
-            leftLevel: telemetry.masterPeakLeft,
-            rightLevel: telemetry.masterPeakRight,
+            leftLevel: 0,
+            rightLevel: 0,
             segmentCount: 18,
             accentColor: accentColor,
-            isHorizontal: true
+            isHorizontal: true,
+            telemetry: telemetry
         )
         .frame(width: 112, height: 14)
     }

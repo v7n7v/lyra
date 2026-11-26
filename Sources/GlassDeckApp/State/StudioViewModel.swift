@@ -1,6 +1,7 @@
 import Combine
 import CoreAudio
 import Foundation
+import QuartzCore
 import GlassDeckCore
 import GlassDeckDSP
 
@@ -128,6 +129,10 @@ public final class StudioViewModel: ObservableObject {
     private var lastLearnedPublishAt: [DeckID: Date] = [:]
     private var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
     private var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
+    private var liveDeckParams: [DeckID: DeckChannelParams] = [.a: DeckChannelParams(), .b: DeckChannelParams()]
+    private var liveMasterParams = MasterMixerParams()
+    private var lastRateIPCSentAt: [DeckID: CFTimeInterval] = [:]
+    private var lastRateUIPublishedAt: [DeckID: CFTimeInterval] = [:]
     private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
     private var isStarted = false
 
@@ -163,6 +168,9 @@ public final class StudioViewModel: ObservableObject {
         } catch {
             statusMessage = "Audio engine failed: \(error.localizedDescription)"
         }
+        liveDeckParams[.a] = deckA.params
+        liveDeckParams[.b] = deckB.params
+        liveMasterParams = masterParams
         engine.updateDeckParams(.a, deckA.params)
         engine.updateDeckParams(.b, deckB.params)
         engine.updateMasterParams(masterParams)
@@ -308,6 +316,9 @@ public final class StudioViewModel: ObservableObject {
 
             let effectiveDuration = duration > 0 ? duration : currentState.duration
             telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
+            if (activePitchBend[deck] ?? 0) == 0 {
+                telemetry.updatePlaybackRate(deck: deck, rate: playbackRate)
+            }
 
             let now = Date()
             let inGrace = now < (transportGraceUntil[deck] ?? .distantPast)
@@ -420,18 +431,63 @@ public final class StudioViewModel: ObservableObject {
             learningBuffers[deck] = saved
             learningBufferDirty[deck] = false
         }
+        liveDeckParams[deck] = deckState(deck).params
     }
 
     // MARK: Mixer parameters
 
+    public func liveDeckChannelParams(_ deck: DeckID) -> DeckChannelParams {
+        liveDeckParams[deck] ?? deckState(deck).params
+    }
+
+    public func liveMasterMixerParams() -> MasterMixerParams {
+        liveMasterParams
+    }
+
     public func updateDeckParams(_ deck: DeckID, _ mutate: (inout DeckChannelParams) -> Void) {
-        modifyDeck(deck) { mutate(&$0.params) }
-        engine.updateDeckParams(deck, deckState(deck).params)
+        updateDeckParamsLive(deck, isFinal: true, mutate)
+    }
+
+    public func updateDeckParamsLive(_ deck: DeckID, isFinal: Bool, _ mutate: (inout DeckChannelParams) -> Void) {
+        let old = liveDeckParams[deck] ?? deckState(deck).params
+        var updated = old
+        mutate(&updated)
+        liveDeckParams[deck] = updated
+        engine.updateDeckParams(deck, updated)
+
+        let discreteChanged = old.killHigh != updated.killHigh
+            || old.killMid != updated.killMid
+            || old.killLow != updated.killLow
+            || old.cueEnabled != updated.cueEnabled
+            || old.fxEnabled != updated.fxEnabled
+            || old.fxMode != updated.fxMode
+            || old.fxBeatFraction != updated.fxBeatFraction
+            || (old.channelFader > 0.05) != (updated.channelFader > 0.05)
+
+        if isFinal || discreteChanged {
+            modifyDeck(deck) { $0.params = updated }
+        }
     }
 
     public func updateMasterParams(_ mutate: (inout MasterMixerParams) -> Void) {
-        mutate(&masterParams)
-        engine.updateMasterParams(masterParams)
+        updateMasterParamsLive(isFinal: true, mutate)
+    }
+
+    public func updateMasterParamsLive(isFinal: Bool, _ mutate: (inout MasterMixerParams) -> Void) {
+        let old = liveMasterParams
+        var updated = old
+        mutate(&updated)
+        liveMasterParams = updated
+        engine.updateMasterParams(updated)
+
+        let oldOnAirA = old.crossfader < 0.95
+        let newOnAirA = updated.crossfader < 0.95
+        let oldOnAirB = old.crossfader > -0.95
+        let newOnAirB = updated.crossfader > -0.95
+
+        if isFinal || old.crossfaderCurve != updated.crossfaderCurve || oldOnAirA != newOnAirA || oldOnAirB != newOnAirB {
+            masterParams = updated
+        }
     }
 
     public func nudgeCrossfader(delta: Float) {
@@ -477,22 +533,34 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func setPlaybackRate(_ deck: DeckID, rate: Double) {
+        setPlaybackRateLive(deck, rate: rate, isFinal: true)
+    }
+
+    public func setPlaybackRateLive(_ deck: DeckID, rate: Double, isFinal: Bool) {
         let clamped = min(1.5, max(0.5, rate))
         if (activePitchBend[deck] ?? 0) == 0 {
             basePlaybackRate[deck] = clamped
         }
-        modifyDeck(deck) { $0.playbackRate = clamped }
+        telemetry.updatePlaybackRate(deck: deck, rate: clamped)
+
+        let now = CACurrentMediaTime()
         if deckState(deck).isLocalMode {
             engine.localPlayer(for: deck).playbackRate = clamped
-        } else {
+        } else if isFinal || (now - (lastRateIPCSentAt[deck] ?? 0)) >= 0.045 {
+            lastRateIPCSentAt[deck] = now
             server(for: deck)?.send(.setPlaybackRate(clamped))
+        }
+
+        if isFinal || (now - (lastRateUIPublishedAt[deck] ?? 0)) >= 0.065 {
+            lastRateUIPublishedAt[deck] = now
+            modifyDeck(deck) { $0.playbackRate = clamped }
         }
     }
 
     /// 1-click tempo sync matching `deck` effective BPM to the opposite deck.
     public func syncTempo(_ deck: DeckID) {
         let otherDeck: DeckID = deck == .a ? .b : .a
-        let targetEffectiveBPM = deckState(otherDeck).displayBPM * deckState(otherDeck).playbackRate
+        let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
         let ownBaseBPM = max(40.0, deckState(deck).displayBPM)
         let newRate = min(1.25, max(0.75, targetEffectiveBPM / ownBaseBPM))
         activePitchBend[deck] = 0
@@ -505,11 +573,12 @@ public final class StudioViewModel: ObservableObject {
     public func setPitchBend(_ deck: DeckID, deltaRate: Double) {
         if abs(deltaRate) > 0.0001 {
             if (activePitchBend[deck] ?? 0) == 0 {
-                basePlaybackRate[deck] = deckState(deck).playbackRate
+                basePlaybackRate[deck] = telemetry.playbackRate(for: deck)
             }
             activePitchBend[deck] = deltaRate
-            let base = basePlaybackRate[deck] ?? deckState(deck).playbackRate
+            let base = basePlaybackRate[deck] ?? telemetry.playbackRate(for: deck)
             let bent = min(1.5, max(0.5, base + deltaRate))
+            telemetry.updatePlaybackRate(deck: deck, rate: bent)
             modifyDeck(deck) { $0.playbackRate = bent }
             if deckState(deck).isLocalMode {
                 engine.localPlayer(for: deck).playbackRate = bent
@@ -638,6 +707,7 @@ public final class StudioViewModel: ObservableObject {
             transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
         }
         telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: 0)
+        telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
         lastPublishedPlayheadAt[deck] = Date()
         modifyDeck(deck) { state in
             state.track = track
@@ -767,6 +837,7 @@ public final class StudioViewModel: ObservableObject {
                 detectedBPM: overview.estimatedBPM > 0 ? overview.estimatedBPM : nil
             )
             telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: overview.duration)
+            telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
             lastPublishedPlayheadAt[deck] = Date()
             modifyDeck(deck) { state in
                 state.track = track
@@ -923,12 +994,12 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerSmartAutoTransition() {
         guard !isAutoTransitioning else { return }
-        let outgoing: DeckID = masterParams.crossfader <= 0 ? .a : .b
+        let outgoing: DeckID = liveMasterParams.crossfader <= 0 ? .a : .b
         let incoming: DeckID = outgoing == .a ? .b : .a
-        let startCrossfader = masterParams.crossfader
+        let startCrossfader = liveMasterParams.crossfader
         let targetCrossfader: Float = outgoing == .a ? 1.0 : -1.0
-        let originalOutgoing = deckState(outgoing).params
-        let originalIncoming = deckState(incoming).params
+        let originalOutgoing = liveDeckChannelParams(outgoing)
+        let originalIncoming = liveDeckChannelParams(incoming)
 
         let fadeIn = max(0.5, settings.autoMixFadeInSeconds)
         let hold = max(0.0, settings.autoMixCenterHoldSeconds)
@@ -963,27 +1034,32 @@ public final class StudioViewModel: ObservableObject {
             guard let self else { return }
             let start = Date()
             var didPauseOutgoing = false
+            var tick = 0
 
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(start)
                 if elapsed >= totalMix + restoreDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
 
                 if elapsed <= fadeIn {
                     // Phase 1: Fade smoothly into dead center (0.0).
                     let raw = min(1, elapsed / fadeIn)
                     let eased = Float(raw * raw * (3 - 2 * raw))
-                    self.autoTransitionProgress = elapsed / totalMix
+                    if syncUI {
+                        self.autoTransitionProgress = elapsed / totalMix
+                    }
                     if self.activeStuntLabel != "AUTO-MIX • BLENDING" {
                         self.activeStuntLabel = "AUTO-MIX • BLENDING"
                     }
-                    self.updateMasterParams { params in
+                    self.updateMasterParamsLive(isFinal: syncUI) { params in
                         params.crossfader = startCrossfader + (0.0 - startCrossfader) * eased
                     }
                     if bassSwap {
-                        self.updateDeckParams(outgoing) { params in
+                        self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
                             params.eqLow = originalOutgoing.eqLow * (1.0 - 0.20 * eased)
                         }
-                        self.updateDeckParams(incoming) { params in
+                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
                             params.eqLow = originalIncoming.eqLow * (0.45 * eased)
                         }
                     }
@@ -991,17 +1067,19 @@ public final class StudioViewModel: ObservableObject {
                     // Phase 2: Hold steady at 0.0 center 50/50 blend while crossing bass over.
                     let raw = hold > 0 ? min(1, (elapsed - fadeIn) / hold) : 1.0
                     let eased = Float(raw * raw * (3 - 2 * raw))
-                    self.autoTransitionProgress = elapsed / totalMix
+                    if syncUI {
+                        self.autoTransitionProgress = elapsed / totalMix
+                    }
                     if self.activeStuntLabel != "AUTO-MIX • CENTER HOLD" {
                         self.activeStuntLabel = "AUTO-MIX • CENTER HOLD"
                         self.statusMessage = "Auto-Mix holding 50/50 blend in center..."
                     }
-                    self.updateMasterParams { $0.crossfader = 0.0 }
+                    self.updateMasterParamsLive(isFinal: syncUI) { $0.crossfader = 0.0 }
                     if bassSwap {
-                        self.updateDeckParams(outgoing) { params in
+                        self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
                             params.eqLow = originalOutgoing.eqLow * (0.80 - 0.55 * eased)
                         }
-                        self.updateDeckParams(incoming) { params in
+                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
                             params.eqLow = originalIncoming.eqLow * (0.45 + 0.50 * eased)
                         }
                     }
@@ -1009,15 +1087,17 @@ public final class StudioViewModel: ObservableObject {
                     // Phase 3: Smooth glide from center 0.0 to incoming deck.
                     let raw = min(1, (elapsed - fadeIn - hold) / fadeOut)
                     let eased = Float(raw * raw * (3 - 2 * raw))
-                    self.autoTransitionProgress = elapsed / totalMix
+                    if syncUI {
+                        self.autoTransitionProgress = elapsed / totalMix
+                    }
                     if self.activeStuntLabel != "AUTO-MIX • COMPLETING" {
                         self.activeStuntLabel = "AUTO-MIX • COMPLETING"
                         self.statusMessage = "Auto-Mix gliding to Deck \(incoming.rawValue)..."
                     }
-                    self.updateMasterParams { params in
+                    self.updateMasterParamsLive(isFinal: syncUI) { params in
                         params.crossfader = 0.0 + targetCrossfader * eased
                     }
-                    self.updateDeckParams(outgoing) { params in
+                    self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
                         if bassSwap {
                             params.eqLow = originalOutgoing.eqLow * (0.25 * (1.0 - eased))
                         }
@@ -1029,7 +1109,7 @@ public final class StudioViewModel: ObservableObject {
                         }
                     }
                     if bassSwap {
-                        self.updateDeckParams(incoming) { params in
+                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
                             params.eqLow = originalIncoming.eqLow * (0.95 + 0.05 * eased)
                         }
                     }
@@ -1051,7 +1131,7 @@ public final class StudioViewModel: ObservableObject {
                     let raw = min(1, (elapsed - totalMix) / restoreDuration)
                     let eased = Float(raw * raw * (3 - 2 * raw))
                     let peakTailWet = min(1.0, originalOutgoing.fxWet + (echoTail ? 0.45 : 0))
-                    self.updateDeckParams(outgoing) { params in
+                    self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
                         params.eqLow = originalOutgoing.eqLow * eased
                         if echoTail {
                             params.fxWet = peakTailWet * (1 - eased) + originalOutgoing.fxWet * eased
@@ -1061,7 +1141,7 @@ public final class StudioViewModel: ObservableObject {
                             }
                         }
                     }
-                    self.updateDeckParams(incoming) { params in
+                    self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
                         params.eqLow = originalIncoming.eqLow
                     }
                 }
@@ -1074,14 +1154,14 @@ public final class StudioViewModel: ObservableObject {
             }
 
             guard !Task.isCancelled else { return }
-            self.updateMasterParams { $0.crossfader = targetCrossfader }
-            self.updateDeckParams(outgoing) { params in
+            self.updateMasterParamsLive(isFinal: true) { $0.crossfader = targetCrossfader }
+            self.updateDeckParamsLive(outgoing, isFinal: true) { params in
                 params.eqLow = originalOutgoing.eqLow
                 params.fxMode = originalOutgoing.fxMode
                 params.fxWet = originalOutgoing.fxWet
                 params.fxEnabled = originalOutgoing.fxEnabled
             }
-            self.updateDeckParams(incoming) { $0.eqLow = originalIncoming.eqLow }
+            self.updateDeckParamsLive(incoming, isFinal: true) { $0.eqLow = originalIncoming.eqLow }
             self.autoTransitionProgress = 1
             self.isAutoTransitioning = false
             self.activeStuntLabel = nil
@@ -1103,14 +1183,14 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerBassDrop(_ deck: DeckID) {
         prepareNewStunt()
-        let original = deckState(deck).params
+        let original = liveDeckChannelParams(deck)
         let buildDuration = 1.6
 
         activeStuntLabel = "DROP • DECK \(deck.rawValue)"
         statusMessage = "Bass Drop building on Deck \(deck.rawValue)..."
 
         stuntRestoreAction = { [weak self] in
-            self?.updateDeckParams(deck) { params in
+            self?.updateDeckParamsLive(deck, isFinal: true) { params in
                 params.filter = original.filter
                 params.eqLow = original.eqLow
                 params.killLow = original.killLow
@@ -1120,14 +1200,17 @@ public final class StudioViewModel: ObservableObject {
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let start = Date()
+            var tick = 0
 
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(start)
                 if elapsed >= buildDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
 
                 let raw = min(1.0, elapsed / buildDuration)
                 let eased = Float(raw * raw)
-                self.updateDeckParams(deck) { params in
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
                     params.filter = original.filter + (0.90 - original.filter) * eased
                     params.eqLow = original.eqLow * (1.0 - eased * 0.85)
                     params.killLow = raw > 0.72
@@ -1141,7 +1224,7 @@ public final class StudioViewModel: ObservableObject {
             }
 
             guard !Task.isCancelled else { return }
-            self.updateDeckParams(deck) { params in
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
                 params.filter = 0.0
                 params.killLow = false
                 params.eqLow = max(original.eqLow, 1.0)
@@ -1159,7 +1242,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerEchoFreeze(_ deck: DeckID) {
         prepareNewStunt()
-        let original = deckState(deck).params
+        let original = liveDeckChannelParams(deck)
         let fadeOutDuration = 0.65
         let floatDuration = 1.15
         let restoreDuration = 0.45
@@ -1167,14 +1250,14 @@ public final class StudioViewModel: ObservableObject {
         activeStuntLabel = "ECHO • DECK \(deck.rawValue)"
         statusMessage = "Echo Freeze floating on Deck \(deck.rawValue)..."
 
-        updateDeckParams(deck) { params in
+        updateDeckParamsLive(deck, isFinal: true) { params in
             params.fxMode = .echoOut
             params.fxEnabled = true
             params.fxWet = 0.72
         }
 
         stuntRestoreAction = { [weak self] in
-            self?.updateDeckParams(deck) { params in
+            self?.updateDeckParamsLive(deck, isFinal: true) { params in
                 params.channelFader = original.channelFader
                 params.fxMode = original.fxMode
                 params.fxWet = original.fxWet
@@ -1185,14 +1268,17 @@ public final class StudioViewModel: ObservableObject {
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let start = Date()
+            var tick = 0
 
             // Drop channel fader smoothly so the echo tail floats over the room.
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(start)
                 if elapsed >= fadeOutDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
                 let raw = Float(min(1.0, elapsed / fadeOutDuration))
                 let eased = raw * raw * (3 - 2 * raw)
-                self.updateDeckParams(deck) { params in
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
                     params.channelFader = original.channelFader * (1.0 - eased)
                 }
                 do {
@@ -1203,7 +1289,7 @@ public final class StudioViewModel: ObservableObject {
             }
 
             guard !Task.isCancelled else { return }
-            self.updateDeckParams(deck) { $0.channelFader = 0.0 }
+            self.updateDeckParamsLive(deck, isFinal: true) { $0.channelFader = 0.0 }
 
             do {
                 try await Task.sleep(nanoseconds: UInt64(floatDuration * 1_000_000_000))
@@ -1213,12 +1299,15 @@ public final class StudioViewModel: ObservableObject {
 
             // Smoothly restore fader & original FX state.
             let restoreStart = Date()
+            tick = 0
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(restoreStart)
                 if elapsed >= restoreDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
                 let raw = Float(min(1.0, elapsed / restoreDuration))
                 let eased = raw * raw * (3 - 2 * raw)
-                self.updateDeckParams(deck) { params in
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
                     params.channelFader = original.channelFader * eased
                     params.fxWet = 0.72 * (1.0 - eased) + original.fxWet * eased
                 }
@@ -1230,7 +1319,7 @@ public final class StudioViewModel: ObservableObject {
             }
 
             guard !Task.isCancelled else { return }
-            self.updateDeckParams(deck) { params in
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
                 params.channelFader = original.channelFader
                 params.fxMode = original.fxMode
                 params.fxWet = original.fxWet
@@ -1245,27 +1334,30 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerVinylBrake(_ deck: DeckID) {
         prepareNewStunt()
-        let startRate = deckState(deck).playbackRate
+        let startRate = telemetry.playbackRate(for: deck)
         let brakeDuration = 1.2
 
         activeStuntLabel = "BRAKE • DECK \(deck.rawValue)"
         statusMessage = "Vinyl Brake on Deck \(deck.rawValue)..."
 
         stuntRestoreAction = { [weak self] in
-            self?.setPlaybackRate(deck, rate: 1.0)
+            self?.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
         }
 
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let start = Date()
+            var tick = 0
 
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(start)
                 if elapsed >= brakeDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
                 let raw = min(1.0, elapsed / brakeDuration)
                 let eased = raw * (2.0 - raw)
                 let rate = startRate + (0.5 - startRate) * eased
-                self.setPlaybackRate(deck, rate: rate)
+                self.setPlaybackRateLive(deck, rate: rate, isFinal: syncUI)
 
                 do {
                     try await Task.sleep(nanoseconds: 16_666_667)
@@ -1279,13 +1371,14 @@ public final class StudioViewModel: ObservableObject {
                 self.engine.localPlayer(for: deck).isPlaying = false
                 self.modifyDeck(deck) { $0.isPlaying = false }
             } else {
+                self.transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
                 self.server(for: deck)?.send(.pause)
                 self.modifyDeck(deck) { $0.isPlaying = false }
             }
 
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard !Task.isCancelled else { return }
-            self.setPlaybackRate(deck, rate: 1.0)
+            self.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
             self.stuntRestoreAction = nil
             self.activeStuntLabel = nil
             self.stuntTask = nil
@@ -1466,6 +1559,9 @@ public final class StudioViewModel: ObservableObject {
             let playerRate = player.playbackRate
 
             telemetry.updatePlayhead(deck: deck, currentTime: playerTime, duration: effectiveDuration)
+            if (activePitchBend[deck] ?? 0) == 0 {
+                telemetry.updatePlaybackRate(deck: deck, rate: playerRate)
+            }
 
             let timePublishDue = !playerPlaying
                 ? abs(currentState.currentTime - playerTime) > 0.08

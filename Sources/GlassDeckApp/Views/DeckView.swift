@@ -1,13 +1,15 @@
 import SwiftUI
 import AppKit
 import AVFoundation
+import CoreImage
+import QuartzCore
 import UniformTypeIdentifiers
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Monumental, proportional macOS 27 Liquid Glass DJ deck card with a 186pt
-/// machined glass platter, gallery-grade Now Playing showcase, big tactile
-/// buttons, and a switchable FX / XY Touch Pad lower strip.
+/// Monumental, proportional macOS 27 Liquid Glass DJ deck card with a 206pt
+/// out-of-process WindowServer platter, gallery-grade Now Playing showcase,
+/// 3D hardware buttons, and a switchable FX / XY Touch Pad lower strip.
 @MainActor
 public struct DeckView: View {
     public let deck: DeckID
@@ -16,6 +18,7 @@ public struct DeckView: View {
     @State private var lowerMode: LowerStripMode = .fxRack
     @State private var isDropTargeted: Bool = false
     @State private var resolvedArtworkNSImage: NSImage? = nil
+    @State private var resolvedAtmosphereNSImage: NSImage? = nil
     @State private var showAllFXPopover: Bool = false
     @State private var popoverTargetSlot: Int = 0
     @State private var pitchBendDirection: Int = 0
@@ -83,19 +86,16 @@ public struct DeckView: View {
         let cardShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         Color.clear
             .overlay {
-                if let art = resolvedArtworkNSImage {
-                    Image(nsImage: art)
+                if let blurredArt = resolvedAtmosphereNSImage {
+                    Image(nsImage: blurredArt)
                         .resizable()
                         .scaledToFill()
-                        .scaleEffect(1.30)
-                        .blur(radius: 44)
-                        .saturation(1.15)
-                        .opacity(state.isPlaying ? 0.22 : 0.15)
+                        .opacity(state.isPlaying ? 0.24 : 0.16)
                 }
             }
             .overlay {
                 LinearGradient(
-                    colors: [Color.black.opacity(0.32), Color.black.opacity(0.42)],
+                    colors: [Color.black.opacity(0.30), Color.black.opacity(0.40)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -109,7 +109,6 @@ public struct DeckView: View {
                 )
             }
             .clipShape(cardShape)
-            .animation(.easeInOut(duration: 0.65), value: state.track?.id)
             .allowsHitTesting(false)
     }
 
@@ -371,20 +370,18 @@ public struct DeckView: View {
             }
             .frame(height: 30)
 
-            // Row 2: Full-width Tempo slider + non-truncating 1.000× readout
+            // Row 2: Native CALayer HardwarePitchSlider (zero NSSliderCell modal loop) + 1.000× readout
             HStack(alignment: .center, spacing: 8) {
-                Slider(
-                    value: Binding(
-                        get: { state.playbackRate },
-                        set: { viewModel.setPlaybackRate(deck, rate: $0) }
-                    ),
-                    in: 0.85...1.15,
-                    step: 0.001
-                )
-                .controlSize(.small)
-                .tint(accent)
-                .frame(minWidth: 36, maxWidth: .infinity)
-                .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
+                HardwarePitchSlider(
+                    value: state.playbackRate,
+                    range: 0.85...1.15,
+                    defaultValue: 1.0,
+                    accentColor: NSColor(accent)
+                ) { newRate, isFinal in
+                    viewModel.setPlaybackRateLive(deck, rate: newRate, isFinal: isFinal)
+                }
+                .frame(minWidth: 44, maxWidth: .infinity)
+                .frame(height: 18)
                 .help("Tempo (double-click resets to 1.000×)")
 
                 Text(String(format: "%.3f×", state.playbackRate))
@@ -392,10 +389,10 @@ public struct DeckView: View {
                     .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.88))
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: 50, alignment: .trailing)
-                    .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
+                    .onTapGesture(count: 2) { viewModel.setPlaybackRateLive(deck, rate: 1.0, isFinal: true) }
                     .help("Double-click to reset tempo to 1.000×")
             }
-            .frame(height: 16)
+            .frame(height: 18)
 
             // Row 3: Isolated progress bar reading TelemetryStore directly (0 DeckView re-renders)
             DeckProgressBarHost(
@@ -440,80 +437,27 @@ public struct DeckView: View {
         let platterSize: CGFloat = 206
         let platterAccent = accent
 
-        return ZStack {
-            // 1. Subtle architectural outer glass bezel & audio-reactive ring (isolated telemetry observer)
-            PlatterBezelTelemetryHost(
-                telemetry: viewModel.telemetry,
-                deck: deck,
-                platterSize: platterSize,
-                isPlaying: state.isPlaying,
-                accent: platterAccent
-            )
-
-            // 2. Hardware-VSync 120Hz ProMotion GPU CALayer turntable disk + internal CATextLayer HUD
-            //    (ZERO SwiftUI .glassEffect backdrop blur overlay over the spinning platter!)
-            SmoothPlatterView(
-                deck: deck,
-                telemetry: viewModel.telemetry,
-                fallbackCurrentTime: state.currentTime,
-                fallbackDuration: state.duration,
-                artworkImage: resolvedArtworkNSImage,
-                isPlaying: state.isPlaying,
-                playbackRate: state.playbackRate,
-                accentColor: NSColor(platterAccent),
-                diameter: platterSize,
-                onScrubDeltaSeconds: { delta in
-                    let live = viewModel.telemetry.playhead(for: deck)
-                    let baseTime = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : state.currentTime
-                    let dur = live.duration > 0 ? live.duration : state.duration
-                    let maxDur = dur > 0 ? dur : .greatestFiniteMagnitude
-                    let next = min(maxDur, max(0, baseTime + delta))
-                    viewModel.seek(deck, to: next)
-                }
-            )
-            .frame(width: platterSize, height: platterSize)
-        }
+        return SmoothPlatterView(
+            deck: deck,
+            telemetry: viewModel.telemetry,
+            fallbackCurrentTime: state.currentTime,
+            fallbackDuration: state.duration,
+            artworkImage: resolvedArtworkNSImage,
+            isPlaying: state.isPlaying,
+            playbackRate: state.playbackRate,
+            accentColor: NSColor(platterAccent),
+            diameter: platterSize,
+            onScrubDeltaSeconds: { delta in
+                let live = viewModel.telemetry.playhead(for: deck)
+                let baseTime = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : state.currentTime
+                let dur = live.duration > 0 ? live.duration : state.duration
+                let maxDur = dur > 0 ? dur : .greatestFiniteMagnitude
+                let next = min(maxDur, max(0, baseTime + delta))
+                viewModel.seek(deck, to: next)
+            }
+        )
         .frame(width: platterSize, height: platterSize)
         .help("Drag platter to scrub or nudge playback")
-    }
-
-    fileprivate nonisolated static func drawArchitecturalBezel(
-        context: inout GraphicsContext,
-        size: CGSize,
-        energy: Double,
-        isPlaying: Bool,
-        accent: Color
-    ) {
-        let cx = size.width * 0.5
-        let cy = size.height * 0.5
-        let tickInner: CGFloat = 95.5
-        let tickOuter: CGFloat = 100.0
-        let tickCount = 48
-
-        for idx in 0..<tickCount {
-            let theta = (Double(idx) / Double(tickCount)) * 2.0 * .pi - .pi * 0.5
-            let isMajor = idx % 4 == 0
-            let r0 = isMajor ? tickInner - 1.5 : tickInner
-            let cosT = CGFloat(cos(theta))
-            let sinT = CGFloat(sin(theta))
-            var tick = Path()
-            tick.move(to: CGPoint(x: cx + cosT * r0, y: cy + sinT * r0))
-            tick.addLine(to: CGPoint(x: cx + cosT * tickOuter, y: cy + sinT * tickOuter))
-            context.stroke(
-                tick,
-                with: .color(Color.white.opacity(isMajor ? 0.24 : 0.10)),
-                lineWidth: isMajor ? 1.0 : 0.6
-            )
-        }
-
-        // Subtle audio-reactive outer studio ring
-        let ringRadius = CGFloat(99.5 + (isPlaying ? energy * 2.0 : 0))
-        let ringRect = CGRect(x: cx - ringRadius, y: cy - ringRadius, width: ringRadius * 2, height: ringRadius * 2)
-        context.stroke(
-            Path(ellipseIn: ringRect),
-            with: .color(accent.opacity(isPlaying ? 0.22 + energy * 0.35 : 0.10)),
-            lineWidth: isPlaying ? 1.4 : 0.8
-        )
     }
 
     // MARK: - Big 3D Hardware Transport + 4 RGB LED Hot Cue Pads (58pt tall)
@@ -658,16 +602,23 @@ public struct DeckView: View {
                         secondaryColor: secondary,
                         filterValue: Binding(
                             get: { params.filter },
-                            set: { newVal in viewModel.updateDeckParams(deck) { $0.filter = newVal } }
+                            set: { newVal in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.filter = newVal } }
                         ),
                         fxWet: Binding(
                             get: { params.fxWet },
-                            set: { newVal in viewModel.updateDeckParams(deck) { $0.fxWet = newVal } }
+                            set: { newVal in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.fxWet = newVal } }
                         ),
                         fxEnabled: Binding(
                             get: { params.fxEnabled },
-                            set: { newVal in viewModel.updateDeckParams(deck) { $0.fxEnabled = newVal } }
-                        )
+                            set: { newVal in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.fxEnabled = newVal } }
+                        ),
+                        onLivePadChange: { newFilter, newWet, enabled, isFinal in
+                            viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { p in
+                                p.filter = newFilter
+                                p.fxWet = newWet
+                                p.fxEnabled = enabled
+                            }
+                        }
                     )
                 }
             }
@@ -743,13 +694,16 @@ public struct DeckView: View {
                 title: "WET",
                 value: Binding(
                     get: { params.fxWet },
-                    set: { newValue in viewModel.updateDeckParams(deck) { $0.fxWet = newValue } }
+                    set: { newValue in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.fxWet = newValue } }
                 ),
                 range: 0...1,
                 defaultValue: 0.35,
                 isBipolar: false,
                 accentColor: GlassPalette.ledBlue,
-                size: 52
+                size: 52,
+                onLiveValueChange: { newValue, isFinal in
+                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.fxWet = newValue }
+                }
             )
 
             Button {
@@ -894,23 +848,26 @@ public struct DeckView: View {
     private func loadResolvedArtwork() async {
         guard let track = state.track else {
             resolvedArtworkNSImage = nil
+            resolvedAtmosphereNSImage = nil
             return
         }
 
         if case .localFile(let path) = track.source {
             let url = URL(fileURLWithPath: path)
-            let artworkData: Data? = await Task.detached(priority: .utility) {
+            let result: (Data?, CGImage?) = await Task.detached(priority: .utility) {
                 let asset = AVURLAsset(url: url)
-                guard let metadata = try? await asset.load(.commonMetadata) else { return nil }
+                guard let metadata = try? await asset.load(.commonMetadata) else { return (nil, nil) }
                 for item in metadata where item.commonKey == .commonKeyArtwork {
                     if let data = try? await item.load(.dataValue) {
-                        return data
+                        let blurred = Self.makePreblurredAtmosphereCGImage(from: data)
+                        return (data, blurred)
                     }
                 }
-                return nil
+                return (nil, nil)
             }.value
             if !Task.isCancelled {
-                resolvedArtworkNSImage = artworkData.flatMap { NSImage(data: $0) }
+                resolvedArtworkNSImage = result.0.flatMap { NSImage(data: $0) }
+                resolvedAtmosphereNSImage = result.1.map { NSImage(cgImage: $0, size: NSSize(width: 96, height: 96)) }
             }
             return
         }
@@ -922,8 +879,12 @@ public struct DeckView: View {
                 if let (data, response) = try? await URLSession.shared.data(from: url),
                    (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
                    let img = NSImage(data: data) {
+                    let blurredCG = await Task.detached(priority: .utility) {
+                        Self.makePreblurredAtmosphereCGImage(from: data)
+                    }.value
                     if !Task.isCancelled {
                         resolvedArtworkNSImage = img
+                        resolvedAtmosphereNSImage = blurredCG.map { NSImage(cgImage: $0, size: NSSize(width: 96, height: 96)) }
                     }
                     return
                 }
@@ -932,7 +893,47 @@ public struct DeckView: View {
 
         if !Task.isCancelled {
             resolvedArtworkNSImage = nil
+            resolvedAtmosphereNSImage = nil
         }
+    }
+
+    private nonisolated static func makePreblurredAtmosphereCGImage(from data: Data) -> CGImage? {
+        guard let source = CIImage(data: data) else { return nil }
+        let targetSide: CGFloat = 96.0
+        let extent = source.extent
+        guard extent.width > 1, extent.height > 1 else { return nil }
+
+        let scale = max(targetSide / extent.width, targetSide / extent.height)
+        let scaled = source
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let cropX = (scaled.extent.width - targetSide) * 0.5
+        let cropY = (scaled.extent.height - targetSide) * 0.5
+        let targetRect = CGRect(x: 0, y: 0, width: targetSide, height: targetSide)
+        let cropped = scaled
+            .cropped(to: CGRect(x: cropX, y: cropY, width: targetSide, height: targetSide))
+            .transformed(by: CGAffineTransform(translationX: -cropX, y: -cropY))
+
+        let saturated: CIImage
+        if let colorFilter = CIFilter(name: "CIColorControls") {
+            colorFilter.setValue(cropped, forKey: kCIInputImageKey)
+            colorFilter.setValue(1.15, forKey: kCIInputSaturationKey)
+            saturated = colorFilter.outputImage ?? cropped
+        } else {
+            saturated = cropped
+        }
+
+        let blurred: CIImage
+        if let blurFilter = CIFilter(name: "CIGaussianBlur") {
+            blurFilter.setValue(saturated.clampedToExtent(), forKey: kCIInputImageKey)
+            blurFilter.setValue(9.0, forKey: kCIInputRadiusKey)
+            blurred = (blurFilter.outputImage ?? saturated).cropped(to: targetRect)
+        } else {
+            blurred = saturated.cropped(to: targetRect)
+        }
+
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        return context.createCGImage(blurred, from: targetRect)
     }
 
     static func highResArtworkURL(from urlString: String?) -> URL? {
@@ -1080,31 +1081,6 @@ private struct DeckProgressBarHost: View {
 }
 
 @MainActor
-private struct PlatterBezelTelemetryHost: View {
-    @ObservedObject var telemetry: TelemetryStore
-    let deck: DeckID
-    let platterSize: CGFloat
-    let isPlaying: Bool
-    let accent: Color
-
-    var body: some View {
-        let meter = deck == .a ? telemetry.meterA : telemetry.meterB
-        let energy = Double(min(1, max(0, meter.lowEnergy * 0.5 + meter.midEnergy * 0.3 + meter.highEnergy * 0.2)))
-        Canvas { canvasCtx, canvasSize in
-            DeckView.drawArchitecturalBezel(
-                context: &canvasCtx,
-                size: canvasSize,
-                energy: energy,
-                isPlaying: isPlaying,
-                accent: accent
-            )
-        }
-        .frame(width: platterSize, height: platterSize)
-        .allowsHitTesting(false)
-    }
-}
-
-@MainActor
 private struct AllStudioFXPopover: View {
     let deck: DeckID
     @ObservedObject var viewModel: StudioViewModel
@@ -1198,16 +1174,17 @@ private struct AllStudioFXPopover: View {
 
 @MainActor
 private struct PrismXYPadTelemetryHost: View {
-    @ObservedObject var telemetry: TelemetryStore
+    let telemetry: TelemetryStore
     let deck: DeckID
     let accentColor: Color
     let secondaryColor: Color
     @Binding var filterValue: Float
     @Binding var fxWet: Float
     @Binding var fxEnabled: Bool
+    let onLivePadChange: (Float, Float, Bool, Bool) -> Void
 
     var body: some View {
-        let meter = deck == .a ? telemetry.meterA : telemetry.meterB
+        let meter = telemetry.meter(for: deck)
         let energy = min(1, max(0, meter.lowEnergy * 0.5 + meter.midEnergy * 0.3 + meter.highEnergy * 0.2))
         PrismXYPadView(
             deck: deck,
@@ -1216,7 +1193,252 @@ private struct PrismXYPadTelemetryHost: View {
             filterValue: $filterValue,
             fxWet: $fxWet,
             fxEnabled: $fxEnabled,
-            audioEnergy: energy
+            audioEnergy: energy,
+            onLivePadChange: onLivePadChange
         )
+    }
+}
+
+// MARK: - Native 120Hz CALayer Pitch Slider (zero NSSliderCell modal tracking loop)
+
+@MainActor
+private struct HardwarePitchSlider: NSViewRepresentable {
+    var value: Double
+    var range: ClosedRange<Double> = 0.85...1.15
+    var defaultValue: Double = 1.0
+    var accentColor: NSColor
+    var onLiveChange: (Double, Bool) -> Void
+
+    func makeNSView(context: Context) -> HardwarePitchSliderNSView {
+        let view = HardwarePitchSliderNSView()
+        view.configure(
+            value: value,
+            range: range,
+            defaultValue: defaultValue,
+            accentColor: accentColor,
+            onLiveChange: onLiveChange
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: HardwarePitchSliderNSView, context: Context) {
+        nsView.configure(
+            value: value,
+            range: range,
+            defaultValue: defaultValue,
+            accentColor: accentColor,
+            onLiveChange: onLiveChange
+        )
+    }
+}
+
+@MainActor
+private final class HardwarePitchSliderNSView: NSView {
+    private let trackLayer = CALayer()
+    private let centerTickLayer = CALayer()
+    private let fillLayer = CALayer()
+    private let thumbLayer = CAGradientLayer()
+    private let thumbStripeLayer = CALayer()
+
+    private var value: Double = 1.0
+    private var range: ClosedRange<Double> = 0.85...1.15
+    private var defaultValue: Double = 1.0
+    private var accentColor: NSColor = .systemBlue
+    private var onLiveChange: ((Double, Bool) -> Void)?
+
+    private var isDragging: Bool = false
+    private var lastSideOfCenter: Int = 0
+    private var scrollEndTimer: Timer?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        setupLayers()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    isolated deinit {
+        scrollEndTimer?.invalidate()
+        scrollEndTimer = nil
+    }
+
+    override func layout() {
+        super.layout()
+        layoutSliderLayers()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: isDragging ? .closedHand : .openHand)
+    }
+
+    func configure(
+        value: Double,
+        range: ClosedRange<Double>,
+        defaultValue: Double,
+        accentColor: NSColor,
+        onLiveChange: @escaping (Double, Bool) -> Void
+    ) {
+        self.range = range
+        self.defaultValue = defaultValue
+        self.accentColor = accentColor
+        self.onLiveChange = onLiveChange
+        if !isDragging {
+            self.value = min(range.upperBound, max(range.lowerBound, value))
+            self.lastSideOfCenter = sideOfCenter(for: self.value)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fillLayer.backgroundColor = accentColor.withAlphaComponent(0.85).cgColor
+        layoutSliderLayers()
+        CATransaction.commit()
+    }
+
+    private func setupLayers() {
+        guard let root = layer else { return }
+
+        trackLayer.backgroundColor = NSColor.black.withAlphaComponent(0.58).cgColor
+        trackLayer.borderWidth = 0.75
+        trackLayer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        root.addSublayer(trackLayer)
+
+        centerTickLayer.backgroundColor = NSColor.white.withAlphaComponent(0.45).cgColor
+        root.addSublayer(centerTickLayer)
+
+        fillLayer.backgroundColor = accentColor.withAlphaComponent(0.85).cgColor
+        root.addSublayer(fillLayer)
+
+        thumbLayer.colors = [
+            NSColor(calibratedRed: 0.32, green: 0.34, blue: 0.40, alpha: 1.0).cgColor,
+            NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.20, alpha: 1.0).cgColor
+        ]
+        thumbLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+        thumbLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+        thumbLayer.cornerRadius = 4.0
+        thumbLayer.borderWidth = 0.8
+        thumbLayer.borderColor = NSColor.white.withAlphaComponent(0.42).cgColor
+        thumbLayer.shadowColor = NSColor.black.cgColor
+        thumbLayer.shadowOpacity = 0.55
+        thumbLayer.shadowRadius = 3.0
+        thumbLayer.shadowOffset = CGSize(width: 0, height: -1.5)
+        root.addSublayer(thumbLayer)
+
+        thumbStripeLayer.backgroundColor = NSColor(calibratedRed: 1.0, green: 0.56, blue: 0.12, alpha: 1.0).cgColor
+        thumbLayer.addSublayer(thumbStripeLayer)
+    }
+
+    private func layoutSliderLayers() {
+        let w = max(24, bounds.width)
+        let h = max(14, bounds.height)
+        let thumbW: CGFloat = 14
+        let thumbH: CGFloat = min(h - 2, 16)
+        let trackH: CGFloat = 5
+        let pad = thumbW * 0.5
+        let usableW = max(1, w - thumbW)
+        let cy = h * 0.5
+
+        trackLayer.frame = CGRect(x: pad, y: cy - trackH * 0.5, width: usableW, height: trackH)
+        trackLayer.cornerRadius = trackH * 0.5
+
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        let centerNorm = CGFloat((defaultValue - range.lowerBound) / span)
+        let valNorm = CGFloat((value - range.lowerBound) / span)
+        let centerX = pad + centerNorm * usableW
+        let thumbX = pad + valNorm * usableW
+
+        centerTickLayer.frame = CGRect(x: centerX - 0.75, y: cy - 6.5, width: 1.5, height: 13)
+
+        let fillMinX = min(centerX, thumbX)
+        let fillW = abs(thumbX - centerX)
+        fillLayer.frame = CGRect(x: fillMinX, y: cy - 1.5, width: max(0, fillW), height: 3.0)
+        fillLayer.cornerRadius = 1.5
+
+        thumbLayer.bounds = CGRect(x: 0, y: 0, width: thumbW, height: thumbH)
+        thumbLayer.position = CGPoint(x: thumbX, y: cy)
+        thumbLayer.shadowPath = CGPath(roundedRect: thumbLayer.bounds, cornerWidth: 4, cornerHeight: 4, transform: nil)
+        thumbStripeLayer.frame = CGRect(x: thumbW * 0.5 - 1.0, y: 3, width: 2.0, height: thumbH - 6)
+        thumbStripeLayer.cornerRadius = 1.0
+    }
+
+    private func sideOfCenter(for v: Double) -> Int {
+        if v < defaultValue - 0.002 { return -1 }
+        if v > defaultValue + 0.002 { return 1 }
+        return 0
+    }
+
+    private func applyValue(_ candidate: Double, isFinal: Bool) {
+        var clamped = min(range.upperBound, max(range.lowerBound, candidate))
+        // Subtle magnetic center snap within ±0.003 of 1.000×
+        if abs(clamped - defaultValue) < 0.003 {
+            clamped = defaultValue
+        }
+        let newSide = sideOfCenter(for: clamped)
+        if newSide != lastSideOfCenter && (newSide == 0 || (lastSideOfCenter != 0 && newSide == -lastSideOfCenter)) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        lastSideOfCenter = newSide
+        value = clamped
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutSliderLayers()
+        CATransaction.commit()
+
+        onLiveChange?(clamped, isFinal)
+    }
+
+    private func valueFromPoint(_ point: NSPoint) -> Double {
+        let thumbW: CGFloat = 14
+        let pad = thumbW * 0.5
+        let usableW = max(1, bounds.width - thumbW)
+        let norm = min(1, max(0, Double((point.x - pad) / usableW)))
+        return range.lowerBound + norm * (range.upperBound - range.lowerBound)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            applyValue(defaultValue, isFinal: true)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            return
+        }
+        isDragging = true
+        window?.invalidateCursorRects(for: self)
+        NSCursor.closedHand.set()
+        let pt = convert(event.locationInWindow, from: nil)
+        applyValue(valueFromPoint(pt), isFinal: false)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        applyValue(valueFromPoint(pt), isFinal: false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        isDragging = false
+        window?.invalidateCursorRects(for: self)
+        NSCursor.openHand.set()
+        applyValue(value, isFinal: true)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let delta = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY)
+            ? Double(event.scrollingDeltaX)
+            : Double(event.scrollingDeltaY)
+        guard abs(delta) > 0.0001 else { return }
+        let step = (range.upperBound - range.lowerBound) * 0.0025
+        applyValue(value + delta * step, isFinal: false)
+        scrollEndTimer?.invalidate()
+        scrollEndTimer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.onLiveChange?(self.value, true)
+            }
+        }
     }
 }
