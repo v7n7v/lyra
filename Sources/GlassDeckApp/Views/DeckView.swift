@@ -21,6 +21,9 @@ public struct DeckView: View {
     @State private var scrubTargetTime: Double = 0
     @State private var isDropTargeted: Bool = false
     @State private var localArtworkImage: NSImage? = nil
+    @State private var platterPhysics = PlatterPhysicsState()
+    @State private var isPlatterCoasting: Bool = false
+    @State private var coastStopTask: Task<Void, Never>? = nil
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
         case fxRack = "FX"
@@ -54,13 +57,13 @@ public struct DeckView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 18) {
             header
             platterRow
             transport
             lowerCreativeSection
         }
-        .padding(16)
+        .padding(20)
         .background(deckWholeCardArtworkAtmosphere)
         .liquidGlassCard(tint: nil, cornerRadius: 26)
         .overlay {
@@ -73,6 +76,21 @@ public struct DeckView: View {
         }
         .task(id: state.track?.source) {
             await loadLocalArtwork()
+        }
+        .onChange(of: state.isPlaying) { _, playing in
+            coastStopTask?.cancel()
+            platterPhysics.lastTimestamp = nil
+            if playing {
+                isPlatterCoasting = true
+                coastStopTask = nil
+            } else {
+                isPlatterCoasting = true
+                coastStopTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(420))
+                    guard !Task.isCancelled else { return }
+                    isPlatterCoasting = false
+                }
+            }
         }
     }
 
@@ -188,7 +206,7 @@ public struct DeckView: View {
             .help("Show/Hide YT Agent Window")
         }
         .buttonStyle(.plain)
-        .frame(height: 34)
+        .frame(height: 38)
     }
 
     @ViewBuilder
@@ -230,23 +248,23 @@ public struct DeckView: View {
         }
     }
 
-    // MARK: - 186pt Platter Disk + Now Playing Glass Showcase
+    // MARK: - 206pt Platter Disk + Now Playing Glass Showcase
 
     private var platterRow: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 16) {
             machinedGlassPlatter
 
             VStack(alignment: .leading, spacing: 10) {
                 nowPlayingShowcase
                     .frame(maxWidth: .infinity)
-                    .frame(height: 124)
+                    .frame(height: 138)
 
                 bpmAndTempoStrip
                     .frame(maxWidth: .infinity)
-                    .frame(height: 52)
+                    .frame(height: 58)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 186)
+            .frame(height: 206)
         }
     }
 
@@ -264,11 +282,11 @@ public struct DeckView: View {
                 artworkURL: state.track?.artworkURL,
                 localArtwork: localArtworkImage,
                 cornerRadius: 16,
-                placeholderSize: 34,
+                placeholderSize: 36,
                 accent: accent,
                 showPlaceholderIcon: true
             )
-            .frame(width: 108, height: 108)
+            .frame(width: 118, height: 118)
             .background(Color.white.opacity(0.05), in: artShape)
             .overlay {
                 artShape
@@ -417,12 +435,13 @@ public struct DeckView: View {
     }
 
     private var machinedGlassPlatter: some View {
-        let platterSize: CGFloat = 186
-        let discSize: CGFloat = 166
-        let artSize: CGFloat = 128
-        let hubSize: CGFloat = 88
+        let platterSize: CGFloat = 206
+        let discSize: CGFloat = 184
+        let artSize: CGFloat = 142
+        let hubSize: CGFloat = 94
         let displayedTime = isScrubbing ? scrubTargetTime : state.currentTime
         let platterAccent = accent
+        let shouldAnimateSpin = state.isPlaying || isPlatterCoasting || isScrubbing
 
         return ZStack {
             // 1. Subtle architectural outer glass bezel & audio-reactive ring (isolated telemetry observer)
@@ -434,75 +453,23 @@ public struct DeckView: View {
                 accent: platterAccent
             )
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !state.isPlaying && !isScrubbing)) { context in
-                let spinAngle = state.isPlaying
-                    ? (context.date.timeIntervalSinceReferenceDate * 42.0 * state.playbackRate).truncatingRemainder(dividingBy: 360.0)
-                    : (state.currentTime * 42.0).truncatingRemainder(dividingBy: 360.0)
-                let visualAngle = spinAngle + scrubAngleOffset
+            // 2. Metal-cached platter disc rotated at native 120Hz ProMotion with continuous inertia
+            TimelineView(.animation(paused: !shouldAnimateSpin)) { context in
+                let baseAngle = platterPhysics.advance(
+                    to: context.date.timeIntervalSinceReferenceDate,
+                    isPlaying: state.isPlaying,
+                    playbackRate: state.playbackRate,
+                    isScrubbing: isScrubbing
+                )
+                let visualAngle = baseAngle + scrubAngleOffset
 
-                // 2. Rotating machined frosted glass vinyl/CDJ platter + album art
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    Color.white.opacity(0.10),
-                                    Color.black.opacity(0.48),
-                                    Color.black.opacity(0.68)
-                                ],
-                                center: .center,
-                                startRadius: 20,
-                                endRadius: discSize * 0.5
-                            )
-                        )
-
-                    DeckArtworkView(
-                        artworkURL: state.track?.artworkURL,
-                        localArtwork: localArtworkImage,
-                        cornerRadius: artSize * 0.5,
-                        placeholderSize: 40,
-                        accent: platterAccent,
-                        showPlaceholderIcon: true
-                    )
-                    .frame(width: artSize, height: artSize)
-                    .clipShape(Circle())
-                    .opacity(0.84)
-
-                    // Ultra-fine concentric silver-glass vinyl grooves
-                    ForEach(0..<5, id: \.self) { ring in
-                        Circle()
-                            .strokeBorder(Color.white.opacity(ring == 0 ? 0.24 : 0.09), lineWidth: 0.7)
-                            .padding(CGFloat(ring) * 10 + 3)
-                    }
-
-                    // Specular outer rim
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.42),
-                                    platterAccent.opacity(0.32),
-                                    Color.white.opacity(0.10)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: isScrubbing ? 1.5 : 0.9
-                        )
-
-                    // Clean rotating playhead position marker on outer rim
-                    Capsule()
-                        .fill(Color.white)
-                        .frame(width: 4, height: 14)
-                        .overlay(Capsule().stroke(platterAccent.opacity(0.65), lineWidth: 0.75))
-                        .offset(y: -(discSize * 0.5 - 9))
-                }
-                .frame(width: discSize, height: discSize)
-                .rotationEffect(.degrees(visualAngle))
-                .shadow(color: Color.black.opacity(0.38), radius: 10, y: 4)
+                platterStaticDisc(discSize: discSize, artSize: artSize, platterAccent: platterAccent)
+                    .drawingGroup(opaque: false)
+                    .rotationEffect(.degrees(visualAngle))
+                    .shadow(color: Color.black.opacity(0.38), radius: 10, y: 4)
             }
 
-            // 3. Generous 88pt non-rotating dark frosted glass center HUD
+            // 3. Generous 94pt non-rotating dark frosted glass center HUD
             ZStack {
                 Circle()
                     .fill(Color.black.opacity(0.76))
@@ -525,10 +492,10 @@ public struct DeckView: View {
 
                 VStack(spacing: 2) {
                     Text(Self.format(displayedTime))
-                        .font(.system(size: 19, weight: .bold, design: .monospaced))
+                        .font(.system(size: 20, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white)
                     Text("-\(Self.format(max(0, state.duration - displayedTime)))")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.68))
                 }
             }
@@ -542,6 +509,66 @@ public struct DeckView: View {
             if hovering { NSCursor.openHand.set() } else if !isScrubbing { NSCursor.arrow.set() }
         }
         .help("Drag platter to scrub or nudge playback")
+    }
+
+    private func platterStaticDisc(discSize: CGFloat, artSize: CGFloat, platterAccent: Color) -> some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color.white.opacity(0.10),
+                            Color.black.opacity(0.48),
+                            Color.black.opacity(0.68)
+                        ],
+                        center: .center,
+                        startRadius: 22,
+                        endRadius: discSize * 0.5
+                    )
+                )
+
+            DeckArtworkView(
+                artworkURL: state.track?.artworkURL,
+                localArtwork: localArtworkImage,
+                cornerRadius: artSize * 0.5,
+                placeholderSize: 42,
+                accent: platterAccent,
+                showPlaceholderIcon: true
+            )
+            .frame(width: artSize, height: artSize)
+            .clipShape(Circle())
+            .opacity(0.84)
+
+            // Ultra-fine concentric silver-glass vinyl grooves
+            ForEach(0..<5, id: \.self) { ring in
+                Circle()
+                    .strokeBorder(Color.white.opacity(ring == 0 ? 0.24 : 0.09), lineWidth: 0.7)
+                    .padding(CGFloat(ring) * 11 + 3)
+            }
+
+            // Specular outer rim
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.42),
+                            platterAccent.opacity(0.32),
+                            Color.white.opacity(0.10)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isScrubbing ? 1.5 : 0.9
+                )
+
+            // Clean rotating playhead position marker on outer rim
+            Capsule()
+                .fill(Color.white)
+                .frame(width: 4.5, height: 15)
+                .overlay(Capsule().stroke(platterAccent.opacity(0.65), lineWidth: 0.75))
+                .offset(y: -(discSize * 0.5 - 9.5))
+        }
+        .frame(width: discSize, height: discSize)
     }
 
     private func platterScrubGesture(platterSize: CGFloat) -> some Gesture {
@@ -585,6 +612,8 @@ public struct DeckView: View {
                 viewModel.seek(deck, to: nextTime)
             }
             .onEnded { _ in
+                platterPhysics.angle = (platterPhysics.angle + scrubAngleOffset).truncatingRemainder(dividingBy: 360.0)
+                platterPhysics.lastTimestamp = nil
                 isScrubbing = false
                 lastDragAngle = nil
                 lastTranslationWidth = 0
@@ -602,8 +631,8 @@ public struct DeckView: View {
     ) {
         let cx = size.width * 0.5
         let cy = size.height * 0.5
-        let tickInner: CGFloat = 86.0
-        let tickOuter: CGFloat = 90.0
+        let tickInner: CGFloat = 95.5
+        let tickOuter: CGFloat = 100.0
         let tickCount = 48
 
         for idx in 0..<tickCount {
@@ -623,7 +652,7 @@ public struct DeckView: View {
         }
 
         // Subtle audio-reactive outer studio ring
-        let ringRadius = CGFloat(89.5 + (isPlaying ? energy * 2.0 : 0))
+        let ringRadius = CGFloat(99.5 + (isPlaying ? energy * 2.0 : 0))
         let ringRect = CGRect(x: cx - ringRadius, y: cy - ringRadius, width: ringRadius * 2, height: ringRadius * 2)
         context.stroke(
             Path(ellipseIn: ringRect),
@@ -632,7 +661,7 @@ public struct DeckView: View {
         )
     }
 
-    // MARK: - Big Transport + 4 Hot Cue Pads (52pt tall)
+    // MARK: - Big Transport + 4 Hot Cue Pads (58pt tall)
 
     private var transport: some View {
         let playShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -643,7 +672,7 @@ public struct DeckView: View {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(state.isPlaying ? Color.black : Color.white)
-                    .frame(width: 68, height: 52)
+                    .frame(width: 72, height: 58)
                     .background(
                         state.isPlaying ? Color.white.opacity(0.94) : Color.clear,
                         in: playShape
@@ -660,9 +689,9 @@ public struct DeckView: View {
 
             Button { viewModel.cueReturn(deck) } label: {
                 Text("CUE")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                    .frame(width: 62, height: 52)
+                    .frame(width: 66, height: 58)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: cueShape)
@@ -710,7 +739,7 @@ public struct DeckView: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(timeColor)
             }
-            .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
         }
         .buttonStyle(.plain)
         .glassEffect(
@@ -731,10 +760,10 @@ public struct DeckView: View {
         .help(helpText)
     }
 
-    // MARK: - Lower FX / XY Touch Pad Section (~118pt)
+    // MARK: - Lower FX / XY Touch Pad Section (~150pt)
 
     private var lowerCreativeSection: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 2) {
                     ForEach(LowerStripMode.allCases) { mode in
@@ -787,7 +816,7 @@ public struct DeckView: View {
                     }
                 }
             }
-            .frame(height: 26)
+            .frame(height: 28)
 
             Group {
                 switch lowerMode {
@@ -814,7 +843,7 @@ public struct DeckView: View {
                     )
                 }
             }
-            .frame(height: 84)
+            .frame(height: 112)
         }
     }
 
@@ -823,7 +852,7 @@ public struct DeckView: View {
         let toggleShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
         return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Picker("FX", selection: Binding(
                     get: { params.fxMode },
                     set: { newMode in viewModel.updateDeckParams(deck) { $0.fxMode = newMode } }
@@ -834,7 +863,7 @@ public struct DeckView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 124)
+                .frame(width: 128)
 
                 HStack(spacing: 6) {
                     ForEach([(0.5, "½"), (0.75, "¾"), (1.0, "1")], id: \.0) { fraction, label in
@@ -843,9 +872,9 @@ public struct DeckView: View {
                             viewModel.updateDeckParams(deck) { $0.fxBeatFraction = fraction }
                         } label: {
                             Text(label)
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
-                                .frame(width: 36, height: 34)
+                                .frame(width: 38, height: 38)
                                 .liquidGlassPill(
                                     tint: isSelected ? fxAccent.opacity(0.24) : nil,
                                     interactive: true
@@ -868,7 +897,7 @@ public struct DeckView: View {
                 defaultValue: 0.35,
                 isBipolar: false,
                 accentColor: fxAccent,
-                size: 48
+                size: 52
             )
 
             Spacer(minLength: 4)
@@ -877,9 +906,9 @@ public struct DeckView: View {
                 viewModel.updateDeckParams(deck) { $0.fxEnabled.toggle() }
             } label: {
                 Text(params.fxEnabled ? "FX ON" : "FX OFF")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundStyle(params.fxEnabled ? Color.black : Color.white)
-                    .frame(width: 82, height: 44)
+                    .frame(width: 84, height: 50)
                     .background(
                         params.fxEnabled ? Color.white.opacity(0.92) : Color.clear,
                         in: toggleShape
@@ -1091,7 +1120,36 @@ private struct MiniEqualizerBars: View {
     }
 }
 
-// MARK: - Isolated 60Hz telemetry observers
+// MARK: - Isolated 120fps platter physics & 60Hz telemetry observers
+
+@MainActor
+private final class PlatterPhysicsState {
+    var angle: Double = 0
+    var velocity: Double = 0 // degrees/sec (200 deg/s ~= 33.3 RPM)
+    var lastTimestamp: TimeInterval? = nil
+
+    func advance(to now: TimeInterval, isPlaying: Bool, playbackRate: Double, isScrubbing: Bool) -> Double {
+        defer { lastTimestamp = now }
+        guard let last = lastTimestamp else { return angle }
+        let dt = min(0.05, max(0, now - last))
+        guard dt > 0 else { return angle }
+
+        if isScrubbing {
+            velocity = 0
+            return angle
+        }
+
+        let targetVelocity = isPlaying ? (200.0 * playbackRate) : 0.0
+        let response = isPlaying ? 18.0 : 11.0
+        let alpha = 1.0 - exp(-response * dt)
+        velocity += (targetVelocity - velocity) * alpha
+        if !isPlaying && abs(velocity) < 0.05 {
+            velocity = 0
+        }
+        angle = (angle + velocity * dt).truncatingRemainder(dividingBy: 360.0)
+        return angle
+    }
+}
 
 @MainActor
 private struct PlatterBezelTelemetryHost: View {

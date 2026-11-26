@@ -53,6 +53,12 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <string>GlassDeck captures real-time audio from its Deck A and Deck B YouTube Music players so it can run 3-band Kill EQ, resonant filters, FX, crossfading, and headphone cueing.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>GlassDeck uses audio capture permissions solely to route internal Deck A and Deck B audio through the mixer.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>GlassDeck discovers Google Home and Chromecast devices on your local Wi-Fi to cast your live DJ mix over the air.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_googlecast._tcp</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

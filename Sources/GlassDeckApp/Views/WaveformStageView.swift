@@ -74,7 +74,7 @@ public struct WaveformStageView: View {
                 isTapActive: isTapActiveA,
                 lowColor: theme.deckASecondary,
                 midColor: theme.deckA,
-                emphasis: 1 - Double(max(crossfader, 0)) * 0.25,
+                emphasis: 1 - Double(max(crossfader, 0)) * 0.24,
                 expandedMode: expandedMode,
                 onSeek: onSeekA
             )
@@ -93,13 +93,13 @@ public struct WaveformStageView: View {
                 isTapActive: isTapActiveB,
                 lowColor: theme.deckBSecondary,
                 midColor: theme.deckB,
-                emphasis: 1 - Double(max(-crossfader, 0)) * 0.25,
+                emphasis: 1 - Double(max(-crossfader, 0)) * 0.24,
                 expandedMode: expandedMode,
                 onSeek: onSeekB
             )
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, expandedMode ? 8 : 6)
+        .padding(.vertical, expandedMode ? 8 : 5)
         .liquidGlassCard(tint: nil, cornerRadius: 22)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expandedMode)
     }
@@ -189,6 +189,7 @@ private struct DeckWaveformLane: View {
         Canvas { context, size in
             drawWaveform(context: context, size: size)
         }
+        .drawingGroup(opaque: false)
         .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -201,6 +202,7 @@ private struct DeckWaveformLane: View {
     private func drawWaveform(context: GraphicsContext, size: CGSize) {
         let slices = displayedSlices()
         guard !slices.isEmpty, size.width > 0, size.height > 0 else { return }
+
         let midY = size.height / 2
         if expandedMode {
             var guide = Path()
@@ -211,23 +213,53 @@ private struct DeckWaveformLane: View {
             }
             context.stroke(guide, with: .color(.white.opacity(0.05)), lineWidth: 0.75)
         }
+
         var baseline = Path()
         baseline.move(to: CGPoint(x: 0, y: midY))
         baseline.addLine(to: CGPoint(x: size.width, y: midY))
         context.stroke(baseline, with: .color(.white.opacity(0.12)), lineWidth: 0.75)
 
-        let columnWidth = size.width / CGFloat(slices.count)
-        let barWidth = max(columnWidth * (expandedMode ? 0.76 : 0.72), 1)
-        for (index, slice) in slices.enumerated() {
-            let x = CGFloat(index) * columnWidth + (columnWidth - barWidth) / 2
-            let low = CGFloat(min(max(slice.low, 0), 1))
-            let mid = CGFloat(min(max(slice.mid, 0), 1))
-            let high = CGFloat(min(max(slice.high, 0), 1))
+        // High-density 240-column ultra-smooth mirrored waveform with neighbor averaging.
+        let count = slices.count
+        let columnWidth = size.width / CGFloat(count)
+        let barWidth = max(columnWidth * 0.68, 1.0)
+        let coreWidth = max(barWidth * 0.48, 0.75)
 
-            // Refined Logic Pro / Serato dark glass frequency layering.
-            drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: low * size.height * 0.48, color: lowColor.opacity(0.72))
-            drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: mid * size.height * 0.40, color: midColor.opacity(0.84))
-            drawBar(context: context, x: x, width: max(barWidth * 0.50, 0.75), midY: midY, halfHeight: high * size.height * 0.28, color: .white.opacity(0.88))
+        for index in 0..<count {
+            let prev = slices[max(0, index - 1)]
+            let curr = slices[index]
+            let next = slices[min(count - 1, index + 1)]
+
+            let low = CGFloat(min(max(0.2 * prev.low + 0.6 * curr.low + 0.2 * next.low, 0), 1))
+            let mid = CGFloat(min(max(0.2 * prev.mid + 0.6 * curr.mid + 0.2 * next.mid, 0), 1))
+            let high = CGFloat(min(max(0.2 * prev.high + 0.6 * curr.high + 0.2 * next.high, 0), 1))
+
+            let x = CGFloat(index) * columnWidth + (columnWidth - barWidth) * 0.5
+            let coreX = CGFloat(index) * columnWidth + (columnWidth - coreWidth) * 0.5
+
+            let lowH = low * size.height * 0.48
+            if lowH > 0.4 {
+                let glowRect = CGRect(x: x - 0.35, y: midY - lowH * 1.05, width: barWidth + 0.7, height: lowH * 2.1)
+                context.fill(
+                    Path(roundedRect: glowRect, cornerRadius: (barWidth + 0.7) * 0.5),
+                    with: .linearGradient(
+                        Gradient(colors: [lowColor.opacity(0.14), lowColor.opacity(0.42), lowColor.opacity(0.14)]),
+                        startPoint: CGPoint(x: x, y: midY - lowH),
+                        endPoint: CGPoint(x: x, y: midY + lowH)
+                    )
+                )
+                drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: lowH, color: lowColor.opacity(0.66))
+            }
+
+            let midH = mid * size.height * 0.42
+            if midH > 0.4 {
+                drawBar(context: context, x: x, width: barWidth, midY: midY, halfHeight: midH, color: midColor.opacity(0.84))
+            }
+
+            let highH = high * size.height * 0.29
+            if highH > 0.4 {
+                drawBar(context: context, x: coreX, width: coreWidth, midY: midY, halfHeight: highH, color: .white.opacity(0.90))
+            }
         }
 
         // Precision hairline playhead.
@@ -239,7 +271,6 @@ private struct DeckWaveformLane: View {
     }
 
     private func drawBar(context: GraphicsContext, x: CGFloat, width: CGFloat, midY: CGFloat, halfHeight: CGFloat, color: Color) {
-        guard halfHeight > 0.4 else { return }
         let rect = CGRect(x: x, y: midY - halfHeight, width: width, height: halfHeight * 2)
         context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(color))
     }
@@ -247,13 +278,13 @@ private struct DeckWaveformLane: View {
     private func displayedSlices() -> [WaveformSlice] {
         if let overview, !overview.slices.isEmpty {
             let total = overview.slices.count
-            let targetWindow = expandedMode ? max(144, total / 7) : max(72, total / 10)
+            let targetWindow = expandedMode ? max(240, total / 6) : max(240, total / 8)
             let windowCount = min(total, targetWindow)
             let center = Int(progress * Double(total))
             let start = min(max(center - windowCount / 2, 0), max(total - windowCount, 0))
             return Array(overview.slices[start..<min(start + windowCount, total)])
         }
-        return Array(history.suffix(expandedMode ? 200 : 112))
+        return Array(history.suffix(240))
     }
 
     private var scrubber: some View {

@@ -30,6 +30,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
 
     public let libraryCoordinator: Coordinator
     public let searchCoordinator: Coordinator
+    private var didInitialCookieSync = false
 
     private init() {
         let libraryCoordinator = Coordinator()
@@ -61,6 +62,10 @@ public final class SharedYTMusicWebStore: ObservableObject {
     public func setViewModel(_ viewModel: StudioViewModel) {
         libraryCoordinator.viewModel = viewModel
         searchCoordinator.viewModel = viewModel
+        if !didInitialCookieSync {
+            didInitialCookieSync = true
+            syncCookies()
+        }
     }
 
     public func syncCookies() {
@@ -595,6 +600,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
                 }
                 Task { @MainActor [weak self] in
                     self?.viewModel?.syncCookiesToAgents(serializable)
+                    self?.viewModel?.updateYouTubeSignInStatus(from: serializable)
                 }
             }
         }
@@ -724,11 +730,14 @@ public struct LibraryDrawerView: View {
     private var expandedHeader: some View {
         HStack(spacing: 12) {
             if isFullOverlay {
-                Label("Music Crate & YouTube Sign-In", systemImage: "music.note.list")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .liquidGlassPill(tint: nil, interactive: false)
+                Label(
+                    viewModel.isYouTubeSignedIn ? "Music Crate" : "Music Crate & YouTube Sign-In",
+                    systemImage: "music.note.list"
+                )
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .liquidGlassPill(tint: nil, interactive: false)
             } else {
                 Button {
                     withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
@@ -758,15 +767,20 @@ public struct LibraryDrawerView: View {
             if isFullOverlay {
                 Button {
                     libraryCommand = .syncCookies
-                    viewModel.statusMessage = "Synced YouTube Music login to Deck A & Deck B"
+                    viewModel.statusMessage = viewModel.isYouTubeSignedIn
+                        ? "YouTube Music crate updated"
+                        : "Synced YouTube Music login to Deck A & Deck B"
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                         viewModel.showFullLibrarySheet = false
                     }
                 } label: {
-                    Label("Done & Sync Login to Decks", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 16)
-                        .frame(height: 34)
+                    Label(
+                        viewModel.isYouTubeSignedIn ? "Done" : "Done & Sync Login to Decks",
+                        systemImage: "checkmark.circle.fill"
+                    )
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 16)
+                    .frame(height: 34)
                 }
                 .buttonStyle(.plain)
                 .liquidGlassPill(tint: GlassPalette.emerald.opacity(0.28), interactive: true)
@@ -777,10 +791,13 @@ public struct LibraryDrawerView: View {
                         viewModel.showFullLibrarySheet = true
                     }
                 } label: {
-                    Label("Sign In / Expand", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 34)
+                    Label(
+                        viewModel.isYouTubeSignedIn ? "Expand Crate" : "Sign In / Expand",
+                        systemImage: "arrow.up.left.and.arrow.down.right"
+                    )
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
                 }
                 .buttonStyle(.plain)
                 .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
@@ -849,29 +866,51 @@ public struct LibraryDrawerView: View {
             quickSectionPill("Albums", url: "https://music.youtube.com/library/albums")
             quickSectionPill("Home", url: "https://music.youtube.com")
 
-            Button {
-                SharedYTMusicWebStore.shared.setViewModel(viewModel)
-                SharedYTMusicWebStore.shared.openNativeSignInWindow()
-            } label: {
-                Label("Sign In", systemImage: "person.crop.circle")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-            }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
+            if viewModel.isYouTubeSignedIn {
+                Menu {
+                    Button("Switch Account…") {
+                        SharedYTMusicWebStore.shared.setViewModel(viewModel)
+                        SharedYTMusicWebStore.shared.openNativeSignInWindow()
+                    }
+                    Button("Sync Cookies to Decks") {
+                        libraryCommand = .syncCookies
+                        viewModel.statusMessage = "Synced YouTube Music cookies to decks"
+                    }
+                } label: {
+                    Label("Signed In", systemImage: "checkmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .liquidGlassPill(tint: nil, interactive: true)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    SharedYTMusicWebStore.shared.setViewModel(viewModel)
+                    SharedYTMusicWebStore.shared.openNativeSignInWindow()
+                } label: {
+                    Label("Sign In", systemImage: "person.crop.circle")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                }
+                .buttonStyle(.plain)
+                .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
 
-            Button {
-                libraryCommand = .syncCookies
-                viewModel.statusMessage = "Synced YouTube Music login cookies to decks"
-            } label: {
-                Label("Sync Login to Decks", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
+                Button {
+                    libraryCommand = .syncCookies
+                    viewModel.statusMessage = "Synced YouTube Music login cookies to decks"
+                } label: {
+                    Label("Sync Login to Decks", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                }
+                .buttonStyle(.plain)
+                .liquidGlassPill(tint: nil, interactive: true)
             }
-            .buttonStyle(.plain)
-            .liquidGlassPill(tint: nil, interactive: true)
 
             Spacer(minLength: 4)
 

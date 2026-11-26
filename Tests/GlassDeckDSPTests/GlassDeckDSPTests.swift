@@ -412,4 +412,72 @@ final class GlassDeckDSPTests: XCTestCase {
             XCTAssertTrue(slice.low.isFinite && slice.mid.isFinite && slice.high.isFinite && slice.peak.isFinite)
         }
     }
+
+    func testAnalyzerDynamicAmplitudeScalingQuietVsLoud() {
+        let quiet = LiveAnalyzer(sampleRate: 48000, fftSize: 1024)
+        let (ql, qr) = makeStereoSine(freq: 100, frames: 8192, amplitude: 0.01)
+        for start in stride(from: 0, to: 8192, by: 1024) {
+            ql.withUnsafeBufferPointer { lp in
+                qr.withUnsafeBufferPointer { rp in
+                    quiet.process(left: lp.baseAddress! + start, right: rp.baseAddress! + start, frameCount: 1024)
+                }
+            }
+        }
+        let (_, quietSlice) = quiet.snapshot(isTapActive: true)
+
+        let loud = LiveAnalyzer(sampleRate: 48000, fftSize: 1024)
+        let (ll, lr) = makeStereoSine(freq: 100, frames: 8192, amplitude: 0.6)
+        for start in stride(from: 0, to: 8192, by: 1024) {
+            ll.withUnsafeBufferPointer { lp in
+                lr.withUnsafeBufferPointer { rp in
+                    loud.process(left: lp.baseAddress! + start, right: rp.baseAddress! + start, frameCount: 1024)
+                }
+            }
+        }
+        let (_, loudSlice) = loud.snapshot(isTapActive: true)
+
+        XCTAssertLessThan(quietSlice.low, 0.25)
+        XCTAssertGreaterThan(loudSlice.low, quietSlice.low * 3.0)
+    }
+
+    // MARK: - Google Cast V2 Codec & WAV Header
+
+    func testCastV2CodecRoundtrip() {
+        let payload = #"{"type":"LOAD","requestId":42,"autoplay":true}"#
+        let framed = CastV2Codec.encodeCastMessage(
+            sourceID: "sender-0",
+            destinationID: "transport-99",
+            namespace: "urn:x-cast:com.google.cast.media",
+            payloadUTF8: payload
+        )
+        XCTAssertGreaterThan(framed.count, 4)
+        let bodyLen = framed.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian }
+        let body = Data(framed.dropFirst(4))
+        XCTAssertEqual(Int(bodyLen), body.count)
+
+        let decoded = CastV2Codec.decodeCastMessagePayload(body)
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.sourceID, "sender-0")
+        XCTAssertEqual(decoded?.destinationID, "transport-99")
+        XCTAssertEqual(decoded?.namespace, "urn:x-cast:com.google.cast.media")
+        XCTAssertEqual(decoded?.payloadUTF8, payload)
+    }
+
+    func testCastStreamingWAVHeader() {
+        let header = CastV2Codec.streamingWAVHeader(sampleRate: 48000, channels: 2)
+        XCTAssertEqual(header.count, 44)
+        XCTAssertEqual(String(data: header.subdata(in: 0..<4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: header.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+        XCTAssertEqual(String(data: header.subdata(in: 12..<16), encoding: .ascii), "fmt ")
+        XCTAssertEqual(String(data: header.subdata(in: 36..<40), encoding: .ascii), "data")
+
+        let audioFormat = header.subdata(in: 20..<22).withUnsafeBytes { $0.loadUnaligned(as: UInt16.self).littleEndian }
+        let channels = header.subdata(in: 22..<24).withUnsafeBytes { $0.loadUnaligned(as: UInt16.self).littleEndian }
+        let sampleRate = header.subdata(in: 24..<28).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian }
+        let bitsPerSample = header.subdata(in: 34..<36).withUnsafeBytes { $0.loadUnaligned(as: UInt16.self).littleEndian }
+        XCTAssertEqual(audioFormat, 1)
+        XCTAssertEqual(channels, 2)
+        XCTAssertEqual(sampleRate, 48000)
+        XCTAssertEqual(bitsPerSample, 16)
+    }
 }

@@ -94,9 +94,11 @@ public final class StudioViewModel: ObservableObject {
     @Published public var deckBTapPID: Int32? = nil
     @Published public var isDraggingYouTubeTrack: Bool = false
     @Published public var draggedTrackTitle: String = ""
+    @Published public var isYouTubeSignedIn: Bool = false
 
     public let telemetry = TelemetryStore()
     public let midiController = CoreMIDIController()
+    public let castManager = GoogleCastManager()
 
     private let engine = DualDeckAudioEngine()
     private let cueStore = CueStore()
@@ -114,6 +116,7 @@ public final class StudioViewModel: ObservableObject {
     private var handshakeTask: Task<Void, Never>?
     private var handshakeQueue: [DeckID] = []
     private var lastHandshakeAttempt: [DeckID: Date] = [:]
+    private var transportGraceUntil: [DeckID: Date] = [:]
     private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
     private var isStarted = false
 
@@ -160,9 +163,14 @@ public final class StudioViewModel: ObservableObject {
         refreshAudioDevices()
         history = cueStore.recentHistory(limit: 100)
         startTelemetryLoop()
+
+        castManager.attachEngine(engine)
+        castManager.startDiscovery()
     }
 
     public func shutdown() {
+        castManager.stopCasting()
+        castManager.stopDiscovery()
         autoTransitionTask?.cancel()
         autoTransitionTask = nil
         isAutoTransitioning = false
@@ -281,20 +289,28 @@ public final class StudioViewModel: ObservableObject {
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
                             let playbackRate, let title, let artist, let artworkURL, let videoID):
+            let inGrace = Date() < (transportGraceUntil[deck] ?? .distantPast)
+            var metadataChanged = false
             modifyDeck(deck) { state in
                 guard !state.isLocalMode else { return }
-                state.isPlaying = isPlaying
+                if !inGrace {
+                    state.isPlaying = isPlaying
+                }
                 state.currentTime = currentTime
                 if duration > 0 { state.duration = duration }
                 state.playbackRate = playbackRate
                 guard !title.isEmpty else { return }
                 if var track = state.track {
+                    if track.title != title || (!artist.isEmpty && track.artist != artist) {
+                        metadataChanged = true
+                    }
                     track.title = title
                     if !artist.isEmpty { track.artist = artist }
                     if let artworkURL { track.artworkURL = artworkURL }
                     if duration > 0 { track.duration = duration }
                     state.track = track
                 } else {
+                    metadataChanged = true
                     state.track = TrackMetadata(
                         id: videoID ?? title,
                         title: title,
@@ -307,6 +323,9 @@ public final class StudioViewModel: ObservableObject {
                         )
                     )
                 }
+            }
+            if metadataChanged, deckState(deck).isPlaying {
+                updateCastMetadataIfActive(for: deck)
             }
 
         case .audioProcessesChanged(let deck, _):
@@ -371,8 +390,17 @@ public final class StudioViewModel: ObservableObject {
             let player = engine.localPlayer(for: deck)
             player.isPlaying = !player.isPlaying
             modifyDeck(deck) { $0.isPlaying = player.isPlaying }
+            if player.isPlaying {
+                updateCastMetadataIfActive(for: deck)
+            }
         } else {
-            server(for: deck)?.send(.togglePlayPause)
+            let shouldPlay = !state.isPlaying
+            modifyDeck(deck) { $0.isPlaying = shouldPlay }
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
+            server(for: deck)?.send(shouldPlay ? .play : .pause)
+            if shouldPlay {
+                updateCastMetadataIfActive(for: deck)
+            }
         }
     }
 
@@ -482,6 +510,9 @@ public final class StudioViewModel: ObservableObject {
         cueStore.recordHistory(deck: deck, track: track)
         history = cueStore.recentHistory(limit: 100)
         statusMessage = "Deck \(deck.rawValue): \(title)"
+        if autoPlay {
+            updateCastMetadataIfActive(for: deck)
+        }
     }
 
     /// Parses dropped `glassdeck://load?...` payloads or YouTube / YouTube Music URLs and loads them onto `deck`.
@@ -622,6 +653,27 @@ public final class StudioViewModel: ObservableObject {
     public func syncCookiesToAgents(_ cookies: [SerializableCookie]) {
         serverA?.send(.syncCookies(cookies))
         serverB?.send(.syncCookies(cookies))
+    }
+
+    public func updateYouTubeSignInStatus(from cookies: [SerializableCookie], domSignedIn: Bool? = nil) {
+        let authCookieNames: Set<String> = [
+            "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "LOGIN_INFO"
+        ]
+        let hasAuthCookie = cookies.contains { cookie in
+            authCookieNames.contains(cookie.name)
+                && (cookie.domain.contains("youtube.com") || cookie.domain.contains("google.com"))
+        }
+        let signedIn = (domSignedIn == true) || hasAuthCookie
+        if isYouTubeSignedIn != signedIn {
+            isYouTubeSignedIn = signedIn
+        }
+    }
+
+    private func updateCastMetadataIfActive(for deck: DeckID) {
+        guard castManager.activeDevice != nil,
+              let track = deckState(deck).track,
+              !track.title.isEmpty else { return }
+        castManager.updateNowPlayingMetadata(title: track.title, artist: track.artist)
     }
 
     public func toggleAgentWindow(_ deck: DeckID) {

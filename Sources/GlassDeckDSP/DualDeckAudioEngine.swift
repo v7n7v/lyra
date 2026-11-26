@@ -53,6 +53,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let chainB: DeckChain
     private let recorder = MixRecorder(sampleRate: sampleRate)
     private let cueRing = SPSCRingBuffer(capacityFrames: Int(sampleRate * 2))
+    private let castRing = SPSCRingBuffer(capacityFrames: 48000 * 2)
 
     private let masterEngine = AVAudioEngine()
     private let cueEngine = AVAudioEngine()
@@ -86,6 +87,8 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let cueActive = Atomic<Bool>(false)
     private let masterPeakLeft = Atomic<Float>(0)
     private let masterPeakRight = Atomic<Float>(0)
+    private let castStreamingActive = Atomic<Bool>(false)
+    private let castMuteLocalSpeakers = Atomic<Bool>(false)
 
     // Pre-allocated render scratch (master render thread only, except
     // cueReadScratch which belongs to the cue render thread).
@@ -100,6 +103,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let tapInterleaved: UnsafeMutableBufferPointer<Float>
     private let cueInterleaved: UnsafeMutableBufferPointer<Float>
     private let cueReadScratch: UnsafeMutableBufferPointer<Float>
+    private let castInterleaved: UnsafeMutableBufferPointer<Float>
 
     public init() {
         chainA = DeckChain(deck: .a, sampleRate: Self.sampleRate)
@@ -116,6 +120,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         tapInterleaved = Self.makeBuffer(frames: frames * 2)
         cueInterleaved = Self.makeBuffer(frames: frames * 2)
         cueReadScratch = Self.makeBuffer(frames: frames * 2)
+        castInterleaved = Self.makeBuffer(frames: frames * 2)
     }
 
     deinit {
@@ -124,7 +129,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         chainB.tapCapture.stop()
         for buffer in [deckALeft, deckARight, deckBLeft, deckBRight, masterLeft,
                        masterRight, cueLeft, cueRight, tapInterleaved,
-                       cueInterleaved, cueReadScratch] {
+                       cueInterleaved, cueReadScratch, castInterleaved] {
             buffer.deallocate()
         }
     }
@@ -373,7 +378,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         }
     }
 
-    // MARK: - Recording
+    // MARK: - Recording & Cast Tap
 
     public func startRecording() throws -> URL {
         try recorder.startRecording()
@@ -381,6 +386,23 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
     public func stopRecording() -> URL? {
         recorder.stopRecording()
+    }
+
+    public func setCastStreaming(active: Bool, muteLocalSpeakers: Bool) {
+        let wasActive = castStreamingActive.exchange(active, ordering: .acquiringAndReleasing)
+        castMuteLocalSpeakers.store(active && muteLocalSpeakers, ordering: .releasing)
+        if wasActive != active {
+            castRing.clear()
+        }
+    }
+
+    @discardableResult
+    public func readCastInterleaved(into ptr: UnsafeMutablePointer<Float>, frameCount: Int) -> Int {
+        let avail = castRing.availableToReadFrames
+        if avail > 48000 {
+            castRing.discard(frames: avail - 1920)
+        }
+        return castRing.readInterleaved(into: ptr, frameCount: frameCount)
     }
 
     // MARK: - Telemetry
@@ -539,8 +561,19 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
                 }
             }
 
-            // Copy this chunk to the output buffers.
-            if let masterBase = masterLeft.baseAddress, let masterRightBase = masterRight.baseAddress {
+            if castStreamingActive.load(ordering: .relaxed), let castBase = castInterleaved.baseAddress {
+                for frame in 0..<chunk {
+                    castBase[frame * 2] = masterLeft[frame]
+                    castBase[frame * 2 + 1] = masterRight[frame]
+                }
+                _ = castRing.writeInterleaved(castBase, frameCount: chunk)
+            }
+
+            // Copy this chunk to the output buffers (or mute local speakers while casting).
+            if castMuteLocalSpeakers.load(ordering: .relaxed) {
+                memset(outLeft + rendered, 0, chunk * MemoryLayout<Float>.size)
+                memset(outRight + rendered, 0, chunk * MemoryLayout<Float>.size)
+            } else if let masterBase = masterLeft.baseAddress, let masterRightBase = masterRight.baseAddress {
                 (outLeft + rendered).update(from: masterBase, count: chunk)
                 (outRight + rendered).update(from: masterRightBase, count: chunk)
             }

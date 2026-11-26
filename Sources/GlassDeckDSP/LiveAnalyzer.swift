@@ -130,13 +130,34 @@ public final class LiveAnalyzer: @unchecked Sendable {
                     else if freq < 2500 { mid += mag2 }
                     else if freq <= 16000 { high += mag2 }
                 }
-                guard total > 1e-20 else { lowE = 0; midE = 0; highE = 0; return }
-                // Normalize so dominant band of a pure tone approaches 1.
-                lowE = Float(sqrt(low / total))
-                midE = Float(sqrt(mid / total))
-                highE = Float(sqrt(high / total))
+                guard total > 1e-20 else {
+                    lowE = smoothBand(current: lowE, target: 0)
+                    midE = smoothBand(current: midE, target: 0)
+                    highE = smoothBand(current: highE, target: 0)
+                    return
+                }
+                let rms = 0.5 * (rmsL + rmsR)
+                if rms < 0.0015 {
+                    lowE = smoothBand(current: lowE, target: 0)
+                    midE = smoothBand(current: midE, target: 0)
+                    highE = smoothBand(current: highE, target: 0)
+                    return
+                }
+                let amp = Swift.min(Float(1.0), powf(Swift.max(0, rms), 0.62) * 2.1)
+                let targetLow = Float(sqrt(low / total)) * amp
+                let targetMid = Float(sqrt(mid / total)) * amp
+                let targetHigh = Float(sqrt(high / total)) * amp
+                lowE = smoothBand(current: lowE, target: targetLow)
+                midE = smoothBand(current: midE, target: targetMid)
+                highE = smoothBand(current: highE, target: targetHigh)
             }
         }
+    }
+
+    @inline(__always)
+    private func smoothBand(current: Float, target: Float) -> Float {
+        let alpha: Float = target >= current ? 0.55 : 0.22
+        return current + (target - current) * alpha
     }
 
     private func updateBPMEstimate() {

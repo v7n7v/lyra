@@ -18,8 +18,8 @@ public struct MixerCenterView: View {
     }
 
     public var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            VStack(spacing: 12) {
+        GlassEffectContainer(spacing: 14) {
+            VStack(spacing: 14) {
                 headerRow
 
                 HStack(alignment: .top, spacing: 12) {
@@ -31,7 +31,7 @@ public struct MixerCenterView: View {
                 crossfaderSection
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .clipped()
             .liquidGlassCard(tint: nil, cornerRadius: 26, glowIntensity: 0.08)
@@ -83,19 +83,19 @@ public struct MixerCenterView: View {
                     title: "TRIM",
                     value: binding(deck, get: { $0.trimDB }, set: { $0.trimDB = $1 }),
                     range: -12...12, defaultValue: 0, isBipolar: true,
-                    accentColor: accent, size: 44,
+                    accentColor: accent, size: 46,
                     valueFormatter: { String(format: "%+.0f dB", $0) }
                 )
                 GlassKnob(
                     title: "FILTER",
                     value: binding(deck, get: { $0.filter }, set: { $0.filter = $1 }),
                     range: -1...1, defaultValue: 0, isBipolar: true,
-                    accentColor: theme.fxAccent, size: 44
+                    accentColor: theme.fxAccent, size: 46
                 )
             }
 
-            // Row 2: 3-Band Isolator EQ (3 × 42pt + 2 × 10pt = 146pt inside ~156pt)
-            HStack(spacing: 10) {
+            // Row 2: 3-Band Isolator EQ (3 × 44pt + 2 × 8pt = 148pt inside ~160pt)
+            HStack(spacing: 8) {
                 eqKnob(deck, title: "HI", get: { $0.eqHigh }, set: { $0.eqHigh = $1 },
                        killed: p.killHigh, accent: Color.white.opacity(0.9)) {
                     viewModel.updateDeckParams(deck) { $0.killHigh.toggle() }
@@ -117,7 +117,7 @@ public struct MixerCenterView: View {
                 Label("CUE", systemImage: "headphones")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(p.cueEnabled ? .black : .primary)
-                    .frame(width: 124, height: 36)
+                    .frame(width: 128, height: 38)
             }
             .buttonStyle(.plain)
             .background(
@@ -141,7 +141,7 @@ public struct MixerCenterView: View {
             title: title,
             value: binding(deck, get: get, set: set),
             range: 0...2, defaultValue: 1.0, isBipolar: true,
-            accentColor: accent, size: 42,
+            accentColor: accent, size: 44,
             isKilled: killed, onToggleKill: onKill
         )
     }
@@ -161,7 +161,7 @@ public struct MixerCenterView: View {
         GeometryReader { geo in
             channelFaderBody(deck: deck, value: value, accent: accent, height: max(1, geo.size.height))
         }
-        .frame(width: 44, height: 116)
+        .frame(width: 44, height: 138)
         .help("Channel Fader \(deck.rawValue)")
     }
 
@@ -278,14 +278,14 @@ public struct MixerCenterView: View {
             GeometryReader { geo in
                 crossfaderBody(width: max(1, geo.size.width))
             }
-            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
 
             Text("B")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(theme.deckB)
                 .frame(width: 14)
         }
-        .frame(height: 44)
+        .frame(height: 48)
         .help("Crossfader (double-click centers)")
     }
 
@@ -338,7 +338,7 @@ public struct MixerCenterView: View {
                 .fill(Color.black.opacity(0.48))
                 .frame(width: 2, height: 18)
         }
-        .frame(width: width, height: 32)
+        .frame(width: width, height: 34)
         .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
     }
 
@@ -350,7 +350,7 @@ public struct MixerCenterView: View {
                 Text(effectiveStuntDeck.rawValue)
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
-                    .frame(width: 30, height: 38)
+                    .frame(width: 30, height: 40)
             }
             .buttonStyle(.plain)
             .liquidGlassPill(tint: theme.accent(for: effectiveStuntDeck).opacity(0.20), interactive: true)
@@ -376,7 +376,7 @@ public struct MixerCenterView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
-                .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 38)
+                .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
             }
             .buttonStyle(.plain)
             .liquidGlassPill(
@@ -399,7 +399,7 @@ public struct MixerCenterView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 38)
+            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
         }
         .buttonStyle(.plain)
         .liquidGlassPill(tint: nil, interactive: true)
@@ -415,10 +415,10 @@ private struct MixerVUSpineHost: View {
         GlassVUMeter(
             leftLevel: telemetry.masterPeakLeft,
             rightLevel: telemetry.masterPeakRight,
-            segmentCount: 36,
+            segmentCount: 40,
             accentColor: accentColor,
             isHorizontal: false
         )
-        .frame(width: 36, height: 280)
+        .frame(width: 36, height: 294)
     }
 }

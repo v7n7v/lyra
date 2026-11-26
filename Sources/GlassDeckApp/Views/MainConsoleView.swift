@@ -38,11 +38,11 @@ public struct MainConsoleView: View {
                         .layoutPriority(2)
                     }
 
-                    HStack(alignment: .center, spacing: 14) {
+                    HStack(alignment: .top, spacing: 14) {
                         DeckView(deck: .a, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
                         MixerCenterView(viewModel: viewModel)
-                            .frame(width: 404)
+                            .frame(width: 412)
                         DeckView(deck: .b, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
                     }
@@ -66,7 +66,7 @@ public struct MainConsoleView: View {
                 }
             }
         }
-        .frame(minWidth: 1320, minHeight: 820)
+        .frame(minWidth: 1320, minHeight: 840)
         .background(shortcutButtons)
     }
 
@@ -141,6 +141,8 @@ public struct MainConsoleView: View {
             }
             .buttonStyle(.plain)
             .liquidGlassPill(tint: theme.deckA.opacity(0.16), interactive: true)
+
+            TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
 
             Button { showRouting.toggle() } label: {
                 Label("Routing", systemImage: "slider.horizontal.3")
@@ -278,6 +280,41 @@ private struct TopBarVUMeterHost: View {
             isHorizontal: true
         )
         .frame(width: 112, height: 14)
+    }
+}
+
+@MainActor
+private struct TopBarCastButtonHost: View {
+    @ObservedObject var viewModel: StudioViewModel
+    @ObservedObject var castManager: GoogleCastManager
+    @State private var showCast = false
+
+    var body: some View {
+        let isCasting = castManager.activeDevice != nil
+        Button { showCast.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "tv.and.hifispeaker.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text("Cast")
+                    .font(.system(size: 13, weight: .semibold))
+                if isCasting {
+                    Circle()
+                        .fill(GlassPalette.emerald)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+        }
+        .buttonStyle(.plain)
+        .liquidGlassPill(
+            tint: isCasting ? GlassPalette.emerald.opacity(0.24) : nil,
+            interactive: true
+        )
+        .popover(isPresented: $showCast, arrowEdge: .top) {
+            GoogleCastPopover(viewModel: viewModel)
+        }
+        .help("Cast Live Mix to Google Home / Chromecast")
     }
 }
 

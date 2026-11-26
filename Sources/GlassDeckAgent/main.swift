@@ -132,7 +132,12 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     @objc private func pollPlaybackState() {
         let script = """
         (() => {
-          const el = document.querySelector('video, audio');
+          const mp = document.getElementById('movie_player');
+          const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+          const el = v || document.querySelector('video, audio');
+          const isPlaying = (mp && typeof mp.getPlayerState === 'function')
+            ? (mp.getPlayerState() === 1)
+            : (el ? (!el.paused && !el.ended) : false);
           const titleEl = document.querySelector(
             'ytmusic-player-bar .title, ytmusic-player-bar .title.ytmusic-player-bar, .title.ytmusic-player-bar'
           );
@@ -150,7 +155,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             if (title === 'YouTube Music') title = '';
           }
           return {
-            paused: el ? !!el.paused : true,
+            paused: !isPlaying,
             currentTime: el && isFinite(el.currentTime) ? el.currentTime : 0,
             duration: el && isFinite(el.duration) ? el.duration : 0,
             playbackRate: el && isFinite(el.playbackRate) ? el.playbackRate : 1,
@@ -213,28 +218,43 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             }
 
         case .play:
-            pendingAutoPlay = true
-            evaluate("const el=document.querySelector('video, audio'); if(el){el.play();}")
+            performPlay()
 
         case .pause:
-            pendingAutoPlay = false
-            evaluate("const el=document.querySelector('video, audio'); if(el){el.pause();}")
+            performPause()
 
         case .togglePlayPause:
-            evaluate("""
-            const el=document.querySelector('video, audio');
-            if(el){ if(el.paused){el.play();}else{el.pause();} }
-            """)
+            let checkScript = """
+            (() => {
+              const mp = document.getElementById('movie_player');
+              const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+              if (mp && typeof mp.getPlayerState === 'function') {
+                return mp.getPlayerState() === 1;
+              }
+              return v ? (!v.paused && !v.ended) : false;
+            })()
+            """
+            webView.evaluateJavaScript(checkScript) { [weak self] result, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let isCurrentlyPlaying = (result as? Bool) ?? false
+                    if isCurrentlyPlaying {
+                        self.performPause()
+                    } else {
+                        self.performPlay()
+                    }
+                }
+            }
 
         case .seek(let seconds):
-            evaluate("const el=document.querySelector('video, audio'); if(el){el.currentTime=\(seconds);}")
+            evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.currentTime=\(seconds);}")
 
         case .setPlaybackRate(let rate):
-            evaluate("const el=document.querySelector('video, audio'); if(el){el.playbackRate=\(rate);}")
+            evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.playbackRate=\(rate);}")
 
         case .setVolume(let volume):
             let clamped = min(1, max(0, volume))
-            evaluate("const el=document.querySelector('video, audio'); if(el){el.volume=\(clamped);}")
+            evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.volume=\(clamped);}")
 
         case .syncCookies(let cookies):
             syncCookies(cookies)
@@ -309,6 +329,55 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         }
     }
 
+    private func performPlay() {
+        pendingAutoPlay = true
+        evaluate("""
+        (() => {
+          const mp = document.getElementById('movie_player');
+          if (mp && typeof mp.playVideo === 'function') { mp.playVideo(); }
+          const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+          if (v && v.paused) { v.play().catch(() => {}); }
+        })();
+        """)
+        scheduleImmediateStatePoll()
+    }
+
+    private func performPause() {
+        pendingAutoPlay = false
+        evaluate("""
+        (() => {
+          const mp = document.getElementById('movie_player');
+          if (mp && typeof mp.pauseVideo === 'function') { mp.pauseVideo(); }
+          document.querySelectorAll('video, audio').forEach(el => {
+            try { el.pause(); } catch (_) {}
+          });
+          setTimeout(() => {
+            try {
+              const mpCheck = document.getElementById('movie_player');
+              const vCheck = document.querySelector('#movie_player video, video.html5-main-video, video');
+              const stillPlaying = (mpCheck && typeof mpCheck.getPlayerState === 'function')
+                ? (mpCheck.getPlayerState() === 1)
+                : (vCheck ? !vCheck.paused : false);
+              if (stillPlaying) {
+                const btn = document.querySelector('ytmusic-player-bar #play-pause-button, ytmusic-player-bar tp-yt-paper-icon-button.play-pause-button');
+                if (btn) btn.click();
+              }
+            } catch (_) {}
+          }, 50);
+        })();
+        """)
+        scheduleImmediateStatePoll()
+    }
+
+    private func scheduleImmediateStatePoll() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard let self else { return }
+            self.lastPlaybackSignature = ""
+            self.pollPlaybackState()
+        }
+    }
+
     private func evaluate(_ script: String) {
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
@@ -338,13 +407,13 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
             guard let self, self.pendingAutoPlay else { return }
-            self.evaluate("const el=document.querySelector('video, audio'); if(el){el.play();}")
+            self.performPlay()
             // YouTube Music often attaches the media element just after
             // navigation finishes, so retry once shortly afterwards.
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 guard let self, self.pendingAutoPlay else { return }
-                self.evaluate("const el=document.querySelector('video, audio'); if(el && el.paused){el.play();}")
+                self.performPlay()
             }
         }
     }
