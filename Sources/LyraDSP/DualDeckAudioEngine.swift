@@ -598,24 +598,12 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     ) {
         if isLocal {
             chain.localPlayer.render(left: left, right: right, frameCount: frameCount)
-        } else if let tapBase = tapInterleaved.baseAddress {
-            // Latency cap (B2 fix): trim backlog above ~60 ms down to ~40 ms at 48 kHz.
-            let avail = chain.tapRing.availableToReadFrames
-            if avail > 2880 {
-                chain.tapRing.discard(frames: avail - 1920)
-            }
-            let read = chain.tapRing.readInterleaved(into: tapBase, frameCount: frameCount)
-            for frame in 0..<frameCount {
-                if frame < read {
-                    left[frame] = tapBase[frame * 2]
-                    right[frame] = tapBase[frame * 2 + 1]
-                } else {
-                    left[frame] = 0
-                    right[frame] = 0
-                }
-            }
         } else {
-            for frame in 0..<frameCount { left[frame] = 0; right[frame] = 0 }
+            // Tap stream (WP4): drift-compensated read keeps a steady ~20 ms backlog by
+            // resampling within +-0.5 % instead of discarding audio, then the live beat
+            // tracker sees the same post-reader signal the mixer does (pre trim/EQ/FX).
+            tapReader(for: chain).read(ring: chain.tapRing, left: left, right: right, frameCount: frameCount)
+            liveTracker(for: chain).process(left: left, right: right, frameCount: frameCount)
         }
 
         let trimGain = powf(10, params.trimDB / 20)
@@ -687,5 +675,46 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             }
             rendered += chunk
         }
+    }
+
+    // MARK: - Live analysis (WP4)
+
+    /// Drift-compensated readers for the two tap rings (render thread only).
+    private let tapReaderA = DriftCompensatedReader()
+    private let tapReaderB = DriftCompensatedReader()
+    /// Live tempo/phase trackers for the two tap decks (render thread feeds, background analyses).
+    private let liveTrackerA = LiveBeatTracker()
+    private let liveTrackerB = LiveBeatTracker()
+
+    @inline(__always)
+    private func tapReader(for chain: DeckChain) -> DriftCompensatedReader {
+        chain === chainA ? tapReaderA : tapReaderB
+    }
+
+    @inline(__always)
+    private func liveTracker(for chain: DeckChain) -> LiveBeatTracker {
+        chain === chainA ? liveTrackerA : liveTrackerB
+    }
+
+    /// Latest live tempo and beat-phase estimate for a tap deck, or `nil` when
+    /// the deck is not streaming, has under ~4 s of audio, or has no usable beat.
+    public func liveBeatEstimate(for deck: DeckID) -> LiveBeatEstimate? {
+        (deck == .a ? liveTrackerA : liveTrackerB).estimate
+    }
+
+    /// The deck's live-analysis frame clock (frames pushed through the beat
+    /// tracker). `LiveBeatEstimate.beatPhase(atFrame:)` is expressed in it.
+    public func liveFrameCounter(for deck: DeckID) -> UInt64 {
+        (deck == .a ? liveTrackerA : liveTrackerB).currentFrame
+    }
+
+    /// Discards a deck's live beat history, for example when a new track starts.
+    public func resetLiveAnalysis(for deck: DeckID) {
+        (deck == .a ? liveTrackerA : liveTrackerB).reset()
+    }
+
+    /// Backlog, applied rate ratio, and resync/underrun counters of a tap deck's reader.
+    public func tapStreamStats(for deck: DeckID) -> DriftCompensatedReader.Stats {
+        (deck == .a ? tapReaderA : tapReaderB).stats
     }
 }
