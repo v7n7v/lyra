@@ -426,6 +426,37 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertNil(service.cachedAnalysis(for: ytItem))
     }
 
+    func testConfidentLiveTempoReplacesAContradictedStoredLiveGrid() throws {
+        // A wrong early live reading (140 BPM, i.e. 4/3 of a 105 BPM song) was stored at 0.9.
+        let store = makeStore()
+        let wrong = BeatGrid(bpm: 140, firstBeatSeconds: 0.2, confidence: 0.9)
+        store.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                          analysis: TrackAnalysis(source: .live, durationSeconds: 200, grid: wrong))
+        let locked = LiveBeatEstimate(bpm: 105, frame: 0, beatIndexFraction: 0, confidence: 0.8)
+        let service = makeService(store: store, estimate: locked)
+        service.trackPositionProvider = { _ in 12 }
+        let analysis = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .a))
+        XCTAssertEqual(analysis.grid?.bpm ?? 0, 105, accuracy: 1e-9)
+        XCTAssertEqual(store.analysis(for: ytItem.trackID)?.grid?.bpm ?? 0, 105, accuracy: 1e-9, "the wrong grid is replaced")
+
+        // An offline grid is never overridden this way, and an unconfident live reading never replaces anything.
+        let offlineStore = makeStore()
+        let offline = BeatGrid(bpm: 140, firstBeatSeconds: 0.2, confidence: 0.9)
+        offlineStore.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                                 analysis: TrackAnalysis(source: .offline, durationSeconds: 200, grid: offline))
+        let offlineService = makeService(store: offlineStore, estimate: locked)
+        offlineService.trackPositionProvider = { _ in 12 }
+        XCTAssertEqual(try XCTUnwrap(offlineService.liveAnalysis(for: ytItem, on: .a)).grid, offline)
+
+        let unsureStore = makeStore()
+        unsureStore.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                                analysis: TrackAnalysis(source: .live, durationSeconds: 200, grid: wrong))
+        let unsure = makeService(store: unsureStore,
+                                 estimate: LiveBeatEstimate(bpm: 105, frame: 0, beatIndexFraction: 0, confidence: 0.3))
+        unsure.trackPositionProvider = { _ in 12 }
+        XCTAssertEqual(try XCTUnwrap(unsure.liveAnalysis(for: ytItem, on: .a)).grid?.bpm ?? 0, 140, accuracy: 1e-9)
+    }
+
     func testMoreConfidentStoredGridBeatsLiveAndTinyImprovementsAreNotRewritten() throws {
         let store = makeStore()
         let offline = BeatGrid(bpm: 125, firstBeatSeconds: 0.1, confidence: 0.95)

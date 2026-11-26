@@ -24,6 +24,8 @@ public final class AnalysisService: AutopilotAnalysisProviding {
     /// A stored grid is only replaced by a live one that beats it by at least this much,
     /// so a steadily improving stream does not rewrite the library file every tick.
     nonisolated static let liveGridStoreHysteresis: Double = 0.02
+    /// Relative tempo difference at which a confident live reading replaces a stored live grid.
+    nonisolated static let liveTempoContradiction: Double = 0.03
     /// Files longer than this are not decoded (a decoded hour-long mix needs gigabytes);
     /// they get a duration-only analysis so they are not retried.
     public nonisolated static let maxAnalyzableSeconds: Double = 25 * 60
@@ -105,8 +107,13 @@ public final class AnalysisService: AutopilotAnalysisProviding {
               let position = trackPositionProvider?(deck),
               let grid = liveGrid(from: estimate, deck: deck, trackSeconds: position) else { return cached }
 
-        // A stored grid at least as confident (an offline grid, or a better live one) wins.
-        if let existing = cached?.grid, existing.confidence >= grid.confidence { return cached }
+        // A stored grid at least as confident (an offline grid, or a better live one) wins, except a stored
+        // *live* grid whose tempo the tracker now confidently contradicts: the tracker only reports that
+        // confidence once its tempo is locked and stable, so the stored one was a wrong early reading.
+        let contradictsStoredLive = cached?.source == .live
+            && grid.confidence >= Self.storeLiveGridConfidence
+            && cached?.grid.map { abs(grid.bpm / $0.bpm - 1) > Self.liveTempoContradiction } == true
+        if let existing = cached?.grid, existing.confidence >= grid.confidence, !contradictsStoredLive { return cached }
 
         var merged = cached ?? TrackAnalysis(source: .live,
                                               durationSeconds: item.durationSeconds ?? 0)
@@ -117,7 +124,7 @@ public final class AnalysisService: AutopilotAnalysisProviding {
 
         let improvement = grid.confidence - (cached?.grid?.confidence ?? 0)
         if grid.confidence >= Self.storeLiveGridConfidence,
-           cached?.grid == nil || improvement >= Self.liveGridStoreHysteresis {
+           cached?.grid == nil || improvement >= Self.liveGridStoreHysteresis || contradictsStoredLive {
             memoryCache[item.trackID] = merged
             cueStore.setAnalysis(trackID: item.trackID, title: item.title, artist: item.artist, analysis: merged)
         }

@@ -528,6 +528,150 @@ final class LiveBeatTrackingTests: XCTestCase {
         XCTAssertLessThan(abs(errorMs), 15, "phase error \(errorMs) ms")
     }
 
+    /// A beatless pad: a slowly changing chord, soft noise and a few clicks at random times.
+    private func makePadSignal(seconds: Double, seed: UInt64 = 21) -> [Float] {
+        let frames = Int(seconds * sampleRate)
+        var out = [Float](repeating: 0, count: frames)
+        var rng = LCG(state: seed)
+        let chords: [[Double]] = [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [233.1, 293.7, 349.2]]
+        for i in 0..<frames {
+            let t = Double(i) / sampleRate
+            let chord = chords[Int(t / 3.7) % chords.count]
+            let swell = 0.5 + 0.5 * sin(2 * Double.pi * 0.11 * t)
+            var v = 0.0
+            for f in chord { v += sin(2 * Double.pi * f * t) }
+            out[i] = Float(0.06 * swell * v) + 0.01 * rng.next()
+        }
+        // Sparse clicks with irregular spacing (0.3-1.9 s): onsets with no tempo.
+        var t = 0.4
+        while t < seconds {
+            let start = Int(t * sampleRate)
+            for j in 0..<Swift.min(Int(0.02 * sampleRate), frames - start) {
+                out[start + j] += 0.25 * rng.next() * Float(exp(-Double(j) / 200))
+            }
+            t += 0.3 + 1.6 * Double(abs(rng.next()))
+        }
+        return out
+    }
+
+    /// 105 BPM with a tresillo (3+3+2 sixteenths) bass and rim pattern on top of kick/snare/hats: the
+    /// syncopation that made the live tracker read 140 BPM (4/3) on a 105 BPM song.
+    private func makeTresilloSignal(bpm: Double, seconds: Double, offsetSeconds: Double) -> [Float] {
+        var out = makeBackbeatSignal(bpm: bpm, seconds: seconds, offsetSeconds: offsetSeconds)
+        let beatFrames = 60 / bpm * sampleRate
+        var rng = LCG(state: 77)
+        var bar = 0
+        while true {
+            // Accents at sixteenths 0, 3, 6 of each two-beat cell (3+3+2).
+            var placed = false
+            for cell in 0..<2 {
+                for sixteenth in [0, 3, 6] {
+                    let beat = Double(bar * 4 + cell * 2) + Double(sixteenth) / 4
+                    let start = Int((offsetSeconds * sampleRate + beat * beatFrames).rounded())
+                    guard start < out.count else { continue }
+                    placed = true
+                    for j in 0..<Swift.min(Int(0.05 * sampleRate), out.count - start) {
+                        let tt = Double(j) / sampleRate
+                        out[start + j] += Float(exp(-tt / 0.02)) * (0.25 * rng.next() + 0.3 * Float(sin(2 * Double.pi * 330 * tt)))
+                    }
+                }
+            }
+            if !placed { break }
+            bar += 1
+        }
+        return out
+    }
+
+    func testTrackerStaysUnconfidentThroughABeatlessIntroThenLocks() throws {
+        let intro = makePadSignal(seconds: 16)
+        let beats = makeBackbeatSignal(bpm: 105, seconds: 14, offsetSeconds: 0.12)
+        var signal = intro
+        signal.append(contentsOf: beats)
+        let tracker = LiveBeatTracker(startTimer: false)
+        let step = Int(0.25 * sampleRate)
+        var position = 0
+        var lockedAt: Double?
+        while position < signal.count {
+            let end = Swift.min(position + step, signal.count)
+            feed(tracker, signal, from: position, to: end)
+            let estimate = tracker.analyzeNow()
+            let seconds = Double(end) / sampleRate
+            if seconds <= 16, let estimate {
+                XCTAssertLessThan(estimate.confidence, 0.35,
+                                  "intro at \(seconds) s: \(estimate.bpm) BPM with confidence \(estimate.confidence)")
+            }
+            if seconds > 16, lockedAt == nil, let estimate, estimate.confidence >= 0.5 {
+                XCTAssertEqual(estimate.bpm, 105, accuracy: 0.8, "first confident tempo \(estimate.bpm) at \(seconds) s")
+                lockedAt = seconds - 16
+            }
+            position = end
+        }
+        let final = try XCTUnwrap(tracker.analyzeNow())
+        XCTAssertEqual(final.bpm, 105, accuracy: 0.5)
+        XCTAssertGreaterThan(final.confidence, 0.6)
+        let after = try XCTUnwrap(lockedAt, "never locked after the beats started")
+        XCTAssertLessThan(after, 9, "locked \(after) s after the beats started")
+    }
+
+    func testTrackerDoesNotReadTresilloSyncopationAsFourThirds() throws {
+        let signal = makeTresilloSignal(bpm: 105, seconds: 14, offsetSeconds: 0.2)
+        let tracker = LiveBeatTracker(startTimer: false)
+        let step = Int(0.25 * sampleRate)
+        var position = 0
+        while position < signal.count {
+            let end = Swift.min(position + step, signal.count)
+            feed(tracker, signal, from: position, to: end)
+            if let estimate = tracker.analyzeNow(), estimate.confidence >= 0.5 {
+                XCTAssertEqual(estimate.bpm, 105, accuracy: 0.8, "confident \(estimate.bpm) BPM at \(Double(end) / sampleRate) s")
+            }
+            position = end
+        }
+        XCTAssertEqual(try XCTUnwrap(tracker.analyzeNow()).bpm, 105, accuracy: 0.5)
+    }
+
+    func testUnlockedTempoIsPublishedBelowEveryUseThreshold() throws {
+        // 5 s of clean beats: enough to estimate, not enough history to confirm the tempo is stable.
+        let tracker = LiveBeatTracker(startTimer: false)
+        feed(tracker, makeBeatSignal(bpm: 126, seconds: 5, offsetSeconds: 0.1))
+        let estimate = try XCTUnwrap(tracker.analyzeNow())
+        XCTAssertEqual(estimate.bpm, 126, accuracy: 1)
+        XCTAssertLessThanOrEqual(estimate.confidence, TempoLock.unlockedConfidenceCap)
+    }
+
+    func testTempoLockHoldsTheLockAgainstAnUnconfirmedChallenger() {
+        func result(_ bpm: Double, _ confidence: Double) -> LiveBeatAnalyzer.Result {
+            LiveBeatAnalyzer.Result(bpm: bpm, beatHop: 0, periodHops: 60 * 93.75 / bpm, confidence: confidence)
+        }
+        var lock = TempoLock()
+        // Locks only when the earlier window agrees.
+        XCTAssertEqual(lock.decide(free: result(140, 0.9), earlier: { result(105, 0.9) }, anchored: { _ in nil }).confidence,
+                       TempoLock.unlockedConfidenceCap)
+        XCTAssertNil(lock.lockedBPM)
+        _ = lock.decide(free: result(105, 0.9), earlier: { result(105.3, 0.8) }, anchored: { _ in nil })
+        XCTAssertEqual(lock.lockedBPM ?? 0, 105, accuracy: 0.01)
+        // A confident 4/3 reading that the earlier window does not confirm: keep following 105.
+        let held = lock.decide(free: result(140, 0.95), earlier: { result(105, 0.9) }, anchored: { result($0, 0.8) })
+        XCTAssertEqual(held.bpm, 105, accuracy: 0.01)
+        XCTAssertEqual(held.confidence, 0.8 * TempoLock.challengedConfidenceScale, accuracy: 1e-9)
+        // A beatless stretch (low confidence everywhere) does not move the lock either.
+        _ = lock.decide(free: result(171, 0.45), earlier: { result(171, 0.45) }, anchored: { result($0, 0.2) })
+        XCTAssertEqual(lock.lockedBPM ?? 0, 105, accuracy: 0.01)
+        // Small drift follows.
+        _ = lock.decide(free: result(106, 0.9), earlier: { nil }, anchored: { _ in nil })
+        XCTAssertEqual(lock.lockedBPM ?? 0, 106, accuracy: 0.01)
+    }
+
+    func testTempoLockSwitchesWhenTheNewTempoIsStable() {
+        func result(_ bpm: Double, _ confidence: Double) -> LiveBeatAnalyzer.Result {
+            LiveBeatAnalyzer.Result(bpm: bpm, beatHop: 0, periodHops: 60 * 93.75 / bpm, confidence: confidence)
+        }
+        var lock = TempoLock()
+        _ = lock.decide(free: result(124, 0.9), earlier: { result(124, 0.9) }, anchored: { _ in nil })
+        let switched = lock.decide(free: result(128, 0.85), earlier: { result(128.2, 0.8) }, anchored: { result($0, 0.5) })
+        XCTAssertEqual(switched.bpm, 128, accuracy: 0.01)
+        XCTAssertEqual(lock.lockedBPM ?? 0, 128, accuracy: 0.01)
+    }
+
     func testTrackerFollowsATempoChange() throws {
         // 124 BPM for 14 s, then 128 BPM: the estimate must follow within the 12 s window.
         let first = makeBeatSignal(bpm: 124, seconds: 14, offsetSeconds: 0.1)

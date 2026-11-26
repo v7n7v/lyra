@@ -114,6 +114,7 @@ public final class LiveBeatTracker: @unchecked Sendable {
     private var readHop = 0
     private var idleTicks = 0
     private var lastEstimate: LiveBeatEstimate?
+    private var tempoLock = TempoLock()
 
     private let published = Mutex<LiveBeatEstimate?>(nil)
 
@@ -270,6 +271,7 @@ public final class LiveBeatTracker: @unchecked Sendable {
         historyFirstHop = readHop
         idleTicks = 0
         lastEstimate = nil
+        tempoLock = TempoLock()
         published.withLock { $0 = nil }
     }
 
@@ -314,12 +316,26 @@ public final class LiveBeatTracker: @unchecked Sendable {
         }
         guard history.count >= minAnalysisHops else { return published.withLock { $0 } }
 
-        guard let result = LiveBeatAnalyzer.analyze(onsets: history, firstHop: historyFirstHop, hopRate: hopRate) else {
+        guard let free = LiveBeatAnalyzer.analyze(onsets: history, firstHop: historyFirstHop, hopRate: hopRate) else {
             lastEstimate = nil
             published.withLock { $0 = nil }
             return nil
         }
-        let estimate = makeEstimate(from: result)
+        // The same analysis on the history as it was `stabilityHops` ago (only when the lock needs it).
+        let stabilityHops = Int(TempoLock.stabilitySeconds * hopRate)
+        let history = self.history, firstHop = historyFirstHop, rate = hopRate
+        let minHops = minAnalysisHops
+        let decision = tempoLock.decide(
+            free: free,
+            earlier: {
+                guard history.count - stabilityHops >= minHops else { return nil }
+                return LiveBeatAnalyzer.analyze(onsets: Array(history.dropLast(stabilityHops)),
+                                                firstHop: firstHop, hopRate: rate)
+            },
+            anchored: { bpm in
+                LiveBeatAnalyzer.analyze(onsets: history, firstHop: firstHop, hopRate: rate, anchorBPM: bpm)
+            })
+        let estimate = makeEstimate(from: decision)
         lastEstimate = estimate
         published.withLock { $0 = estimate }
         return estimate
@@ -348,6 +364,67 @@ public final class LiveBeatTracker: @unchecked Sendable {
     }
 }
 
+// MARK: - Tempo lock
+
+/// Decides which tempo the tracker reports, so a beatless intro or a passing syncopation never produces a
+/// confident wrong tempo (live: 161-179 BPM on a quiet intro; 140 BPM, i.e. 4/3, on a 105 BPM song).
+///
+/// - Unlocked: a tempo is trusted only when the analysis of the history as it was `stabilitySeconds` ago
+///   agrees with the current one (within `agreement`) and both are at least `lockConfidence`. Until then
+///   the estimate is published with its confidence capped at `unlockedConfidenceCap`, below every
+///   threshold that beat-matches (0.35 / 0.5) or stores a grid (0.75).
+/// - Locked: a reading that agrees with the lock follows it (tempo drift). A different tempo replaces the
+///   lock only when it is itself stable (current and earlier analyses agree, both confident); until then
+///   the tracker keeps following the locked tempo (anchored analysis), at slightly reduced confidence.
+struct TempoLock {
+    static let stabilitySeconds = 2.0
+    static let agreement = 0.02
+    static let lockConfidence = 0.6
+    static let unlockedConfidenceCap = 0.3
+    static let challengedConfidenceScale = 0.85
+
+    private(set) var lockedBPM: Double?
+
+    static func agrees(_ a: Double, _ b: Double) -> Bool {
+        a > 0 && b > 0 && abs(a / b - 1) <= agreement
+    }
+
+    mutating func decide(
+        free: LiveBeatAnalyzer.Result,
+        earlier: () -> LiveBeatAnalyzer.Result?,
+        anchored: (Double) -> LiveBeatAnalyzer.Result?
+    ) -> LiveBeatAnalyzer.Result {
+        func isStable() -> Bool {
+            guard free.confidence >= Self.lockConfidence, let previous = earlier() else { return false }
+            return previous.confidence >= Self.lockConfidence && Self.agrees(previous.bpm, free.bpm)
+        }
+        if let locked = lockedBPM {
+            if Self.agrees(free.bpm, locked) {
+                lockedBPM = free.bpm
+                return free
+            }
+            if isStable() {
+                lockedBPM = free.bpm
+                return free
+            }
+            if var held = anchored(locked) {
+                held.confidence *= Self.challengedConfidenceScale
+                return held
+            }
+            var capped = free
+            capped.confidence = min(capped.confidence, Self.unlockedConfidenceCap)
+            return capped
+        }
+        if isStable() {
+            lockedBPM = free.bpm
+            return free
+        }
+        var capped = free
+        capped.confidence = min(capped.confidence, Self.unlockedConfidenceCap)
+        return capped
+    }
+}
+
 // MARK: - Analysis (background, allocating is fine)
 
 enum LiveBeatAnalyzer {
@@ -366,7 +443,9 @@ enum LiveBeatAnalyzer {
     static let priorWidthOctaves = 0.7
     private static let binsPerHop = 4.0
 
-    static func analyze(onsets: [Float], firstHop: Int, hopRate: Double) -> Result? {
+    /// - Parameter anchorBPM: when set, skips the free tempo search and refines tempo, phase and confidence
+    ///   around this tempo only (used to keep following a locked tempo while a competing one is unconfirmed).
+    static func analyze(onsets: [Float], firstHop: Int, hopRate: Double, anchorBPM: Double? = nil) -> Result? {
         let count = onsets.count
         guard count >= Int(3 * hopRate) else { return nil }
 
@@ -420,6 +499,12 @@ enum LiveBeatAnalyzer {
         }
 
         // 3. Octave-aware coarse tempo: ACF at the beat lag plus its multiples, weighted by a log-tempo prior.
+        //    An anchored analysis takes the anchor as the coarse tempo instead.
+        if let anchor = anchorBPM, anchor.isFinite, anchor >= minBPM * 0.97, anchor <= maxBPM * 1.03 {
+            let anchorLag = 60 * hopRate / anchor
+            return finish(x: x, acf: acf, coarseBPM: anchor, fractionalLag: anchorLag,
+                          minLag: minLag, maxLag: maxLag, firstHop: firstHop, hopRate: hopRate)
+        }
         var bestLag = minLag
         var bestScore = -Double.infinity
         var scores = [Double](repeating: 0, count: maxBeatLag + 2)
@@ -441,7 +526,13 @@ enum LiveBeatAnalyzer {
             if denom < 0 { fractionalLag += Swift.max(-0.5, Swift.min(0.5, 0.5 * (a - c) / denom)) }
         }
         let coarseBPM = 60 * hopRate / fractionalLag
+        return finish(x: x, acf: acf, coarseBPM: coarseBPM, fractionalLag: fractionalLag,
+                      minLag: minLag, maxLag: maxLag, firstHop: firstHop, hopRate: hopRate)
+    }
 
+    /// Steps 4-5: fine tempo around `coarseBPM`, then phase and confidence.
+    private static func finish(x: [Double], acf: [Double], coarseBPM: Double, fractionalLag: Double,
+                               minLag: Int, maxLag: Int, firstHop: Int, hopRate: Double) -> Result? {
         // 4. Fine tempo: scan the comb-fold sharpness around the coarse tempo.
         let span = Swift.max(1.2, coarseBPM * 0.02)
         let step = 0.03
