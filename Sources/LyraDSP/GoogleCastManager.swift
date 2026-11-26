@@ -842,6 +842,7 @@ private final class CastStreamClient: @unchecked Sendable {
         headerData.append(CastV2Codec.streamingWAVHeader(sampleRate: 48000, channels: 2))
 
         // 60 ms silent PCM16 pre-burst (2880 stereo frames = 11.5 KB) so Chromecast's HTTP demuxer starts fast.
+        // (A 0.6 s lead-in was tried: the TV still reports one short BUFFERING right after it starts.)
         if lowLatencyTurboMode {
             headerData.append(Data(count: 2880 * 4))
         }
@@ -923,7 +924,6 @@ private final class CastV2Session: @unchecked Sendable {
     private var catchUpResetWorkItem: DispatchWorkItem?
     private var transportID: String?
     private var mediaSessionID: Int?
-    private var hasPerformedStartupCatchUp = false
     private var reportedPlaying = false
     private var requestID: Int = 1
     private var stopped = false
@@ -1133,7 +1133,6 @@ private final class CastV2Session: @unchecked Sendable {
            let newTransportID = app["transportId"] as? String,
            transportID != newTransportID {
             transportID = newTransportID
-            hasPerformedStartupCatchUp = false
             sendRaw(
                 destinationID: newTransportID,
                 namespace: "urn:x-cast:com.google.cast.tp.connection",
@@ -1172,18 +1171,20 @@ private final class CastV2Session: @unchecked Sendable {
                     return
                 }
             }
-            if playerState == "PLAYING", !hasPerformedStartupCatchUp, lowLatencyTurboMode {
-                hasPerformedStartupCatchUp = true
-                performLiveEdgeCatchUp()
-            }
+            // No automatic catch-up when playback starts: any SET_PLAYBACK_RATE on this live stream
+            // makes the TV rebuffer (live test: even 1.04x with no audio dropped). Turbo mode keeps its
+            // low-latency start burst; "Snap to live edge" remains a manual action.
         }
     }
 
+    /// Manual "Snap to live edge": drops Lyra's buffered audio and runs the TV 8 % fast for 2.4 s.
+    /// The TV rebuffers briefly when its rate changes, so this is never done automatically.
     private func performLiveEdgeCatchUp() {
         guard !stopped, let transportID, let sid = mediaSessionID else { return }
         engine?.flushCastBuffer()
+        let rate = 1.08
 
-        let speedUpJSON = "{\"type\":\"SET_PLAYBACK_RATE\",\"mediaSessionId\":\(sid),\"playbackRate\":1.08,\"requestId\":\(nextRequestID())}"
+        let speedUpJSON = "{\"type\":\"SET_PLAYBACK_RATE\",\"mediaSessionId\":\(sid),\"playbackRate\":\(rate),\"requestId\":\(nextRequestID())}"
         sendRaw(destinationID: transportID, namespace: "urn:x-cast:com.google.cast.media", json: speedUpJSON)
 
         catchUpResetWorkItem?.cancel()
