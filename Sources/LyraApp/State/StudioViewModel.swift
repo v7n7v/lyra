@@ -519,7 +519,7 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Deck \(deck.rawValue) agent connected"
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
-                            let playbackRate, let title, let artist, let artworkURL, let videoID):
+                            let playbackRate, let title, let artist, let artworkURL, let videoID, _):
             let currentState = deckState(deck)
             guard !currentState.isLocalMode else { return }
 
@@ -897,6 +897,23 @@ public final class StudioViewModel: ObservableObject {
     }
 
     // MARK: Loading tracks
+
+    /// Phase D entry point: loads a track of any streaming service on `deck`. Scaffold: YouTube goes
+    /// through `loadYouTubeTrack`; S3 implements the other services (deck state with
+    /// `DeckSource.stream`, `.loadTrack` to the helper, memory under `service.keyPrefix + trackID`).
+    public func loadStreamTrack(deck: DeckID, service: StreamingService, trackID: String, title: String,
+                                artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
+        guard service.isValidTrackID(trackID) else {
+            statusMessage = "Ignored an invalid \(service.displayName) track ID"
+            return
+        }
+        if service == .youtubeMusic {
+            loadYouTubeTrack(deck: deck, videoID: trackID, title: title, artist: artist, artworkURL: artworkURL,
+                             autoPlay: autoPlay, startAt: startAt)
+        } else {
+            statusMessage = "\(service.displayName) decks are not available yet"
+        }
+    }
 
     public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
         guard Self.isValidYouTubeVideoID(videoID) else {

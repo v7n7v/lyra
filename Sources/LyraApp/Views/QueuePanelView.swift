@@ -356,6 +356,9 @@ struct QueuePanelView: View {
                 deck: deck, videoID: videoID, title: item.title, artist: item.artist,
                 artworkURL: item.artworkURL, autoPlay: nil
             )
+        case .stream(let service, let trackID):
+            viewModel.loadStreamTrack(deck: deck, service: service, trackID: trackID, title: item.title,
+                                      artist: item.artist, artworkURL: item.artworkURL, autoPlay: nil)
         }
     }
 

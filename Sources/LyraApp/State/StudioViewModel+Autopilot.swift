@@ -164,6 +164,8 @@ extension StudioViewModel {
         case .youtubeMusic(let videoID, _):
             guard !videoID.isEmpty else { return nil }
             source = .youtube(videoID: videoID)
+        case .stream(let service, let trackID, _):
+            source = .streaming(service, trackID: trackID)
         case .empty:
             return nil
         }
@@ -274,6 +276,10 @@ extension StudioViewModel: AutopilotDeckHost {
             ok = await loadLocalForAutopilot(item, path: path, deck: deck, startAt: seconds, autoPlay: autoPlay)
         case .youtube(let videoID):
             ok = await loadYouTubeForAutopilot(item, videoID: videoID, deck: deck, startAt: seconds, autoPlay: autoPlay)
+        case .stream:
+            // Phase D scaffold: S4 dispatches other services through `loadStreamTrack` (15 s wait on a switch).
+            statusMessage = "Autopilot: \(item.source.service?.displayName ?? "this service") is not available yet"
+            ok = false
         }
         if ok { autopilotHostItems[deck] = item }
         return ok

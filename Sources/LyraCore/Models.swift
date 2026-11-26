@@ -25,6 +25,17 @@ public enum DeckSource: Codable, Sendable, Equatable {
     case empty
     case youtubeMusic(videoID: String, url: String)
     case localFile(path: String)
+    /// Phase D: a track on another streaming service. YouTube keeps `.youtubeMusic`.
+    case stream(service: StreamingService, trackID: String, url: String)
+
+    /// The streaming service, or nil for empty / local.
+    public var streamingService: StreamingService? {
+        switch self {
+        case .youtubeMusic: return .youtubeMusic
+        case .stream(let service, _, _): return service
+        case .empty, .localFile: return nil
+        }
+    }
 }
 
 /// Metadata describing the loaded track on a deck.
@@ -282,6 +293,14 @@ public struct DeckMeterSnapshot: Sendable, Equatable {
 /// Command sent from LyraApp -> LyraAgent over IPC.
 public enum AgentCommand: Codable, Sendable, Equatable {
     case loadYouTube(videoID: String, url: String, autoPlay: Bool, startSeconds: Double)
+    /// Phase D: load a track of any service. The helper navigates to that service first when its page
+    /// is on another one. `trackID` is the service's own ID (no key prefix), validated by the sender.
+    case loadTrack(service: StreamingService, trackID: String, autoPlay: Bool, startSeconds: Double)
+    /// Phase D: session state copied from the Library: cookies limited to `service.sessionDomains`,
+    /// and web storage for `service.playerOrigins` only (`storage[origin][key] = value`).
+    case syncSession(service: StreamingService, cookies: [SerializableCookie], storage: [String: [String: String]])
+    /// Phase D: show the helper's window on the service's sign-in page (fallback when a session can't be synced).
+    case signIn(service: StreamingService)
     case play
     case pause
     case togglePlayPause
@@ -307,7 +326,10 @@ public enum AgentEvent: Codable, Sendable, Equatable {
         title: String,
         artist: String,
         artworkURL: String?,
-        videoID: String?
+        /// The playing track's ID on `service` (YouTube: the video ID).
+        videoID: String?,
+        /// Phase D: the service whose page reported this (nil from older helpers).
+        service: StreamingService?
     )
     case audioProcessesChanged(deck: DeckID, pids: [Int32])
     case error(deck: DeckID, message: String)

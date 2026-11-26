@@ -420,7 +420,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                     title: title,
                     artist: artist,
                     artworkURL: (artworkURL?.isEmpty == true) ? nil : artworkURL,
-                    videoID: (videoID?.isEmpty == true) ? nil : videoID
+                    videoID: (videoID?.isEmpty == true) ? nil : videoID,
+                    service: .youtubeMusic          // Phase D: S1 reports the adapter's service
                 ))
             }
         }
@@ -480,6 +481,21 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                     }
                 }
             }
+
+        case .loadTrack(let service, let trackID, let autoPlay, let startSeconds):
+            // Phase D scaffold: YouTube goes through the existing path; S1 implements the adapters.
+            if service == .youtubeMusic, Self.isValidVideoID(trackID) {
+                handle(.loadYouTube(videoID: trackID, url: "https://music.youtube.com/watch?v=\(trackID)",
+                                    autoPlay: autoPlay, startSeconds: startSeconds))
+            }
+
+        case .syncSession(let service, let cookies, _):
+            // Phase D scaffold: cookies only (S1 adds web storage and per-service scoping).
+            if service == .youtubeMusic { syncCookies(cookies) }
+
+        case .signIn:
+            // Phase D scaffold: S1 navigates to `service.signInURL` and shows the window.
+            break
 
         case .seek(let seconds):
             hasAppliedInitialSeek = true

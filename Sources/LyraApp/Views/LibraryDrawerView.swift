@@ -1532,6 +1532,9 @@ public struct LibraryDrawerView: View {
             )
         case .localFile(let path):
             viewModel.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: nil)
+        case .stream(let service, let trackID, _):
+            viewModel.loadStreamTrack(deck: deck, service: service, trackID: trackID, title: entry.track.title,
+                                      artist: entry.track.artist, artworkURL: entry.track.artworkURL, autoPlay: nil)
         case .empty:
             break
         }

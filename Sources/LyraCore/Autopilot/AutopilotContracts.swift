@@ -10,19 +10,46 @@ import Foundation
 public enum QueueSource: Codable, Sendable, Hashable {
     case local(path: String)
     case youtube(videoID: String)
+    /// Phase D: a track on another streaming service (Apple Music, Spotify, …). YouTube keeps its own
+    /// case so queues saved by earlier versions decode unchanged; never use `.stream(.youtubeMusic, …)`.
+    case stream(service: StreamingService, trackID: String)
 
-    /// Stable identity used as the CueStore / analysis key
-    /// (local: file path, YouTube: video ID). Matches `TrackMetadata.id`.
+    /// Stable identity used as the CueStore / analysis key (local: file path, YouTube: video ID,
+    /// other services: prefixed ID such as "sp:…"). Matches `TrackMetadata.id`.
     public var trackID: String {
         switch self {
         case .local(let path): return path
         case .youtube(let videoID): return videoID
+        case .stream(let service, let id): return service.keyPrefix + id
         }
     }
 
     public var isLocal: Bool {
         if case .local = self { return true }
         return false
+    }
+
+    /// The streaming service, or nil for a local file.
+    public var service: StreamingService? {
+        switch self {
+        case .local: return nil
+        case .youtube: return .youtubeMusic
+        case .stream(let service, _): return service
+        }
+    }
+
+    /// The service's own track ID (without key prefix), or nil for a local file.
+    public var serviceTrackID: String? {
+        switch self {
+        case .local: return nil
+        case .youtube(let videoID): return videoID
+        case .stream(_, let id): return id
+        }
+    }
+
+    /// Builds the canonical source for a service track (YouTube maps to `.youtube`).
+    public static func streaming(_ service: StreamingService, trackID: String) -> QueueSource {
+        service == .youtubeMusic ? .youtube(videoID: trackID) : .stream(service: service, trackID: trackID)
     }
 }
 

@@ -38,6 +38,10 @@ public struct TransitionConstraints: Sendable, Equatable {
     /// Earliest track time (seconds) of the incoming entry phrase. A streaming incoming deck needs room to
     /// start early and muted so its live beat tracker and phase lock settle before it is heard (0 = no limit).
     public var minimumIncomingEntrySeconds: Double = 0
+    /// Phase D (plan §4): outgoing and incoming share a one-stream-per-account service, so the two
+    /// must never play at once. Only transitions where the outgoing source can stop at the incoming
+    /// start are allowed (`.quickCut`, `.echoOut`).
+    public var noOverlap = false
     public init() {}
 }
 
