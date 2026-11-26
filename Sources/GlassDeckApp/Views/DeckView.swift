@@ -18,6 +18,7 @@ public struct DeckView: View {
     @State private var resolvedArtworkNSImage: NSImage? = nil
     @State private var showAllFXPopover: Bool = false
     @State private var popoverTargetSlot: Int = 0
+    @State private var pitchBendDirection: Int = 0
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
         case fxRack = "FX"
@@ -234,11 +235,11 @@ public struct DeckView: View {
             VStack(alignment: .leading, spacing: 10) {
                 nowPlayingShowcase
                     .frame(maxWidth: .infinity)
-                    .frame(height: 138)
+                    .frame(height: 132)
 
                 bpmAndTempoStrip
                     .frame(maxWidth: .infinity)
-                    .frame(height: 58)
+                    .frame(height: 64)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 206)
@@ -325,37 +326,53 @@ public struct DeckView: View {
     }
 
     private var bpmAndTempoStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                // Tightly grouped BPM + TAP on the left
-                HStack(spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
-                            .font(.system(size: 17, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text("BPM")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .frame(height: 32)
-                    .liquidGlassPill(tint: nil, interactive: false)
-
-                    Button { viewModel.tapBPM(deck) } label: {
-                        Text("TAP")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .frame(width: 46, height: 32)
-                    }
-                    .buttonStyle(Hardware3DButtonStyle())
-                    .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: false, cornerRadius: 10)
-                    .help("Tap BPM")
+        VStack(alignment: .leading, spacing: 5) {
+            // Row 1: Tightly grouped BPM + TAP + SYNC + momentary Pitch-Bend nudge buttons
+            HStack(alignment: .center, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
+                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text("BPM")
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.55))
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(height: 30)
+                .liquidGlassPill(tint: nil, interactive: false)
 
-                // Smoothly expanding Tempo slider filling the middle
+                Button { viewModel.tapBPM(deck) } label: {
+                    Text("TAP")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 30)
+                }
+                .buttonStyle(Hardware3DButtonStyle())
+                .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: false, cornerRadius: 9)
+                .help("Tap BPM")
+
+                Button { viewModel.syncTempo(deck) } label: {
+                    Text("SYNC")
+                        .font(.system(size: 10.5, weight: .black, design: .rounded))
+                        .foregroundStyle(GlassPalette.ledBlue)
+                        .frame(width: 46, height: 30)
+                }
+                .buttonStyle(Hardware3DButtonStyle())
+                .hardware3DKeycap(ledColor: GlassPalette.ledBlue, isActive: true, cornerRadius: 9)
+                .help("Match tempo to opposite deck")
+
+                pitchBendButton(symbol: "chevron.left", direction: -1, deltaRate: -0.025, helpText: "Hold to pitch-bend slower")
+                pitchBendButton(symbol: "chevron.right", direction: 1, deltaRate: 0.025, helpText: "Hold to pitch-bend faster")
+
+                Spacer(minLength: 0)
+            }
+            .frame(height: 30)
+
+            // Row 2: Full-width Tempo slider + non-truncating 1.000× readout
+            HStack(alignment: .center, spacing: 8) {
                 Slider(
                     value: Binding(
                         get: { state.playbackRate },
@@ -378,42 +395,49 @@ public struct DeckView: View {
                     .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
                     .help("Double-click to reset tempo to 1.000×")
             }
-            .frame(height: 34)
+            .frame(height: 16)
 
-            // Hairline track progress bar + time status
-            HStack(spacing: 8) {
-                GeometryReader { barGeo in
-                    let progress = state.duration > 0
-                        ? min(1, max(0, state.currentTime / state.duration))
-                        : 0
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.10))
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.88), accent.opacity(0.90)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: max(6, barGeo.size.width * progress))
-                    }
-                }
-                .frame(height: 4)
-
-                Text(state.duration > 0 ? Self.format(state.duration) : "--:--")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.48))
-            }
-            .frame(height: 12)
+            // Row 3: Isolated progress bar reading TelemetryStore directly (0 DeckView re-renders)
+            DeckProgressBarHost(
+                telemetry: viewModel.telemetry,
+                deck: deck,
+                fallbackTime: state.currentTime,
+                fallbackDuration: state.duration,
+                isPlaying: state.isPlaying,
+                accent: accent
+            )
+            .frame(height: 10)
         }
+    }
+
+    private func pitchBendButton(symbol: String, direction: Int, deltaRate: Double, helpText: String) -> some View {
+        let isHeld = pitchBendDirection == direction
+        return Image(systemName: symbol)
+            .font(.system(size: 10.5, weight: .black))
+            .foregroundStyle(isHeld ? GlassPalette.ledAmber : Color.white.opacity(0.86))
+            .frame(width: 26, height: 30)
+            .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: isHeld, cornerRadius: 8)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if pitchBendDirection != direction {
+                            pitchBendDirection = direction
+                            viewModel.setPitchBend(deck, deltaRate: deltaRate)
+                        }
+                    }
+                    .onEnded { _ in
+                        if pitchBendDirection == direction {
+                            pitchBendDirection = 0
+                            viewModel.setPitchBend(deck, deltaRate: 0)
+                        }
+                    }
+            )
+            .help(helpText)
     }
 
     private var machinedGlassPlatter: some View {
         let platterSize: CGFloat = 206
-        let hubSize: CGFloat = 94
-        let displayedTime = state.currentTime
         let platterAccent = accent
 
         return ZStack {
@@ -426,54 +450,28 @@ public struct DeckView: View {
                 accent: platterAccent
             )
 
-            // 2. Hardware-VSync 120Hz GPU CALayer turntable disk + stationary conical studio sheen
+            // 2. Hardware-VSync 120Hz ProMotion GPU CALayer turntable disk + internal CATextLayer HUD
+            //    (ZERO SwiftUI .glassEffect backdrop blur overlay over the spinning platter!)
             SmoothPlatterView(
+                deck: deck,
+                telemetry: viewModel.telemetry,
+                fallbackCurrentTime: state.currentTime,
+                fallbackDuration: state.duration,
                 artworkImage: resolvedArtworkNSImage,
                 isPlaying: state.isPlaying,
                 playbackRate: state.playbackRate,
                 accentColor: NSColor(platterAccent),
                 diameter: platterSize,
                 onScrubDeltaSeconds: { delta in
-                    let maxDur = state.duration > 0 ? state.duration : .greatestFiniteMagnitude
-                    let next = min(maxDur, max(0, state.currentTime + delta))
+                    let live = viewModel.telemetry.playhead(for: deck)
+                    let baseTime = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : state.currentTime
+                    let dur = live.duration > 0 ? live.duration : state.duration
+                    let maxDur = dur > 0 ? dur : .greatestFiniteMagnitude
+                    let next = min(maxDur, max(0, baseTime + delta))
                     viewModel.seek(deck, to: next)
                 }
             )
             .frame(width: platterSize, height: platterSize)
-
-            // 3. Generous 94pt non-rotating dark frosted glass center HUD
-            ZStack {
-                Circle()
-                    .fill(Color.black.opacity(0.80))
-                Circle()
-                    .glassEffect(.regular, in: Circle())
-                    .opacity(0.32)
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.46),
-                                platterAccent.opacity(0.30),
-                                Color.white.opacity(0.12)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-
-                VStack(spacing: 2) {
-                    Text(Self.format(displayedTime))
-                        .font(.system(size: 20, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
-                    Text("-\(Self.format(max(0, state.duration - displayedTime)))")
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                }
-            }
-            .frame(width: hubSize, height: hubSize)
-            .shadow(color: Color.black.opacity(0.45), radius: 6)
-            .allowsHitTesting(false)
         }
         .frame(width: platterSize, height: platterSize)
         .help("Drag platter to scrub or nudge playback")
@@ -1029,6 +1027,57 @@ private struct MiniEqualizerBars: View {
 }
 
 // MARK: - Isolated 60Hz telemetry observers
+
+@MainActor
+private struct DeckProgressBarHost: View {
+    let telemetry: TelemetryStore
+    let deck: DeckID
+    let fallbackTime: Double
+    let fallbackDuration: Double
+    let isPlaying: Bool
+    let accent: Color
+
+    var body: some View {
+        if isPlaying {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                progressRow
+            }
+        } else {
+            progressRow
+        }
+    }
+
+    @ViewBuilder
+    private var progressRow: some View {
+        let live = telemetry.playhead(for: deck)
+        let currentTime = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : fallbackTime
+        let duration = live.duration > 0 ? live.duration : fallbackDuration
+        let progress = duration > 0 ? min(1, max(0, currentTime / duration)) : 0
+
+        HStack(spacing: 8) {
+            GeometryReader { barGeo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.10))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.88), accent.opacity(0.90)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(6, barGeo.size.width * progress))
+                }
+            }
+            .frame(height: 4)
+
+            Text(duration > 0 ? DeckView.format(duration) : "--:--")
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.48))
+        }
+    }
+}
 
 @MainActor
 private struct PlatterBezelTelemetryHost: View {

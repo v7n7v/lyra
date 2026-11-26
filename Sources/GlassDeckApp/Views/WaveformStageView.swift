@@ -28,6 +28,8 @@ public struct WaveformStageView: View {
     public var theme: StudioColorTheme
     public var expandedMode: Bool
     public var telemetry: TelemetryStore?
+    public var learnedOverviewA: [WaveformSlice]?
+    public var learnedOverviewB: [WaveformSlice]?
 
     public init(
         deckAName: String, deckBName: String,
@@ -39,7 +41,9 @@ public struct WaveformStageView: View {
         onSeekA: @escaping (Double) -> Void, onSeekB: @escaping (Double) -> Void,
         theme: StudioColorTheme = .prismNeon,
         expandedMode: Bool = false,
-        telemetry: TelemetryStore? = nil
+        telemetry: TelemetryStore? = nil,
+        learnedOverviewA: [WaveformSlice]? = nil,
+        learnedOverviewB: [WaveformSlice]? = nil
     ) {
         self.deckAName = deckAName
         self.deckBName = deckBName
@@ -63,6 +67,8 @@ public struct WaveformStageView: View {
         self.theme = theme
         self.expandedMode = expandedMode
         self.telemetry = telemetry
+        self.learnedOverviewA = learnedOverviewA
+        self.learnedOverviewB = learnedOverviewB
     }
 
     public var body: some View {
@@ -73,6 +79,7 @@ public struct WaveformStageView: View {
                 name: deckAName,
                 history: historyA,
                 overview: localOverviewA,
+                learnedOverview: learnedOverviewA,
                 currentTime: currentTimeA,
                 duration: durationA,
                 isPlaying: isPlayingA,
@@ -94,6 +101,7 @@ public struct WaveformStageView: View {
                 name: deckBName,
                 history: historyB,
                 overview: localOverviewB,
+                learnedOverview: learnedOverviewB,
                 currentTime: currentTimeB,
                 duration: durationB,
                 isPlaying: isPlayingB,
@@ -121,6 +129,7 @@ private struct DeckWaveformLane: View {
     var name: String
     var history: [WaveformSlice]
     var overview: LocalTrackOverview?
+    var learnedOverview: [WaveformSlice]?
     var currentTime: Double
     var duration: Double
     var isPlaying: Bool
@@ -134,10 +143,13 @@ private struct DeckWaveformLane: View {
     var onSeek: (Double) -> Void
 
     private var isLocal: Bool { overview != nil }
-    private var effectiveDuration: Double { max(duration, overview?.duration ?? 0) }
-    private var progress: Double {
-        guard effectiveDuration > 0 else { return 0 }
-        return min(max(currentTime / effectiveDuration, 0), 1)
+    private var hasLearnedWaveform: Bool {
+        guard let learnedOverview else { return false }
+        return learnedOverview.contains { $0.peak > 0.001 || $0.low > 0.001 || $0.mid > 0.001 || $0.high > 0.001 }
+    }
+    private var effectiveDuration: Double {
+        let liveDur = telemetry?.playhead(for: deck).duration ?? 0
+        return max(duration, max(overview?.duration ?? 0, liveDur))
     }
 
     var body: some View {
@@ -174,26 +186,21 @@ private struct DeckWaveformLane: View {
                     .tracking(0.6)
                     .foregroundStyle(GlassPalette.ledGreen)
             }
-            Text(isLocal ? "HI-RES" : "STREAM")
+            Text(isLocal ? "HI-RES" : (hasLearnedWaveform ? "LEARNED" : "STREAM"))
                 .font(.system(size: 8.5, weight: .semibold))
                 .tracking(0.6)
                 .foregroundStyle(.white.opacity(0.84))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .liquidGlassPill(interactive: false)
-            HStack(spacing: 3) {
-                Text(timeString(currentTime))
-                    .foregroundStyle(.white.opacity(0.88))
-                Text("/")
-                    .foregroundStyle(.white.opacity(0.35))
-                Text(timeString(effectiveDuration))
-                    .foregroundStyle(.white.opacity(0.55))
-                Text("-\(timeString(max(effectiveDuration - currentTime, 0)))")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(midColor)
-                    .padding(.leading, 4)
-            }
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            DeckLaneTimeReadout(
+                deck: deck,
+                telemetry: telemetry,
+                fallbackTime: currentTime,
+                fallbackDuration: effectiveDuration,
+                isPlaying: isPlaying,
+                accent: midColor
+            )
         }
     }
 
@@ -227,24 +234,16 @@ private struct DeckWaveformLane: View {
     private var scrubber: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
+            let activeOverviewSlices = overview?.slices ?? (hasLearnedWaveform ? learnedOverview : nil)
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.black.opacity(0.45))
-                if let overview, !overview.slices.isEmpty {
-                    Canvas { context, size in drawOverview(context: context, size: size, slices: overview.slices) }
-                        .opacity(0.92)
-                } else {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(LinearGradient(colors: [GlassPalette.ledBlue.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing))
-                }
-                Rectangle()
-                    .fill(GlassPalette.ledBlue.opacity(0.24))
-                    .frame(width: width * CGFloat(progress), height: proxy.size.height)
-                Rectangle()
-                    .fill(GlassPalette.ledRed)
-                    .frame(width: 2.0, height: proxy.size.height)
-                    .offset(x: max(0, min(width - 2.0, width * CGFloat(progress))))
-                    .shadow(color: GlassPalette.ledRed.opacity(0.85), radius: 2.5)
+                SmoothScrubberRepresentable(
+                    deck: deck,
+                    telemetry: telemetry,
+                    overviewSlices: activeOverviewSlices,
+                    fallbackTime: currentTime,
+                    fallbackDuration: effectiveDuration,
+                    isPlaying: isPlaying
+                )
                 ForEach(hotCues.values.sorted(by: { $0.slot < $1.slot })) { cue in
                     if effectiveDuration > 0 {
                         HotCuePin(cue: cue)
@@ -262,36 +261,54 @@ private struct DeckWaveformLane: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onEnded { gesture in
-                        guard effectiveDuration > 0, width > 0 else { return }
-                        onSeek(Double(min(max(gesture.location.x / width, 0), 1)) * effectiveDuration)
+                        let dur = effectiveDuration
+                        guard dur > 0, width > 0 else { return }
+                        onSeek(Double(min(max(gesture.location.x / width, 0), 1)) * dur)
                     }
             )
         }
     }
+}
 
-    private func drawOverview(context: GraphicsContext, size: CGSize, slices: [WaveformSlice]) {
-        guard size.width > 0 else { return }
-        let barWidth: CGFloat = 2
-        let count = max(Int(size.width / (barWidth + 1)), 1)
-        let midY = size.height / 2
-        let lowRGB = Color(red: 0.114, green: 0.420, blue: 1.0)
-        let midRGB = Color(red: 0.063, green: 0.878, blue: 0.627)
-        let highRGB = Color(red: 1.0, green: 0.722, blue: 0.302)
-        for bucket in 0..<count {
-            let start = bucket * slices.count / count
-            let end = max(start + 1, (bucket + 1) * slices.count / count)
-            let slice = slices[start..<min(end, slices.count)].max(by: { $0.peak < $1.peak }) ?? WaveformSlice()
-            let x = CGFloat(bucket) * (barWidth + 1)
-            let lowH = CGFloat(min(max(slice.low, 0), 1)) * size.height * 0.48
-            let midH = CGFloat(min(max(slice.mid, 0), 1)) * size.height * 0.40
-            let highH = CGFloat(min(max(slice.high, 0), 1)) * size.height * 0.28
-            context.fill(Path(CGRect(x: x, y: midY - lowH, width: barWidth, height: lowH * 2)), with: .color(lowRGB.opacity(0.75)))
-            context.fill(Path(CGRect(x: x, y: midY - midH, width: barWidth, height: midH * 2)), with: .color(midRGB.opacity(0.84)))
-            context.fill(Path(CGRect(x: x, y: midY - highH, width: max(barWidth * 0.5, 0.75), height: highH * 2)), with: .color(highRGB.opacity(0.86)))
+@MainActor
+private struct DeckLaneTimeReadout: View {
+    var deck: DeckID
+    var telemetry: TelemetryStore?
+    var fallbackTime: Double
+    var fallbackDuration: Double
+    var isPlaying: Bool
+    var accent: Color
+
+    var body: some View {
+        if isPlaying {
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                timeRow
+            }
+        } else {
+            timeRow
         }
     }
 
-    private func timeString(_ seconds: Double) -> String {
+    private var timeRow: some View {
+        let live = telemetry?.playhead(for: deck)
+        let cur = (live != nil && (live!.currentTime > 0 || live!.duration > 0)) ? live!.currentTime : fallbackTime
+        let dur = max(fallbackDuration, live?.duration ?? 0)
+        return HStack(spacing: 3) {
+            Text(Self.format(cur))
+                .foregroundStyle(.white.opacity(0.88))
+            Text("/")
+                .foregroundStyle(.white.opacity(0.35))
+            Text(Self.format(dur))
+                .foregroundStyle(.white.opacity(0.55))
+            Text("-\(Self.format(max(dur - cur, 0)))")
+                .fontWeight(.semibold)
+                .foregroundStyle(accent)
+                .padding(.leading, 4)
+        }
+        .font(.system(size: 11, weight: .medium, design: .monospaced))
+    }
+
+    private static func format(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let total = Int(seconds.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
@@ -352,6 +369,8 @@ private final class SmoothWaveformNSView: NSView {
     private var expandedMode: Bool = false
 
     private var syncWallTime: CFTimeInterval = CACurrentMediaTime()
+    private var lastObservedLiveTime: Double = 0
+    private var lastObservedLiveWall: CFTimeInterval = CACurrentMediaTime()
     private var lastGeneration: UInt64 = 0
     private var idleGraceUntil: CFTimeInterval = 0
     private var displayLink: CADisplayLink?
@@ -375,6 +394,8 @@ private final class SmoothWaveformNSView: NSView {
         super.init(coder: coder)
         wantsLayer = true
     }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -435,6 +456,7 @@ private final class SmoothWaveformNSView: NSView {
     private func ensureDisplayLink() {
         guard window != nil, displayLink == nil else { return }
         let link = self.displayLink(target: self, selector: #selector(onDisplayLink(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -466,7 +488,6 @@ private final class SmoothWaveformNSView: NSView {
         let midY = height * 0.5
         let now = CACurrentMediaTime()
 
-        // Beat-grid horizon & optional expanded quarter-guides.
         if expandedMode {
             ctx.setStrokeColor(guideCGColor)
             ctx.setLineWidth(0.75)
@@ -484,14 +505,8 @@ private final class SmoothWaveformNSView: NSView {
         ctx.addLine(to: CGPoint(x: width, y: midY))
         ctx.strokePath()
 
-        let effectiveDuration = max(duration, overview?.duration ?? 0)
-        let interpolatedTime: Double
-        if isPlaying && effectiveDuration > 0 {
-            interpolatedTime = min(effectiveDuration, max(0, currentTime + min(now - syncWallTime, 0.25)))
-        } else {
-            interpolatedTime = currentTime
-        }
-        let progress = effectiveDuration > 0 ? min(max(interpolatedTime / effectiveDuration, 0), 1) : 0
+        let (resolvedTime, effectiveDuration) = resolveLivePlayhead(now: now)
+        let progress = effectiveDuration > 0 ? min(max(resolvedTime / effectiveDuration, 0), 1) : 0
 
         let (slices, subPixelShift) = displayedSlicesAndSubPixelShift(progress: progress, width: width, now: now)
         if !slices.isEmpty {
@@ -546,6 +561,30 @@ private final class SmoothWaveformNSView: NSView {
         ctx.strokePath()
     }
 
+    private func resolveLivePlayhead(now: CFTimeInterval) -> (Double, Double) {
+        if let telemetry {
+            let live = telemetry.playhead(for: deck)
+            let effDur = max(duration, max(overview?.duration ?? 0, live.duration))
+            if live.currentTime > 0 || live.duration > 0 {
+                if abs(live.currentTime - lastObservedLiveTime) > 0.0005 {
+                    lastObservedLiveTime = live.currentTime
+                    lastObservedLiveWall = now
+                }
+                if isPlaying && effDur > 0 {
+                    let dt = min(max(0, now - lastObservedLiveWall), 0.25)
+                    return (min(effDur, max(0, live.currentTime + dt)), effDur)
+                }
+                return (live.currentTime, effDur)
+            }
+        }
+        let effDur = max(duration, overview?.duration ?? 0)
+        if isPlaying && effDur > 0 {
+            let dt = min(max(0, now - syncWallTime), 0.25)
+            return (min(effDur, max(0, currentTime + dt)), effDur)
+        }
+        return (currentTime, effDur)
+    }
+
     private func fillRoundedBar(
         ctx: CGContext,
         x: CGFloat,
@@ -598,6 +637,171 @@ private final class SmoothWaveformNSView: NSView {
             subPixel = 0
         }
         return (liveSlices, subPixel)
+    }
+}
+
+// MARK: - Native 120fps Learned/Overview RGB Scrubber
+
+@MainActor
+private struct SmoothScrubberRepresentable: NSViewRepresentable {
+    var deck: DeckID
+    var telemetry: TelemetryStore?
+    var overviewSlices: [WaveformSlice]?
+    var fallbackTime: Double
+    var fallbackDuration: Double
+    var isPlaying: Bool
+
+    func makeNSView(context: Context) -> SmoothScrubberNSView {
+        let view = SmoothScrubberNSView()
+        view.configure(
+            deck: deck,
+            telemetry: telemetry,
+            overviewSlices: overviewSlices,
+            fallbackTime: fallbackTime,
+            fallbackDuration: fallbackDuration,
+            isPlaying: isPlaying
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: SmoothScrubberNSView, context: Context) {
+        nsView.configure(
+            deck: deck,
+            telemetry: telemetry,
+            overviewSlices: overviewSlices,
+            fallbackTime: fallbackTime,
+            fallbackDuration: fallbackDuration,
+            isPlaying: isPlaying
+        )
+    }
+}
+
+@MainActor
+private final class SmoothScrubberNSView: NSView {
+    private var deck: DeckID = .a
+    private weak var telemetry: TelemetryStore?
+    private var overviewSlices: [WaveformSlice]?
+    private var fallbackTime: Double = 0
+    private var fallbackDuration: Double = 0
+    private var isPlaying: Bool = false
+    private var displayLink: CADisplayLink?
+
+    private let bgColor = NSColor.black.withAlphaComponent(0.45).cgColor
+    private let playedTintColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 0.24).cgColor
+    private let lowColor = NSColor(srgbRed: 0.114, green: 0.420, blue: 1.0, alpha: 0.78).cgColor
+    private let midColor = NSColor(srgbRed: 0.063, green: 0.878, blue: 0.627, alpha: 0.86).cgColor
+    private let highColor = NSColor(srgbRed: 1.0, green: 0.722, blue: 0.302, alpha: 0.88).cgColor
+    private let playheadColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        wantsLayer = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            displayLink?.invalidate()
+            displayLink = nil
+        } else {
+            ensureDisplayLink()
+            displayLink?.isPaused = !isPlaying
+            needsDisplay = true
+        }
+    }
+
+    isolated deinit {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    func configure(
+        deck: DeckID,
+        telemetry: TelemetryStore?,
+        overviewSlices: [WaveformSlice]?,
+        fallbackTime: Double,
+        fallbackDuration: Double,
+        isPlaying: Bool
+    ) {
+        self.deck = deck
+        self.telemetry = telemetry
+        self.overviewSlices = overviewSlices
+        self.fallbackTime = fallbackTime
+        self.fallbackDuration = fallbackDuration
+        self.isPlaying = isPlaying
+
+        ensureDisplayLink()
+        displayLink?.isPaused = !isPlaying
+        needsDisplay = true
+    }
+
+    private func ensureDisplayLink() {
+        guard window != nil, displayLink == nil else { return }
+        let link = self.displayLink(target: self, selector: #selector(onTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    @objc private func onTick(_ link: CADisplayLink) {
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let width = bounds.width
+        let height = bounds.height
+        guard width > 2, height > 2 else { return }
+
+        ctx.setFillColor(bgColor)
+        ctx.fill(bounds)
+
+        if let slices = overviewSlices, !slices.isEmpty {
+            let barWidth: CGFloat = 2
+            let count = max(Int(width / (barWidth + 1)), 1)
+            let midY = height * 0.5
+            for bucket in 0..<count {
+                let start = bucket * slices.count / count
+                let end = max(start + 1, (bucket + 1) * slices.count / count)
+                let slice = slices[start..<min(end, slices.count)].max(by: { $0.peak < $1.peak }) ?? WaveformSlice()
+                let x = CGFloat(bucket) * (barWidth + 1)
+                let lowH = CGFloat(min(max(slice.low, 0), 1)) * height * 0.48
+                let midH = CGFloat(min(max(slice.mid, 0), 1)) * height * 0.40
+                let highH = CGFloat(min(max(slice.high, 0), 1)) * height * 0.28
+                if lowH > 0.3 {
+                    ctx.setFillColor(lowColor)
+                    ctx.fill(CGRect(x: x, y: midY - lowH, width: barWidth, height: lowH * 2))
+                }
+                if midH > 0.3 {
+                    ctx.setFillColor(midColor)
+                    ctx.fill(CGRect(x: x, y: midY - midH, width: barWidth, height: midH * 2))
+                }
+                if highH > 0.3 {
+                    ctx.setFillColor(highColor)
+                    ctx.fill(CGRect(x: x + 0.5, y: midY - highH, width: max(barWidth * 0.5, 0.75), height: highH * 2))
+                }
+            }
+        }
+
+        let live = telemetry?.playhead(for: deck)
+        let cur = (live != nil && (live!.currentTime > 0 || live!.duration > 0)) ? live!.currentTime : fallbackTime
+        let dur = max(fallbackDuration, live?.duration ?? 0)
+        let progress = dur > 0 ? min(max(cur / dur, 0), 1) : 0
+
+        let playedW = width * CGFloat(progress)
+        ctx.setFillColor(playedTintColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: playedW, height: height))
+
+        let headX = max(0, min(width - 2.0, playedW))
+        ctx.setFillColor(playheadColor)
+        ctx.fill(CGRect(x: headX, y: 0, width: 2.0, height: height))
     }
 }
 

@@ -1,59 +1,6 @@
 import SwiftUI
 import AppKit
-
-/// Receives Magic Mouse / trackpad scroll events while hovering its frame
-/// without ever intercepting clicks or drags (its hit test always misses).
-final class ScrollWheelCatcherView: NSView {
-    var onScroll: ((CGFloat) -> Void)?
-
-    private var monitor: Any?
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        removeMonitor()
-        guard window != nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, let window = self.window, event.window === window else { return event }
-            let location = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(location) else { return event }
-            let dy = event.scrollingDeltaY
-            let dx = event.scrollingDeltaX
-            let delta = abs(dy) >= abs(dx) ? dy : dx
-            if delta != 0 {
-                MainActor.assumeIsolated { self.onScroll?(delta) }
-            }
-            return event
-        }
-    }
-
-    override func removeFromSuperview() {
-        removeMonitor()
-        super.removeFromSuperview()
-    }
-
-    isolated deinit { removeMonitor() }
-
-    private func removeMonitor() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-}
-
-struct ScrollWheelCatcher: NSViewRepresentable {
-    var onScroll: (CGFloat) -> Void
-
-    func makeNSView(context: Context) -> ScrollWheelCatcherView {
-        let view = ScrollWheelCatcherView()
-        view.onScroll = onScroll
-        return view
-    }
-
-    func updateNSView(_ nsView: ScrollWheelCatcherView, context: Context) {
-        nsView.onScroll = onScroll
-    }
-}
+import QuartzCore
 
 @MainActor
 public struct GlassKnob: View {
@@ -69,7 +16,6 @@ public struct GlassKnob: View {
     public var isMIDILearning: Bool = false
     public var valueFormatter: ((Float) -> String)? = nil
 
-    @State private var dragStartValue: Float?
     @State private var isHovering = false
     @State private var isInteracting = false
 
@@ -99,165 +45,32 @@ public struct GlassKnob: View {
         self.valueFormatter = valueFormatter
     }
 
-    private var span: Float { max(range.upperBound - range.lowerBound, 0.0001) }
-    private var normalized: Double {
-        Double(min(max((value - range.lowerBound) / span, 0), 1))
-    }
     private var formatted: String {
         valueFormatter?(value) ?? String(format: "%.2f", Double(value))
     }
-    private var effectiveAccent: Color { isKilled ? GlassPalette.ledRed : accentColor }
 
     public var body: some View {
-        let capSize = max(size - 10, 20)
         VStack(spacing: 4) {
-            ZStack {
-                // Carved recessed dark encoder socket.
-                Circle()
-                    .fill(Color.black.opacity(0.62))
-                    .frame(width: size + 4, height: size + 4)
-                    .overlay {
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.black.opacity(0.85), Color.white.opacity(0.14)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1.0
-                            )
-                    }
-
-                // Crisp radial tick marks around 270° sweep.
-                ForEach(0..<11, id: \.self) { step in
-                    let tickFrac = Double(step) / 10.0
-                    let angle = -135.0 + tickFrac * 270.0
-                    let isMajor = step == 0 || step == 5 || step == 10
-                    let isLit = isTickLit(tickFrac)
-                    Capsule()
-                        .fill(isLit ? effectiveAccent : Color.white.opacity(isMajor ? 0.36 : 0.16))
-                        .frame(width: isMajor ? 1.4 : 0.95, height: isMajor ? 3.8 : 2.5)
-                        .offset(y: -(size * 0.5 + 1.5))
-                        .rotationEffect(.degrees(angle))
-                        .shadow(color: isLit ? effectiveAccent.opacity(0.75) : .clear, radius: 2)
+            HardwareKnobRepresentable(
+                value: value,
+                range: range,
+                defaultValue: defaultValue,
+                isBipolar: isBipolar,
+                accentColor: NSColor(isKilled ? GlassPalette.ledRed : accentColor),
+                size: size,
+                isKilled: isKilled,
+                isMIDILearning: isMIDILearning,
+                onValueChange: { newValue in
+                    value = newValue
+                },
+                onHoverChange: { hovering in
+                    if isHovering != hovering { isHovering = hovering }
+                },
+                onInteractingChange: { interacting in
+                    if isInteracting != interacting { isInteracting = interacting }
                 }
-
-                // 270° recessed track.
-                Circle()
-                    .trim(from: 0, to: 0.75)
-                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
-                    .rotationEffect(.degrees(135))
-
-                // High-contrast glowing LED active arc.
-                Circle()
-                    .trim(from: activeTrim.from, to: activeTrim.to)
-                    .stroke(
-                        LinearGradient(
-                            colors: [effectiveAccent.opacity(0.85), effectiveAccent],
-                            startPoint: .bottomLeading,
-                            endPoint: .topTrailing
-                        ),
-                        style: StrokeStyle(lineWidth: 3.1, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(135))
-                    .shadow(
-                        color: effectiveAccent.opacity(isInteracting || isKilled ? 0.90 : 0.55),
-                        radius: isInteracting ? 5.5 : 3.5
-                    )
-
-                if isBipolar {
-                    Circle()
-                        .trim(from: 0.373, to: 0.377)
-                        .stroke(Color.white.opacity(0.72), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-                        .rotationEffect(.degrees(135))
-                }
-
-                if isKilled {
-                    Circle()
-                        .stroke(GlassPalette.ledRed, lineWidth: 1.75)
-                        .frame(width: capSize + 3, height: capSize + 3)
-                        .shadow(color: GlassPalette.ledRed.opacity(0.9), radius: 5)
-                }
-
-                // 3D Domed Anodized Hardware Cap.
-                ZStack {
-                    // Outer metallic chamfer ring.
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [.white.opacity(0.32), Color(red: 0.12, green: 0.13, blue: 0.16), .black.opacity(0.75)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: capSize, height: capSize)
-
-                    // Brushed gunmetal conical cap face.
-                    Circle()
-                        .fill(
-                            AngularGradient(
-                                colors: [
-                                    Color(red: 0.24, green: 0.26, blue: 0.31),
-                                    Color(red: 0.14, green: 0.15, blue: 0.19),
-                                    Color(red: 0.21, green: 0.23, blue: 0.28),
-                                    Color(red: 0.12, green: 0.13, blue: 0.17),
-                                    Color(red: 0.24, green: 0.26, blue: 0.31)
-                                ],
-                                center: .center
-                            )
-                        )
-                        .frame(width: capSize - 2.5, height: capSize - 2.5)
-                        .overlay {
-                            // Top-left specular crescent highlight.
-                            Circle()
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [
-                                            .white.opacity(0.55),
-                                            .white.opacity(0.12),
-                                            .black.opacity(0.45)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 0.85
-                                )
-                        }
-                }
-                .shadow(color: .black.opacity(0.68), radius: 5, y: 3)
-
-                // Center machined dimple + razor-sharp illuminated pointer notch (zero drag lag).
-                Circle()
-                    .fill(Color.black.opacity(0.55))
-                    .frame(width: 4, height: 4)
-
-                Capsule()
-                    .fill(isKilled ? GlassPalette.ledRed : .white)
-                    .frame(width: 2.4, height: capSize * 0.36)
-                    .offset(y: -capSize * 0.27)
-                    .rotationEffect(.degrees(-135 + normalized * 270))
-                    .shadow(color: effectiveAccent.opacity(0.85), radius: 2.5)
-
-                if isMIDILearning {
-                    Circle()
-                        .stroke(GlassPalette.ledAmber, style: StrokeStyle(lineWidth: 1.6, dash: [3, 3]))
-                        .frame(width: size + 5, height: size + 5)
-                }
-
-                ScrollWheelCatcher { delta in apply(delta: Float(delta) * span * 0.0022) }
-                    .frame(width: size, height: size)
-            }
-            .frame(width: size, height: size)
-            .contentShape(Circle())
-            .gesture(dragGesture)
-            .onTapGesture(count: 2) {
-                value = clamped(defaultValue)
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            }
-            .onHover { hovering in
-                isHovering = hovering
-                if hovering { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
-            }
+            )
+            .frame(width: size + 8, height: size + 8)
             .help(formatted)
             .overlay(alignment: .top) {
                 if isHovering || isInteracting {
@@ -266,7 +79,7 @@ public struct GlassKnob: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 7).padding(.vertical, 2.5)
                         .liquidGlassPill(interactive: false)
-                        .offset(y: -22)
+                        .offset(y: -20)
                         .allowsHitTesting(false)
                 }
             }
@@ -276,23 +89,6 @@ public struct GlassKnob: View {
         .opacity(isKilled ? 0.88 : 1)
         .accessibilityLabel(title)
         .accessibilityValue(formatted)
-    }
-
-    private func isTickLit(_ tickFrac: Double) -> Bool {
-        if isBipolar {
-            return normalized >= 0.5
-                ? (tickFrac >= 0.5 && tickFrac <= normalized + 0.02)
-                : (tickFrac <= 0.5 && tickFrac >= normalized - 0.02)
-        }
-        return tickFrac <= normalized + 0.02
-    }
-
-    private var activeTrim: (from: CGFloat, to: CGFloat) {
-        let end = CGFloat(normalized * 0.75)
-        if isBipolar {
-            return normalized >= 0.5 ? (0.375, max(end, 0.376)) : (min(end, 0.374), 0.375)
-        }
-        return (0, max(end, 0.001))
     }
 
     private var label: some View {
@@ -343,44 +139,574 @@ public struct GlassKnob: View {
         }
         .frame(height: 16)
     }
+}
 
-    private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { gesture in
-                isInteracting = true
-                if dragStartValue == nil { dragStartValue = value }
-                let prev = value
-                let fine = NSEvent.modifierFlags.contains(.option) ? Float(0.25) : Float(1)
-                let deltaPoints = Float(-gesture.translation.height + gesture.translation.width * 0.35)
-                let next = clamped((dragStartValue ?? value) + deltaPoints / 150 * span * fine)
-                if didCrossDefaultCenter(from: prev, to: next) {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                }
-                value = next
-            }
-            .onEnded { _ in dragStartValue = nil; isInteracting = false }
+// MARK: - Native 120Hz CALayer Hardware Knob NSView
+
+@MainActor
+private struct HardwareKnobRepresentable: NSViewRepresentable {
+    var value: Float
+    var range: ClosedRange<Float>
+    var defaultValue: Float
+    var isBipolar: Bool
+    var accentColor: NSColor
+    var size: CGFloat
+    var isKilled: Bool
+    var isMIDILearning: Bool
+    var onValueChange: (Float) -> Void
+    var onHoverChange: (Bool) -> Void
+    var onInteractingChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> HardwareKnobNSView {
+        let view = HardwareKnobNSView()
+        view.configure(
+            value: value,
+            range: range,
+            defaultValue: defaultValue,
+            isBipolar: isBipolar,
+            accentColor: accentColor,
+            size: size,
+            isKilled: isKilled,
+            isMIDILearning: isMIDILearning,
+            onValueChange: onValueChange,
+            onHoverChange: onHoverChange,
+            onInteractingChange: onInteractingChange
+        )
+        return view
     }
 
-    private func apply(delta: Float) {
-        let fine = NSEvent.modifierFlags.contains(.option) ? Float(0.25) : Float(1)
-        isInteracting = true
-        let prev = value
-        let next = clamped(value + delta * fine)
+    func updateNSView(_ nsView: HardwareKnobNSView, context: Context) {
+        nsView.configure(
+            value: value,
+            range: range,
+            defaultValue: defaultValue,
+            isBipolar: isBipolar,
+            accentColor: accentColor,
+            size: size,
+            isKilled: isKilled,
+            isMIDILearning: isMIDILearning,
+            onValueChange: onValueChange,
+            onHoverChange: onHoverChange,
+            onInteractingChange: onInteractingChange
+        )
+    }
+}
+
+@MainActor
+private final class HardwareKnobNSView: NSView {
+    private var currentValue: Float = 0.5
+    private var range: ClosedRange<Float> = 0...1
+    private var defaultValue: Float = 0.5
+    private var isBipolar: Bool = false
+    private var accentColor: NSColor = NSColor(GlassPalette.deckA)
+    private var knobSize: CGFloat = 46
+    private var isKilled: Bool = false
+    private var isMIDILearning: Bool = false
+
+    private var onValueChange: ((Float) -> Void)?
+    private var onHoverChange: ((Bool) -> Void)?
+    private var onInteractingChange: ((Bool) -> Void)?
+
+    private var isDragging = false
+    private var dragStartPoint: NSPoint = .zero
+    private var dragStartValue: Float = 0.5
+    private var scrollIdleTask: Task<Void, Never>?
+    private var trackingAreaRef: NSTrackingArea?
+
+    // Cached CALayer hierarchy (0.0 ms updates, explicit shadowPath).
+    private let socketLayer = CALayer()
+    private let arcGlowLayer = CAShapeLayer()
+    private let arcLayer = CAShapeLayer()
+    private let capShadowLayer = CALayer()
+    private let capBodyLayer = CALayer()
+    private let pointerPivotLayer = CALayer()
+    private let pointerBarLayer = CALayer()
+
+    private var lastStaticKey: String = ""
+    private var lastLayoutSize: CGSize = .zero
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupLayers()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setupLayers()
+    }
+
+    isolated deinit {
+        scrollIdleTask?.cancel()
+    }
+
+    private func setupLayers() {
+        wantsLayer = true
+        guard let root = layer else { return }
+        root.masksToBounds = false
+
+        root.addSublayer(socketLayer)
+
+        arcGlowLayer.fillColor = nil
+        arcGlowLayer.lineCap = .round
+        root.addSublayer(arcGlowLayer)
+
+        arcLayer.fillColor = nil
+        arcLayer.lineCap = .round
+        root.addSublayer(arcLayer)
+
+        capShadowLayer.backgroundColor = NSColor.clear.cgColor
+        capShadowLayer.shadowColor = NSColor.black.cgColor
+        capShadowLayer.shadowOpacity = 0.72
+        capShadowLayer.shadowRadius = 4.5
+        capShadowLayer.shadowOffset = CGSize(width: 0, height: 3)
+        root.addSublayer(capShadowLayer)
+
+        root.addSublayer(capBodyLayer)
+
+        pointerPivotLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        pointerBarLayer.cornerRadius = 1.2
+        pointerPivotLayer.addSublayer(pointerBarLayer)
+        root.addSublayer(pointerPivotLayer)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func layout() {
+        super.layout()
+        if bounds.size != lastLayoutSize {
+            lastLayoutSize = bounds.size
+            rebuildStaticTexturesIfNeeded(force: true)
+            updateDynamicLayers()
+        }
+    }
+
+    func configure(
+        value: Float,
+        range: ClosedRange<Float>,
+        defaultValue: Float,
+        isBipolar: Bool,
+        accentColor: NSColor,
+        size: CGFloat,
+        isKilled: Bool,
+        isMIDILearning: Bool,
+        onValueChange: @escaping (Float) -> Void,
+        onHoverChange: @escaping (Bool) -> Void,
+        onInteractingChange: @escaping (Bool) -> Void
+    ) {
+        self.range = range
+        self.defaultValue = defaultValue
+        self.isBipolar = isBipolar
+        self.accentColor = accentColor
+        self.knobSize = size
+        self.isKilled = isKilled
+        self.isMIDILearning = isMIDILearning
+        self.onValueChange = onValueChange
+        self.onHoverChange = onHoverChange
+        self.onInteractingChange = onInteractingChange
+
+        if !isDragging {
+            self.currentValue = clamped(value)
+        }
+
+        rebuildStaticTexturesIfNeeded(force: false)
+        updateDynamicLayers()
+    }
+
+    // MARK: - Native AppKit Interaction (0.0 ms latency, zero global monitors)
+
+    override func mouseEntered(with event: NSEvent) {
+        NSCursor.openHand.set()
+        onHoverChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if !isDragging {
+            NSCursor.arrow.set()
+        }
+        onHoverChange?(false)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            let prev = currentValue
+            let next = clamped(defaultValue)
+            currentValue = next
+            updateDynamicLayers()
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            if next != prev {
+                onValueChange?(next)
+            }
+            return
+        }
+        isDragging = true
+        dragStartPoint = convert(event.locationInWindow, from: nil)
+        dragStartValue = currentValue
+        NSCursor.closedHand.set()
+        onInteractingChange?(true)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let prev = currentValue
+        let fine: Float = event.modifierFlags.contains(.option) ? 0.25 : 1.0
+        let deltaPoints = Float(-(pt.y - dragStartPoint.y) + (pt.x - dragStartPoint.x) * 0.35)
+        let next = clamped(dragStartValue + (deltaPoints / 150.0) * span * fine)
         if didCrossDefaultCenter(from: prev, to: next) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        value = next
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            isInteracting = false
+        currentValue = next
+        updateDynamicLayers()
+        if next != prev {
+            onValueChange?(next)
         }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        isDragging = false
+        let pt = convert(event.locationInWindow, from: nil)
+        if bounds.contains(pt) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+        onInteractingChange?(false)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let dy = event.scrollingDeltaY
+        let dx = event.scrollingDeltaX
+        let delta = abs(dy) >= abs(dx) ? dy : dx
+        guard delta != 0 else { return }
+
+        let fine: Float = event.modifierFlags.contains(.option) ? 0.25 : 1.0
+        let prev = currentValue
+        let next = clamped(currentValue + Float(delta) * span * 0.0022 * fine)
+        if didCrossDefaultCenter(from: prev, to: next) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        currentValue = next
+        updateDynamicLayers()
+        if next != prev {
+            onValueChange?(next)
+        }
+
+        onInteractingChange?(true)
+        scrollIdleTask?.cancel()
+        scrollIdleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            self?.onInteractingChange?(false)
+        }
+    }
+
+    // MARK: - Layer Construction & 120Hz Updates
+
+    private var span: Float { max(range.upperBound - range.lowerBound, 0.0001) }
+    private var normalized: Double {
+        Double(min(max((currentValue - range.lowerBound) / span, 0), 1))
+    }
+
+    private func clamped(_ candidate: Float) -> Float {
+        min(max(candidate, range.lowerBound), range.upperBound)
     }
 
     private func didCrossDefaultCenter(from prev: Float, to next: Float) -> Bool {
         (prev < defaultValue && next >= defaultValue) || (prev > defaultValue && next <= defaultValue)
     }
 
-    private func clamped(_ candidate: Float) -> Float {
-        min(max(candidate, range.lowerBound), range.upperBound)
+    private func rebuildStaticTexturesIfNeeded(force: Bool) {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 4, h > 4 else { return }
+
+        let rgb = accentColor.usingColorSpace(.sRGB) ?? accentColor
+        let key = "\(Int(w))x\(Int(h))_\(Int(knobSize))_\(isBipolar)_\(isKilled)_\(isMIDILearning)_\(Int(rgb.redComponent * 255))_\(Int(rgb.greenComponent * 255))_\(Int(rgb.blueComponent * 255))"
+        guard force || key != lastStaticKey else { return }
+        lastStaticKey = key
+
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let center = CGPoint(x: w * 0.5, y: h * 0.5)
+        let arcRadius = knobSize * 0.5
+        let capSize = max(knobSize - 10, 20)
+        let capRect = CGRect(x: center.x - capSize * 0.5, y: center.y - capSize * 0.5, width: capSize, height: capSize)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        socketLayer.frame = bounds
+        socketLayer.contentsScale = scale
+        socketLayer.contents = renderSocketImage(size: bounds.size, scale: scale)
+
+        // 270° arc path: 135° (7:30) clockwise through 270° (12:00) to 405° (4:30) in flipped coords.
+        let arcPath = CGMutablePath()
+        arcPath.addArc(
+            center: center,
+            radius: arcRadius,
+            startAngle: 135.0 * .pi / 180.0,
+            endAngle: 405.0 * .pi / 180.0,
+            clockwise: false
+        )
+
+        arcGlowLayer.frame = bounds
+        arcGlowLayer.path = arcPath
+        arcGlowLayer.lineWidth = 6.2
+        arcGlowLayer.strokeColor = rgb.withAlphaComponent(isKilled ? 0.36 : 0.24).cgColor
+
+        arcLayer.frame = bounds
+        arcLayer.path = arcPath
+        arcLayer.lineWidth = 3.1
+        arcLayer.strokeColor = rgb.cgColor
+
+        capShadowLayer.frame = bounds
+        capShadowLayer.shadowPath = CGPath(ellipseIn: capRect, transform: nil)
+
+        capBodyLayer.frame = capRect
+        capBodyLayer.contentsScale = scale
+        capBodyLayer.contents = renderCapImage(diameter: capSize, scale: scale)
+
+        pointerPivotLayer.bounds = CGRect(x: 0, y: 0, width: capSize, height: capSize)
+        pointerPivotLayer.position = center
+
+        let needleW: CGFloat = 2.4
+        let needleH: CGFloat = capSize * 0.35
+        pointerBarLayer.frame = CGRect(
+            x: (capSize - needleW) * 0.5,
+            y: capSize * 0.08,
+            width: needleW,
+            height: needleH
+        )
+        pointerBarLayer.backgroundColor = (isKilled ? NSColor(GlassPalette.ledRed) : NSColor.white).cgColor
+        pointerBarLayer.shadowColor = rgb.cgColor
+        pointerBarLayer.shadowOpacity = 0.85
+        pointerBarLayer.shadowRadius = 2.5
+        pointerBarLayer.shadowOffset = .zero
+        pointerBarLayer.shadowPath = CGPath(
+            roundedRect: pointerBarLayer.bounds,
+            cornerWidth: 1.2,
+            cornerHeight: 1.2,
+            transform: nil
+        )
+
+        CATransaction.commit()
+    }
+
+    private func updateDynamicLayers() {
+        let norm = CGFloat(normalized)
+        let startFrac: CGFloat
+        let endFrac: CGFloat
+        if isBipolar {
+            if norm >= 0.5 {
+                startFrac = 0.5
+                endFrac = max(norm, 0.503)
+            } else {
+                startFrac = min(norm, 0.497)
+                endFrac = 0.5
+            }
+        } else {
+            startFrac = 0.0
+            endFrac = max(norm, 0.004)
+        }
+
+        let angleRad = CGFloat((-135.0 + normalized * 270.0) * .pi / 180.0)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        arcGlowLayer.strokeStart = startFrac
+        arcGlowLayer.strokeEnd = endFrac
+        arcLayer.strokeStart = startFrac
+        arcLayer.strokeEnd = endFrac
+        pointerPivotLayer.transform = CATransform3DMakeRotation(angleRad, 0, 0, 1)
+        CATransaction.commit()
+    }
+
+    private func renderSocketImage(size: CGSize, scale: CGFloat) -> CGImage? {
+        let pw = max(1, Int((size.width * scale).rounded()))
+        let ph = max(1, Int((size.height * scale).rounded()))
+        guard let ctx = CGContext(
+            data: nil,
+            width: pw,
+            height: ph,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.translateBy(x: 0, y: CGFloat(ph))
+        ctx.scaleBy(x: scale, y: -scale)
+
+        let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+        let socketRadius = knobSize * 0.5 + 2.0
+        let socketRect = CGRect(
+            x: center.x - socketRadius,
+            y: center.y - socketRadius,
+            width: socketRadius * 2,
+            height: socketRadius * 2
+        )
+
+        // Recessed dark circular well.
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.62).cgColor)
+        ctx.fillEllipse(in: socketRect)
+
+        // Subtle socket bevel rim.
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
+        ctx.setLineWidth(0.9)
+        ctx.strokeEllipse(in: socketRect.insetBy(dx: 0.5, dy: 0.5))
+
+        // 11 radial tick marks around 270° sweep.
+        let tickRadius = knobSize * 0.5 + 1.5
+        for step in 0..<11 {
+            let frac = Double(step) / 10.0
+            let deg = 135.0 + frac * 270.0
+            let rad = CGFloat(deg * .pi / 180.0)
+            let isMajor = step == 0 || step == 5 || step == 10
+            let len: CGFloat = isMajor ? 3.8 : 2.4
+            let r0 = tickRadius - len * 0.5
+            let r1 = tickRadius + len * 0.5
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(isMajor ? 0.42 : 0.18).cgColor)
+            ctx.setLineWidth(isMajor ? 1.3 : 0.9)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: center.x + cos(rad) * r0, y: center.y + sin(rad) * r0))
+            ctx.addLine(to: CGPoint(x: center.x + cos(rad) * r1, y: center.y + sin(rad) * r1))
+            ctx.strokePath()
+        }
+
+        // 270° dark recessed arc track.
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.12).cgColor)
+        ctx.setLineWidth(3.0)
+        ctx.setLineCap(.round)
+        ctx.addArc(
+            center: center,
+            radius: knobSize * 0.5,
+            startAngle: 135.0 * .pi / 180.0,
+            endAngle: 405.0 * .pi / 180.0,
+            clockwise: false
+        )
+        ctx.strokePath()
+
+        if isBipolar {
+            // 12 o'clock center detent mark.
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+            ctx.setLineWidth(2.0)
+            let topY = center.y - knobSize * 0.5
+            ctx.move(to: CGPoint(x: center.x, y: topY - 2.2))
+            ctx.addLine(to: CGPoint(x: center.x, y: topY + 2.2))
+            ctx.strokePath()
+        }
+
+        if isKilled {
+            let capR = max(knobSize - 10, 20) * 0.5 + 1.5
+            let killRect = CGRect(x: center.x - capR, y: center.y - capR, width: capR * 2, height: capR * 2)
+            ctx.setStrokeColor(NSColor(GlassPalette.ledRed).cgColor)
+            ctx.setLineWidth(1.75)
+            ctx.strokeEllipse(in: killRect)
+        }
+
+        if isMIDILearning {
+            let midiR = knobSize * 0.5 + 3.0
+            let midiRect = CGRect(x: center.x - midiR, y: center.y - midiR, width: midiR * 2, height: midiR * 2)
+            ctx.setStrokeColor(NSColor(GlassPalette.ledAmber).cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.setLineDash(phase: 0, lengths: [3, 3])
+            ctx.strokeEllipse(in: midiRect)
+        }
+
+        return ctx.makeImage()
+    }
+
+    private func renderCapImage(diameter: CGFloat, scale: CGFloat) -> CGImage? {
+        let px = max(1, Int((diameter * scale).rounded()))
+        guard let ctx = CGContext(
+            data: nil,
+            width: px,
+            height: px,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.translateBy(x: 0, y: CGFloat(px))
+        ctx.scaleBy(x: scale, y: -scale)
+
+        let fullRect = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        let center = CGPoint(x: diameter * 0.5, y: diameter * 0.5)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+        // Outer metallic chamfer ring.
+        ctx.saveGState()
+        ctx.addEllipse(in: fullRect)
+        ctx.clip()
+        if let chamferGrad = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [
+                NSColor.white.withAlphaComponent(0.36).cgColor,
+                NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1.0).cgColor,
+                NSColor.black.withAlphaComponent(0.80).cgColor
+            ] as CFArray,
+            locations: [0.0, 0.52, 1.0]
+        ) {
+            ctx.drawLinearGradient(
+                chamferGrad,
+                start: CGPoint(x: 0, y: 0),
+                end: CGPoint(x: diameter, y: diameter),
+                options: []
+            )
+        }
+        ctx.restoreGState()
+
+        // Inner domed brushed gunmetal cap face.
+        let innerRect = fullRect.insetBy(dx: 1.4, dy: 1.4)
+        ctx.saveGState()
+        ctx.addEllipse(in: innerRect)
+        ctx.clip()
+        if let bodyGrad = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [
+                NSColor(srgbRed: 0.27, green: 0.29, blue: 0.35, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1.0).cgColor
+            ] as CFArray,
+            locations: [0.0, 0.55, 1.0]
+        ) {
+            ctx.drawRadialGradient(
+                bodyGrad,
+                startCenter: CGPoint(x: diameter * 0.36, y: diameter * 0.32),
+                startRadius: 1,
+                endCenter: center,
+                endRadius: diameter * 0.55,
+                options: [.drawsAfterEndLocation]
+            )
+        }
+        ctx.restoreGState()
+
+        // Top-left specular crescent rim.
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.34).cgColor)
+        ctx.setLineWidth(0.8)
+        ctx.strokeEllipse(in: innerRect.insetBy(dx: 0.4, dy: 0.4))
+
+        // Center machined dimple.
+        let dimpleR: CGFloat = 2.0
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        ctx.fillEllipse(in: CGRect(x: center.x - dimpleR, y: center.y - dimpleR, width: dimpleR * 2, height: dimpleR * 2))
+
+        return ctx.makeImage()
     }
 }

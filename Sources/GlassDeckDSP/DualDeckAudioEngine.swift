@@ -396,11 +396,15 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         }
     }
 
+    public func flushCastBuffer() {
+        castRing.clear()
+    }
+
     @discardableResult
     public func readCastInterleaved(into ptr: UnsafeMutablePointer<Float>, frameCount: Int) -> Int {
         let avail = castRing.availableToReadFrames
-        if avail > 48000 {
-            castRing.discard(frames: avail - 1920)
+        if avail > 2400 {
+            castRing.discard(frames: avail - 1440)
         }
         return castRing.readInterleaved(into: ptr, frameCount: frameCount)
     }

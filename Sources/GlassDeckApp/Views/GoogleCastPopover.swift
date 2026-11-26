@@ -31,6 +31,10 @@ public struct GoogleCastPopover: View {
             headerSection
             Divider().opacity(0.35)
             speakerMuteRow
+            turboLowLatencyRow
+            if viewModel.castManager.activeDevice != nil {
+                snapToLiveEdgeButton
+            }
             Divider().opacity(0.35)
             deviceListSection
 
@@ -133,6 +137,76 @@ public struct GoogleCastPopover: View {
             }
         }
         .toggleStyle(.switch)
+    }
+
+    private var turboLowLatencyRow: some View {
+        let isTurbo = viewModel.castManager.lowLatencyTurboMode
+        return Toggle(isOn: Binding(
+            get: { viewModel.castManager.lowLatencyTurboMode },
+            set: { viewModel.castManager.lowLatencyTurboMode = $0 }
+        )) {
+            HStack(spacing: 8) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(isTurbo ? GlassPalette.ledGreen : .secondary)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill((isTurbo ? GlassPalette.ledGreen : Color.white).opacity(isTurbo ? 0.18 : 0.06))
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Turbo Low-Latency Mode (<1s)")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Minimizes LAN buffer & catches up receiver to live edge")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .toggleStyle(.switch)
+        .tint(GlassPalette.ledGreen)
+        .padding(.horizontal, 11)
+        .padding(.top, 9)
+        .padding(.bottom, 12)
+        .hardware3DKeycap(
+            ledColor: GlassPalette.ledGreen,
+            isActive: isTurbo,
+            cornerRadius: 12
+        )
+    }
+
+    private var snapToLiveEdgeButton: some View {
+        Button {
+            viewModel.castManager.resyncLiveEdge()
+            viewModel.statusMessage = "Snapping Cast stream to live edge…"
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "scope")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(GlassPalette.ledBlue)
+                Text("Snap to Live Edge")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("RESYNC")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(GlassPalette.ledBlue.opacity(0.9))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 11)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(
+            ledColor: GlassPalette.ledBlue,
+            isActive: true,
+            cornerRadius: 11
+        )
+        .help("Flush LAN audio buffer and catch up receiver to the live edge")
     }
 
     // MARK: - Discovered Devices

@@ -22,6 +22,13 @@ public final class TelemetryStore: ObservableObject {
     public private(set) var sliceGeneration: UInt64 = 0
     public private(set) var lastSliceTimestamp: CFTimeInterval = CACurrentMediaTime()
 
+    // Fast non-@Published playhead clocks read directly by 120Hz CADisplayLink views
+    // (SmoothPlatterView & WaveformStageView) with ZERO SwiftUI objectWillChange churn.
+    public private(set) var playheadTimeA: Double = 0
+    public private(set) var durationA: Double = 0
+    public private(set) var playheadTimeB: Double = 0
+    public private(set) var durationB: Double = 0
+
     private static let ringCapacity = 240
     private var ringA: [WaveformSlice] = Array(repeating: WaveformSlice(), count: TelemetryStore.ringCapacity)
     private var ringB: [WaveformSlice] = Array(repeating: WaveformSlice(), count: TelemetryStore.ringCapacity)
@@ -29,6 +36,32 @@ public final class TelemetryStore: ObservableObject {
     private var writeIndexB: Int = 0
 
     public init() {}
+
+    /// Updates a deck's live playhead clock without triggering SwiftUI `objectWillChange`.
+    public func updatePlayhead(deck: DeckID, currentTime: Double, duration: Double) {
+        let safeTime = currentTime.isFinite ? max(0, currentTime) : 0
+        let safeDuration = duration.isFinite ? max(0, duration) : 0
+        if deck == .a {
+            playheadTimeA = safeTime
+            if safeDuration > 0 || safeTime == 0 {
+                durationA = safeDuration
+            }
+        } else {
+            playheadTimeB = safeTime
+            if safeDuration > 0 || safeTime == 0 {
+                durationB = safeDuration
+            }
+        }
+    }
+
+    /// Reads a deck's latest playhead time and duration directly (0 SwiftUI overhead).
+    public func playhead(for deck: DeckID) -> (currentTime: Double, duration: Double) {
+        if deck == .a {
+            return (playheadTimeA, durationA)
+        } else {
+            return (playheadTimeB, durationB)
+        }
+    }
 
     /// Returns up to `count` most recent live slices in chronological order (oldest → newest)
     /// without subscribing to SwiftUI `ObservableObject` updates.

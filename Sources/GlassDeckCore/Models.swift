@@ -74,7 +74,7 @@ public struct HotCue: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Stored per-track DJ memory (hot cues, BPM override, gain trim, play count).
+/// Stored per-track DJ memory (hot cues, BPM override, gain trim, learned waveform).
 public struct TrackMemory: Codable, Sendable, Equatable {
     public var trackID: String
     public var title: String
@@ -83,6 +83,7 @@ public struct TrackMemory: Codable, Sendable, Equatable {
     public var savedBPM: Double?
     public var trimDB: Float
     public var lastPlayed: Date
+    public var learnedWaveform: [WaveformSlice]?
 
     public init(
         trackID: String,
@@ -91,7 +92,8 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         hotCues: [Int: HotCue] = [:],
         savedBPM: Double? = nil,
         trimDB: Float = 0,
-        lastPlayed: Date = Date()
+        lastPlayed: Date = Date(),
+        learnedWaveform: [WaveformSlice]? = nil
     ) {
         self.trackID = trackID
         self.title = title
@@ -100,6 +102,7 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         self.savedBPM = savedBPM
         self.trimDB = trimDB
         self.lastPlayed = lastPlayed
+        self.learnedWaveform = learnedWaveform
     }
 }
 
@@ -214,7 +217,7 @@ public enum DeckFXMode: String, Codable, CaseIterable, Sendable, Identifiable {
 }
 
 /// Single RGB frequency-colored waveform slice (0...1 normalized).
-public struct WaveformSlice: Sendable, Equatable {
+public struct WaveformSlice: Codable, Sendable, Equatable {
     public var low: Float
     public var mid: Float
     public var high: Float

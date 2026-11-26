@@ -1,14 +1,15 @@
 import SwiftUI
 import AppKit
+import QuartzCore
 import GlassDeckCore
 import GlassDeckDSP
 
-/// Mixxx-inspired 3D hardware pro mixer in pure macOS 27 Liquid Glass (`412pt` wide, ~548pt tall).
+/// Mixxx-inspired 3D hardware pro mixer in pure macOS 27 Liquid Glass (`412pt` wide, ~548pt tall)
+/// with native 120Hz `CALayer` AppKit linear faders and haptic center detent crossfader.
 @MainActor
 public struct MixerCenterView: View {
     @ObservedObject public var viewModel: StudioViewModel
     @State private var selectedStuntDeck: DeckID? = nil
-    @State private var lastCrossfaderSide: Int = 0
 
     public init(viewModel: StudioViewModel) { self.viewModel = viewModel }
 
@@ -124,8 +125,18 @@ public struct MixerCenterView: View {
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: GlassPalette.ledAmber, isActive: p.cueEnabled, cornerRadius: 10)
 
-            // Mixxx-Inspired 3D Hardware Channel Fader (138pt tall, zero drag lag)
-            channelFader(deck, value: p.channelFader)
+            // Native 120Hz CALayer Hardware Channel Fader (138pt tall, 0.0 ms drag latency)
+            HardwareLinearFader(
+                orientation: .vertical,
+                value: p.channelFader,
+                range: 0...1,
+                defaultValue: 0.85,
+                enableCenterDetent: false
+            ) { newValue in
+                viewModel.updateDeckParams(deck) { $0.channelFader = newValue }
+            }
+            .frame(width: 44, height: 138)
+            .help("Channel Fader \(deck.rawValue) (double-click resets)")
         }
         .frame(maxWidth: .infinity)
     }
@@ -154,99 +165,6 @@ public struct MixerCenterView: View {
             get: { get(viewModel.deckState(deck).params) },
             set: { newValue in viewModel.updateDeckParams(deck) { set(&$0, newValue) } }
         )
-    }
-
-    private func channelFader(_ deck: DeckID, value: Float) -> some View {
-        GeometryReader { geo in
-            channelFaderBody(deck: deck, value: value, height: max(1, geo.size.height))
-        }
-        .frame(width: 44, height: 138)
-        .help("Channel Fader \(deck.rawValue)")
-    }
-
-    private func channelFaderBody(deck: DeckID, value: Float, height: CGFloat) -> some View {
-        let capHeight: CGFloat = 20
-        let travel = max(1, height - capHeight)
-        let clamped = CGFloat(min(1, max(0, value)))
-
-        return ZStack(alignment: .bottom) {
-            channelFaderTicks(capHeight: capHeight)
-
-            // Carved dark hardware slot
-            Capsule()
-                .fill(Color.black.opacity(0.68))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
-                .frame(width: 8)
-
-            // Vivid Electric Cyan-Blue LED level line inside carved slot
-            Capsule()
-                .fill(GlassPalette.ledBlue)
-                .frame(width: 3.5, height: max(4, height * clamped))
-                .shadow(color: GlassPalette.ledBlue.opacity(0.75), radius: 4)
-
-            channelFaderCap(height: capHeight)
-                .offset(y: -clamped * travel)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .transaction { $0.animation = nil }
-        .gesture(
-            DragGesture(minimumDistance: 0).onChanged { drag in
-                let ratio = Float(1 - min(1, max(0, drag.location.y / height)))
-                viewModel.updateDeckParams(deck) { $0.channelFader = ratio }
-            }
-        )
-    }
-
-    private func channelFaderTicks(capHeight: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ForEach(0..<11, id: \.self) { index in
-                HStack {
-                    Rectangle()
-                        .fill(Color.white.opacity(index == 5 ? 0.48 : 0.22))
-                        .frame(width: index == 5 ? 9 : 6, height: 1)
-                    Spacer()
-                    Rectangle()
-                        .fill(Color.white.opacity(index == 5 ? 0.48 : 0.22))
-                        .frame(width: index == 5 ? 9 : 6, height: 1)
-                }
-                if index < 10 { Spacer() }
-            }
-        }
-        .padding(.vertical, capHeight / 2)
-        .padding(.horizontal, 3)
-    }
-
-    private func channelFaderCap(height: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        return ZStack {
-            shape.fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.23, green: 0.25, blue: 0.30),
-                        Color(red: 0.13, green: 0.14, blue: 0.18),
-                        Color(red: 0.18, green: 0.20, blue: 0.25)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [.white.opacity(0.42), .white.opacity(0.10), .black.opacity(0.55)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.85
-            )
-            // Signature Mixxx luminous Orange-Amber center stripe
-            Capsule()
-                .fill(GlassPalette.ledAmber)
-                .frame(width: 24, height: 2.5)
-                .shadow(color: GlassPalette.ledAmber.opacity(0.85), radius: 3)
-        }
-        .frame(width: 34, height: height)
-        .shadow(color: .black.opacity(0.60), radius: 4, y: 2)
     }
 
     // MARK: - Crossfader & 3D Backlit Performance Bar
@@ -302,8 +220,14 @@ public struct MixerCenterView: View {
                 .foregroundStyle(GlassPalette.ledBlue)
                 .frame(width: 14)
 
-            GeometryReader { geo in
-                crossfaderBody(width: max(1, geo.size.width))
+            HardwareLinearFader(
+                orientation: .horizontal,
+                value: master.crossfader,
+                range: -1...1,
+                defaultValue: 0,
+                enableCenterDetent: true
+            ) { newPosition in
+                viewModel.updateMasterParams { $0.crossfader = newPosition }
             }
             .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
 
@@ -314,88 +238,6 @@ public struct MixerCenterView: View {
         }
         .frame(height: 48)
         .help("Crossfader (double-click centers)")
-    }
-
-    private func crossfaderBody(width: CGFloat) -> some View {
-        let capWidth: CGFloat = 28
-        let travel = max(1, width - capWidth)
-        let norm = CGFloat((min(1, max(-1, master.crossfader)) + 1) / 2)
-
-        return ZStack(alignment: .leading) {
-            // Carved recessed track
-            Capsule()
-                .fill(Color.black.opacity(0.68))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
-                .frame(height: 10)
-
-            // Electric Blue (A) & Warm Amber (B) recessed guide strip
-            HStack(spacing: 0) {
-                Capsule().fill(GlassPalette.ledBlue.opacity(0.50))
-                Capsule().fill(GlassPalette.ledAmber.opacity(0.50))
-            }
-            .frame(height: 4)
-            .padding(.horizontal, 4)
-
-            // Center zero detent notch
-            Rectangle()
-                .fill(Color.white.opacity(0.62))
-                .frame(width: 1.5, height: 24)
-                .offset(x: width / 2 - 0.75)
-
-            crossfaderCap(width: capWidth)
-                .offset(x: norm * travel)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .transaction { $0.animation = nil }
-        .gesture(
-            DragGesture(minimumDistance: 0).onChanged { drag in
-                let rawPosition = Float(min(1, max(-1, (drag.location.x / width) * 2 - 1)))
-                let position = abs(rawPosition) < 0.025 ? 0 : rawPosition
-                let side: Int = position < -0.001 ? -1 : (position > 0.001 ? 1 : 0)
-                if side != lastCrossfaderSide && (side == 0 || lastCrossfaderSide != 0) {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                }
-                lastCrossfaderSide = side
-                viewModel.updateMasterParams { $0.crossfader = position }
-            }
-        )
-        .onTapGesture(count: 2) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            lastCrossfaderSide = 0
-            viewModel.updateMasterParams { $0.crossfader = 0 }
-        }
-    }
-
-    private func crossfaderCap(width: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return ZStack {
-            shape.fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.24, green: 0.26, blue: 0.31),
-                        Color(red: 0.13, green: 0.14, blue: 0.18),
-                        Color(red: 0.19, green: 0.21, blue: 0.26)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [.white.opacity(0.45), .white.opacity(0.10), .black.opacity(0.55)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.85
-            )
-            Capsule()
-                .fill(GlassPalette.ledAmber)
-                .frame(width: 2.5, height: 22)
-                .shadow(color: GlassPalette.ledAmber.opacity(0.85), radius: 3)
-        }
-        .frame(width: width, height: 36)
-        .shadow(color: .black.opacity(0.62), radius: 4, y: 2)
     }
 
     private var performanceBar: some View {
@@ -497,6 +339,391 @@ public struct MixerCenterView: View {
         seconds.truncatingRemainder(dividingBy: 1) == 0
             ? "\(Int(seconds))s"
             : String(format: "%.1fs", seconds)
+    }
+}
+
+// MARK: - Native 120Hz CALayer Hardware Linear Fader (AppKit)
+
+public enum HardwareLinearFaderOrientation: Sendable {
+    case vertical
+    case horizontal
+}
+
+@MainActor
+public struct HardwareLinearFader: NSViewRepresentable {
+    public var orientation: HardwareLinearFaderOrientation
+    public var value: Float
+    public var range: ClosedRange<Float>
+    public var defaultValue: Float
+    public var enableCenterDetent: Bool
+    public var onChange: (Float) -> Void
+
+    public init(
+        orientation: HardwareLinearFaderOrientation,
+        value: Float,
+        range: ClosedRange<Float>,
+        defaultValue: Float,
+        enableCenterDetent: Bool,
+        onChange: @escaping (Float) -> Void
+    ) {
+        self.orientation = orientation
+        self.value = value
+        self.range = range
+        self.defaultValue = defaultValue
+        self.enableCenterDetent = enableCenterDetent
+        self.onChange = onChange
+    }
+
+    public func makeNSView(context: Context) -> HardwareLinearFaderNSView {
+        let view = HardwareLinearFaderNSView(
+            orientation: orientation,
+            range: range,
+            defaultValue: defaultValue,
+            enableCenterDetent: enableCenterDetent
+        )
+        view.onChange = onChange
+        view.syncExternalValue(value)
+        return view
+    }
+
+    public func updateNSView(_ nsView: HardwareLinearFaderNSView, context: Context) {
+        nsView.orientation = orientation
+        nsView.range = range
+        nsView.defaultValue = defaultValue
+        nsView.enableCenterDetent = enableCenterDetent
+        nsView.onChange = onChange
+        if !nsView.isDragging {
+            nsView.syncExternalValue(value)
+        }
+    }
+}
+
+@MainActor
+public final class HardwareLinearFaderNSView: NSView {
+    var orientation: HardwareLinearFaderOrientation
+    var range: ClosedRange<Float>
+    var defaultValue: Float
+    var enableCenterDetent: Bool
+    var onChange: ((Float) -> Void)?
+
+    private(set) var isDragging = false
+    private var currentValue: Float
+    private var lastDetentSide: Int = 0
+
+    private let ticksLayer = CAShapeLayer()
+    private let centerNotchLayer = CALayer()
+    private let slotLayer = CALayer()
+    private let fillLayerA = CALayer()
+    private let fillLayerB = CALayer()
+    private let capShadowLayer = CALayer()
+    private let capLayer = CAGradientLayer()
+    private let stripeLayer = CALayer()
+
+    private static let ledBlueCG = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 1.0).cgColor
+    private static let ledAmberCG = NSColor(srgbRed: 1.0, green: 0.56, blue: 0.12, alpha: 1.0).cgColor
+
+    init(
+        orientation: HardwareLinearFaderOrientation,
+        range: ClosedRange<Float>,
+        defaultValue: Float,
+        enableCenterDetent: Bool
+    ) {
+        self.orientation = orientation
+        self.range = range
+        self.defaultValue = defaultValue
+        self.enableCenterDetent = enableCenterDetent
+        self.currentValue = defaultValue
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        setupLayers()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateBackingScale()
+    }
+
+    private func updateBackingScale() {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        layer?.contentsScale = scale
+        for sub in [ticksLayer, centerNotchLayer, slotLayer, fillLayerA, fillLayerB, capShadowLayer, capLayer, stripeLayer] {
+            sub.contentsScale = scale
+        }
+    }
+
+    private func setupLayers() {
+        guard let root = layer else { return }
+        root.masksToBounds = false
+
+        ticksLayer.fillColor = nil
+        ticksLayer.strokeColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        ticksLayer.lineWidth = 1.0
+        root.addSublayer(ticksLayer)
+
+        centerNotchLayer.backgroundColor = NSColor.white.withAlphaComponent(0.62).cgColor
+        root.addSublayer(centerNotchLayer)
+
+        slotLayer.backgroundColor = NSColor.black.withAlphaComponent(0.68).cgColor
+        slotLayer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        slotLayer.borderWidth = 0.75
+        root.addSublayer(slotLayer)
+
+        fillLayerA.backgroundColor = Self.ledBlueCG
+        root.addSublayer(fillLayerA)
+
+        fillLayerB.backgroundColor = Self.ledAmberCG
+        root.addSublayer(fillLayerB)
+
+        capShadowLayer.backgroundColor = NSColor.clear.cgColor
+        capShadowLayer.shadowColor = NSColor.black.cgColor
+        capShadowLayer.shadowOpacity = 0.62
+        capShadowLayer.shadowRadius = 4.0
+        capShadowLayer.shadowOffset = CGSize(width: 0, height: -2)
+        root.addSublayer(capShadowLayer)
+
+        capLayer.colors = [
+            NSColor(srgbRed: 0.24, green: 0.26, blue: 0.31, alpha: 1.0).cgColor,
+            NSColor(srgbRed: 0.13, green: 0.14, blue: 0.18, alpha: 1.0).cgColor,
+            NSColor(srgbRed: 0.19, green: 0.21, blue: 0.26, alpha: 1.0).cgColor
+        ]
+        capLayer.borderColor = NSColor.white.withAlphaComponent(0.32).cgColor
+        capLayer.borderWidth = 0.85
+        capLayer.masksToBounds = true
+        root.addSublayer(capLayer)
+
+        stripeLayer.backgroundColor = Self.ledAmberCG
+        capLayer.addSublayer(stripeLayer)
+
+        updateBackingScale()
+    }
+
+    public override func layout() {
+        super.layout()
+        updateBackingScale()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutStaticTrack()
+        layoutDynamicPosition()
+        CATransaction.commit()
+    }
+
+    func syncExternalValue(_ newValue: Float) {
+        let clamped = clamp(newValue)
+        guard abs(clamped - currentValue) > 0.0001 else { return }
+        currentValue = clamped
+        updateDetentSide(for: clamped)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutDynamicPosition()
+        CATransaction.commit()
+    }
+
+    private func layoutStaticTrack() {
+        let b = bounds
+        guard b.width > 1, b.height > 1 else { return }
+
+        switch orientation {
+        case .vertical:
+            let capH: CGFloat = 20
+            let halfCap = capH * 0.5
+            let path = CGMutablePath()
+            for i in 0..<11 {
+                let t = CGFloat(i) / 10.0
+                let y = halfCap + t * max(1, b.height - capH)
+                let tickW: CGFloat = (i == 5) ? 9 : 6
+                path.move(to: CGPoint(x: 3, y: y))
+                path.addLine(to: CGPoint(x: 3 + tickW, y: y))
+                path.move(to: CGPoint(x: b.width - 3 - tickW, y: y))
+                path.addLine(to: CGPoint(x: b.width - 3, y: y))
+            }
+            ticksLayer.frame = b
+            ticksLayer.path = path
+            centerNotchLayer.isHidden = true
+
+            let slotW: CGFloat = 8
+            slotLayer.frame = CGRect(x: (b.width - slotW) * 0.5, y: 0, width: slotW, height: b.height)
+            slotLayer.cornerRadius = slotW * 0.5
+
+            fillLayerA.opacity = 1.0
+            fillLayerB.isHidden = true
+
+            capLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+            capLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+            capLayer.cornerRadius = 5
+
+        case .horizontal:
+            let capW: CGFloat = 28
+            let halfCap = capW * 0.5
+            let path = CGMutablePath()
+            for i in 0..<9 {
+                if i == 4 { continue }
+                let t = CGFloat(i) / 8.0
+                let x = halfCap + t * max(1, b.width - capW)
+                path.move(to: CGPoint(x: x, y: b.midY - 9))
+                path.addLine(to: CGPoint(x: x, y: b.midY + 9))
+            }
+            ticksLayer.frame = b
+            ticksLayer.path = path
+
+            centerNotchLayer.isHidden = false
+            centerNotchLayer.frame = CGRect(x: b.midX - 0.75, y: b.midY - 12, width: 1.5, height: 24)
+
+            let slotH: CGFloat = 10
+            slotLayer.frame = CGRect(x: 0, y: b.midY - slotH * 0.5, width: b.width, height: slotH)
+            slotLayer.cornerRadius = slotH * 0.5
+
+            let guideH: CGFloat = 4
+            let halfTrackW = max(1, (b.width - 8) * 0.5)
+            fillLayerA.isHidden = false
+            fillLayerA.opacity = 0.55
+            fillLayerA.frame = CGRect(x: 4, y: b.midY - guideH * 0.5, width: halfTrackW, height: guideH)
+            fillLayerA.cornerRadius = guideH * 0.5
+
+            fillLayerB.isHidden = false
+            fillLayerB.opacity = 0.55
+            fillLayerB.frame = CGRect(x: b.midX, y: b.midY - guideH * 0.5, width: halfTrackW, height: guideH)
+            fillLayerB.cornerRadius = guideH * 0.5
+
+            capLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+            capLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+            capLayer.cornerRadius = 6
+        }
+    }
+
+    private func layoutDynamicPosition() {
+        let b = bounds
+        guard b.width > 1, b.height > 1 else { return }
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        let norm = CGFloat(min(1, max(0, (currentValue - range.lowerBound) / span)))
+
+        switch orientation {
+        case .vertical:
+            let capW: CGFloat = 34
+            let capH: CGFloat = 20
+            let travel = max(1, b.height - capH)
+            let capY = norm * travel
+            let capRect = CGRect(x: (b.width - capW) * 0.5, y: capY, width: capW, height: capH)
+
+            let barW: CGFloat = 3.5
+            let barH = max(4, b.height * norm)
+            fillLayerA.isHidden = false
+            fillLayerA.frame = CGRect(x: (b.width - barW) * 0.5, y: 0, width: barW, height: barH)
+            fillLayerA.cornerRadius = barW * 0.5
+
+            capShadowLayer.frame = capRect
+            capShadowLayer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: capRect.size), cornerWidth: 5, cornerHeight: 5, transform: nil)
+            capLayer.frame = capRect
+            stripeLayer.frame = CGRect(x: (capW - 24) * 0.5, y: (capH - 2.5) * 0.5, width: 24, height: 2.5)
+            stripeLayer.cornerRadius = 1.25
+
+        case .horizontal:
+            let capW: CGFloat = 28
+            let capH: CGFloat = 36
+            let travel = max(1, b.width - capW)
+            let capX = norm * travel
+            let capRect = CGRect(x: capX, y: (b.height - capH) * 0.5, width: capW, height: capH)
+
+            capShadowLayer.frame = capRect
+            capShadowLayer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: capRect.size), cornerWidth: 6, cornerHeight: 6, transform: nil)
+            capLayer.frame = capRect
+            stripeLayer.frame = CGRect(x: (capW - 2.5) * 0.5, y: (capH - 22) * 0.5, width: 2.5, height: 22)
+            stripeLayer.cornerRadius = 1.25
+        }
+    }
+
+    // MARK: - Zero-Latency AppKit Mouse & Scroll Handling
+
+    public override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            applyInteractiveValue(defaultValue, forceHaptic: enableCenterDetent)
+            return
+        }
+        isDragging = true
+        applyPointerEvent(event)
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        applyPointerEvent(event)
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        isDragging = false
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        let rawDelta: CGFloat
+        switch orientation {
+        case .vertical:
+            rawDelta = event.scrollingDeltaY
+        case .horizontal:
+            rawDelta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+        }
+        guard rawDelta != 0 else { return }
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        let fine: Float = event.modifierFlags.contains(.option) ? 0.25 : 1.0
+        let step = Float(rawDelta) * span * 0.0025 * fine
+        applyInteractiveValue(currentValue + step, forceHaptic: false)
+    }
+
+    private func applyPointerEvent(_ event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        let norm: Float
+        switch orientation {
+        case .vertical:
+            let capH: CGFloat = 20
+            let travel = max(1, bounds.height - capH)
+            norm = Float(min(1, max(0, (loc.y - capH * 0.5) / travel)))
+        case .horizontal:
+            let capW: CGFloat = 28
+            let travel = max(1, bounds.width - capW)
+            norm = Float(min(1, max(0, (loc.x - capW * 0.5) / travel)))
+        }
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        let rawVal = range.lowerBound + norm * span
+        applyInteractiveValue(rawVal, forceHaptic: false)
+    }
+
+    private func applyInteractiveValue(_ rawVal: Float, forceHaptic: Bool) {
+        var nextVal = clamp(rawVal)
+        if enableCenterDetent && abs(nextVal - defaultValue) < 0.025 {
+            nextVal = defaultValue
+        }
+
+        let side = detentSide(for: nextVal)
+        if forceHaptic || (enableCenterDetent && side != lastDetentSide && (side == 0 || lastDetentSide != 0)) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        lastDetentSide = side
+        currentValue = nextVal
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutDynamicPosition()
+        CATransaction.commit()
+
+        onChange?(nextVal)
+    }
+
+    private func updateDetentSide(for value: Float) {
+        lastDetentSide = detentSide(for: value)
+    }
+
+    private func detentSide(for value: Float) -> Int {
+        if value < defaultValue - 0.001 { return -1 }
+        if value > defaultValue + 0.001 { return 1 }
+        return 0
+    }
+
+    private func clamp(_ value: Float) -> Float {
+        min(range.upperBound, max(range.lowerBound, value))
     }
 }
 

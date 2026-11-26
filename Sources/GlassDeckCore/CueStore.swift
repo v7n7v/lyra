@@ -102,6 +102,19 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// Stores a progressively learned waveform overview for a streamed track.
+    public func setLearnedWaveform(trackID: String, title: String, artist: String, slices: [WaveformSlice]) {
+        guard !trackID.isEmpty, !slices.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        memory.learnedWaveform = slices
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
     /// All stored track memories, most recently played first.
     public func allTrackMemories() -> [TrackMemory] {
         lock.lock()

@@ -559,4 +559,77 @@ final class GlassDeckDSPTests: XCTestCase {
         XCTAssertEqual(loaded.totalAutoMixSeconds, 13.0, accuracy: 1e-6)
         XCTAssertEqual(loaded.favoriteFXSlots, [.tapeDelay, .phaser, .spiral, .overdrive])
     }
+
+    // MARK: - GlassDeck 5.0 Learned Waveform & Cast Backlog Capping
+
+    func testLearnedWaveformPersistenceInCueStore() throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glassdeck-cuestore-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let slices: [WaveformSlice] = (0..<64).map { i in
+            let norm = Float(i) / 63.0
+            return WaveformSlice(
+                low: 0.1 + 0.8 * norm,
+                mid: 0.9 - 0.7 * norm,
+                high: 0.2 + 0.6 * abs(sinf(norm * .pi)),
+                peak: max(0.15, 0.95 * norm)
+            )
+        }
+
+        let store1 = CueStore(storageURL: tempURL)
+        store1.setLearnedWaveform(
+            trackID: "yt-learned-64",
+            title: "Midnight Horizon",
+            artist: "GlassDeck Artist",
+            slices: slices
+        )
+
+        let store2 = CueStore(storageURL: tempURL)
+        let reloaded = try XCTUnwrap(store2.memory(for: "yt-learned-64"))
+        XCTAssertEqual(reloaded.title, "Midnight Horizon")
+        XCTAssertEqual(reloaded.artist, "GlassDeck Artist")
+        let loadedSlices = try XCTUnwrap(reloaded.learnedWaveform)
+        XCTAssertEqual(loadedSlices.count, 64)
+        for i in 0..<64 {
+            XCTAssertEqual(loadedSlices[i].low, slices[i].low, accuracy: 1e-6, "slice \(i) low")
+            XCTAssertEqual(loadedSlices[i].mid, slices[i].mid, accuracy: 1e-6, "slice \(i) mid")
+            XCTAssertEqual(loadedSlices[i].high, slices[i].high, accuracy: 1e-6, "slice \(i) high")
+            XCTAssertEqual(loadedSlices[i].peak, slices[i].peak, accuracy: 1e-6, "slice \(i) peak")
+        }
+    }
+
+    func testCastStreamEngineBacklogCapping() throws {
+        let engine = DualDeckAudioEngine()
+        let castRing = try XCTUnwrap(
+            Mirror(reflecting: engine).children.first { $0.label == "castRing" }?.value as? SPSCRingBuffer
+        )
+
+        // Over-fill the Cast ring buffer (> 2880 frames) with distinctive per-frame markers.
+        let totalFrames = 4800
+        var input = [Float](repeating: 0, count: totalFrames * 2)
+        for f in 0..<totalFrames {
+            input[f * 2] = Float(f)
+            input[f * 2 + 1] = -Float(f)
+        }
+        let written = input.withUnsafeBufferPointer {
+            castRing.writeInterleaved($0.baseAddress!, frameCount: totalFrames)
+        }
+        XCTAssertEqual(written, totalFrames)
+        XCTAssertGreaterThan(castRing.availableToReadFrames, 2880)
+
+        // Reading from DualDeckAudioEngine's Cast tap must trim stale backlog down to <= 2048 frames.
+        let chunkFrames = 480
+        var out = [Float](repeating: 0, count: chunkFrames * 2)
+        let read = out.withUnsafeMutableBufferPointer {
+            engine.readCastInterleaved(into: $0.baseAddress!, frameCount: chunkFrames)
+        }
+        XCTAssertEqual(read, chunkFrames)
+        XCTAssertLessThanOrEqual(castRing.availableToReadFrames, 2048)
+        XCTAssertGreaterThan(castRing.availableToReadFrames, 0)
+
+        // Verify the oldest backlog was discarded and live-edge frames remain.
+        XCTAssertGreaterThanOrEqual(out[0], Float(totalFrames - 2048))
+        XCTAssertEqual(out[1], -out[0], accuracy: 1e-6)
+    }
 }

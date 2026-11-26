@@ -188,6 +188,12 @@ public final class GoogleCastManager: ObservableObject {
             }
         }
     }
+    @Published public var lowLatencyTurboMode: Bool = true {
+        didSet {
+            httpServer?.setTurboMode(lowLatencyTurboMode)
+            castSession?.setTurboMode(lowLatencyTurboMode)
+        }
+    }
     @Published public var localStreamURL: String? = nil
 
     private weak var engine: DualDeckAudioEngine?
@@ -270,7 +276,7 @@ public final class GoogleCastManager: ObservableObject {
 
         engine.setCastStreaming(active: true, muteLocalSpeakers: muteLocalSpeakersWhileCasting)
 
-        let server = CastAudioHTTPServer(engine: engine)
+        let server = CastAudioHTTPServer(engine: engine, lowLatencyTurboMode: lowLatencyTurboMode)
         httpServer = server
         server.start { [weak self] portResult in
             Task { @MainActor [weak self] in
@@ -293,6 +299,12 @@ public final class GoogleCastManager: ObservableObject {
         let displayTitle = title.isEmpty ? "GlassDeck Live Mix" : title
         let displayArtist = artist.isEmpty ? "GlassDeck Studio" : artist
         castSession?.updateMetadata(streamURL: streamURL, title: displayTitle, artist: displayArtist)
+    }
+
+    public func resyncLiveEdge() {
+        guard activeDevice != nil else { return }
+        engine?.flushCastBuffer()
+        castSession?.triggerLiveEdgeCatchUp()
     }
 
     public func stopCasting() {
@@ -318,7 +330,9 @@ public final class GoogleCastManager: ObservableObject {
             port: device.port,
             streamURL: streamURL,
             title: trackTitle.isEmpty ? "GlassDeck Live Mix" : trackTitle,
-            artist: "GlassDeck Studio"
+            artist: "GlassDeck Studio",
+            lowLatencyTurboMode: lowLatencyTurboMode,
+            engine: engine
         )
         session.onStateChange = { [weak self] newState in
             Task { @MainActor [weak self] in
@@ -491,14 +505,29 @@ private final class CastAudioHTTPServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.glassdeck.cast.http")
     private var listener: NWListener?
     private var activeConnections: [ObjectIdentifier: CastStreamClient] = [:]
+    private var lowLatencyTurboMode: Bool
 
-    init(engine: DualDeckAudioEngine) {
+    init(engine: DualDeckAudioEngine, lowLatencyTurboMode: Bool) {
         self.engine = engine
+        self.lowLatencyTurboMode = lowLatencyTurboMode
+    }
+
+    func setTurboMode(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.lowLatencyTurboMode = enabled
+            for client in self.activeConnections.values {
+                client.setTurboMode(enabled)
+            }
+        }
     }
 
     func start(onReady: @escaping @Sendable (Result<UInt16, Error>) -> Void) {
         do {
-            let listener = try NWListener(using: .tcp, on: .any)
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            let params = NWParameters(tls: nil, tcp: tcp)
+            let listener = try NWListener(using: params, on: .any)
             self.listener = listener
             let delivered = LockedFlag()
 
@@ -540,7 +569,12 @@ private final class CastAudioHTTPServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        let client = CastStreamClient(connection: connection, engine: engine, queue: queue) { [weak self] id in
+        let client = CastStreamClient(
+            connection: connection,
+            engine: engine,
+            queue: queue,
+            lowLatencyTurboMode: lowLatencyTurboMode
+        ) { [weak self] id in
             self?.activeConnections.removeValue(forKey: id)
         }
         activeConnections[ObjectIdentifier(client)] = client
@@ -555,9 +589,10 @@ private final class CastStreamClient: @unchecked Sendable {
     private let onClosed: @Sendable (ObjectIdentifier) -> Void
 
     private var timer: DispatchSourceTimer?
-    private var sending = false
+    private var inFlightSends: Int = 0
     private var stopped = false
-    private let chunkFrames = 960 // 20 ms at 48 kHz
+    private var lowLatencyTurboMode: Bool
+    private let chunkFrames = 480 // 10 ms at 48 kHz
     private let floatScratch: UnsafeMutableBufferPointer<Float>
     private var pcmScratch: [UInt8]
 
@@ -565,11 +600,13 @@ private final class CastStreamClient: @unchecked Sendable {
         connection: NWConnection,
         engine: DualDeckAudioEngine,
         queue: DispatchQueue,
+        lowLatencyTurboMode: Bool,
         onClosed: @escaping @Sendable (ObjectIdentifier) -> Void
     ) {
         self.connection = connection
         self.engine = engine
         self.queue = queue
+        self.lowLatencyTurboMode = lowLatencyTurboMode
         self.onClosed = onClosed
         self.floatScratch = UnsafeMutableBufferPointer<Float>.allocate(capacity: chunkFrames * 2)
         self.floatScratch.initialize(repeating: 0)
@@ -578,6 +615,10 @@ private final class CastStreamClient: @unchecked Sendable {
 
     deinit {
         floatScratch.deallocate()
+    }
+
+    func setTurboMode(_ enabled: Bool) {
+        lowLatencyTurboMode = enabled
     }
 
     func start() {
@@ -620,10 +661,17 @@ private final class CastStreamClient: @unchecked Sendable {
     }
 
     private func sendWAVResponseHeader() {
+        engine.flushCastBuffer()
+
         var headerData = Data(
             "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n".utf8
         )
         headerData.append(CastV2Codec.streamingWAVHeader(sampleRate: 48000, channels: 2))
+
+        // 60 ms silent PCM16 pre-burst (2880 stereo frames = 11.5 KB) so Chromecast's HTTP demuxer starts fast.
+        if lowLatencyTurboMode {
+            headerData.append(Data(count: 2880 * 4))
+        }
 
         connection.send(content: headerData, completion: .contentProcessed { [weak self] error in
             guard let self, !self.stopped else { return }
@@ -637,7 +685,7 @@ private final class CastStreamClient: @unchecked Sendable {
 
     private func startAudioPump() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
             self?.pumpChunk()
         }
@@ -646,7 +694,7 @@ private final class CastStreamClient: @unchecked Sendable {
     }
 
     private func pumpChunk() {
-        guard !stopped, !sending, let base = floatScratch.baseAddress else { return }
+        guard !stopped, inFlightSends < 2, let base = floatScratch.baseAddress else { return }
         let read = engine.readCastInterleaved(into: base, frameCount: chunkFrames)
         if read < chunkFrames {
             for i in (read * 2)..<(chunkFrames * 2) {
@@ -662,11 +710,11 @@ private final class CastStreamClient: @unchecked Sendable {
             pcmScratch[i * 2 + 1] = UInt8((u >> 8) & 0xFF)
         }
 
-        sending = true
+        inFlightSends += 1
         let payload = Data(pcmScratch)
         connection.send(content: payload, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
-            self.sending = false
+            self.inFlightSends = max(0, self.inFlightSends - 1)
             if error != nil {
                 self.stop()
             }
@@ -688,23 +736,50 @@ private final class CastV2Session: @unchecked Sendable {
     private let streamURL: String
     private var title: String
     private var artist: String
+    private var lowLatencyTurboMode: Bool
+    private weak var engine: DualDeckAudioEngine?
     private let queue = DispatchQueue(label: "com.glassdeck.cast.v2")
 
     private var connection: NWConnection?
     private var heartbeatTimer: DispatchSourceTimer?
+    private var catchUpResetWorkItem: DispatchWorkItem?
     private var transportID: String?
+    private var mediaSessionID: Int?
+    private var hasPerformedStartupCatchUp = false
     private var requestID: Int = 1
     private var stopped = false
     private let sourceID = "sender-glassdeck"
 
     var onStateChange: (@Sendable (SessionEvent) -> Void)?
 
-    init(host: String, port: UInt16, streamURL: String, title: String, artist: String) {
+    init(
+        host: String,
+        port: UInt16,
+        streamURL: String,
+        title: String,
+        artist: String,
+        lowLatencyTurboMode: Bool,
+        engine: DualDeckAudioEngine?
+    ) {
         self.host = host
         self.port = port
         self.streamURL = streamURL
         self.title = title
         self.artist = artist
+        self.lowLatencyTurboMode = lowLatencyTurboMode
+        self.engine = engine
+    }
+
+    func setTurboMode(_ enabled: Bool) {
+        queue.async { [weak self] in
+            self?.lowLatencyTurboMode = enabled
+        }
+    }
+
+    func triggerLiveEdgeCatchUp() {
+        queue.async { [weak self] in
+            self?.performLiveEdgeCatchUp()
+        }
     }
 
     func start() {
@@ -721,7 +796,9 @@ private final class CastV2Session: @unchecked Sendable {
             },
             queue
         )
-        let params = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let params = NWParameters(tls: tlsOptions, tcp: tcpOptions)
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
         self.connection = conn
 
@@ -747,6 +824,7 @@ private final class CastV2Session: @unchecked Sendable {
             guard let self, !self.stopped, let transportID = self.transportID else { return }
             self.title = title
             self.artist = artist
+            self.hasPerformedStartupCatchUp = false
             self.sendLoad(to: transportID, streamURL: streamURL)
         }
     }
@@ -757,6 +835,8 @@ private final class CastV2Session: @unchecked Sendable {
             self.stopped = true
             self.heartbeatTimer?.cancel()
             self.heartbeatTimer = nil
+            self.catchUpResetWorkItem?.cancel()
+            self.catchUpResetWorkItem = nil
             if let transportID = self.transportID {
                 let stopJSON = "{\"type\":\"STOP\",\"requestId\":\(self.nextRequestID())}"
                 self.sendRaw(destinationID: transportID, namespace: "urn:x-cast:com.google.cast.media", json: stopJSON)
@@ -857,6 +937,7 @@ private final class CastV2Session: @unchecked Sendable {
            let newTransportID = app["transportId"] as? String,
            transportID != newTransportID {
             transportID = newTransportID
+            hasPerformedStartupCatchUp = false
             sendRaw(
                 destinationID: newTransportID,
                 namespace: "urn:x-cast:com.google.cast.tp.connection",
@@ -864,7 +945,38 @@ private final class CastV2Session: @unchecked Sendable {
             )
             sendLoad(to: newTransportID, streamURL: streamURL)
             onStateChange?(.casting)
+            return
         }
+
+        if namespace == "urn:x-cast:com.google.cast.media", type == "MEDIA_STATUS",
+           let statuses = obj["status"] as? [[String: Any]],
+           let first = statuses.first {
+            if let sid = first["mediaSessionId"] as? Int {
+                mediaSessionID = sid
+            }
+            let playerState = first["playerState"] as? String ?? ""
+            if playerState == "PLAYING", !hasPerformedStartupCatchUp, lowLatencyTurboMode {
+                hasPerformedStartupCatchUp = true
+                performLiveEdgeCatchUp()
+            }
+        }
+    }
+
+    private func performLiveEdgeCatchUp() {
+        guard !stopped, let transportID, let sid = mediaSessionID else { return }
+        engine?.flushCastBuffer()
+
+        let speedUpJSON = "{\"type\":\"SET_PLAYBACK_RATE\",\"mediaSessionId\":\(sid),\"playbackRate\":1.08,\"requestId\":\(nextRequestID())}"
+        sendRaw(destinationID: transportID, namespace: "urn:x-cast:com.google.cast.media", json: speedUpJSON)
+
+        catchUpResetWorkItem?.cancel()
+        let resetItem = DispatchWorkItem { [weak self] in
+            guard let self, !self.stopped, let activeTransport = self.transportID, let activeSID = self.mediaSessionID else { return }
+            let normalJSON = "{\"type\":\"SET_PLAYBACK_RATE\",\"mediaSessionId\":\(activeSID),\"playbackRate\":1.0,\"requestId\":\(self.nextRequestID())}"
+            self.sendRaw(destinationID: activeTransport, namespace: "urn:x-cast:com.google.cast.media", json: normalJSON)
+        }
+        catchUpResetWorkItem = resetItem
+        queue.asyncAfter(deadline: .now() + .milliseconds(2400), execute: resetItem)
     }
 
     private func sendLoad(to destinationID: String, streamURL: String) {
@@ -876,6 +988,12 @@ private final class CastV2Session: @unchecked Sendable {
                 "contentId": streamURL,
                 "streamType": "LIVE",
                 "contentType": "audio/wav",
+                "liveSeekableRange": [
+                    "start": 0,
+                    "end": 0,
+                    "isMovingWindow": true,
+                    "isLiveDone": false
+                ],
                 "metadata": [
                     "metadataType": 3,
                     "title": title,

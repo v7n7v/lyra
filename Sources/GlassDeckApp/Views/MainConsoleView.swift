@@ -387,7 +387,9 @@ private struct WaveformStageHost: View {
             onSeekB: { viewModel.seek(.b, to: $0) },
             theme: viewModel.colorTheme,
             expandedMode: expandedMode,
-            telemetry: telemetry
+            telemetry: telemetry,
+            learnedOverviewA: viewModel.deckA.learnedWaveform,
+            learnedOverviewB: viewModel.deckB.learnedWaveform
         )
     }
 }

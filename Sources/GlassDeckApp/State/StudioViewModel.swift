@@ -27,6 +27,7 @@ public struct DeckUIState: Equatable {
     public var meter: DeckMeterSnapshot = DeckMeterSnapshot()
     public var waveformHistory: [WaveformSlice]
     public var localOverview: LocalTrackOverview? = nil
+    public var learnedWaveform: [WaveformSlice]? = nil
     public var hotCues: [Int: HotCue] = [:]
     public var manualBPM: Double? = nil
     public var isAgentConnected: Bool = false
@@ -55,6 +56,7 @@ public struct DeckUIState: Equatable {
             && lhs.waveformHistory == rhs.waveformHistory
             && lhs.localOverview?.path == rhs.localOverview?.path
             && lhs.localOverview?.duration == rhs.localOverview?.duration
+            && lhs.learnedWaveform == rhs.learnedWaveform
             && lhs.hotCues == rhs.hotCues
             && lhs.manualBPM == rhs.manualBPM
             && lhs.isAgentConnected == rhs.isAgentConnected
@@ -120,6 +122,12 @@ public final class StudioViewModel: ObservableObject {
     private var handshakeQueue: [DeckID] = []
     private var lastHandshakeAttempt: [DeckID: Date] = [:]
     private var transportGraceUntil: [DeckID: Date] = [:]
+    private var lastPublishedPlayheadAt: [DeckID: Date] = [:]
+    private var learningBuffers: [DeckID: [WaveformSlice]] = [:]
+    private var learningBufferDirty: [DeckID: Bool] = [.a: false, .b: false]
+    private var lastLearnedPublishAt: [DeckID: Date] = [:]
+    private var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
+    private var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
     private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
     private var isStarted = false
 
@@ -173,6 +181,8 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func shutdown() {
+        persistLearnedWaveformIfNeeded(for: .a)
+        persistLearnedWaveformIfNeeded(for: .b)
         castManager.stopCasting()
         castManager.stopDiscovery()
         autoTransitionTask?.cancel()
@@ -293,16 +303,52 @@ public final class StudioViewModel: ObservableObject {
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
                             let playbackRate, let title, let artist, let artworkURL, let videoID):
-            let inGrace = Date() < (transportGraceUntil[deck] ?? .distantPast)
+            let currentState = deckState(deck)
+            guard !currentState.isLocalMode else { return }
+
+            let effectiveDuration = duration > 0 ? duration : currentState.duration
+            telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
+
+            let now = Date()
+            let inGrace = now < (transportGraceUntil[deck] ?? .distantPast)
+            let effectiveIsPlaying = inGrace ? currentState.isPlaying : isPlaying
+            let playChanged = effectiveIsPlaying != currentState.isPlaying
+            let rateChanged = abs(currentState.playbackRate - playbackRate) > 0.0005
+            let durationChanged = duration > 0 && abs(currentState.duration - duration) > 0.5
+            let titleChanged = !title.isEmpty && currentState.track?.title != title
+            let artistChanged = !title.isEmpty && !artist.isEmpty && currentState.track?.artist != artist
+            let artworkChanged = !title.isEmpty && artworkURL != nil && currentState.track?.artworkURL != artworkURL
+            let trackWasNil = !title.isEmpty && currentState.track == nil
+            let timePublishDue = !effectiveIsPlaying
+                ? abs(currentState.currentTime - currentTime) > 0.08
+                : (now.timeIntervalSince(lastPublishedPlayheadAt[deck] ?? .distantPast) >= 2.0
+                    && abs(currentState.currentTime - currentTime) > 0.25)
+
+            let needsDeckMutation = playChanged
+                || rateChanged
+                || durationChanged
+                || titleChanged
+                || artistChanged
+                || artworkChanged
+                || trackWasNil
+                || timePublishDue
+
+            guard needsDeckMutation else { return }
+
+            let wasPlaying = currentState.isPlaying
             var metadataChanged = false
             modifyDeck(deck) { state in
-                guard !state.isLocalMode else { return }
                 if !inGrace {
                     state.isPlaying = isPlaying
                 }
-                state.currentTime = currentTime
+                if timePublishDue || playChanged {
+                    state.currentTime = currentTime
+                    lastPublishedPlayheadAt[deck] = now
+                }
                 if duration > 0 { state.duration = duration }
-                state.playbackRate = playbackRate
+                if rateChanged {
+                    state.playbackRate = playbackRate
+                }
                 guard !title.isEmpty else { return }
                 if var track = state.track {
                     if track.title != title || (!artist.isEmpty && track.artist != artist) {
@@ -327,6 +373,9 @@ public final class StudioViewModel: ObservableObject {
                         )
                     )
                 }
+            }
+            if wasPlaying && !deckState(deck).isPlaying {
+                persistLearnedWaveformIfNeeded(for: deck)
             }
             if metadataChanged, deckState(deck).isPlaying {
                 updateCastMetadataIfActive(for: deck)
@@ -362,9 +411,14 @@ public final class StudioViewModel: ObservableObject {
         modifyDeck(deck) { state in
             state.hotCues = memory.hotCues
             state.manualBPM = memory.savedBPM
+            state.learnedWaveform = memory.learnedWaveform
             if memory.trimDB != 0 {
                 state.params.trimDB = memory.trimDB
             }
+        }
+        if let saved = memory.learnedWaveform, saved.count == 360 {
+            learningBuffers[deck] = saved
+            learningBufferDirty[deck] = false
         }
     }
 
@@ -404,12 +458,16 @@ public final class StudioViewModel: ObservableObject {
             server(for: deck)?.send(shouldPlay ? .play : .pause)
             if shouldPlay {
                 updateCastMetadataIfActive(for: deck)
+            } else {
+                persistLearnedWaveformIfNeeded(for: deck)
             }
         }
     }
 
     public func seek(_ deck: DeckID, to seconds: Double) {
         let clamped = max(0, seconds)
+        telemetry.updatePlayhead(deck: deck, currentTime: clamped, duration: deckState(deck).duration)
+        lastPublishedPlayheadAt[deck] = Date()
         modifyDeck(deck) { $0.currentTime = clamped }
         if deckState(deck).isLocalMode {
             engine.localPlayer(for: deck).seek(to: clamped)
@@ -420,11 +478,49 @@ public final class StudioViewModel: ObservableObject {
 
     public func setPlaybackRate(_ deck: DeckID, rate: Double) {
         let clamped = min(1.5, max(0.5, rate))
+        if (activePitchBend[deck] ?? 0) == 0 {
+            basePlaybackRate[deck] = clamped
+        }
         modifyDeck(deck) { $0.playbackRate = clamped }
         if deckState(deck).isLocalMode {
             engine.localPlayer(for: deck).playbackRate = clamped
         } else {
             server(for: deck)?.send(.setPlaybackRate(clamped))
+        }
+    }
+
+    /// 1-click tempo sync matching `deck` effective BPM to the opposite deck.
+    public func syncTempo(_ deck: DeckID) {
+        let otherDeck: DeckID = deck == .a ? .b : .a
+        let targetEffectiveBPM = deckState(otherDeck).displayBPM * deckState(otherDeck).playbackRate
+        let ownBaseBPM = max(40.0, deckState(deck).displayBPM)
+        let newRate = min(1.25, max(0.75, targetEffectiveBPM / ownBaseBPM))
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = newRate
+        setPlaybackRate(deck, rate: newRate)
+        statusMessage = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
+    }
+
+    /// Momentary pitch-bend nudge (`±deltaRate` while held, `0` on release).
+    public func setPitchBend(_ deck: DeckID, deltaRate: Double) {
+        if abs(deltaRate) > 0.0001 {
+            if (activePitchBend[deck] ?? 0) == 0 {
+                basePlaybackRate[deck] = deckState(deck).playbackRate
+            }
+            activePitchBend[deck] = deltaRate
+            let base = basePlaybackRate[deck] ?? deckState(deck).playbackRate
+            let bent = min(1.5, max(0.5, base + deltaRate))
+            modifyDeck(deck) { $0.playbackRate = bent }
+            if deckState(deck).isLocalMode {
+                engine.localPlayer(for: deck).playbackRate = bent
+            } else {
+                server(for: deck)?.send(.setPlaybackRate(bent))
+            }
+        } else {
+            guard (activePitchBend[deck] ?? 0) != 0 else { return }
+            activePitchBend[deck] = 0
+            let restored = basePlaybackRate[deck] ?? 1.0
+            setPlaybackRate(deck, rate: restored)
         }
     }
 
@@ -445,7 +541,9 @@ public final class StudioViewModel: ObservableObject {
             }
         } else {
             guard let track = state.track else { return }
-            let cue = HotCue(slot: slot, positionSeconds: state.currentTime)
+            let liveTime = telemetry.playhead(for: deck).currentTime
+            let cuePosition = liveTime > 0 ? liveTime : state.currentTime
+            let cue = HotCue(slot: slot, positionSeconds: cuePosition)
             modifyDeck(deck) { $0.hotCues[slot] = cue }
             cueStore.setHotCue(trackID: track.id, title: track.title, artist: track.artist, cue: cue)
         }
@@ -517,6 +615,13 @@ public final class StudioViewModel: ObservableObject {
     // MARK: Loading tracks
 
     public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil) {
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+
         let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
         let startOffset = max(0, settings.defaultStartOffsetSeconds)
         let url = "https://music.youtube.com/watch?v=\(videoID)"
@@ -532,11 +637,16 @@ public final class StudioViewModel: ObservableObject {
         if shouldAutoPlay {
             transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
         }
+        telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: 0)
+        lastPublishedPlayheadAt[deck] = Date()
         modifyDeck(deck) { state in
             state.track = track
             state.currentTime = startOffset
+            state.duration = 0
+            state.playbackRate = 1.0
             state.isPlaying = shouldAutoPlay
             state.localOverview = nil
+            state.learnedWaveform = nil
             state.hotCues = [:]
             state.manualBPM = nil
         }
@@ -633,6 +743,13 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func loadLocalFile(deck: DeckID, url: URL, autoPlay: Bool? = nil) {
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+
         do {
             let overview = try engine.loadLocalTrack(deck: deck, url: url)
             let startOffset = min(max(0, settings.defaultStartOffsetSeconds), max(0, overview.duration - 1.0))
@@ -649,11 +766,15 @@ public final class StudioViewModel: ObservableObject {
                 source: .localFile(path: url.path),
                 detectedBPM: overview.estimatedBPM > 0 ? overview.estimatedBPM : nil
             )
+            telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: overview.duration)
+            lastPublishedPlayheadAt[deck] = Date()
             modifyDeck(deck) { state in
                 state.track = track
                 state.localOverview = overview
+                state.learnedWaveform = nil
                 state.duration = overview.duration
                 state.currentTime = startOffset
+                state.playbackRate = 1.0
                 state.isPlaying = shouldAutoPlay
                 state.isTapActive = false
                 state.hotCues = [:]
@@ -1327,43 +1448,107 @@ public final class StudioViewModel: ObservableObject {
             isRecording = snapshot.isRecording
         }
 
-        applyTelemetry(snapshot.deckA, deck: .a)
-        applyTelemetry(snapshot.deckB, deck: .b)
+        applyTelemetry(snapshot.deckA, slice: snapshot.latestSliceA, deck: .a)
+        applyTelemetry(snapshot.deckB, slice: snapshot.latestSliceB, deck: .b)
     }
 
-    private func applyTelemetry(_ meter: DeckMeterSnapshot, deck: DeckID) {
+    private func applyTelemetry(_ meter: DeckMeterSnapshot, slice: WaveformSlice, deck: DeckID) {
         let currentState = deckState(deck)
         let isLocal = currentState.isLocalMode
         let expectedTapActive = isLocal ? false : meter.isTapActive
+        let now = Date()
 
         if let player = isLocal ? engine.localPlayer(for: deck) : nil {
             let playerPlaying = player.isPlaying
             let playerTime = player.currentTime
-            let quantizedTime = (playerTime * 10).rounded() / 10
             let playerDuration = player.duration
+            let effectiveDuration = playerDuration > 0 ? playerDuration : currentState.duration
             let playerRate = player.playbackRate
+
+            telemetry.updatePlayhead(deck: deck, currentTime: playerTime, duration: effectiveDuration)
+
+            let timePublishDue = !playerPlaying
+                ? abs(currentState.currentTime - playerTime) > 0.08
+                : (now.timeIntervalSince(lastPublishedPlayheadAt[deck] ?? .distantPast) >= 2.0
+                    && abs(currentState.currentTime - playerTime) > 0.25)
 
             let needsUpdate =
                 currentState.isTapActive != expectedTapActive
                 || currentState.isPlaying != playerPlaying
-                || (playerDuration > 0 && abs(currentState.duration - playerDuration) > 0.05)
+                || (playerDuration > 0 && abs(currentState.duration - playerDuration) > 0.5)
                 || abs(currentState.playbackRate - playerRate) > 0.0005
-                || (playerPlaying && abs(currentState.currentTime - quantizedTime) >= 0.09)
-                || (!playerPlaying && abs(currentState.currentTime - playerTime) >= 0.09)
+                || timePublishDue
 
             if needsUpdate {
                 modifyDeck(deck) { state in
                     state.isTapActive = expectedTapActive
                     state.isPlaying = playerPlaying
-                    state.currentTime = playerPlaying ? quantizedTime : playerTime
+                    if timePublishDue || state.isPlaying != currentState.isPlaying {
+                        state.currentTime = playerTime
+                        lastPublishedPlayheadAt[deck] = now
+                    }
                     if playerDuration > 0 { state.duration = playerDuration }
                     state.playbackRate = playerRate
                 }
             }
-        } else if currentState.isTapActive != expectedTapActive {
-            modifyDeck(deck) { state in
-                state.isTapActive = expectedTapActive
+        } else {
+            if currentState.isTapActive != expectedTapActive {
+                modifyDeck(deck) { state in
+                    state.isTapActive = expectedTapActive
+                }
             }
+            if currentState.isPlaying {
+                recordLearnedWaveformSlice(for: deck, slice: slice, now: now)
+            }
+        }
+    }
+
+    private func recordLearnedWaveformSlice(for deck: DeckID, slice: WaveformSlice, now: Date) {
+        let (playheadTime, duration) = telemetry.playhead(for: deck)
+        guard duration > 5.0, playheadTime >= 0 else { return }
+
+        var buffer = learningBuffers[deck] ?? Array(repeating: WaveformSlice(), count: 360)
+        if buffer.count != 360 {
+            buffer = Array(repeating: WaveformSlice(), count: 360)
+        }
+
+        let idx = min(359, max(0, Int((playheadTime / duration) * 360.0)))
+        let existing = buffer[idx]
+        if existing.peak < 0.005 || slice.peak > existing.peak {
+            buffer[idx] = WaveformSlice(
+                low: max(existing.low, slice.low),
+                mid: max(existing.mid, slice.mid),
+                high: max(existing.high, slice.high),
+                peak: max(existing.peak, slice.peak)
+            )
+            learningBuffers[deck] = buffer
+            learningBufferDirty[deck] = true
+        }
+
+        if learningBufferDirty[deck] == true,
+           now.timeIntervalSince(lastLearnedPublishAt[deck] ?? .distantPast) >= 2.5 {
+            lastLearnedPublishAt[deck] = now
+            modifyDeck(deck) { state in
+                state.learnedWaveform = buffer
+            }
+        }
+    }
+
+    private func persistLearnedWaveformIfNeeded(for deck: DeckID) {
+        guard learningBufferDirty[deck] == true,
+              let buffer = learningBuffers[deck],
+              let track = deckState(deck).track,
+              !track.id.isEmpty,
+              !deckState(deck).isLocalMode else { return }
+        cueStore.setLearnedWaveform(
+            trackID: track.id,
+            title: track.title,
+            artist: track.artist,
+            slices: buffer
+        )
+        learningBufferDirty[deck] = false
+        modifyDeck(deck) { state in
+            state.learnedWaveform = buffer
         }
     }
 
