@@ -180,7 +180,25 @@ public enum CastV2Codec: Sendable {
 public final class GoogleCastManager: ObservableObject {
     @Published public var devices: [CastDevice] = []
     @Published public var activeDevice: CastDevice? = nil
-    @Published public var state: CastConnectionState = .idle
+    @Published public var state: CastConnectionState = .idle {
+        didSet {
+            #if DEBUG || LYRA_DEV_HOOKS
+            if Self.devLog { Self.log("state=\(state)") }
+            #endif
+        }
+    }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    // Dev hooks (compiled out of release builds):
+    //   LYRA_CAST_TO=<device name>   cast to that device as soon as it is discovered
+    //   LYRA_CAST_LOG=1              log cast state / stream connections to stderr
+    nonisolated static let devCastTarget = ProcessInfo.processInfo.environment["LYRA_CAST_TO"]
+    nonisolated static let devLog = ProcessInfo.processInfo.environment["LYRA_CAST_LOG"] != nil
+    private var devCastAttempted = false
+    nonisolated static func log(_ text: String) {
+        FileHandle.standardError.write(Data("[cast] \(text)\n".utf8))
+    }
+    #endif
     @Published public var muteLocalSpeakersWhileCasting: Bool = true {
         didSet { applyLocalMute() }
     }
@@ -254,7 +272,9 @@ public final class GoogleCastManager: ObservableObject {
             state = .discovering
         }
 
-        let descriptor = NWBrowser.Descriptor.bonjour(type: "_googlecast._tcp", domain: "local.")
+        // With TXT records: "fn" carries the friendly name the user gave the device in Google Home
+        // ("Living Room TV"); without them only the raw service name ("Chromecast-cf71…") is known.
+        let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: "_googlecast._tcp", domain: "local.")
         let params = NWParameters()
         params.includePeerToPeer = true
 
@@ -456,6 +476,16 @@ public final class GoogleCastManager: ObservableObject {
 
     // MARK: - Bonjour Endpoint & TXT Parsing
 
+    private func devAutoCastIfRequested() {
+        #if DEBUG || LYRA_DEV_HOOKS
+        guard let target = Self.devCastTarget, !devCastAttempted, activeDevice == nil,
+              let device = devices.first(where: { $0.name == target || displayName(for: $0) == target }) else { return }
+        devCastAttempted = true
+        Self.log("auto-cast to \(device.name) at \(device.host):\(device.port)")
+        startCasting(to: device, trackTitle: "Lyra Live Mix")
+        #endif
+    }
+
     private func handleBrowseResults(_ results: Set<NWBrowser.Result>) {
         var activeKeys: Set<String> = []
         for result in results {
@@ -519,6 +549,10 @@ public final class GoogleCastManager: ObservableObject {
                         self.devices.append(device)
                         self.devices.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                     }
+                    #if DEBUG || LYRA_DEV_HOOKS
+                    if Self.devLog { Self.log("discovered \(device.name) (\(device.model)) at \(device.host):\(device.port)") }
+                    #endif
+                    self.devAutoCastIfRequested()
                 }
             case .failed, .cancelled:
                 Task { @MainActor [weak self] in
@@ -688,6 +722,11 @@ private final class CastAudioHTTPServer: @unchecked Sendable {
         }
         client.onStreamRequested = { [weak self] id in
             guard let self else { return }
+            #if DEBUG || LYRA_DEV_HOOKS
+            if GoogleCastManager.devLog {
+                GoogleCastManager.log("stream opened by \(connection.endpoint) (replacing: \(self.streamingClient != nil))")
+            }
+            #endif
             if let previous = self.streamingClient, previous != id {
                 self.activeConnections[previous]?.stop()
             }
@@ -760,6 +799,9 @@ private final class CastStreamClient: @unchecked Sendable {
     func stop() {
         guard !stopped else { return }
         stopped = true
+        #if DEBUG || LYRA_DEV_HOOKS
+        if GoogleCastManager.devLog { GoogleCastManager.log("stream connection closed (\(connection.endpoint))") }
+        #endif
         timer?.cancel()
         timer = nil
         connection.cancel()
@@ -1109,6 +1151,11 @@ private final class CastV2Session: @unchecked Sendable {
                 mediaSessionID = sid
             }
             let playerState = first["playerState"] as? String ?? ""
+            #if DEBUG || LYRA_DEV_HOOKS
+            if GoogleCastManager.devLog {
+                GoogleCastManager.log("receiver playerState=\(playerState) idleReason=\(first["idleReason"] as? String ?? "-")")
+            }
+            #endif
             if playerState == "PLAYING", !reportedPlaying {
                 reportedPlaying = true
                 onStateChange?(.playing)
