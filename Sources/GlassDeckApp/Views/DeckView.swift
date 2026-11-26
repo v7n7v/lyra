@@ -1,12 +1,13 @@
 import SwiftUI
 import AppKit
+import AVFoundation
 import UniformTypeIdentifiers
 import GlassDeckCore
 import GlassDeckDSP
 
 /// Monumental, proportional macOS 27 Liquid Glass DJ deck card with a 186pt
-/// machined glass platter, crystal-clear center time HUD, big tactile buttons,
-/// and a switchable FX / XY Touch Pad lower strip.
+/// machined glass platter, gallery-grade Now Playing showcase, big tactile
+/// buttons, and a switchable FX / XY Touch Pad lower strip.
 @MainActor
 public struct DeckView: View {
     public let deck: DeckID
@@ -19,6 +20,7 @@ public struct DeckView: View {
     @State private var lastTranslationWidth: CGFloat = 0
     @State private var scrubTargetTime: Double = 0
     @State private var isDropTargeted: Bool = false
+    @State private var localArtworkImage: NSImage? = nil
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
         case fxRack = "FX"
@@ -69,6 +71,9 @@ public struct DeckView: View {
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
+        .task(id: state.track?.source) {
+            await loadLocalArtwork()
+        }
     }
 
     private var dropTargetOverlay: some View {
@@ -88,76 +93,61 @@ public struct DeckView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Header
+    // MARK: - Header (single streamlined status + action row)
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+                    .opacity(isLiveOnAir ? 1.0 : 0.78)
+                Text(deck.displayName)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .liquidGlassPill(tint: nil, interactive: false)
+
+            sourcePill
+
+            if isLiveOnAir {
+                HStack(spacing: 5) {
                     Circle()
                         .fill(accent)
-                        .frame(width: 7, height: 7)
-                        .opacity(isLiveOnAir ? 1.0 : 0.78)
-                    Text(deck.displayName)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .frame(width: 6, height: 6)
+                    Text("ON AIR")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.9))
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
                 .liquidGlassPill(tint: nil, interactive: false)
-
-                sourcePill
-
-                if isLiveOnAir {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(accent)
-                            .frame(width: 6, height: 6)
-                        Text("ON AIR")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .liquidGlassPill(tint: nil, interactive: false)
-                }
-
-                Spacer(minLength: 4)
-
-                Button { openLocalPanel() } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .glassEffect(.regular.interactive(), in: Circle())
-                }
-                .help("Load Local Audio File")
-
-                Button { viewModel.toggleAgentWindow(deck) } label: {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .glassEffect(.regular.interactive(), in: Circle())
-                }
-                .help("Show/Hide YT Agent Window")
             }
-            .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.track?.title.isEmpty == false ? (state.track?.title ?? "") : "No Track Loaded")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+            Spacer(minLength: 4)
+
+            Button { openLocalPanel() } label: {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text(state.track?.artist.isEmpty == false ? (state.track?.artist ?? "") : "Drop an audio file or load from YouTube Music")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.60))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .frame(width: 34, height: 34)
+                    .glassEffect(.regular.interactive(), in: Circle())
             }
+            .help("Load Local Audio File")
+
+            Button { viewModel.toggleAgentWindow(deck) } label: {
+                Image(systemName: "macwindow")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .glassEffect(.regular.interactive(), in: Circle())
+            }
+            .help("Show/Hide YT Agent Window")
         }
+        .buttonStyle(.plain)
+        .frame(height: 34)
     }
 
     @ViewBuilder
@@ -199,98 +189,220 @@ public struct DeckView: View {
         }
     }
 
-    // MARK: - 186pt Platter Disk + Right-of-Platter Controls
+    // MARK: - 186pt Platter Disk + Now Playing Glass Showcase
 
     private var platterRow: some View {
-        HStack(spacing: 16) {
+        HStack(alignment: .center, spacing: 14) {
             machinedGlassPlatter
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+            VStack(alignment: .leading, spacing: 10) {
+                nowPlayingShowcase
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 124)
+
+                bpmAndTempoStrip
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 186)
+        }
+    }
+
+    private var nowPlayingShowcase: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let hasTrack = state.track != nil && state.track?.title.isEmpty == false
+        let titleText = hasTrack ? (state.track?.title ?? "Untitled Track") : "No Track Loaded"
+        let artistText = state.track?.artist.isEmpty == false
+            ? (state.track?.artist ?? "")
+            : (hasTrack ? "Unknown Artist" : "Drop audio or drag from YouTube Music")
+        let statusCaption = state.isPlaying ? "NOW PLAYING" : (hasTrack ? "CUED" : "READY TO MIX")
+
+        return HStack(spacing: 12) {
+            DeckArtworkView(
+                artworkURL: state.track?.artworkURL,
+                localArtwork: localArtworkImage,
+                cornerRadius: 14,
+                placeholderSize: 32,
+                accent: accent,
+                showPlaceholderIcon: true
+            )
+            .frame(width: 104, height: 104)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.36), Color.white.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+            }
+            .shadow(color: Color.black.opacity(0.42), radius: 8, y: 3)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(state.isPlaying ? accent : Color.white.opacity(0.38))
+                        .frame(width: 5.5, height: 5.5)
+
+                    Text(statusCaption)
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .tracking(0.9)
+                        .foregroundStyle(state.isPlaying ? Color.white.opacity(0.90) : Color.white.opacity(0.55))
+
+                    if state.isPlaying {
+                        MiniEqualizerBars(isPlaying: true, accent: accent)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                Text(titleText)
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.68))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.80)
+                    .layoutPriority(1)
+
+                Text(artistText)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.74))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if let album = state.track?.album, !album.isEmpty {
+                    Text(album)
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.46))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                Color.black.opacity(0.24)
+                DeckArtworkView(
+                    artworkURL: state.track?.artworkURL,
+                    localArtwork: localArtworkImage,
+                    cornerRadius: 0,
+                    placeholderSize: 28,
+                    accent: accent,
+                    showPlaceholderIcon: false
+                )
+                .opacity(0.28)
+                .blur(radius: 26)
+                .scaleEffect(1.18)
+                Color.black.opacity(0.42)
+            }
+            .allowsHitTesting(false)
+        }
+        .glassEffect(.regular, in: shape)
+        .clipShape(shape)
+        .overlay {
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.34), Color.white.opacity(0.08), Color.clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var bpmAndTempoStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                // Tightly grouped BPM + TAP on the left
+                HStack(spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
-                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .font(.system(size: 17, weight: .bold, design: .monospaced))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Text("BPM")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(Color.white.opacity(0.55))
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .frame(height: 32)
                     .liquidGlassPill(tint: nil, interactive: false)
-
-                    Spacer(minLength: 2)
 
                     Button { viewModel.tapBPM(deck) } label: {
                         Text("TAP")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                            .frame(minWidth: 56, minHeight: 40, maxHeight: 40)
+                            .frame(width: 44, height: 32)
                             .liquidGlassPill(tint: nil, interactive: true)
                     }
                     .buttonStyle(.plain)
                     .help("Tap BPM")
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("TEMPO")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.60))
-                        Spacer()
-                        Text(String(format: "%.3f×", state.playbackRate))
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.85))
-                    }
+                // Smoothly expanding Tempo slider filling the middle
+                Slider(
+                    value: Binding(
+                        get: { state.playbackRate },
+                        set: { viewModel.setPlaybackRate(deck, rate: $0) }
+                    ),
+                    in: 0.85...1.15,
+                    step: 0.001
+                )
+                .controlSize(.small)
+                .tint(accent)
+                .frame(minWidth: 36, maxWidth: .infinity)
+                .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
+                .help("Tempo (double-click resets to 1.000×)")
 
-                    Slider(
-                        value: Binding(
-                            get: { state.playbackRate },
-                            set: { viewModel.setPlaybackRate(deck, rate: $0) }
-                        ),
-                        in: 0.85...1.15,
-                        step: 0.001
-                    )
-                    .tint(accent)
+                Text(String(format: "%.3f×", state.playbackRate))
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.84))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .onTapGesture(count: 2) { viewModel.setPlaybackRate(deck, rate: 1.0) }
-                    .help("Tempo (double-click resets to 1.000×)")
-                }
-
-                // Clean architectural progress bar
-                VStack(alignment: .leading, spacing: 4) {
-                    GeometryReader { barGeo in
-                        let progress = state.duration > 0
-                            ? min(1, max(0, (isScrubbing ? scrubTargetTime : state.currentTime) / state.duration))
-                            : 0
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.10))
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(0.9), accent.opacity(0.9)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: max(6, barGeo.size.width * progress))
-                        }
-                    }
-                    .frame(height: 6)
-
-                    HStack {
-                        Text(state.isPlaying ? "PLAYING" : "PAUSED")
-                            .foregroundStyle(state.isPlaying ? accent : Color.white.opacity(0.45))
-                        Spacer()
-                        Text(state.duration > 0 ? Self.format(state.duration) : "--:--")
-                            .foregroundStyle(Color.white.opacity(0.45))
-                    }
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                }
+                    .help("Double-click to reset tempo to 1.000×")
             }
-            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+
+            // Hairline track progress bar + time status
+            HStack(spacing: 8) {
+                GeometryReader { barGeo in
+                    let progress = state.duration > 0
+                        ? min(1, max(0, (isScrubbing ? scrubTargetTime : state.currentTime) / state.duration))
+                        : 0
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.10))
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.88), accent.opacity(0.90)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(6, barGeo.size.width * progress))
+                    }
+                }
+                .frame(height: 4)
+
+                Text(state.duration > 0 ? Self.format(state.duration) : "--:--")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.48))
+            }
+            .frame(height: 12)
         }
     }
 
@@ -334,23 +446,17 @@ public struct DeckView: View {
                             )
                         )
 
-                    if let urlString = state.track?.artworkURL, let url = URL(string: urlString) {
-                        AsyncImage(url: url) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Image(systemName: "opticaldisc")
-                                .font(.system(size: 38, weight: .light))
-                                .foregroundStyle(Color.white.opacity(0.45))
-                        }
-                        .frame(width: artSize, height: artSize)
-                        .clipShape(Circle())
-                        .opacity(0.82)
-                    } else {
-                        Image(systemName: "opticaldisc")
-                            .font(.system(size: 42, weight: .ultraLight))
-                            .foregroundStyle(Color.white.opacity(0.40))
-                            .frame(width: artSize, height: artSize)
-                    }
+                    DeckArtworkView(
+                        artworkURL: state.track?.artworkURL,
+                        localArtwork: localArtworkImage,
+                        cornerRadius: artSize * 0.5,
+                        placeholderSize: 40,
+                        accent: platterAccent,
+                        showPlaceholderIcon: true
+                    )
+                    .frame(width: artSize, height: artSize)
+                    .clipShape(Circle())
+                    .opacity(0.84)
 
                     // Ultra-fine concentric silver-glass vinyl grooves
                     ForEach(0..<5, id: \.self) { ring in
@@ -861,9 +967,121 @@ public struct DeckView: View {
         return false
     }
 
+    private func loadLocalArtwork() async {
+        guard case .localFile(let path) = state.track?.source else {
+            localArtworkImage = nil
+            return
+        }
+        let url = URL(fileURLWithPath: path)
+        let artworkData: Data? = await Task.detached(priority: .utility) {
+            let asset = AVURLAsset(url: url)
+            guard let metadata = try? await asset.load(.commonMetadata) else { return nil }
+            for item in metadata where item.commonKey == .commonKeyArtwork {
+                if let data = try? await item.load(.dataValue) {
+                    return data
+                }
+            }
+            return nil
+        }.value
+        if !Task.isCancelled {
+            localArtworkImage = artworkData.flatMap { NSImage(data: $0) }
+        }
+    }
+
+    static func highResArtworkURL(from urlString: String?) -> URL? {
+        guard let urlString, !urlString.isEmpty else { return nil }
+        if (urlString.contains("googleusercontent.com") || urlString.contains("yt3.ggpht.com")),
+           let lastSlash = urlString.lastIndex(of: "/"),
+           let eqIndex = urlString[lastSlash...].firstIndex(of: "=") {
+            let suffix = urlString[urlString.index(after: eqIndex)...]
+            if suffix.hasPrefix("w") || suffix.hasPrefix("s") {
+                return URL(string: String(urlString[..<eqIndex]) + "=w544-h544-l90-rj")
+            }
+        }
+        return URL(string: urlString)
+    }
+
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "00:00" }
         return String(format: "%02d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+}
+
+// MARK: - Gallery artwork & micro-equalizer subviews
+
+@MainActor
+private struct DeckArtworkView: View {
+    let artworkURL: String?
+    let localArtwork: NSImage?
+    let cornerRadius: CGFloat
+    let placeholderSize: CGFloat
+    let accent: Color
+    let showPlaceholderIcon: Bool
+
+    var body: some View {
+        Group {
+            if let localArtwork {
+                Image(nsImage: localArtwork)
+                    .resizable()
+                    .scaledToFill()
+            } else if let highResURL = DeckView.highResArtworkURL(from: artworkURL) {
+                AsyncImage(url: highResURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        placeholder
+                    }
+                }
+            } else {
+                placeholder
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var placeholder: some View {
+        if showPlaceholderIcon {
+            ZStack {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.09), accent.opacity(0.10), Color.black.opacity(0.28)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Image(systemName: "music.note")
+                    .font(.system(size: placeholderSize, weight: .light))
+                    .foregroundStyle(Color.white.opacity(0.48))
+            }
+        } else {
+            LinearGradient(
+                colors: [accent.opacity(0.14), Color.black.opacity(0.22)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+}
+
+@MainActor
+private struct MiniEqualizerBars: View {
+    let isPlaying: Bool
+    let accent: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !isPlaying)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { idx in
+                    let wave = 0.5 + 0.5 * sin(t * 7.5 + Double(idx) * 1.9)
+                    let barHeight = isPlaying ? (4.0 + wave * 6.5) : 4.0
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: 2.5, height: barHeight)
+                }
+            }
+            .frame(height: 11, alignment: .bottom)
+        }
     }
 }
 
