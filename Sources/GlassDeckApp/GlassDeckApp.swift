@@ -42,6 +42,12 @@ struct GlassDeckApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1520, height: 940)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Studio Settings…") {
+                    viewModel.showSettings = true
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+            }
             CommandMenu("Deck A") {
                 Button("Play / Pause Deck A") { viewModel.togglePlayPause(.a) }
                 Button("Cue Return Deck A") { viewModel.cueReturn(.a) }

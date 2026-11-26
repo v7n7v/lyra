@@ -27,6 +27,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     private var playbackTimer: Timer?
     private var lastPIDs: [Int32] = []
     private var pendingAutoPlay = false
+    private var pendingStartSeconds: Double = 0
+    private var cuePauseGuardUntil: Date = .distantPast
+    private var hasAppliedInitialSeek = false
     private var lastPlaybackSignature = ""
     private var activityToken: NSObjectProtocol?
 
@@ -178,16 +181,40 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                 let artworkURL = info["artworkURL"] as? String
                 let videoID = info["videoID"] as? String
 
+                var reportedPaused = paused
+                var reportedTime = currentTime
+
+                // Cue-on-load guard: keep track silent & paused at pendingStartSeconds
+                // until an explicit .play command arrives.
+                if !self.pendingAutoPlay && Date() < self.cuePauseGuardUntil {
+                    let target = self.pendingStartSeconds > 0 && duration > 0
+                        ? min(self.pendingStartSeconds, max(0, duration - 1.0))
+                        : self.pendingStartSeconds
+                    let needsSeek = self.pendingStartSeconds > 0
+                        && !self.hasAppliedInitialSeek
+                        && (duration <= 0 || abs(currentTime - target) > 0.8)
+                    if !paused || needsSeek {
+                        self.enforceCuePausedState()
+                    }
+                    if !needsSeek && duration > 0 {
+                        self.hasAppliedInitialSeek = true
+                    }
+                    reportedPaused = true
+                    if self.pendingStartSeconds > 0 && needsSeek {
+                        reportedTime = target
+                    }
+                }
+
                 // Avoid spamming identical idle polls while keeping playing
                 // decks responsive (currentTime advances, so those differ).
-                let signature = "\(paused)|\(currentTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
+                let signature = "\(reportedPaused)|\(reportedTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
                 guard signature != self.lastPlaybackSignature else { return }
                 self.lastPlaybackSignature = signature
 
                 self.ipcClient?.send(.playbackState(
                     deck: self.deck,
-                    isPlaying: !paused,
-                    currentTime: currentTime,
+                    isPlaying: !reportedPaused,
+                    currentTime: reportedTime,
                     duration: duration,
                     playbackRate: playbackRate,
                     title: title,
@@ -203,11 +230,17 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
 
     func handle(_ command: AgentCommand) {
         switch command {
-        case .loadYouTube(let videoID, let url, let autoPlay):
+        case .loadYouTube(let videoID, let url, let autoPlay, let startSeconds):
             pendingAutoPlay = autoPlay
+            pendingStartSeconds = max(0, startSeconds)
+            hasAppliedInitialSeek = false
+            cuePauseGuardUntil = autoPlay ? .distantPast : Date().addingTimeInterval(4.5)
+
             let target: URL?
             if !videoID.isEmpty {
-                target = URL(string: "https://music.youtube.com/watch?v=\(videoID)")
+                let base = "https://music.youtube.com/watch?v=\(videoID)"
+                let withOffset = pendingStartSeconds > 0 ? "\(base)&t=\(Int(pendingStartSeconds.rounded()))s" : base
+                target = URL(string: withOffset)
             } else if !url.isEmpty {
                 target = URL(string: url)
             } else {
@@ -247,6 +280,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             }
 
         case .seek(let seconds):
+            hasAppliedInitialSeek = true
             evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.currentTime=\(seconds);}")
 
         case .setPlaybackRate(let rate):
@@ -331,6 +365,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
 
     private func performPlay() {
         pendingAutoPlay = true
+        cuePauseGuardUntil = .distantPast
         evaluate("""
         (() => {
           const mp = document.getElementById('movie_player');
@@ -340,6 +375,28 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         })();
         """)
         scheduleImmediateStatePoll()
+    }
+
+    private func enforceCuePausedState() {
+        let targetSeconds = pendingStartSeconds
+        evaluate("""
+        (() => {
+          const mp = document.getElementById('movie_player');
+          if (mp && typeof mp.pauseVideo === 'function') { mp.pauseVideo(); }
+          document.querySelectorAll('video, audio').forEach(el => {
+            try { el.pause(); } catch (_) {}
+          });
+          const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+          const desired = \(targetSeconds);
+          if (v && desired > 0) {
+            const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+            const target = dur > 0 ? Math.min(desired, Math.max(0, dur - 1)) : desired;
+            if (Math.abs(v.currentTime - target) > 0.8) {
+              try { v.currentTime = target; } catch (_) {}
+            }
+          }
+        })();
+        """)
     }
 
     private func performPause() {
@@ -406,14 +463,35 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
-            guard let self, self.pendingAutoPlay else { return }
-            self.performPlay()
-            // YouTube Music often attaches the media element just after
-            // navigation finishes, so retry once shortly afterwards.
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                guard let self, self.pendingAutoPlay else { return }
+            guard let self else { return }
+            if self.pendingAutoPlay {
+                if self.pendingStartSeconds > 0 && !self.hasAppliedInitialSeek {
+                    self.hasAppliedInitialSeek = true
+                    self.evaluate("""
+                    (() => {
+                      const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+                      const desired = \(self.pendingStartSeconds);
+                      if (v && desired > 0) {
+                        const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+                        const target = dur > 0 ? Math.min(desired, Math.max(0, dur - 1)) : desired;
+                        if (Math.abs(v.currentTime - target) > 0.8) { try { v.currentTime = target; } catch (_) {} }
+                      }
+                    })();
+                    """)
+                }
                 self.performPlay()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    guard let self, self.pendingAutoPlay else { return }
+                    self.performPlay()
+                }
+            } else if Date() < self.cuePauseGuardUntil {
+                self.enforceCuePausedState()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    guard let self, !self.pendingAutoPlay, Date() < self.cuePauseGuardUntil else { return }
+                    self.enforceCuePausedState()
+                }
             }
         }
     }

@@ -256,15 +256,18 @@ public final class SharedYTMusicWebStore: ObservableObject {
             const liveMeta = meta(root);
             const previewMedia = document.querySelector('video, audio');
             if (previewMedia && !previewMedia.paused) { previewMedia.pause(); }
-            window.webkit.messageHandlers.glassdeck.postMessage({
+            const payload = {
               action: 'load',
               deck,
-              autoPlay: Boolean(autoPlay),
               videoID: liveID,
               title: liveMeta.title,
               artist: liveMeta.artist,
               artworkURL: artwork(root)
-            });
+            };
+            if (typeof autoPlay === 'boolean') {
+              payload.autoPlay = autoPlay;
+            }
+            window.webkit.messageHandlers.glassdeck.postMessage(payload);
           }
 
           let ctxMenu = null;
@@ -357,11 +360,11 @@ public final class SharedYTMusicWebStore: ObservableObject {
                 const b = document.createElement('button');
                 b.className = spec.cls;
                 b.textContent = spec.label;
-                b.title = 'Load & Play on ' + spec.label;
+                b.title = 'Load (Cued) on ' + spec.label;
                 b.addEventListener('click', (e) => {
                   e.stopPropagation();
                   e.preventDefault();
-                  triggerLoad(spec.deck, root, true);
+                  triggerLoad(spec.deck, root, null);
                 });
                 wrap.appendChild(b);
               }
@@ -477,7 +480,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
             case "load":
                 guard let videoID = body["videoID"] as? String, !videoID.isEmpty else { return }
                 let deck: DeckID = (body["deck"] as? String) == "B" ? .b : .a
-                let autoPlay = (body["autoPlay"] as? Bool) ?? true
+                let autoPlay = body["autoPlay"] as? Bool
                 viewModel?.loadYouTubeTrack(
                     deck: deck,
                     videoID: videoID,
@@ -1080,7 +1083,7 @@ public struct LibraryDrawerView: View {
         guard let videoID = Self.videoID(from: pasteText) else { return }
         viewModel.loadYouTubeTrack(
             deck: deck, videoID: videoID, title: "YouTube Track", artist: "",
-            artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg", autoPlay: true
+            artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg", autoPlay: nil
         )
     }
 
@@ -1268,10 +1271,10 @@ public struct LibraryDrawerView: View {
         case .youtubeMusic(let videoID, _):
             viewModel.loadYouTubeTrack(
                 deck: deck, videoID: videoID, title: entry.track.title,
-                artist: entry.track.artist, artworkURL: entry.track.artworkURL, autoPlay: true
+                artist: entry.track.artist, artworkURL: entry.track.artworkURL, autoPlay: nil
             )
         case .localFile(let path):
-            viewModel.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path))
+            viewModel.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: nil)
         case .empty:
             break
         }

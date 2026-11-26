@@ -1,0 +1,112 @@
+import Foundation
+
+/// Persistent user-configurable studio playback, Auto-Mix, and FX bank settings.
+public struct StudioSettings: Codable, Sendable, Equatable {
+    public var defaultStartOffsetSeconds: Double
+    public var autoPlayOnLoad: Bool
+    public var autoMixFadeInSeconds: Double
+    public var autoMixCenterHoldSeconds: Double
+    public var autoMixFadeOutSeconds: Double
+    public var autoMixBassSwap: Bool
+    public var autoMixEchoTail: Bool
+    public var autoMixAutoPauseOutgoing: Bool
+    public var favoriteFXSlots: [DeckFXMode]
+
+    public var totalAutoMixSeconds: Double {
+        autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
+    }
+
+    public init(
+        defaultStartOffsetSeconds: Double = 7.0,
+        autoPlayOnLoad: Bool = false,
+        autoMixFadeInSeconds: Double = 4.5,
+        autoMixCenterHoldSeconds: Double = 2.0,
+        autoMixFadeOutSeconds: Double = 4.5,
+        autoMixBassSwap: Bool = true,
+        autoMixEchoTail: Bool = true,
+        autoMixAutoPauseOutgoing: Bool = true,
+        favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots
+    ) {
+        self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
+        self.autoPlayOnLoad = autoPlayOnLoad
+        self.autoMixFadeInSeconds = min(max(autoMixFadeInSeconds, 0.5), 12)
+        self.autoMixCenterHoldSeconds = min(max(autoMixCenterHoldSeconds, 0), 6)
+        self.autoMixFadeOutSeconds = min(max(autoMixFadeOutSeconds, 0.5), 12)
+        self.autoMixBassSwap = autoMixBassSwap
+        self.autoMixEchoTail = autoMixEchoTail
+        self.autoMixAutoPauseOutgoing = autoMixAutoPauseOutgoing
+        self.favoriteFXSlots = Self.normalizedSlots(favoriteFXSlots)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let startOffset = try c.decodeIfPresent(Double.self, forKey: .defaultStartOffsetSeconds) ?? 7.0
+        let autoPlay = try c.decodeIfPresent(Bool.self, forKey: .autoPlayOnLoad) ?? false
+        let fadeIn = try c.decodeIfPresent(Double.self, forKey: .autoMixFadeInSeconds) ?? 4.5
+        let hold = try c.decodeIfPresent(Double.self, forKey: .autoMixCenterHoldSeconds) ?? 2.0
+        let fadeOut = try c.decodeIfPresent(Double.self, forKey: .autoMixFadeOutSeconds) ?? 4.5
+        let bassSwap = try c.decodeIfPresent(Bool.self, forKey: .autoMixBassSwap) ?? true
+        let echoTail = try c.decodeIfPresent(Bool.self, forKey: .autoMixEchoTail) ?? true
+        let autoPause = try c.decodeIfPresent(Bool.self, forKey: .autoMixAutoPauseOutgoing) ?? true
+        let slots = try c.decodeIfPresent([DeckFXMode].self, forKey: .favoriteFXSlots) ?? DeckFXMode.defaultFavoriteSlots
+
+        self.init(
+            defaultStartOffsetSeconds: startOffset,
+            autoPlayOnLoad: autoPlay,
+            autoMixFadeInSeconds: fadeIn,
+            autoMixCenterHoldSeconds: hold,
+            autoMixFadeOutSeconds: fadeOut,
+            autoMixBassSwap: bassSwap,
+            autoMixEchoTail: echoTail,
+            autoMixAutoPauseOutgoing: autoPause,
+            favoriteFXSlots: slots
+        )
+    }
+
+    private static func normalizedSlots(_ raw: [DeckFXMode]) -> [DeckFXMode] {
+        var result = Array(raw.prefix(4))
+        for fallback in DeckFXMode.defaultFavoriteSlots where result.count < 4 {
+            result.append(fallback)
+        }
+        return result
+    }
+}
+
+/// Thread-safe JSON persistence store for `StudioSettings`.
+public final class StudioSettingsStore: @unchecked Sendable {
+    private let storageURL: URL
+    private let lock = NSLock()
+
+    public init(storageURL: URL? = nil) {
+        if let storageURL {
+            self.storageURL = storageURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.storageURL = appSupport
+                .appendingPathComponent("GlassDeck", isDirectory: true)
+                .appendingPathComponent("settings.json")
+        }
+    }
+
+    public func load() -> StudioSettings {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: storageURL),
+              let decoded = try? JSONDecoder().decode(StudioSettings.self, from: data) else {
+            return StudioSettings()
+        }
+        return decoded
+    }
+
+    public func save(_ settings: StudioSettings) {
+        lock.lock()
+        defer { lock.unlock() }
+        let dir = storageURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(settings) else { return }
+        try? data.write(to: storageURL, options: .atomic)
+    }
+}

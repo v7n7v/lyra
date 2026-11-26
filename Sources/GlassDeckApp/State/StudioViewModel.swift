@@ -95,6 +95,8 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isDraggingYouTubeTrack: Bool = false
     @Published public var draggedTrackTitle: String = ""
     @Published public var isYouTubeSignedIn: Bool = false
+    @Published public var settings: StudioSettings
+    @Published public var showSettings: Bool = false
 
     public let telemetry = TelemetryStore()
     public let midiController = CoreMIDIController()
@@ -102,6 +104,7 @@ public final class StudioViewModel: ObservableObject {
 
     private let engine = DualDeckAudioEngine()
     private let cueStore = CueStore()
+    private let settingsStore = StudioSettingsStore()
 
     private var serverA: DeckIPCServer?
     private var serverB: DeckIPCServer?
@@ -121,6 +124,7 @@ public final class StudioViewModel: ObservableObject {
     private var isStarted = false
 
     public init() {
+        self.settings = settingsStore.load()
         midiController.onControlChange = { [weak self] target, value in
             Task { @MainActor [weak self] in
                 self?.handleMIDIControl(target, value: value)
@@ -476,9 +480,45 @@ public final class StudioViewModel: ObservableObject {
         }
     }
 
+    // MARK: Settings & 20-FX Slot Bank
+
+    public func updateSettings(_ mutate: (inout StudioSettings) -> Void) {
+        mutate(&settings)
+        if settings.favoriteFXSlots.count != 4 {
+            var normalized = Array(settings.favoriteFXSlots.prefix(4))
+            for fallback in DeckFXMode.defaultFavoriteSlots where normalized.count < 4 {
+                normalized.append(fallback)
+            }
+            settings.favoriteFXSlots = normalized
+        }
+        settingsStore.save(settings)
+    }
+
+    public func setFXSlot(index: Int, mode: DeckFXMode) {
+        guard index >= 0, index < 4 else { return }
+        updateSettings { s in
+            s.favoriteFXSlots[index] = mode
+        }
+    }
+
+    public func selectFXSlot(deck: DeckID, slotIndex: Int) {
+        let slots = settings.favoriteFXSlots
+        guard slotIndex >= 0, slotIndex < slots.count else { return }
+        let mode = slots[slotIndex]
+        updateDeckParams(deck) { params in
+            if params.fxMode == mode && !params.fxEnabled {
+                params.fxEnabled = true
+            } else {
+                params.fxMode = mode
+            }
+        }
+    }
+
     // MARK: Loading tracks
 
-    public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool = false) {
+    public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil) {
+        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let startOffset = max(0, settings.defaultStartOffsetSeconds)
         let url = "https://music.youtube.com/watch?v=\(videoID)"
         let track = TrackMetadata(
             id: videoID.isEmpty ? url : videoID,
@@ -489,17 +529,20 @@ public final class StudioViewModel: ObservableObject {
         )
         engine.localPlayer(for: deck).unload()
         engine.setDeckMode(deck, isLocal: false)
+        if shouldAutoPlay {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+        }
         modifyDeck(deck) { state in
             state.track = track
-            state.currentTime = 0
-            state.isPlaying = autoPlay
+            state.currentTime = startOffset
+            state.isPlaying = shouldAutoPlay
             state.localOverview = nil
             state.hotCues = [:]
             state.manualBPM = nil
         }
         applyStoredMemory(for: deck, trackID: track.id)
         engine.updateDeckParams(deck, deckState(deck).params)
-        server(for: deck)?.send(.loadYouTube(videoID: videoID, url: url, autoPlay: autoPlay))
+        server(for: deck)?.send(.loadYouTube(videoID: videoID, url: url, autoPlay: shouldAutoPlay, startSeconds: startOffset))
         let tappedIDs = engine.tappedObjectIDs(for: deck)
         let tapAlive = engine.isTapActive(for: deck)
             && !tappedIDs.isEmpty
@@ -509,8 +552,10 @@ public final class StudioViewModel: ObservableObject {
         }
         cueStore.recordHistory(deck: deck, track: track)
         history = cueStore.recentHistory(limit: 100)
-        statusMessage = "Deck \(deck.rawValue): \(title)"
-        if autoPlay {
+        statusMessage = shouldAutoPlay
+            ? "Deck \(deck.rawValue): \(title)"
+            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(title)"
+        if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
     }
@@ -541,7 +586,7 @@ public final class StudioViewModel: ObservableObject {
                         title: title,
                         artist: artist,
                         artworkURL: artworkURL,
-                        autoPlay: false
+                        autoPlay: nil
                     )
                     isDraggingYouTubeTrack = false
                     draggedTrackTitle = ""
@@ -556,7 +601,7 @@ public final class StudioViewModel: ObservableObject {
                     title: "YouTube Track",
                     artist: "",
                     artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
-                    autoPlay: false
+                    autoPlay: nil
                 )
                 isDraggingYouTubeTrack = false
                 draggedTrackTitle = ""
@@ -587,9 +632,15 @@ public final class StudioViewModel: ObservableObject {
         return nil
     }
 
-    public func loadLocalFile(deck: DeckID, url: URL) {
+    public func loadLocalFile(deck: DeckID, url: URL, autoPlay: Bool? = nil) {
         do {
             let overview = try engine.loadLocalTrack(deck: deck, url: url)
+            let startOffset = min(max(0, settings.defaultStartOffsetSeconds), max(0, overview.duration - 1.0))
+            let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+            let player = engine.localPlayer(for: deck)
+            player.seek(to: startOffset)
+            player.isPlaying = shouldAutoPlay
+
             let track = TrackMetadata(
                 id: url.path,
                 title: overview.title,
@@ -602,8 +653,8 @@ public final class StudioViewModel: ObservableObject {
                 state.track = track
                 state.localOverview = overview
                 state.duration = overview.duration
-                state.currentTime = 0
-                state.isPlaying = false
+                state.currentTime = startOffset
+                state.isPlaying = shouldAutoPlay
                 state.isTapActive = false
                 state.hotCues = [:]
                 state.manualBPM = nil
@@ -612,10 +663,20 @@ public final class StudioViewModel: ObservableObject {
             engine.updateDeckParams(deck, deckState(deck).params)
             cueStore.recordHistory(deck: deck, track: track)
             history = cueStore.recentHistory(limit: 100)
-            statusMessage = "Deck \(deck.rawValue): \(overview.title)"
+            statusMessage = shouldAutoPlay
+                ? "Deck \(deck.rawValue): \(overview.title)"
+                : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(overview.title)"
+            if shouldAutoPlay {
+                updateCastMetadataIfActive(for: deck)
+            }
         } catch {
             statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
         }
+    }
+
+    private static func formatSeconds(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
     public func addLocalFiles(_ urls: [URL]) {
@@ -737,7 +798,7 @@ public final class StudioViewModel: ObservableObject {
         }
     }
 
-    // MARK: Auto transition
+    // MARK: 3-Phase Plateau Auto Transition
 
     public func triggerSmartAutoTransition() {
         guard !isAutoTransitioning else { return }
@@ -747,11 +808,20 @@ public final class StudioViewModel: ObservableObject {
         let targetCrossfader: Float = outgoing == .a ? 1.0 : -1.0
         let originalOutgoing = deckState(outgoing).params
         let originalIncoming = deckState(incoming).params
-        let duration = max(1.0, autoTransitionDuration)
+
+        let fadeIn = max(0.5, settings.autoMixFadeInSeconds)
+        let hold = max(0.0, settings.autoMixCenterHoldSeconds)
+        let fadeOut = max(0.5, settings.autoMixFadeOutSeconds)
+        let totalMix = fadeIn + hold + fadeOut
         let restoreDuration = 0.8
+        let bassSwap = settings.autoMixBassSwap
+        let echoTail = settings.autoMixEchoTail
+        let autoPauseOutgoing = settings.autoMixAutoPauseOutgoing
 
         isAutoTransitioning = true
         autoTransitionProgress = 0
+        activeStuntLabel = "AUTO-MIX • BLENDING"
+        statusMessage = "Auto-Mix blending into center..."
 
         // Start the incoming deck if it is loaded but paused.
         if let incomingTrack = deckState(incoming).track, incomingTrack.source != .empty,
@@ -760,52 +830,114 @@ public final class StudioViewModel: ObservableObject {
                 engine.localPlayer(for: incoming).isPlaying = true
                 modifyDeck(incoming) { $0.isPlaying = true }
             } else {
+                transportGraceUntil[incoming] = Date().addingTimeInterval(0.6)
                 server(for: incoming)?.send(.play)
                 modifyDeck(incoming) { $0.isPlaying = true }
             }
+            updateCastMetadataIfActive(for: incoming)
         }
 
         autoTransitionTask?.cancel()
         autoTransitionTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let start = Date()
+            var didPauseOutgoing = false
 
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(start)
-                if elapsed >= duration + restoreDuration { break }
+                if elapsed >= totalMix + restoreDuration { break }
 
-                if elapsed <= duration {
-                    let raw = min(1, elapsed / duration)
-                    let eased = raw * raw * (3 - 2 * raw) // smoothstep
-                    self.autoTransitionProgress = raw
-                    self.updateMasterParams { params in
-                        params.crossfader = startCrossfader
-                            + (targetCrossfader - startCrossfader) * Float(eased)
+                if elapsed <= fadeIn {
+                    // Phase 1: Fade smoothly into dead center (0.0).
+                    let raw = min(1, elapsed / fadeIn)
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    self.autoTransitionProgress = elapsed / totalMix
+                    if self.activeStuntLabel != "AUTO-MIX • BLENDING" {
+                        self.activeStuntLabel = "AUTO-MIX • BLENDING"
                     }
-                    // Progressive bass swap: outgoing low dies, incoming low rises.
-                    self.updateDeckParams(outgoing) { params in
-                        params.eqLow = originalOutgoing.eqLow * Float(1 - eased)
-                        // Subtle echo-out tail in the final third.
-                        if raw > 0.66 {
-                            params.fxEnabled = true
-                            params.fxWet = originalOutgoing.fxWet
-                                + Float((raw - 0.66) / 0.34) * 0.45
+                    self.updateMasterParams { params in
+                        params.crossfader = startCrossfader + (0.0 - startCrossfader) * eased
+                    }
+                    if bassSwap {
+                        self.updateDeckParams(outgoing) { params in
+                            params.eqLow = originalOutgoing.eqLow * (1.0 - 0.20 * eased)
+                        }
+                        self.updateDeckParams(incoming) { params in
+                            params.eqLow = originalIncoming.eqLow * (0.45 * eased)
                         }
                     }
-                    self.updateDeckParams(incoming) { params in
-                        params.eqLow = originalIncoming.eqLow * Float(eased)
+                } else if elapsed <= fadeIn + hold {
+                    // Phase 2: Hold steady at 0.0 center 50/50 blend while crossing bass over.
+                    let raw = hold > 0 ? min(1, (elapsed - fadeIn) / hold) : 1.0
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    self.autoTransitionProgress = elapsed / totalMix
+                    if self.activeStuntLabel != "AUTO-MIX • CENTER HOLD" {
+                        self.activeStuntLabel = "AUTO-MIX • CENTER HOLD"
+                        self.statusMessage = "Auto-Mix holding 50/50 blend in center..."
+                    }
+                    self.updateMasterParams { $0.crossfader = 0.0 }
+                    if bassSwap {
+                        self.updateDeckParams(outgoing) { params in
+                            params.eqLow = originalOutgoing.eqLow * (0.80 - 0.55 * eased)
+                        }
+                        self.updateDeckParams(incoming) { params in
+                            params.eqLow = originalIncoming.eqLow * (0.45 + 0.50 * eased)
+                        }
+                    }
+                } else if elapsed <= totalMix {
+                    // Phase 3: Smooth glide from center 0.0 to incoming deck.
+                    let raw = min(1, (elapsed - fadeIn - hold) / fadeOut)
+                    let eased = Float(raw * raw * (3 - 2 * raw))
+                    self.autoTransitionProgress = elapsed / totalMix
+                    if self.activeStuntLabel != "AUTO-MIX • COMPLETING" {
+                        self.activeStuntLabel = "AUTO-MIX • COMPLETING"
+                        self.statusMessage = "Auto-Mix gliding to Deck \(incoming.rawValue)..."
+                    }
+                    self.updateMasterParams { params in
+                        params.crossfader = 0.0 + targetCrossfader * eased
+                    }
+                    self.updateDeckParams(outgoing) { params in
+                        if bassSwap {
+                            params.eqLow = originalOutgoing.eqLow * (0.25 * (1.0 - eased))
+                        }
+                        if echoTail && raw > 0.35 {
+                            let tailT = Float((raw - 0.35) / 0.65)
+                            params.fxMode = .echoOut
+                            params.fxEnabled = true
+                            params.fxWet = min(1.0, originalOutgoing.fxWet + tailT * 0.45)
+                        }
+                    }
+                    if bassSwap {
+                        self.updateDeckParams(incoming) { params in
+                            params.eqLow = originalIncoming.eqLow * (0.95 + 0.05 * eased)
+                        }
                     }
                 } else {
-                    // Restore phase: bring the (now silent) outgoing deck's
-                    // EQ/FX back to their originals over `restoreDuration`.
-                    let raw = min(1, (elapsed - duration) / restoreDuration)
+                    // Restore phase: pause outgoing deck if enabled, and restore EQ/FX cleanly.
+                    if autoPauseOutgoing && !didPauseOutgoing {
+                        didPauseOutgoing = true
+                        if self.deckState(outgoing).isPlaying {
+                            if self.deckState(outgoing).isLocalMode {
+                                self.engine.localPlayer(for: outgoing).isPlaying = false
+                                self.modifyDeck(outgoing) { $0.isPlaying = false }
+                            } else {
+                                self.transportGraceUntil[outgoing] = Date().addingTimeInterval(0.6)
+                                self.server(for: outgoing)?.send(.pause)
+                                self.modifyDeck(outgoing) { $0.isPlaying = false }
+                            }
+                        }
+                    }
+                    let raw = min(1, (elapsed - totalMix) / restoreDuration)
                     let eased = Float(raw * raw * (3 - 2 * raw))
-                    let tailWet = originalOutgoing.fxWet + 0.45
+                    let peakTailWet = min(1.0, originalOutgoing.fxWet + (echoTail ? 0.45 : 0))
                     self.updateDeckParams(outgoing) { params in
                         params.eqLow = originalOutgoing.eqLow * eased
-                        params.fxWet = tailWet * (1 - eased) + originalOutgoing.fxWet * eased
-                        if raw >= 1 {
-                            params.fxEnabled = originalOutgoing.fxEnabled
+                        if echoTail {
+                            params.fxWet = peakTailWet * (1 - eased) + originalOutgoing.fxWet * eased
+                            if raw >= 1 {
+                                params.fxMode = originalOutgoing.fxMode
+                                params.fxEnabled = originalOutgoing.fxEnabled
+                            }
                         }
                     }
                     self.updateDeckParams(incoming) { params in
@@ -824,13 +956,16 @@ public final class StudioViewModel: ObservableObject {
             self.updateMasterParams { $0.crossfader = targetCrossfader }
             self.updateDeckParams(outgoing) { params in
                 params.eqLow = originalOutgoing.eqLow
+                params.fxMode = originalOutgoing.fxMode
                 params.fxWet = originalOutgoing.fxWet
                 params.fxEnabled = originalOutgoing.fxEnabled
             }
             self.updateDeckParams(incoming) { $0.eqLow = originalIncoming.eqLow }
             self.autoTransitionProgress = 1
             self.isAutoTransitioning = false
+            self.activeStuntLabel = nil
             self.autoTransitionTask = nil
+            self.statusMessage = "Auto-Mix complete — Deck \(incoming.rawValue) on air"
         }
     }
 

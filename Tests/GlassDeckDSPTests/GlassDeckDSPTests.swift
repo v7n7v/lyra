@@ -480,4 +480,83 @@ final class GlassDeckDSPTests: XCTestCase {
         XCTAssertEqual(sampleRate, 48000)
         XCTAssertEqual(bitsPerSample, 16)
     }
+
+    // MARK: - 20 Studio FX & StudioSettingsStore
+
+    func testAll20StudioFXProduceFiniteNonNaNAudio() {
+        XCTAssertEqual(DeckFXMode.allCases.count, 20)
+        let frames = 48000
+        var dryL = [Float](repeating: 0, count: frames)
+        var dryR = [Float](repeating: 0, count: frames)
+        for i in 0..<frames {
+            let t = Double(i) / 48000.0
+            let v = 0.25 * Float(sin(2.0 * Double.pi * 80.0 * t))
+                + 0.30 * Float(sin(2.0 * Double.pi * 440.0 * t))
+                + 0.15 * Float(sin(2.0 * Double.pi * 3000.0 * t))
+            dryL[i] = v
+            dryR[i] = v * 0.9
+        }
+
+        for mode in DeckFXMode.allCases {
+            let unit = DeckFXUnit(sampleRate: 48000)
+            var l = dryL
+            var r = dryR
+            l.withUnsafeMutableBufferPointer { lp in
+                r.withUnsafeMutableBufferPointer { rp in
+                    unit.processBuffer(
+                        left: lp.baseAddress!,
+                        right: rp.baseAddress!,
+                        frameCount: frames,
+                        mode: mode,
+                        wet: 0.75,
+                        enabled: true,
+                        bpm: 124,
+                        beatFraction: 0.5
+                    )
+                }
+            }
+            XCTAssertTrue(l.allSatisfy { $0.isFinite }, "Non-finite L for \(mode.rawValue)")
+            XCTAssertTrue(r.allSatisfy { $0.isFinite }, "Non-finite R for \(mode.rawValue)")
+            var maxDiff: Float = 0
+            for i in 0..<frames {
+                maxDiff = max(maxDiff, abs(l[i] - dryL[i]), abs(r[i] - dryR[i]))
+            }
+            XCTAssertGreaterThan(maxDiff, 1e-3, "Wet output did not differ from dry for \(mode.rawValue)")
+        }
+    }
+
+    func testStudioSettingsPersistenceRoundtrip() {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glassdeck-settings-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let defaults = StudioSettings()
+        XCTAssertEqual(defaults.defaultStartOffsetSeconds, 7.0, accuracy: 1e-6)
+        XCTAssertFalse(defaults.autoPlayOnLoad)
+        XCTAssertEqual(defaults.autoMixFadeInSeconds, 4.5, accuracy: 1e-6)
+        XCTAssertEqual(defaults.autoMixCenterHoldSeconds, 2.0, accuracy: 1e-6)
+        XCTAssertEqual(defaults.autoMixFadeOutSeconds, 4.5, accuracy: 1e-6)
+        XCTAssertEqual(defaults.favoriteFXSlots.count, 4)
+
+        let custom = StudioSettings(
+            defaultStartOffsetSeconds: 12.5,
+            autoPlayOnLoad: false,
+            autoMixFadeInSeconds: 5.0,
+            autoMixCenterHoldSeconds: 3.0,
+            autoMixFadeOutSeconds: 5.0,
+            autoMixBassSwap: true,
+            autoMixEchoTail: false,
+            autoMixAutoPauseOutgoing: true,
+            favoriteFXSlots: [.tapeDelay, .phaser, .spiral, .overdrive]
+        )
+
+        let store1 = StudioSettingsStore(storageURL: tempURL)
+        store1.save(custom)
+
+        let store2 = StudioSettingsStore(storageURL: tempURL)
+        let loaded = store2.load()
+        XCTAssertEqual(loaded, custom)
+        XCTAssertEqual(loaded.totalAutoMixSeconds, 13.0, accuracy: 1e-6)
+        XCTAssertEqual(loaded.favoriteFXSlots, [.tapeDelay, .phaser, .spiral, .overdrive])
+    }
 }

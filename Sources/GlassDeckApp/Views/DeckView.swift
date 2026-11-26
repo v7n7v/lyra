@@ -24,6 +24,8 @@ public struct DeckView: View {
     @State private var platterPhysics = PlatterPhysicsState()
     @State private var isPlatterCoasting: Bool = false
     @State private var coastStopTask: Task<Void, Never>? = nil
+    @State private var showAllFXPopover: Bool = false
+    @State private var popoverTargetSlot: Int = 0
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
         case fxRack = "FX"
@@ -850,42 +852,70 @@ public struct DeckView: View {
     private var fxRackStrip: some View {
         let trayShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let toggleShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let rawSlots = viewModel.settings.favoriteFXSlots
+        let slots = rawSlots.count >= 4 ? Array(rawSlots.prefix(4)) : DeckFXMode.defaultFavoriteSlots
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("FX", selection: Binding(
-                    get: { params.fxMode },
-                    set: { newMode in viewModel.updateDeckParams(deck) { $0.fxMode = newMode } }
-                )) {
-                    ForEach(DeckFXMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
+                HStack(spacing: 5) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        fxSlotButton(idx: idx, mode: slots[idx])
                     }
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 128)
 
                 HStack(spacing: 6) {
-                    ForEach([(0.5, "½"), (0.75, "¾"), (1.0, "1")], id: \.0) { fraction, label in
-                        let isSelected = params.fxBeatFraction == fraction
-                        Button {
-                            viewModel.updateDeckParams(deck) { $0.fxBeatFraction = fraction }
-                        } label: {
-                            Text(label)
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
-                                .frame(width: 38, height: 38)
-                                .liquidGlassPill(
-                                    tint: isSelected ? fxAccent.opacity(0.24) : nil,
-                                    interactive: true
-                                )
+                    HStack(spacing: 5) {
+                        ForEach([(0.5, "½"), (0.75, "¾"), (1.0, "1")], id: \.0) { fraction, label in
+                            let isSelected = params.fxBeatFraction == fraction
+                            Button {
+                                viewModel.updateDeckParams(deck) { $0.fxBeatFraction = fraction }
+                            } label: {
+                                Text(label)
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
+                                    .frame(width: 34, height: 34)
+                                    .liquidGlassPill(
+                                        tint: isSelected ? fxAccent.opacity(0.24) : nil,
+                                        interactive: true
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+
+                    Spacer(minLength: 2)
+
+                    Button {
+                        if let matchIdx = slots.firstIndex(of: params.fxMode) {
+                            popoverTargetSlot = matchIdx
+                        }
+                        showAllFXPopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.grid.2x2")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("20 FX")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .liquidGlassPill(tint: nil, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showAllFXPopover, arrowEdge: .top) {
+                        AllStudioFXPopover(
+                            deck: deck,
+                            viewModel: viewModel,
+                            targetSlot: $popoverTargetSlot,
+                            fxAccent: fxAccent,
+                            onDismiss: { showAllFXPopover = false }
+                        )
+                    }
+                    .help("Browse all 20 Studio Effects and customize your 4 slots")
                 }
             }
-
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity)
 
             GlassKnob(
                 title: "WET",
@@ -900,15 +930,13 @@ public struct DeckView: View {
                 size: 52
             )
 
-            Spacer(minLength: 4)
-
             Button {
                 viewModel.updateDeckParams(deck) { $0.fxEnabled.toggle() }
             } label: {
                 Text(params.fxEnabled ? "FX ON" : "FX OFF")
                     .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundStyle(params.fxEnabled ? Color.black : Color.white)
-                    .frame(width: 84, height: 50)
+                    .frame(width: 76, height: 50)
                     .background(
                         params.fxEnabled ? Color.white.opacity(0.92) : Color.clear,
                         in: toggleShape
@@ -922,7 +950,7 @@ public struct DeckView: View {
                     .allowsHitTesting(false)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.20), in: trayShape)
         .overlay {
@@ -930,6 +958,60 @@ public struct DeckView: View {
                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
+    }
+
+    private func fxSlotButton(idx: Int, mode: DeckFXMode) -> some View {
+        let isSelected = params.fxMode == mode
+        let slotShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let fillAlpha: Double = isSelected ? (params.fxEnabled ? 0.22 : 0.14) : 0.0
+        let borderColor: Color = isSelected
+            ? (params.fxEnabled ? fxAccent.opacity(0.85) : Color.white.opacity(0.55))
+            : Color.white.opacity(0.16)
+        let labelColor: Color = isSelected ? .white : Color.white.opacity(0.76)
+
+        return Button {
+            if params.fxMode != mode {
+                viewModel.selectFXSlot(deck: deck, slotIndex: idx)
+            } else if !params.fxEnabled {
+                viewModel.updateDeckParams(deck) { $0.fxEnabled = true }
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: mode.symbolName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? fxAccent : Color.white.opacity(0.75))
+                Text(mode.shortName)
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46)
+            .background(Color.white.opacity(fillAlpha), in: slotShape)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: slotShape)
+        .overlay {
+            slotShape
+                .strokeBorder(borderColor, lineWidth: isSelected ? 1.0 : 0.7)
+                .allowsHitTesting(false)
+        }
+        .contextMenu {
+            ForEach(DeckFXCategory.allCases, id: \.self) { category in
+                Menu(category.rawValue) {
+                    ForEach(DeckFXMode.allCases.filter { $0.category == category }, id: \.self) { fx in
+                        Button {
+                            viewModel.setFXSlot(index: idx, mode: fx)
+                            viewModel.selectFXSlot(deck: deck, slotIndex: idx)
+                        } label: {
+                            Label(fx.rawValue, systemImage: fx.symbolName)
+                        }
+                    }
+                }
+            }
+        }
+        .help("\(mode.rawValue) (right-click to swap with any of 20 Studio FX)")
     }
 
     // MARK: - Helpers
@@ -1173,6 +1255,98 @@ private struct PlatterBezelTelemetryHost: View {
         }
         .frame(width: platterSize, height: platterSize)
         .allowsHitTesting(false)
+    }
+}
+
+@MainActor
+private struct AllStudioFXPopover: View {
+    let deck: DeckID
+    @ObservedObject var viewModel: StudioViewModel
+    @Binding var targetSlot: Int
+    let fxAccent: Color
+    let onDismiss: () -> Void
+
+    private var slots: [DeckFXMode] {
+        let raw = viewModel.settings.favoriteFXSlots
+        return raw.count >= 4 ? Array(raw.prefix(4)) : DeckFXMode.defaultFavoriteSlots
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Studio FX Bank (20 Effects)", systemImage: "sparkles")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                Spacer()
+                Button("Done") { onDismiss() }
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .liquidGlassPill(tint: nil, interactive: true)
+                    .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 6) {
+                Text("Assign to:")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ForEach(0..<4, id: \.self) { idx in
+                    let active = targetSlot == idx
+                    Button {
+                        targetSlot = idx
+                    } label: {
+                        Text("Slot \(idx + 1) · \(slots[idx].shortName)")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.70))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .liquidGlassPill(tint: active ? fxAccent.opacity(0.26) : nil, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(DeckFXCategory.allCases, id: \.self) { category in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(category.rawValue.uppercased())
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .tracking(0.8)
+                                .foregroundStyle(.secondary)
+
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 122), spacing: 6)], spacing: 6) {
+                                ForEach(DeckFXMode.allCases.filter { $0.category == category }, id: \.self) { fx in
+                                    let isAssigned = slots[min(max(targetSlot, 0), 3)] == fx
+                                    Button {
+                                        viewModel.setFXSlot(index: targetSlot, mode: fx)
+                                        viewModel.selectFXSlot(deck: deck, slotIndex: targetSlot)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: fx.symbolName)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(isAssigned ? fxAccent : Color.white.opacity(0.75))
+                                            Text(fx.rawValue)
+                                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 7)
+                                        .liquidGlassPill(tint: isAssigned ? fxAccent.opacity(0.24) : nil, interactive: true)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+        }
+        .padding(14)
+        .frame(width: 450)
+        .liquidGlassCard(tint: nil, cornerRadius: 20)
     }
 }
 

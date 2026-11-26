@@ -68,6 +68,9 @@ public struct MainConsoleView: View {
         }
         .frame(minWidth: 1320, minHeight: 840)
         .background(shortcutButtons)
+        .sheet(isPresented: $viewModel.showSettings) {
+            StudioSettingsView(viewModel: viewModel)
+        }
     }
 
     // MARK: - Full-Height YT Music Sign-In & Crate Sheet
@@ -177,6 +180,17 @@ public struct MainConsoleView: View {
             }
             .buttonStyle(.plain)
             .liquidGlassPill(tint: viewModel.isCompactMode ? Color.white.opacity(0.14) : nil, interactive: true)
+
+            Button {
+                viewModel.showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .liquidGlassPill(tint: nil, interactive: true)
+            .help("Studio Settings (Cmd+,)")
         }
         .padding(.horizontal, 14)
         .frame(height: 50)
@@ -234,6 +248,10 @@ public struct MainConsoleView: View {
                 }
             }
             .keyboardShortcut(.escape, modifiers: [])
+            Button("") {
+                viewModel.showSettings.toggle()
+            }
+            .keyboardShortcut(",", modifiers: [.command])
         }
         .opacity(0)
         .frame(width: 0, height: 0)

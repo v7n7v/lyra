@@ -110,11 +110,107 @@ public enum CrossfaderCurve: String, Codable, CaseIterable, Sendable {
     case sharpCut = "Cut"
 }
 
-/// FX modes per deck.
-public enum DeckFXMode: String, Codable, CaseIterable, Sendable {
+/// FX category groupings for the 20 studio effects.
+public enum DeckFXCategory: String, CaseIterable, Sendable {
+    case timeSpace = "Time & Space"
+    case rhythmic = "Rhythmic"
+    case modulation = "Modulation"
+    case clubPower = "Club Power"
+}
+
+/// 20 studio DJ FX modes per deck.
+public enum DeckFXMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    // Time & Space
     case echoOut = "Echo Out"
+    case tapeDelay = "Tape Delay"
+    case dubDelay = "Dub Delay"
     case reverb = "Space Verb"
+    case darkHall = "Dark Hall"
+    // Rhythmic
     case gate = "Beat Gate"
+    case beatRepeat = "Beat Repeat"
+    case autoPan = "Auto-Pan"
+    case tremolo = "Tremolo"
+    case spiral = "Spiral"
+    // Modulation
+    case flanger = "Jet Flanger"
+    case phaser = "Phaser"
+    case chorus = "Lush Chorus"
+    case vinylWarmth = "Vinyl Warmth"
+    case radioFilter = "Radio Lo-Fi"
+    // Club Power
+    case bitCrush = "Bit Crusher"
+    case overdrive = "Tube Drive"
+    case subBoost = "Sub Punch"
+    case noiseSweep = "White Riser"
+    case hpWash = "Wash Out"
+
+    public var id: String { rawValue }
+
+    public var category: DeckFXCategory {
+        switch self {
+        case .echoOut, .tapeDelay, .dubDelay, .reverb, .darkHall:
+            return .timeSpace
+        case .gate, .beatRepeat, .autoPan, .tremolo, .spiral:
+            return .rhythmic
+        case .flanger, .phaser, .chorus, .vinylWarmth, .radioFilter:
+            return .modulation
+        case .bitCrush, .overdrive, .subBoost, .noiseSweep, .hpWash:
+            return .clubPower
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .echoOut: return "Echo"
+        case .tapeDelay: return "Tape"
+        case .dubDelay: return "Dub"
+        case .reverb: return "Verb"
+        case .darkHall: return "Hall"
+        case .gate: return "Gate"
+        case .beatRepeat: return "Repeat"
+        case .autoPan: return "Pan"
+        case .tremolo: return "Trem"
+        case .spiral: return "Spiral"
+        case .flanger: return "Flange"
+        case .phaser: return "Phase"
+        case .chorus: return "Chorus"
+        case .vinylWarmth: return "Vinyl"
+        case .radioFilter: return "Radio"
+        case .bitCrush: return "Crush"
+        case .overdrive: return "Drive"
+        case .subBoost: return "Sub"
+        case .noiseSweep: return "Riser"
+        case .hpWash: return "Wash"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .echoOut: return "waveform.path"
+        case .tapeDelay: return "recordingtape"
+        case .dubDelay: return "dot.radiowaves.left.and.right"
+        case .reverb: return "sparkles"
+        case .darkHall: return "moon.stars"
+        case .gate: return "square.grid.3x1.below.line.grid.1x2"
+        case .beatRepeat: return "repeat"
+        case .autoPan: return "arrow.left.and.right"
+        case .tremolo: return "waveform.badge.magnifyingglass"
+        case .spiral: return "hurricane"
+        case .flanger: return "airplane"
+        case .phaser: return "circle.hexagongrid"
+        case .chorus: return "music.note.list"
+        case .vinylWarmth: return "opticaldisc"
+        case .radioFilter: return "radio"
+        case .bitCrush: return "square.grid.2x2"
+        case .overdrive: return "flame"
+        case .subBoost: return "speaker.wave.3"
+        case .noiseSweep: return "wind"
+        case .hpWash: return "drop"
+        }
+    }
+
+    public static let defaultFavoriteSlots: [DeckFXMode] = [.echoOut, .flanger, .beatRepeat, .hpWash]
 }
 
 /// Single RGB frequency-colored waveform slice (0...1 normalized).
@@ -169,7 +265,7 @@ public struct DeckMeterSnapshot: Sendable, Equatable {
 
 /// Command sent from GlassDeckApp -> GlassDeckAgent over IPC.
 public enum AgentCommand: Codable, Sendable, Equatable {
-    case loadYouTube(videoID: String, url: String, autoPlay: Bool)
+    case loadYouTube(videoID: String, url: String, autoPlay: Bool, startSeconds: Double)
     case play
     case pause
     case togglePlayPause

@@ -247,14 +247,20 @@ public struct MixerCenterView: View {
 
                 Spacer()
 
-                Picker("Auto-Mix Duration", selection: $viewModel.autoTransitionDuration) {
-                    Text("4s").tag(4.0)
-                    Text("6s").tag(6.0)
-                    Text("8s").tag(8.0)
+                Button {
+                    viewModel.showSettings = true
+                } label: {
+                    let s = viewModel.settings
+                    Text("\(Self.fmtDuration(s.autoMixFadeInSeconds)) · \(Self.fmtDuration(s.autoMixCenterHoldSeconds)) hold · \(Self.fmtDuration(s.autoMixFadeOutSeconds))")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 118)
+                .buttonStyle(.plain)
+                .liquidGlassPill(tint: nil, interactive: true)
+                .help("Configure 3-Phase Auto-Mix Curve in Studio Settings")
             }
 
             crossfader
@@ -403,6 +409,12 @@ public struct MixerCenterView: View {
         }
         .buttonStyle(.plain)
         .liquidGlassPill(tint: nil, interactive: true)
+    }
+
+    private static func fmtDuration(_ seconds: Double) -> String {
+        seconds.truncatingRemainder(dividingBy: 1) == 0
+            ? "\(Int(seconds))s"
+            : String(format: "%.1fs", seconds)
     }
 }
 
