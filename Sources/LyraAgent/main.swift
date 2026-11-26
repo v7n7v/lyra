@@ -15,8 +15,14 @@ private func deckFromArguments() -> DeckID {
 
 // MARK: - Agent controller
 
+/// One deck's web player. Hosts YouTube Music (the shipped path, kept byte-for-byte in behaviour) or any other
+/// `StreamingService` through its `ServiceAdapter` (Phase D). The helper stays on its current service and only
+/// navigates when a load asks for another one. Security rules that hold for every service:
+///  - main-frame navigation is limited to the current service's allow-list (`allowsNavigation`);
+///  - pop-ups exist only while the helper window is visible (an explicit sign-in) and are allow-listed;
+///  - cookies and web storage are never logged, and audio is never written anywhere.
 @MainActor
-final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDelegate {
+final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSApplicationDelegate {
     let deck: DeckID
 
     private let webView: WKWebView
@@ -35,6 +41,41 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     private var lastPlaybackSignature = ""
     private var activityToken: NSObjectProtocol?
 
+    // MARK: Phase D state
+
+    /// The service whose page the helper is on (or heading to). Starts on YouTube Music.
+    private var currentService: StreamingService = .youtubeMusic
+    private let youTube = YouTubeAdapter()
+    /// The loaded track's ID on `currentService` (non-YouTube; YouTube reports the page's `v=` parameter).
+    private var loadedTrackID: String?
+    /// Bumped by every load / sign-in so late async work (seek, self-test, metadata) can tell it is stale.
+    private var loadToken = 0
+    /// A non-YouTube navigation is under way: run `pendingAfterLoadScript` and the post-load steps at didFinish.
+    private var streamPostLoadPending = false
+    private var pendingAfterLoadScript: String?
+    private var streamSeeksIssued = 0
+    /// Volume the page's media element is held at for non-YouTube services (1.0: level stays in Lyra's mixer).
+    private var streamVolume = 1.0
+    private var lastVolumeEnforce: Date = .distantPast
+
+    private struct StreamMetadata {
+        var title = ""
+        var artist = ""
+        var artworkURL: String?
+        var duration: Double = 0
+    }
+    private var streamMeta = StreamMetadata()
+    private var lastMetaFetch: Date = .distantPast
+    private var metaInFlight = false
+
+    /// Web-storage restore scripts per service, keyed by origin (see `SessionSync`). Held in memory only.
+    private var storageScripts: [StreamingService: [String: String]] = [:]
+
+    private var signInActive = false
+    private var signInToken = 0
+
+    private var popups: [ObjectIdentifier: (webView: WKWebView, window: NSWindow)] = [:]
+
     init(deck: DeckID) {
         self.deck = deck
         self.activityToken = ProcessInfo.processInfo.beginActivity(
@@ -47,10 +88,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         configuration.allowsAirPlayForMediaPlayback = false
         configuration.websiteDataStore = WKWebsiteDataStore.default()
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
-        if Self.isSpike(deck) {
-            configuration.userContentController.addUserScript(WKUserScript(
-                source: Self.spikeMediaTracker, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
+        // Records every audio/video element the page creates or plays (Spotify's is never in the DOM).
+        configuration.userContentController.addUserScript(Self.mediaTrackerScript)
 
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 640, height: 480),
@@ -65,8 +104,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             backing: .buffered,
             defer: false
         )
-        let spike = Self.isSpike(deck) ? Self.spikeService.flatMap { Self.spikeServices[$0] } : nil
-        window.title = spike.map { "Lyra Deck \(deck.rawValue) — \($0.name) (test)" } ?? "Lyra Deck \(deck.rawValue) — YouTube Music"
+        window.title = Self.windowTitle(deck: deck, service: .youtubeMusic)
         window.contentView = webView
         window.isReleasedWhenClosed = false
         window.center()
@@ -76,148 +114,56 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         super.init()
 
         webView.navigationDelegate = self
-        if let spike {
-            webView.load(URLRequest(url: URL(string: spike.url)!))
-            window.makeKeyAndOrderFront(nil)           // visible, so the user can sign in
-            NSApp.activate(ignoringOtherApps: true)
-            // The studio window comes up after the helper: bring the sign-in window back on top.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.window.setContentSize(NSSize(width: 900, height: 760))
-                    self?.window.center()
-                    self?.window.level = .floating
-                    self?.window.makeKeyAndOrderFront(nil)
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }
-            startSpikeProbe()
-        } else {
-            webView.load(URLRequest(url: URL(string: "https://music.youtube.com")!))
-        }
+        webView.uiDelegate = self
+        webView.load(URLRequest(url: StreamingService.youtubeMusic.homeURL))
 
         startPlaybackTimer()
         connectToStudio()
     }
 
-    // MARK: Navigation policy
-
-    /// The agent only ever hosts YouTube Music (plus Google sign-in/consent).
-    static func isAllowedNavigation(_ url: URL) -> Bool {
-        if url.absoluteString == "about:blank" { return true }
-        guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
-        let domains = spikeService.flatMap { spikeServices[$0]?.domains }
-            ?? ["youtube.com", "youtu.be", "google.com", "googleusercontent.com"]
-        return domains.contains { host == $0 || host.hasSuffix("." + $0) }
+    private static var mediaTrackerScript: WKUserScript {
+        WKUserScript(source: ServiceAdapterJS.mediaTracker, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }
 
-    // MARK: Streaming-service test (dev builds only)
-
-    #if DEBUG || LYRA_DEV_HOOKS
-    /// LYRA_SPIKE_SERVICE=applemusic or spotify: Deck A hosts that web player instead of YouTube Music, to test whether
-    /// another streaming web player can drive a deck (copy-protected playback, capture, rate).
-    nonisolated static let spikeService = ProcessInfo.processInfo.environment["LYRA_SPIKE_SERVICE"]
-    #else
-    nonisolated static let spikeService: String? = nil
-    #endif
-    static func isSpike(_ deck: DeckID) -> Bool { spikeService.map { spikeServices[$0] != nil } == true && deck == .a }
-
-    /// Test services: start page, window name and the only domains the page may navigate to.
-    nonisolated static let spikeServices: [String: (url: String, name: String, domains: [String])] = [
-        "applemusic": ("https://music.apple.com", "Apple Music",
-                       ["apple.com", "mzstatic.com", "apple-cloudkit.com", "icloud.com", "cdn-apple.com", "aaplimg.com"]),
-        // Spotify's sign-in can hand off to Google, Apple or Facebook.
-        "spotify": ("https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "Spotify",
-                    ["spotify.com", "scdn.co", "spotifycdn.com", "spotifycdn.net", "pscdn.co", "spotify.net",
-                     "google.com", "gstatic.com", "apple.com", "facebook.com"]),
-    ]
-
-    /// Injected at document start in test mode: remembers every audio/video element the page creates or
-    /// plays, including ones never attached to the DOM, and exposes the one that is playing.
-    static let spikeMediaTracker = """
-    (() => {
-      const seen = new Set();
-      const origPlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () { seen.add(this); return origPlay.apply(this, arguments); };
-      const origCreate = Document.prototype.createElement;
-      Document.prototype.createElement = function (tag, opts) {
-        const el = origCreate.call(this, tag, opts);
-        if (/^(audio|video)$/i.test(String(tag))) seen.add(el);
-        return el;
-      };
-      window.__lyraAllMedia = () => Array.from(new Set([...document.querySelectorAll('audio, video'), ...seen]));
-      window.__lyraActiveMedia = () => {
-        const all = window.__lyraAllMedia();
-        return all.find(e => !e.paused && !e.ended) || all.find(e => e.currentTime > 0) || all[0] || null;
-      };
-    })();
-    """
-
-    private var spikeTimer: Timer?
-    private var spikeLastLine = ""
-
-    private func startSpikeProbe() {
-        spikeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.spikeTick() }
-        }
-    }
-
-    private func spikeLog(_ text: String) {
-        FileHandle.standardError.write(Data("[spike \(deck.rawValue)] \(text)\n".utf8))
-    }
-
-    private var spikeProbedDRM = false
-
-    private func spikeTick() {
-        if !spikeProbedDRM, webView.url != nil, !webView.isLoading {
-            spikeProbedDRM = true
-            let probe = """
-            const out = { MediaKeys: typeof window.MediaKeys, WebKitMediaKeys: typeof window.WebKitMediaKeys,
-                          requestMediaKeySystemAccess: typeof navigator.requestMediaKeySystemAccess };
-            const cfg = [{ initDataTypes: ['skd', 'sinf', 'cenc', 'keyids'],
-                           audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }] }];
-            for (const ks of ['com.apple.fps', 'com.apple.fps.1_0', 'com.apple.fps.2_0', 'com.apple.fps.3_0',
-                              'com.widevine.alpha', 'org.w3.clearkey']) {
-              try { await navigator.requestMediaKeySystemAccess(ks, cfg); out[ks] = 'yes'; }
-              catch (e) { out[ks] = 'no (' + (e && e.name) + ')'; }
-            }
-            try { out.legacyFPS = window.WebKitMediaKeys ? WebKitMediaKeys.isTypeSupported('com.apple.fps.1_0', 'audio/mp4') : 'n/a'; }
-            catch (e) { out.legacyFPS = 'error'; }
-            return JSON.stringify(out);
-            """
-            webView.callAsyncJavaScript(probe, arguments: [:], in: nil, in: .page) { [weak self] result in
-                MainActor.assumeIsolated {
-                    switch result {
-                    case .success(let value): self?.spikeLog("DRM support: \(value)")
-                    case .failure(let error): self?.spikeLog("DRM probe failed: \(error.localizedDescription)")
-                    }
-                }
-            }
-        }
-        let media = """
-        (() => {
-          const els = window.__lyraAllMedia ? window.__lyraAllMedia() : Array.from(document.querySelectorAll('audio, video'));
-          const list = els.map(e => ({ tag: e.tagName.toLowerCase(), paused: e.paused,
-            t: Math.round(e.currentTime * 10) / 10, dur: isFinite(e.duration) ? Math.round(e.duration) : null,
-            rate: e.playbackRate, src: (e.currentSrc || '').slice(0, 24), encrypted: !!(e.mediaKeys || e.webkitKeys),
-            inPage: e.isConnected,
-            volume: e.volume, muted: e.muted }));
-          const now = (navigator.mediaSession && navigator.mediaSession.metadata)
-            ? navigator.mediaSession.metadata.title + ' — ' + navigator.mediaSession.metadata.artist : '';
-          return JSON.stringify({ page: location.pathname.slice(0, 40), nowPlaying: now, media: list });
-        })()
-        """
-        webView.evaluateJavaScript(media) { [weak self] value, _ in
-            MainActor.assumeIsolated {
-                guard let self, let line = value as? String, line != self.spikeLastLine else { return }
-                self.spikeLastLine = line
-                self.spikeLog(line)
-            }
-        }
+    private static func windowTitle(deck: DeckID, service: StreamingService) -> String {
+        "Lyra Deck \(deck.rawValue) — \(service.displayName)"
     }
 
     static func isValidVideoID(_ id: String) -> Bool {
-        id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil
+        StreamingService.youtubeMusic.isValidTrackID(id)
     }
+
+    // MARK: Service switching
+
+    /// Makes `service` the helper's current service (navigation allow-list, window title, poll path).
+    private func switchService(_ service: StreamingService) {
+        guard service != currentService else { return }
+        currentService = service
+        window.title = Self.windowTitle(deck: deck, service: service)
+        streamMeta = StreamMetadata()
+        lastMetaFetch = .distantPast
+        lastPlaybackSignature = ""
+    }
+
+    private func isOnPlayerPage(of service: StreamingService) -> Bool {
+        guard let host = webView.url?.host else { return false }
+        return service.isPlayerOrigin(host: host)
+    }
+
+    /// JavaScript expression for the deck's media element. YouTube keeps its own selectors first (exactly
+    /// the pre-Phase-D behaviour; the tracker is only a fallback there); other services use the tracker.
+    private var mediaLookupJS: String {
+        if currentService == .youtubeMusic {
+            return "(document.querySelector('#movie_player video, video.html5-main-video, video, audio') || (window.__lyraActiveMedia && window.__lyraActiveMedia()))"
+        }
+        return "((window.__lyraActiveMedia && window.__lyraActiveMedia()) || document.querySelector('video, audio'))"
+    }
+
+    private func sendError(_ message: String) {
+        ipcClient?.send(.error(deck: deck, message: message))
+    }
+
+    // MARK: Navigation policy
 
     func webView(
         _ webView: WKWebView,
@@ -225,11 +171,74 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-        if isMainFrame, let url = navigationAction.request.url, !Self.isAllowedNavigation(url) {
-            decisionHandler(.cancel)
-            return
+        if isMainFrame, let url = navigationAction.request.url {
+            // Single-sign-on providers are allowed in pop-ups, and in the main frame only while the user is
+            // signing in (the window is visible); never during playback.
+            let allowSSO = webView !== self.webView || (signInActive && window.isVisible)
+            if !currentService.allowsNavigation(to: url, inSignInPopup: allowSSO) {
+                decisionHandler(.cancel)
+                return
+            }
         }
         decisionHandler(.allow)
+    }
+
+    // MARK: Sign-in pop-ups
+
+    /// Pop-ups exist only for sign-in: the helper's window is hidden during normal playback, so a background
+    /// page can never open one. The child window shares the helper's cookies and is held to the allow-list
+    /// plus the SSO providers.
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard window.isVisible, popups.count < 2 else { return nil }
+        if let url = navigationAction.request.url, !currentService.allowsNavigation(to: url, inSignInPopup: true) {
+            return nil
+        }
+        let popup = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 680), configuration: configuration)
+        popup.navigationDelegate = self
+        popup.uiDelegate = self
+        let popupWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 680),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        popupWindow.title = "Sign in — \(currentService.displayName)"
+        popupWindow.contentView = popup
+        popupWindow.isReleasedWhenClosed = false
+        popupWindow.delegate = self
+        popupWindow.level = .floating
+        popupWindow.center()
+        popupWindow.makeKeyAndOrderFront(nil)
+        popups[ObjectIdentifier(popup)] = (popup, popupWindow)
+        return popup
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        closePopup(webView)
+    }
+
+    private func closePopup(_ popup: WKWebView) {
+        guard let entry = popups.removeValue(forKey: ObjectIdentifier(popup)) else { return }
+        entry.window.delegate = nil
+        entry.webView.stopLoading()
+        entry.window.close()
+    }
+
+    private func closeAllPopups() {
+        for entry in Array(popups.values) { closePopup(entry.webView) }
+    }
+
+    /// The user closed a pop-up window by hand.
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow,
+              let key = popups.first(where: { $0.value.window === closing })?.key,
+              let entry = popups.removeValue(forKey: key) else { return }
+        entry.webView.stopLoading()
     }
 
     // MARK: IPC
@@ -326,11 +335,21 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
 
     @objc private func pollPlaybackState() {
         enforceLifetime()
+        if currentService == .youtubeMusic {
+            pollYouTubeState()
+        } else {
+            pollStreamState()
+        }
+    }
+
+    /// The shipped YouTube Music poll. Unchanged except that the element lookup tries YouTube's own
+    /// selectors before the tracker, and the event carries the service.
+    private func pollYouTubeState() {
         let script = """
         (() => {
           const mp = document.getElementById('movie_player');
-          const v = (window.__lyraActiveMedia && window.__lyraActiveMedia())
-            || document.querySelector('#movie_player video, video.html5-main-video, video');
+          const v = document.querySelector('#movie_player video, video.html5-main-video, video')
+            || (window.__lyraActiveMedia && window.__lyraActiveMedia());
           const el = v || document.querySelector('video, audio');
           const isPlaying = (mp && typeof mp.getPlayerState === 'function')
             ? (mp.getPlayerState() === 1)
@@ -368,7 +387,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         """
         webView.evaluateJavaScript(script) { [weak self] result, _ in
             MainActor.assumeIsolated {
-                guard let self, let info = result as? [String: Any] else { return }
+                guard let self, self.currentService == .youtubeMusic, let info = result as? [String: Any] else { return }
                 let paused = (info["paused"] as? Bool) ?? true
                 let currentTime = (info["currentTime"] as? NSNumber)?.doubleValue ?? 0
                 let duration = (info["duration"] as? NSNumber)?.doubleValue ?? 0
@@ -421,10 +440,137 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                     artist: artist,
                     artworkURL: (artworkURL?.isEmpty == true) ? nil : artworkURL,
                     videoID: (videoID?.isEmpty == true) ? nil : videoID,
-                    service: .youtubeMusic          // Phase D: S1 reports the adapter's service
+                    service: .youtubeMusic
                 ))
             }
         }
+    }
+
+    /// Position, duration, rate, volume and paused state of the active media element (any non-YouTube service).
+    private static let streamProbeJS = """
+    (() => {
+      const v = window.__lyraActiveMedia && window.__lyraActiveMedia();
+      if (!v) return { has: false };
+      return {
+        has: true,
+        paused: !!(v.paused || v.ended),
+        currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
+        duration: (isFinite(v.duration) && v.duration > 0) ? v.duration : 0,
+        playbackRate: isFinite(v.playbackRate) ? v.playbackRate : 1,
+        volume: isFinite(v.volume) ? v.volume : 1
+      };
+    })()
+    """
+
+    /// Poll for a non-YouTube service: transport state from the media element, title/artist/artwork from the
+    /// adapter's metadata script (Media Session first), refreshed about once a second.
+    private func pollStreamState() {
+        let service = currentService
+        let token = loadToken
+        refreshStreamMetadataIfNeeded()
+        webView.evaluateJavaScript(Self.streamProbeJS) { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self, token == self.loadToken, service == self.currentService,
+                      let info = result as? [String: Any] else { return }
+                let has = (info["has"] as? Bool) ?? false
+                let paused = has ? ((info["paused"] as? Bool) ?? true) : true
+                let currentTime = (info["currentTime"] as? NSNumber)?.doubleValue ?? 0
+                let mediaDuration = (info["duration"] as? NSNumber)?.doubleValue ?? 0
+                let playbackRate = has ? ((info["playbackRate"] as? NSNumber)?.doubleValue ?? 1) : (self.desiredPlaybackRate ?? 1)
+                let volume = (info["volume"] as? NSNumber)?.doubleValue ?? 1
+                // Cued loads have no media duration yet: fall back to the page's metadata.
+                let duration = mediaDuration > 0 ? mediaDuration : self.streamMeta.duration
+
+                if has {
+                    if let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
+                        self.handle(.setPlaybackRate(want))
+                    }
+                    // Keep the page's own volume where Lyra wants it (1.0: the mixer sets the level).
+                    if abs(volume - self.streamVolume) > 0.01, Date().timeIntervalSince(self.lastVolumeEnforce) > 0.5 {
+                        self.lastVolumeEnforce = Date()
+                        self.applyStreamVolume()
+                    }
+                }
+
+                var reportedPaused = paused
+                var reportedTime = currentTime
+
+                // Generic cue guard (same idea as YouTube's): within the guard window after a non-autoplay
+                // load, anything that starts playing is paused again until an explicit .play arrives.
+                if self.loadedTrackID != nil, !self.pendingAutoPlay, Date() < self.cuePauseGuardUntil {
+                    if has && !paused {
+                        self.evaluate(ServiceAdapters.adapter(for: service).pauseScript)
+                    }
+                    reportedPaused = true
+                    if self.pendingStartSeconds > 0 && !self.hasAppliedInitialSeek {
+                        reportedTime = duration > 0
+                            ? min(self.pendingStartSeconds, max(0, duration - 1.0))
+                            : self.pendingStartSeconds
+                    }
+                }
+
+                let title = self.streamMeta.title
+                let artist = self.streamMeta.artist
+                let artworkURL = self.streamMeta.artworkURL
+                let trackID = self.loadedTrackID
+                let signature = "\(reportedPaused)|\(reportedTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(trackID ?? "")|\(service.rawValue)"
+                guard signature != self.lastPlaybackSignature else { return }
+                self.lastPlaybackSignature = signature
+
+                self.ipcClient?.send(.playbackState(
+                    deck: self.deck,
+                    isPlaying: !reportedPaused,
+                    currentTime: reportedTime,
+                    duration: duration,
+                    playbackRate: playbackRate,
+                    title: title,
+                    artist: artist,
+                    artworkURL: artworkURL,
+                    videoID: trackID,
+                    service: service
+                ))
+            }
+        }
+    }
+
+    private func refreshStreamMetadataIfNeeded() {
+        guard !metaInFlight, Date().timeIntervalSince(lastMetaFetch) >= 1.0 else { return }
+        metaInFlight = true
+        lastMetaFetch = Date()
+        let token = loadToken
+        webView.evaluateJavaScript(ServiceAdapters.adapter(for: currentService).metadataScript) { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.metaInFlight = false
+                guard token == self.loadToken, let meta = Self.parseMetadata(result) else { return }
+                self.streamMeta = meta
+            }
+        }
+    }
+
+    /// Parses an adapter metadata result (a JSON string or an object) into bounded plain strings.
+    private static func parseMetadata(_ value: Any?) -> StreamMetadata? {
+        let dictionary: [String: Any]?
+        if let text = value as? String, let data = text.data(using: .utf8) {
+            dictionary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        } else {
+            dictionary = value as? [String: Any]
+        }
+        guard let dictionary else { return nil }
+        func clean(_ any: Any?) -> String {
+            guard let text = any as? String else { return "" }
+            return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        }
+        var meta = StreamMetadata()
+        meta.title = clean(dictionary["title"])
+        meta.artist = clean(dictionary["artist"])
+        if let art = dictionary["artworkURL"] as? String, let url = URL(string: art), url.scheme == "https" {
+            meta.artworkURL = art
+        }
+        if let duration = (dictionary["duration"] as? NSNumber)?.doubleValue, duration.isFinite, duration > 0 {
+            meta.duration = duration
+        }
+        return meta
     }
 
     // MARK: Commands
@@ -432,7 +578,13 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     func handle(_ command: AgentCommand) {
         switch command {
         case .loadYouTube(let videoID, let url, let autoPlay, let startSeconds):
-            if Self.isSpike(deck) { return }            // the test page stays on the service under test
+            // The existing YouTube path, unchanged, apart from making YouTube the current service first.
+            switchService(.youtubeMusic)
+            loadedTrackID = nil
+            pendingAfterLoadScript = nil
+            streamPostLoadPending = false
+            signInActive = false
+            loadToken &+= 1
             desiredPlaybackRate = nil
             pendingAutoPlay = autoPlay
             pendingStartSeconds = max(0, startSeconds)
@@ -444,7 +596,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                 let base = "https://music.youtube.com/watch?v=\(videoID)"
                 let withOffset = pendingStartSeconds > 0 ? "\(base)&t=\(Int(pendingStartSeconds.rounded()))s" : base
                 target = URL(string: withOffset)
-            } else if let candidate = URL(string: url), Self.isAllowedNavigation(candidate) {
+            } else if let candidate = URL(string: url), StreamingService.youtubeMusic.allowsNavigation(to: candidate) {
                 target = candidate
             } else {
                 target = nil
@@ -460,16 +612,26 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             performPause()
 
         case .togglePlayPause:
-            let checkScript = """
-            (() => {
-              const mp = document.getElementById('movie_player');
-              const v = document.querySelector('#movie_player video, video.html5-main-video, video');
-              if (mp && typeof mp.getPlayerState === 'function') {
-                return mp.getPlayerState() === 1;
-              }
-              return v ? (!v.paused && !v.ended) : false;
-            })()
-            """
+            let checkScript: String
+            if currentService == .youtubeMusic {
+                checkScript = """
+                (() => {
+                  const mp = document.getElementById('movie_player');
+                  const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+                  if (mp && typeof mp.getPlayerState === 'function') {
+                    return mp.getPlayerState() === 1;
+                  }
+                  return v ? (!v.paused && !v.ended) : false;
+                })()
+                """
+            } else {
+                checkScript = """
+                (() => {
+                  const v = window.__lyraActiveMedia && window.__lyraActiveMedia();
+                  return v ? (!v.paused && !v.ended) : false;
+                })()
+                """
+            }
             webView.evaluateJavaScript(checkScript) { [weak self] result, _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -483,35 +645,45 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             }
 
         case .loadTrack(let service, let trackID, let autoPlay, let startSeconds):
-            // Phase D scaffold: YouTube goes through the existing path; S1 implements the adapters.
-            if service == .youtubeMusic, Self.isValidVideoID(trackID) {
+            guard service.isValidTrackID(trackID) else {
+                sendError("load:\(service.rawValue):invalid-track-id")
+                return
+            }
+            if service == .youtubeMusic {
+                // Route through the existing, proven YouTube load path.
                 handle(.loadYouTube(videoID: trackID, url: "https://music.youtube.com/watch?v=\(trackID)",
                                     autoPlay: autoPlay, startSeconds: startSeconds))
+            } else {
+                loadStream(service: service, trackID: trackID, autoPlay: autoPlay, startSeconds: startSeconds)
             }
 
-        case .syncSession(let service, let cookies, _):
-            // Phase D scaffold: cookies only (S1 adds web storage and per-service scoping).
-            if service == .youtubeMusic { syncCookies(cookies) }
+        case .syncSession(let service, let cookies, let storage):
+            syncCookies(SessionSync.filterCookies(cookies, for: service))
+            storageScripts[service] = SessionSync.storageInjectionScripts(for: service, storage: storage)
+            installUserScripts()
 
-        case .signIn:
-            // Phase D scaffold: S1 navigates to `service.signInURL` and shows the window.
-            break
+        case .signIn(let service):
+            beginSignIn(service)
 
         case .seek(let seconds):
+            guard seconds.isFinite else { return }
             hasAppliedInitialSeek = true
-            evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.currentTime=\(seconds);}")
+            if currentService == .youtubeMusic {
+                evaluate(youTube.seekScript(seconds: seconds))
+            } else {
+                evaluate(ServiceAdapters.adapter(for: currentService).seekScript(seconds: seconds))
+            }
 
         case .setPlaybackRate(let rate):
             guard rate.isFinite, rate > 0 else { return }
             desiredPlaybackRate = rate
-            // YouTube Music's player puts the <video> rate back to its own (1.0) on play, buffering and
+            // The player puts the media element's rate back to its own (1.0) on play, buffering and
             // state syncs. Remember the wanted rate in the page and re-apply it on every 'ratechange'
-            // (the poll below re-checks too, in case the element was swapped).
+            // (the poll re-checks too, in case the element was swapped).
             evaluate("""
             (() => {
               window.__lyraRate = \(rate);
-              const v = (window.__lyraActiveMedia && window.__lyraActiveMedia())
-                || document.querySelector('#movie_player video, video.html5-main-video, video, audio');
+              const v = \(mediaLookupJS);
               if (!v) return;
               if (!v.__lyraRateHook) {
                 v.__lyraRateHook = true;
@@ -525,14 +697,18 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             """)
 
         case .setVolume(let volume):
+            guard volume.isFinite else { return }
             let clamped = min(1, max(0, volume))
-            evaluate("const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.volume=\(clamped);}")
+            streamVolume = clamped
+            evaluate("const v=\(mediaLookupJS); if(v){v.volume=\(clamped);}")
 
         case .syncCookies(let cookies):
-            syncCookies(cookies)
+            // The legacy command carries YouTube/Google cookies only.
+            syncCookies(SessionSync.filterCookies(cookies, for: .youtubeMusic))
 
         case .requestState:
             lastPlaybackSignature = ""
+            lastMetaFetch = .distantPast
             pollPlaybackState()
 
         case .showWindow(let show):
@@ -540,6 +716,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             } else {
+                signInActive = false
+                closeAllPopups()
+                window.level = .normal
                 window.orderOut(nil)
             }
 
@@ -552,6 +731,259 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
             ipcClient?.disconnect()
             endActivityToken()
             NSApp.terminate(nil)
+        }
+    }
+
+    // MARK: Non-YouTube loads
+
+    /// Loads `trackID` of a non-YouTube service through its adapter, switching the helper to that service
+    /// first. The cue guard keeps a non-autoplay load paused; startSeconds is applied once media has a duration.
+    private func loadStream(service: StreamingService, trackID: String, autoPlay: Bool, startSeconds: Double) {
+        let adapter = ServiceAdapters.adapter(for: service)
+        let start = startSeconds.isFinite ? max(0, startSeconds) : 0
+        let onService = currentService == service && isOnPlayerPage(of: service)
+
+        switchService(service)
+        desiredPlaybackRate = nil
+        pendingAutoPlay = autoPlay
+        pendingStartSeconds = start
+        hasAppliedInitialSeek = start <= 0
+        streamSeeksIssued = 0
+        streamVolume = 1.0
+        cuePauseGuardUntil = autoPlay ? .distantPast : Date().addingTimeInterval(4.0)
+        loadedTrackID = trackID
+        streamMeta = StreamMetadata()
+        lastMetaFetch = .distantPast
+        lastPlaybackSignature = ""
+        signInActive = false
+        pendingAfterLoadScript = nil
+        streamPostLoadPending = false
+        loadToken &+= 1
+
+        switch adapter.loadPlan(trackID: trackID, autoPlay: autoPlay, startSeconds: start, pageIsOnService: onService) {
+        case .navigate(let url, let afterLoadScript):
+            guard service.allowsNavigation(to: url) else {
+                sendError("load:\(service.rawValue):blocked-url")
+                return
+            }
+            pendingAfterLoadScript = afterLoadScript
+            streamPostLoadPending = true
+            webView.load(URLRequest(url: url))
+            // If the page never reaches the player (for example a redirect to a login page), say so.
+            let token = loadToken
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                guard let self, token == self.loadToken, self.streamPostLoadPending else { return }
+                self.streamPostLoadPending = false
+                self.sendError("adapter:\(service.rawValue):off-player")
+            }
+        case .script(let script):
+            evaluate(script)
+            beginStreamPostLoad()
+        }
+    }
+
+    /// Runs when a non-YouTube navigation finishes on the service's player origin.
+    private func handleStreamDidFinish() {
+        guard streamPostLoadPending, isOnPlayerPage(of: currentService) else { return }
+        streamPostLoadPending = false
+        if let script = pendingAfterLoadScript {
+            pendingAfterLoadScript = nil
+            evaluate(script)
+        }
+        beginStreamPostLoad()
+    }
+
+    /// After a non-YouTube load: extend the cue guard, force the player volume, apply startSeconds once the
+    /// media has a duration, and run the adapter self-test about 5 s in.
+    private func beginStreamPostLoad() {
+        let token = loadToken
+        let service = currentService
+        if !pendingAutoPlay {
+            cuePauseGuardUntil = max(cuePauseGuardUntil, Date().addingTimeInterval(4.0))
+        }
+        applyStreamVolume()
+        scheduleStreamSeek(token: token, attempt: 0)
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, token == self.loadToken, service == self.currentService else { return }
+            self.runSelfTest(service: service, token: token)
+        }
+    }
+
+    private func applyStreamVolume() {
+        let volume = min(1, max(0, streamVolume))
+        evaluate("""
+        (() => { const v = window.__lyraActiveMedia && window.__lyraActiveMedia(); if (v && Math.abs(v.volume - \(volume)) > 0.001) { v.volume = \(volume); } })();
+        """)
+    }
+
+    private func scheduleStreamSeek(token: Int, attempt: Int) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 250 : 500))
+            self?.attemptStreamSeek(token: token, attempt: attempt)
+        }
+    }
+
+    /// Applies `pendingStartSeconds` through the adapter's own seek path once the media element reports a
+    /// duration, then verifies the position (up to three seeks; the loop gives up after about 20 s).
+    private func attemptStreamSeek(token: Int, attempt: Int) {
+        guard token == loadToken, !hasAppliedInitialSeek, attempt < 40 else { return }
+        let service = currentService
+        let probe = """
+        (() => {
+          const v = window.__lyraActiveMedia && window.__lyraActiveMedia();
+          if (!v) return { duration: 0, currentTime: 0 };
+          return { duration: (isFinite(v.duration) && v.duration > 0) ? v.duration : 0,
+                   currentTime: isFinite(v.currentTime) ? v.currentTime : 0 };
+        })()
+        """
+        webView.evaluateJavaScript(probe) { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self, token == self.loadToken, !self.hasAppliedInitialSeek else { return }
+                let info = result as? [String: Any]
+                let duration = (info?["duration"] as? NSNumber)?.doubleValue ?? 0
+                let current = (info?["currentTime"] as? NSNumber)?.doubleValue ?? 0
+                guard duration > 0 else {
+                    self.scheduleStreamSeek(token: token, attempt: attempt + 1)
+                    return
+                }
+                let target = min(self.pendingStartSeconds, max(0, duration - 1.0))
+                // A playing track keeps advancing after the seek, so allow more slack than when cued.
+                let tolerance = self.pendingAutoPlay ? 2.0 : 0.8
+                if abs(current - target) <= tolerance || self.streamSeeksIssued >= 3 {
+                    self.hasAppliedInitialSeek = true
+                    return
+                }
+                self.streamSeeksIssued += 1
+                self.evaluate(ServiceAdapters.adapter(for: service).seekScript(seconds: target))
+                self.scheduleStreamSeek(token: token, attempt: attempt + 1)
+            }
+        }
+    }
+
+    /// Reports "adapter:<service>:<code>" when the adapter can't find what it needs on the page.
+    private func runSelfTest(service: StreamingService, token: Int) {
+        webView.evaluateJavaScript(ServiceAdapters.adapter(for: service).selfTestScript) { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self, token == self.loadToken, service == self.currentService else { return }
+                let dictionary: [String: Any]?
+                if let text = result as? String, let data = text.data(using: .utf8) {
+                    dictionary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                } else {
+                    dictionary = result as? [String: Any]
+                }
+                guard let dictionary else {
+                    self.sendError("adapter:\(service.rawValue):self-test-failed")
+                    return
+                }
+                if (dictionary["ok"] as? Bool) == true { return }
+                self.sendError("adapter:\(service.rawValue):\(Self.sanitizedCode(dictionary["code"]))")
+            }
+        }
+    }
+
+    /// Error codes cross IPC and reach the UI: keep them short and plain.
+    private static func sanitizedCode(_ raw: Any?) -> String {
+        guard let text = raw as? String, !text.isEmpty, text.count <= 40 else { return "unknown" }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        return text.unicodeScalars.allSatisfy { allowed.contains($0) } ? text : "unknown"
+    }
+
+    // MARK: Sign-in
+
+    /// Shows the helper's window on the service's sign-in page (floating, centred) and brings it to the front.
+    /// It hides itself again once the page reaches the service's player origin (or, for a service whose
+    /// sign-in page lives on the player origin, once the adapter reports a signed-in user).
+    private func beginSignIn(_ service: StreamingService) {
+        switchService(service)
+        loadedTrackID = nil
+        pendingAfterLoadScript = nil
+        streamPostLoadPending = false
+        pendingAutoPlay = false
+        cuePauseGuardUntil = .distantPast
+        loadToken &+= 1
+        signInToken &+= 1
+        signInActive = true
+        webView.load(URLRequest(url: service.signInURL))
+        presentSignInWindow()
+        // The studio window comes up after the helper: bring the sign-in window back on top.
+        let token = signInToken
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, self.signInActive, token == self.signInToken else { return }
+            self.presentSignInWindow()
+        }
+        if let host = service.signInURL.host, service.isPlayerOrigin(host: host) {
+            pollSignedIn(token: token, attempt: 0)
+        }
+    }
+
+    private func presentSignInWindow() {
+        window.setContentSize(NSSize(width: 900, height: 760))
+        window.center()
+        window.level = .floating
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func dismissSignInWindow() {
+        signInActive = false
+        closeAllPopups()
+        window.level = .normal
+        window.orderOut(nil)
+    }
+
+    /// Called at didFinish: leaving the sign-in flow for the player origin means the user is signed in.
+    private func handleSignInProgress() {
+        guard signInActive, let url = webView.url, let host = url.host,
+              currentService.isPlayerOrigin(host: host) else { return }
+        let signIn = currentService.signInURL
+        if signIn.host?.lowercased() == host.lowercased() {
+            return   // the sign-in page itself lives on the player origin: pollSignedIn decides
+        }
+        dismissSignInWindow()
+    }
+
+    /// For services whose sign-in page is on the player origin (Apple Music): ask the adapter every 2 s
+    /// (up to 5 minutes) whether a user is signed in, and hide the window when so.
+    private func pollSignedIn(token: Int, attempt: Int) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.checkSignedIn(token: token, attempt: attempt)
+        }
+    }
+
+    private func checkSignedIn(token: Int, attempt: Int) {
+        guard signInActive, token == signInToken, window.isVisible, attempt < 150 else { return }
+        let script = ServiceAdapters.adapter(for: currentService).signedInScript
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.signInActive, token == self.signInToken else { return }
+                if (result as? Bool) == true {
+                    self.dismissSignInWindow()
+                } else {
+                    self.pollSignedIn(token: token, attempt: attempt + 1)
+                }
+            }
+        }
+    }
+
+    // MARK: Session sync
+
+    /// Rebuilds the page's user scripts: the media tracker plus one document-start storage restore per
+    /// synced origin (each guarded by `location.hostname`, so they are inert on every other site).
+    private func installUserScripts() {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(Self.mediaTrackerScript)
+        for service in StreamingService.allCases {
+            let scripts = storageScripts[service] ?? [:]
+            for origin in scripts.keys.sorted() {
+                guard let source = scripts[origin] else { continue }
+                controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            }
         }
     }
 
@@ -604,14 +1036,11 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
     private func performPlay() {
         pendingAutoPlay = true
         cuePauseGuardUntil = .distantPast
-        evaluate("""
-        (() => {
-          const mp = document.getElementById('movie_player');
-          if (mp && typeof mp.playVideo === 'function') { mp.playVideo(); }
-          const v = document.querySelector('#movie_player video, video.html5-main-video, video');
-          if (v && v.paused) { v.play().catch(() => {}); }
-        })();
-        """)
+        if currentService == .youtubeMusic {
+            evaluate(youTube.playScript)
+        } else {
+            evaluate(ServiceAdapters.adapter(for: currentService).playScript)
+        }
         scheduleImmediateStatePoll()
     }
 
@@ -639,28 +1068,11 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
 
     private func performPause() {
         pendingAutoPlay = false
-        evaluate("""
-        (() => {
-          const mp = document.getElementById('movie_player');
-          if (mp && typeof mp.pauseVideo === 'function') { mp.pauseVideo(); }
-          document.querySelectorAll('video, audio').forEach(el => {
-            try { el.pause(); } catch (_) {}
-          });
-          setTimeout(() => {
-            try {
-              const mpCheck = document.getElementById('movie_player');
-              const vCheck = document.querySelector('#movie_player video, video.html5-main-video, video');
-              const stillPlaying = (mpCheck && typeof mpCheck.getPlayerState === 'function')
-                ? (mpCheck.getPlayerState() === 1)
-                : (vCheck ? !vCheck.paused : false);
-              if (stillPlaying) {
-                const btn = document.querySelector('ytmusic-player-bar #play-pause-button, ytmusic-player-bar tp-yt-paper-icon-button.play-pause-button');
-                if (btn) btn.click();
-              }
-            } catch (_) {}
-          }, 50);
-        })();
-        """)
+        if currentService == .youtubeMusic {
+            evaluate(youTube.pauseScript)
+        } else {
+            evaluate(ServiceAdapters.adapter(for: currentService).pauseScript)
+        }
         scheduleImmediateStatePoll()
     }
 
@@ -677,6 +1089,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
+    /// Copies cookies into this helper's store. Callers pass only cookies already scoped to a service
+    /// (`SessionSync.filterCookies`); values are never logged.
     private func syncCookies(_ cookies: [SerializableCookie]) {
         let store = webView.configuration.websiteDataStore.httpCookieStore
         for serializable in cookies {
@@ -699,61 +1113,62 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, NSApplicationDe
 
     // MARK: WKNavigationDelegate
 
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if self.pendingAutoPlay {
-                if self.pendingStartSeconds > 0 && !self.hasAppliedInitialSeek {
-                    self.hasAppliedInitialSeek = true
-                    self.evaluate("""
-                    (() => {
-                      const v = document.querySelector('#movie_player video, video.html5-main-video, video');
-                      const desired = \(self.pendingStartSeconds);
-                      if (v && desired > 0) {
-                        const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-                        const target = dur > 0 ? Math.min(desired, Math.max(0, dur - 1)) : desired;
-                        if (Math.abs(v.currentTime - target) > 0.8) { try { v.currentTime = target; } catch (_) {} }
-                      }
-                    })();
-                    """)
-                }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }   // pop-ups manage themselves
+        if currentService != .youtubeMusic {
+            handleStreamDidFinish()
+            handleSignInProgress()
+            return
+        }
+        defer { handleSignInProgress() }
+        // YouTube Music: the existing cue / autoplay logic.
+        if pendingAutoPlay {
+            if pendingStartSeconds > 0 && !hasAppliedInitialSeek {
+                hasAppliedInitialSeek = true
+                evaluate("""
+                (() => {
+                  const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+                  const desired = \(pendingStartSeconds);
+                  if (v && desired > 0) {
+                    const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+                    const target = dur > 0 ? Math.min(desired, Math.max(0, dur - 1)) : desired;
+                    if (Math.abs(v.currentTime - target) > 0.8) { try { v.currentTime = target; } catch (_) {} }
+                  }
+                })();
+                """)
+            }
+            performPlay()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let self, self.pendingAutoPlay else { return }
                 self.performPlay()
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 600_000_000)
-                    guard let self, self.pendingAutoPlay else { return }
-                    self.performPlay()
-                }
-            } else if Date() < self.cuePauseGuardUntil {
+            }
+        } else if Date() < cuePauseGuardUntil {
+            enforceCuePausedState()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let self, !self.pendingAutoPlay, Date() < self.cuePauseGuardUntil else { return }
                 self.enforceCuePausedState()
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 600_000_000)
-                    guard let self, !self.pendingAutoPlay, Date() < self.cuePauseGuardUntil else { return }
-                    self.enforceCuePausedState()
-                }
             }
         }
     }
 
-    nonisolated func webView(
+    func webView(
         _ webView: WKWebView,
         didFail navigation: WKNavigation!,
         withError error: Error
     ) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.ipcClient?.send(.error(deck: self.deck, message: error.localizedDescription))
-        }
+        guard webView === self.webView else { return }
+        sendError(error.localizedDescription)
     }
 
-    nonisolated func webView(
+    func webView(
         _ webView: WKWebView,
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.ipcClient?.send(.error(deck: self.deck, message: error.localizedDescription))
-        }
+        guard webView === self.webView else { return }
+        sendError(error.localizedDescription)
     }
 
     // MARK: NSApplicationDelegate
