@@ -19,28 +19,48 @@ import LyraCore
 
 // MARK: - Store
 
-/// Owns the per-service Library browsers (lazily created, released on removal).
+/// The two panes of a service crate, like YouTube Music's split view: browse on the left, search on the right.
+enum ServicePane: Hashable, CaseIterable {
+    case library
+    case search
+
+    /// Where the pane starts (and where Home goes).
+    func startURL(for service: StreamingService) -> URL {
+        switch (self, service) {
+        case (.search, .appleMusic): return URL(string: "https://music.apple.com/search")!
+        case (.search, .spotify): return URL(string: "https://open.spotify.com/search")!
+        default: return service.homeURL
+        }
+    }
+}
+
+/// Owns the per-service Library browsers, one per pane (lazily created, released on removal).
 @MainActor
 final class ServiceLibraryStore {
     static let shared = ServiceLibraryStore()
-    private var browsers: [StreamingService: ServiceLibraryBrowser] = [:]
+    private struct Key: Hashable { let service: StreamingService; let pane: ServicePane }
+    private var browsers: [Key: ServiceLibraryBrowser] = [:]
 
     private init() {}
 
-    /// The browser for `service`, created on first use. YouTube Music has its own store and never gets one.
-    func browser(for service: StreamingService, viewModel: StudioViewModel) -> ServiceLibraryBrowser {
-        if let existing = browsers[service] {
+    /// The browser for `service` / `pane`, created on first use. YouTube Music has its own store.
+    func browser(for service: StreamingService, pane: ServicePane = .library,
+                 viewModel: StudioViewModel) -> ServiceLibraryBrowser {
+        let key = Key(service: service, pane: pane)
+        if let existing = browsers[key] {
             existing.viewModel = viewModel
             return existing
         }
-        let browser = ServiceLibraryBrowser(service: service, viewModel: viewModel)
-        browsers[service] = browser
+        let browser = ServiceLibraryBrowser(service: service, pane: pane, viewModel: viewModel)
+        browsers[key] = browser
         return browser
     }
 
-    /// Drops the browser (and its web view, pop-ups and message handler) when a service tab is removed.
+    /// Drops both panes' browsers (web views, pop-ups, message handlers) when a service tab is removed.
     func release(_ service: StreamingService) {
-        browsers.removeValue(forKey: service)?.tearDown()
+        for pane in ServicePane.allCases {
+            browsers.removeValue(forKey: Key(service: service, pane: pane))?.tearDown()
+        }
     }
 }
 
@@ -59,6 +79,7 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 @MainActor
 final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     let service: StreamingService
+    let pane: ServicePane
     let webView: WKWebView
     weak var viewModel: StudioViewModel?
 
@@ -70,8 +91,9 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     private var lastQueueItemsAt: Date?
     private var isTornDown = false
 
-    init(service: StreamingService, viewModel: StudioViewModel) {
+    init(service: StreamingService, pane: ServicePane = .library, viewModel: StudioViewModel) {
         self.service = service
+        self.pane = pane
         self.viewModel = viewModel
 
         // Everything is configured before the web view exists: it copies its configuration at creation.
@@ -97,7 +119,7 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsMagnification = true
-        webView.load(URLRequest(url: service.homeURL))
+        webView.load(URLRequest(url: pane.startURL(for: service)))
     }
 
     /// Releases everything the browser holds (called when the service tab is removed).
@@ -126,7 +148,7 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     func goBack() { if webView.canGoBack { webView.goBack() } }
     func goForward() { if webView.canGoForward { webView.goForward() } }
     func reload() { webView.reload() }
-    func goHome() { webView.load(URLRequest(url: service.homeURL)) }
+    func goHome() { webView.load(URLRequest(url: pane.startURL(for: service))) }
 
     /// Opens the service's sign-in page in this Library web view (the session is copied to the decks
     /// once the page returns to the player).
@@ -352,16 +374,17 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
 @MainActor
 struct ServiceBrowserWebView: NSViewRepresentable {
     let service: StreamingService
+    var pane: ServicePane = .library
     let viewModel: StudioViewModel
 
     func makeNSView(context: Context) -> WebViewHostNSView {
         let host = WebViewHostNSView(frame: .zero)
-        host.attach(ServiceLibraryStore.shared.browser(for: service, viewModel: viewModel).webView)
+        host.attach(ServiceLibraryStore.shared.browser(for: service, pane: pane, viewModel: viewModel).webView)
         return host
     }
 
     func updateNSView(_ host: WebViewHostNSView, context: Context) {
-        host.attach(ServiceLibraryStore.shared.browser(for: service, viewModel: viewModel).webView)
+        host.attach(ServiceLibraryStore.shared.browser(for: service, pane: pane, viewModel: viewModel).webView)
     }
 
     static func dismantleNSView(_ host: WebViewHostNSView, coordinator: ()) {

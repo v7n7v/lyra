@@ -755,6 +755,8 @@ public struct LibraryDrawerView: View {
     @State private var localSearchText = ""
     @State private var ytSearchQuery = ""
     @State private var layoutMode: YTMusicLayoutMode = .split
+    /// Split / Library / Search for the Apple Music and Spotify crates (shared by both services).
+    @State private var serviceLayoutMode: YTMusicLayoutMode = .split
     @State private var libraryCommand: WebCommand?
     @State private var searchCommand: WebCommand?
     @State private var dropTargetedA = false
@@ -1021,8 +1023,19 @@ public struct LibraryDrawerView: View {
 
     // MARK: - Streaming service crate (Apple Music, Spotify)
 
+    /// The pane the toolbar's navigation buttons act on: Search when only Search is shown, else Library.
     private func serviceBrowser(_ service: StreamingService) -> ServiceLibraryBrowser {
-        ServiceLibraryStore.shared.browser(for: service, viewModel: viewModel)
+        ServiceLibraryStore.shared.browser(for: service, pane: serviceLayoutMode == .search ? .search : .library,
+                                           viewModel: viewModel)
+    }
+
+    private func servicePane(_ service: StreamingService, _ pane: ServicePane) -> some View {
+        ServiceBrowserWebView(service: service, pane: pane, viewModel: viewModel)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+            )
     }
 
     @ViewBuilder
@@ -1050,13 +1063,22 @@ public struct LibraryDrawerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16))
                 } else {
-                    ServiceBrowserWebView(service: service, viewModel: viewModel)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                        )
+                    // Same split as the YouTube Music crate: browse (left) and search (right).
+                    GeometryReader { geo in
+                        HStack(spacing: 10) {
+                            if serviceLayoutMode != .search {
+                                servicePane(service, .library)
+                                    .frame(width: serviceLayoutMode == .split ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width,
+                                           height: geo.size.height)
+                            }
+                            if serviceLayoutMode != .library {
+                                servicePane(service, .search)
+                                    .frame(width: serviceLayoutMode == .split ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width,
+                                           height: geo.size.height)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -1071,6 +1093,13 @@ public struct LibraryDrawerView: View {
                 .fixedSize()
                 .padding(.horizontal, 4)
 
+            HardwareSegmented(
+                selection: $serviceLayoutMode,
+                options: YTMusicLayoutMode.allCases.map { (value: $0, label: $0.rawValue) },
+                height: 22
+            )
+            .frame(width: 170)
+
             navButton("chevron.left") { serviceBrowser(service).goBack() }
             navButton("chevron.right") { serviceBrowser(service).goForward() }
             navButton("arrow.clockwise") { serviceBrowser(service).reload() }
@@ -1078,15 +1107,35 @@ public struct LibraryDrawerView: View {
 
             ServiceAccountMenu(viewModel: viewModel, service: service)
 
-            Button {
-                serviceBrowser(service).requestQueuePlaylist()
-            } label: {
-                Label("Queue Playlist", systemImage: "text.badge.plus")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
+            Group {
+                if serviceLayoutMode == .split {
+                    Menu {
+                        Button("From Library Pane") {
+                            ServiceLibraryStore.shared.browser(for: service, pane: .library, viewModel: viewModel).requestQueuePlaylist()
+                        }
+                        Button("From Search Pane") {
+                            ServiceLibraryStore.shared.browser(for: service, pane: .search, viewModel: viewModel).requestQueuePlaylist()
+                        }
+                    } label: {
+                        Label("Queue Playlist", systemImage: "text.badge.plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                } else {
+                    Button {
+                        serviceBrowser(service).requestQueuePlaylist()
+                    } label: {
+                        Label("Queue Playlist", systemImage: "text.badge.plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
             .hardwarePill(tint: nil, interactive: true)
             .help("Add every track of the open \(service.displayName) playlist or album to the queue")
 
