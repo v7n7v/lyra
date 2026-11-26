@@ -90,6 +90,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let castStreamingActive = Atomic<Bool>(false)
     private let castMuteLocalSpeakers = Atomic<Bool>(false)
 
+    // Transition scheduler state (WP3). `engineFrameCounter` is written only by the master
+    // render callback; `transitions` is explained in TransitionScheduler.swift.
+    private let engineFrameCounter = Atomic<UInt64>(0)
+    let transitions = TransitionRuntime()
+
     // Pre-allocated render scratch (master render thread only, except
     // cueReadScratch which belongs to the cue render thread).
     private let deckALeft: UnsafeMutableBufferPointer<Float>
@@ -488,7 +493,10 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         let outLeft = outLeftRaw.assumingMemoryBound(to: Float.self)
         let outRight = outRightRaw.assumingMemoryBound(to: Float.self)
 
+        let frameBase = engineFrameCounter.load(ordering: .relaxed)
         if stateLock.try() {
+            transitions.adoptPending()
+            transitions.commitHold(a: &paramsA, b: &paramsB, master: &masterParams)
             rtParamsA = paramsA
             rtParamsB = paramsB
             rtMasterParams = masterParams
@@ -506,46 +514,71 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         let deckBPM_A = rtBPMA
         let deckBPM_B = rtBPMB
 
-        let (crossGainA, crossGainB) = CrossfaderMath.gains(
-            position: master.crossfader, curve: master.crossfaderCurve
-        )
         let cueIsActive = cueActive.load(ordering: .relaxed)
 
         var rendered = 0
         while rendered < frameCount {
             let chunk = min(Self.scratchFrameCapacity, frameCount - rendered)
 
-            fillDeck(
-                chain: chainA, isLocal: aIsLocal, params: deckParamsA, bpm: deckBPM_A,
-                left: deckALeft.baseAddress!, right: deckARight.baseAddress!, frameCount: chunk
-            )
-            fillDeck(
-                chain: chainB, isLocal: bIsLocal, params: deckParamsB, bpm: deckBPM_B,
-                left: deckBLeft.baseAddress!, right: deckBRight.baseAddress!, frameCount: chunk
-            )
-
             var peakLeft: Float = 0
             var peakRight: Float = 0
-            for frame in 0..<chunk {
-                // Post-fader deck contributions -> Master Bus.
-                let aL = deckALeft[frame] * deckParamsA.channelFader * crossGainA
-                let aR = deckARight[frame] * deckParamsA.channelFader * crossGainA
-                let bL = deckBLeft[frame] * deckParamsB.channelFader * crossGainB
-                let bR = deckBRight[frame] * deckParamsB.channelFader * crossGainB
-                let mL = Self.softLimit((aL + bL) * master.masterVolume)
-                let mR = Self.softLimit((aR + bR) * master.masterVolume)
-                masterLeft[frame] = mL
-                masterRight[frame] = mR
-                peakLeft = max(peakLeft, abs(mL))
-                peakRight = max(peakRight, abs(mR))
+            // A chunk is rendered in pieces. Without a transition there is exactly one piece
+            // (the whole chunk). While a transition runs, pieces are at most 128 frames and
+            // split exactly at every automation breakpoint and event frame.
+            var pos = 0
+            while pos < chunk {
+                let piece = transitions.nextPiece(
+                    absFrame: frameBase &+ UInt64(rendered + pos), remaining: chunk - pos,
+                    a: deckParamsA, b: deckParamsB, crossfader: master.crossfader,
+                    isLocalA: aIsLocal, isLocalB: bIsLocal
+                )
+                let n = piece.frames
+                let bpmA = piece.bpmOverride > 0 ? piece.bpmOverride : deckBPM_A
+                let bpmB = piece.bpmOverride > 0 ? piece.bpmOverride : deckBPM_B
 
-                // Pre-fader cue blend with the Master Bus.
-                let cueBusL = (deckParamsA.cueEnabled ? deckALeft[frame] : 0)
-                    + (deckParamsB.cueEnabled ? deckBLeft[frame] : 0)
-                let cueBusR = (deckParamsA.cueEnabled ? deckARight[frame] : 0)
-                    + (deckParamsB.cueEnabled ? deckBRight[frame] : 0)
-                cueLeft[frame] = (cueBusL * (1 - master.cueMasterMix) + mL * master.cueMasterMix) * master.cueVolume
-                cueRight[frame] = (cueBusR * (1 - master.cueMasterMix) + mR * master.cueMasterMix) * master.cueVolume
+                fillDeck(
+                    chain: chainA, isLocal: aIsLocal, params: piece.a, bpm: bpmA,
+                    left: deckALeft.baseAddress! + pos, right: deckARight.baseAddress! + pos, frameCount: n
+                )
+                fillDeck(
+                    chain: chainB, isLocal: bIsLocal, params: piece.b, bpm: bpmB,
+                    left: deckBLeft.baseAddress! + pos, right: deckBRight.baseAddress! + pos, frameCount: n
+                )
+
+                // Crossfader and channel faders are interpolated per sample between the piece's
+                // start and end values (constant when nothing is automated).
+                let (crossA0, crossB0) = CrossfaderMath.gains(position: piece.crossStart, curve: master.crossfaderCurve)
+                let (crossA1, crossB1) = CrossfaderMath.gains(position: piece.crossEnd, curve: master.crossfaderCurve)
+                let gainA0 = piece.a.channelFader * crossA0
+                let gainB0 = piece.b.channelFader * crossB0
+                let gainStepA = (piece.faderEndA * crossA1 - gainA0) / Float(n)
+                let gainStepB = (piece.faderEndB * crossB1 - gainB0) / Float(n)
+                let cueA = piece.a.cueEnabled
+                let cueB = piece.b.cueEnabled
+
+                for i in 0..<n {
+                    let frame = pos + i
+                    let gainA = gainA0 + gainStepA * Float(i)
+                    let gainB = gainB0 + gainStepB * Float(i)
+                    // Post-fader deck contributions -> Master Bus.
+                    let aL = deckALeft[frame] * gainA
+                    let aR = deckARight[frame] * gainA
+                    let bL = deckBLeft[frame] * gainB
+                    let bR = deckBRight[frame] * gainB
+                    let mL = Self.softLimit((aL + bL) * master.masterVolume)
+                    let mR = Self.softLimit((aR + bR) * master.masterVolume)
+                    masterLeft[frame] = mL
+                    masterRight[frame] = mR
+                    peakLeft = max(peakLeft, abs(mL))
+                    peakRight = max(peakRight, abs(mR))
+
+                    // Pre-fader cue blend with the Master Bus.
+                    let cueBusL = (cueA ? deckALeft[frame] : 0) + (cueB ? deckBLeft[frame] : 0)
+                    let cueBusR = (cueA ? deckARight[frame] : 0) + (cueB ? deckBRight[frame] : 0)
+                    cueLeft[frame] = (cueBusL * (1 - master.cueMasterMix) + mL * master.cueMasterMix) * master.cueVolume
+                    cueRight[frame] = (cueBusR * (1 - master.cueMasterMix) + mR * master.cueMasterMix) * master.cueVolume
+                }
+                pos += n
             }
             masterPeakLeft.store(peakLeft, ordering: .relaxed)
             masterPeakRight.store(peakRight, ordering: .relaxed)
@@ -583,6 +616,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             }
             rendered += chunk
         }
+        engineFrameCounter.store(frameBase &+ UInt64(frameCount), ordering: .releasing)
     }
 
     /// Pulls one deck's input (local player or tap ring), then runs trim,
@@ -656,6 +690,82 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             return -threshold - headroom * tanhf((-x - threshold) / headroom)
         }
         return x
+    }
+
+    // MARK: - Transitions (WP3)
+
+    /// Monotonic count of frames rendered by the master engine.
+    public var engineFrame: UInt64 { engineFrameCounter.load(ordering: .acquiring) }
+
+    public typealias TransitionStatus = LyraDSP.TransitionStatus
+
+    /// Compiles `recipe` on the calling thread and arms it. Returns false if a transition is
+    /// already running (or the recipe/tempo is unusable).
+    ///
+    /// `startFrame` is the engine frame (see `engineFrame`) of transition beat 0 and
+    /// `framesPerBeat` the length of one outgoing-deck beat in frames. The timeline begins
+    /// acting at its earliest event (e.g. a pre-roll before beat 0) and captures the deck and
+    /// master parameters at that moment as the baseline for every automated lane.
+    /// A `startFrame` already in the past is not an error: the transition starts at once and
+    /// lane values jump to where they would be at the current frame.
+    ///
+    /// While running, the scheduler also:
+    /// - starts the incoming local deck's playback at `incomingStartBeat` (if not already playing),
+    /// - applies `tempo.incomingRate` to the incoming deck from the start (unless a recipe
+    ///   `playbackRate(.incoming)` lane overrides it) and glides it back to native over
+    ///   `tempo.returnToNativeBeats` after completion; rates for tap decks are published through
+    ///   `TransitionStatus.requestedRates` instead,
+    /// - drives FX tempo from `framesPerBeat` so beat-fraction FX lock to the mix.
+    @discardableResult
+    public func startTransition(_ recipe: TransitionRecipe, outgoing: DeckID, startFrame: UInt64,
+                                framesPerBeat: Double) -> Bool {
+        guard let compiled = CompiledTransition.compile(
+            recipe, outgoing: outgoing, startFrame: startFrame,
+            framesPerBeat: framesPerBeat, sampleRate: Self.sampleRate
+        ) else { return false }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        transitions.bind(playerA: chainA.localPlayer, playerB: chainB.localPlayer)
+        return transitions.arm(compiled)
+    }
+
+    /// Stops the running transition. All automated parameters freeze at their current values
+    /// (no jump) within one render callback; `transitionStatus().finalParams` then carries them
+    /// with `isActive == false` and `finished == false`.
+    public func cancelTransition() {
+        stateLock.lock()
+        transitions.requestCancel()
+        stateLock.unlock()
+    }
+
+    /// Polled by the app (main thread) ~30 Hz.
+    public func transitionStatus() -> TransitionStatus {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return transitions.status(engineFrame: engineFrame)
+    }
+
+    /// Renders `frames` of master output without an audio device, in callbacks of
+    /// `callbackFrames` (default 512, like a typical hardware buffer). Test hook.
+    func renderOfflineForTesting(frames: Int, callbackFrames: Int = 512) -> (left: [Float], right: [Float]) {
+        var left = [Float](repeating: 0, count: max(0, frames))
+        var right = [Float](repeating: 0, count: max(0, frames))
+        guard frames > 0, callbackFrames > 0 else { return (left, right) }
+        let list = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(list.unsafeMutablePointer) }
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                var done = 0
+                while done < frames {
+                    let n = min(callbackFrames, frames - done)
+                    list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(n * 4), mData: l.baseAddress! + done)
+                    list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(n * 4), mData: r.baseAddress! + done)
+                    renderMaster(frameCount: n, output: list.unsafeMutablePointer)
+                    done += n
+                }
+            }
+        }
+        return (left, right)
     }
 
     // MARK: - Cue render (real-time, no allocation)
