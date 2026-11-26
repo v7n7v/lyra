@@ -88,6 +88,20 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
+# Auto-detect stable Apple Development / Developer ID signing identity (prevents TCC re-prompts on rebuild).
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk '/"Apple Development:|"Developer ID Application:/ { print $2; exit }' || true)"
+fi
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+    SIGN_IDENTITY="-"
+    SIGN_LABEL="ad-hoc (-)"
+else
+    SIGN_LABEL="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk -v sha="$SIGN_IDENTITY" '$2 == sha { sub(/^[^"]*"/, ""); sub(/"$/, ""); print; exit }' || true)"
+    SIGN_LABEL="${SIGN_LABEL:-$SIGN_IDENTITY}"
+fi
+
 # Package two isolated Deck Helper apps with distinct bundle IDs so macOS WebKit GPU audio processes stay isolated.
 for DECK in A B; do
     LOWER="$(echo "$DECK" | tr '[:upper:]' '[:lower:]')"
@@ -124,8 +138,9 @@ for DECK in A B; do
 </dict>
 </plist>
 EOF
-    codesign --force --sign - "$HELPER_APP" >/dev/null 2>&1 || true
+    codesign --force --sign "$SIGN_IDENTITY" "$HELPER_APP" >/dev/null
 done
 
-codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR" >/dev/null
+echo "🔐 Signed GlassDeck.app with: $SIGN_LABEL"
 echo "✅ Bundled GlassDeck.app at $APP_DIR"
