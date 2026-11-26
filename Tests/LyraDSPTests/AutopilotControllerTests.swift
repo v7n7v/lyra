@@ -1447,3 +1447,333 @@ final class AutopilotEngineEndToEndTests: XCTestCase {
         controller.stop()
     }
 }
+
+// MARK: - Phase D: streaming services (no-overlap policy, queue)
+
+extension Rig {
+    /// Adds a track of a streaming service (`.stream`, or `.youtube` for YouTube Music) to the fake queue.
+    @discardableResult
+    func addStream(_ title: String, service: StreamingService, trackID: String, duration: Double = 200,
+                   analysis: TrackAnalysis? = nil) -> QueueItem {
+        let item = QueueItem(source: .streaming(service, trackID: trackID), title: title, artist: "Artist \(title)",
+                             durationSeconds: duration)
+        fakeQueue.items.append(item)
+        if let analysis { provider.cache[item.trackID] = analysis }
+        return item
+    }
+}
+
+@MainActor
+extension AutopilotControllerTests {
+    private static let spotifyA = "4uLU6hMCjMI75M1A2tKUQC"
+    private static let spotifyB = "5ChkMS8OtdzJeqyybCc9R5"
+    private static let appleB = "1440857781"
+
+    private func isUserPause(_ phase: AutopilotPhase) -> Bool {
+        if case .recovering(let reason) = phase { return reason.contains("paused by user") }
+        return false
+    }
+
+    private func firstIndex(_ log: [String], _ line: String, after start: Int = 0) -> Int? {
+        log.indices.first { $0 >= start && log[$0] == line }
+    }
+
+    /// Two streams of one one-stream-per-account service, played until the transition has completed.
+    /// Returns the arm record and whether the controller ever mistook our own pause for the user's.
+    private func runSamePairTransition(_ rig: Rig, energyA: Double = 4, energyB: Double = 4) async throws
+        -> (arm: FakeHost.ArmRecord, sawUserPause: Bool, a: QueueItem, b: QueueItem) {
+        let a = rig.addStream("SpotOut", service: .spotify, trackID: Self.spotifyA, duration: 200,
+                              analysis: makeAnalysis(bpm: 128, key: "8A", energy: energyA, source: .live))
+        let b = rig.addStream("SpotIn", service: .spotify, trackID: Self.spotifyB, duration: 200,
+                              analysis: makeAnalysis(bpm: 126, key: "9A", energy: energyB, firstBeat: 0.31, firstPhrase: 64, source: .live))
+        rig.host.streamGrids[.a] = (bpm: 128, first: 0.2)
+        rig.host.streamGrids[.b] = (bpm: 126, first: 0.31)
+        await rig.startAndPlayFirst()
+        XCTAssertEqual(rig.host.decks[.a]?.item?.id, a.id)
+        XCTAssertTrue(rig.host.isPlaying(.a))
+        rig.host.decks[.a]?.position = 140
+
+        var sawUserPause = false
+        let armed = await rig.run(timeout: 80) {
+            if isUserPause(rig.controller.phase) { sawUserPause = true }
+            return !rig.host.armRecords.isEmpty
+        }
+        XCTAssertTrue(armed, "a transition must be armed (log: \(rig.host.log.suffix(8)))")
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let finished = await rig.run(timeout: 200) {
+            if isUserPause(rig.controller.phase) { sawUserPause = true }
+            return rig.host.log.contains("scheduler finished")
+        }
+        XCTAssertTrue(finished, "the transition completes (log: \(rig.host.log.suffix(8)))")
+        await rig.pump()
+        rig.controller.tick()
+        await rig.pump()
+        return (arm, sawUserPause, a, b)
+    }
+
+    private func checkNoOverlapRun(_ rig: Rig, arm: FakeHost.ArmRecord, sawUserPause: Bool, b: QueueItem,
+                                   file: StaticString = #filePath, line: UInt = #line) throws {
+        // Restricted to the two kinds whose outgoing source can stop at the incoming start; no beat-match.
+        XCTAssertTrue([.quickCut, .echoOut].contains(arm.recipe.kind), "armed \(arm.recipe.kind)", file: file, line: line)
+        XCTAssertFalse(arm.recipe.requiresBeatMatch, file: file, line: line)
+
+        // Log order: the outgoing is paused at (or before) the moment the incoming is started, never after.
+        let log = rig.host.log
+        let pauseA = try XCTUnwrap(firstIndex(log, "setPlaying A false"), "outgoing is paused: \(log.suffix(10))", file: file, line: line)
+        let playB = try XCTUnwrap(firstIndex(log, "setPlaying B true"), "incoming is started: \(log.suffix(10))", file: file, line: line)
+        XCTAssertLessThan(pauseA, playB, "the outgoing is paused before the incoming starts", file: file, line: line)
+        XCTAssertEqual(log.filter { $0 == "setPlaying A false" }.count, 1,
+                       "paused once; completing the transition does not pause it again", file: file, line: line)
+        let pauseFrame = try XCTUnwrap(rig.host.setPlayingLog.first { $0.deck == .a && !$0.playing }).frame
+        let playFrame = try XCTUnwrap(rig.host.setPlayingLog.first { $0.deck == .b && $0.playing }).frame
+        XCTAssertEqual(pauseFrame, playFrame, "both happen on the same tick", file: file, line: line)
+
+        // The incoming never starts before its start beat. The stream is started `streamStartLatencySeconds`
+        // ahead so its audio arrives on the beat; nothing earlier than that (no pre-roll).
+        let sr = 48000.0
+        let incomingStartFrame = Double(arm.startFrame) + arm.recipe.incomingStartBeat * arm.framesPerBeat
+        let latencyFrames = rig.controller.streamStartLatencySeconds * sr
+        XCTAssertGreaterThanOrEqual(Double(playFrame), incomingStartFrame - latencyFrames - 1,
+                                    "never earlier than its start beat (less the stream latency)", file: file, line: line)
+        XCTAssertLessThanOrEqual(Double(playFrame), incomingStartFrame + 0.2 * sr, "and on time", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(arm.recipe.incomingStartBeat, 0, "no pre-roll beats before transition beat 0", file: file, line: line)
+        XCTAssertFalse(log.contains { $0.hasPrefix("seek B") }, "the incoming starts exactly where it was loaded", file: file, line: line)
+        let loadLine = try XCTUnwrap(log.first { $0.contains("on B at") }, file: file, line: line)
+        XCTAssertTrue(loadLine.hasSuffix("at 0.000"), "loaded at its start, no lead-in: \(loadLine)", file: file, line: line)
+
+        // The pause is ours, not the user's; the transition completes with B playing and A parked.
+        XCTAssertFalse(sawUserPause, "an outgoing deck we paused is not a user pause", file: file, line: line)
+        XCTAssertTrue(rig.host.isPlaying(.b), file: file, line: line)
+        XCTAssertFalse(rig.host.isPlaying(.a), "A is parked, not restarted", file: file, line: line)
+        XCTAssertLessThan(rig.host.positionAt(.a), 200, "A was paused before its end, not run out", file: file, line: line)
+        XCTAssertTrue(rig.fakeQueue.played.contains(b.id), file: file, line: line)
+        XCTAssertFalse(log[pauseA...].contains("setPlaying A true"), "A is never restarted", file: file, line: line)
+        if case .playing = rig.controller.phase {} else { XCTFail("phase \(rig.controller.phase)", file: file, line: line) }
+    }
+
+    // MARK: Same exclusive service: never overlap
+
+    func testTwoSpotifyStreamsUseAnEchoOutWithTheOutgoingPausedAtTheIncomingStart() async throws {
+        let rig = Rig()
+        let run = try await runSamePairTransition(rig)
+        XCTAssertEqual(run.arm.recipe.kind, .echoOut, "flat energy on unknown grids: echo out")
+        try checkNoOverlapRun(rig, arm: run.arm, sawUserPause: run.sawUserPause, b: run.b)
+    }
+
+    func testTwoSpotifyStreamsUseAQuickCutWhenEnergyJumps() async throws {
+        let rig = Rig()
+        let run = try await runSamePairTransition(rig, energyA: 4, energyB: 8)
+        XCTAssertEqual(run.arm.recipe.kind, .quickCut)
+        // A quick cut starts everything on beat 0: our pause lands before the scheduler's activation, which must
+        // not read as a user pause while the transition is only armed.
+        try checkNoOverlapRun(rig, arm: run.arm, sawUserPause: run.sawUserPause, b: run.b)
+    }
+
+    func testNoOverlapHoldsEvenWithBeatMatchedStreamingIncomingEnabled() async throws {
+        let rig = Rig()
+        rig.controller.beatMatchStreamingIncoming = true      // the opt-in path must not override the policy
+        let run = try await runSamePairTransition(rig)
+        try checkNoOverlapRun(rig, arm: run.arm, sawUserPause: run.sawUserPause, b: run.b)
+    }
+
+    func testTwoAppleMusicStreamsNeverOverlapEither() async throws {
+        let rig = Rig()
+        rig.addStream("AppleOut", service: .appleMusic, trackID: "1440857780", duration: 200,
+                      analysis: makeAnalysis(bpm: 128, key: "8A", source: .live))
+        let b = rig.addStream("AppleIn", service: .appleMusic, trackID: Self.appleB, duration: 200,
+                              analysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64, source: .live))
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let done = await rig.run(timeout: 300) { rig.host.log.contains("scheduler finished") }
+        XCTAssertTrue(done)
+        XCTAssertTrue([.quickCut, .echoOut].contains(rig.host.armRecords.first?.recipe.kind ?? .eqBlend))
+        let pauseA = try XCTUnwrap(firstIndex(rig.host.log, "setPlaying A false"))
+        let playB = try XCTUnwrap(firstIndex(rig.host.log, "setPlaying B true"))
+        XCTAssertLessThan(pauseA, playB)
+        XCTAssertEqual(rig.host.decks[.b]?.item?.id, b.id)
+    }
+
+    func testAStalledNoOverlapIncomingResumesTheOutgoingInsteadOfLeavingDeadAir() async throws {
+        let rig = Rig()
+        rig.addStream("SpotOut", service: .spotify, trackID: Self.spotifyA, duration: 200,
+                      analysis: makeAnalysis(bpm: 128, key: "8A", source: .live))
+        rig.addStream("SpotIn", service: .spotify, trackID: Self.spotifyB, duration: 200,
+                      analysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64, source: .live))
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let started = await rig.run(timeout: 80) { rig.host.isPlaying(.b) }
+        XCTAssertTrue(started)
+        XCTAssertFalse(rig.host.isPlaying(.a), "the outgoing was paused for the no-overlap start")
+        rig.host.decks[.b]?.stalled = true
+        var sawUserPause = false
+        let cancelled = await rig.run(timeout: 10) {
+            if isUserPause(rig.controller.phase) { sawUserPause = true }
+            return rig.host.log.contains("cancelTransition")
+        }
+        XCTAssertTrue(cancelled, "a stall cancels the transition")
+        await rig.pump()
+        XCTAssertTrue(rig.host.isPlaying(.a), "the outgoing carries on from where we paused it")
+        XCTAssertFalse(rig.host.isPlaying(.b), "the stalled stream is dropped")
+        XCTAssertFalse(sawUserPause)
+        // And the controller is not stuck waiting for a "user" to press play.
+        for _ in 0..<5 { await rig.step(0.1) }
+        XCTAssertFalse(isUserPause(rig.controller.phase), "phase \(rig.controller.phase)")
+    }
+
+    func testStopBeforeTheNoOverlapIncomingIsHeardResumesTheOutgoing() async throws {
+        let rig = Rig()
+        rig.addStream("SpotOut", service: .spotify, trackID: Self.spotifyA, duration: 200,
+                      analysis: makeAnalysis(bpm: 128, key: "8A", energy: 4, source: .live))
+        rig.addStream("SpotIn", service: .spotify, trackID: Self.spotifyB, duration: 200,
+                      analysis: makeAnalysis(bpm: 126, key: "9A", energy: 8, firstBeat: 0.31, source: .live))
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        // Quick cut: the stream is started (and the outgoing paused) just before the scheduler activates.
+        let paused = await rig.run(timeout: 80, step: 0.02) { rig.host.log.contains("setPlaying A false") }
+        XCTAssertTrue(paused, "log: \(rig.host.log.suffix(8))")
+        let snap = rig.host.transitionSnapshot()
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let notYetActing = snap.beat < AutopilotController.activationBeat(of: arm.recipe)
+        rig.controller.stop()
+        if notYetActing {
+            XCTAssertTrue(rig.host.isPlaying(.a), "stopping while nothing is audible yet leaves the outgoing playing")
+            XCTAssertFalse(rig.host.isPlaying(.b), "and drops the muted incoming")
+        } else {
+            XCTAssertTrue(rig.host.isPlaying(.b), "the transition already acts: the incoming keeps playing")
+        }
+    }
+
+    // MARK: Other pairs keep the normal policy
+
+    private func runBlendPair(_ rig: Rig, outgoing: (Rig) -> Void) async throws -> FakeHost.ArmRecord {
+        rig.controller.beatMatchStreamingIncoming = true      // the opt-in path; a restricted pair would ignore it
+        outgoing(rig)
+        rig.host.streamGrids[.a] = (bpm: 128, first: 0.2)
+        rig.host.streamGrids[.b] = (bpm: 126, first: 0.31)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let armed = await rig.run(timeout: 80) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed, "log: \(rig.host.log.suffix(8))")
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let finished = await rig.run(timeout: 300) { rig.host.log.contains("scheduler finished") }
+        XCTAssertTrue(finished)
+        // Not restricted: a beat-matched blend with both decks playing together, the outgoing stopped only after.
+        XCTAssertTrue(arm.recipe.requiresBeatMatch, "\(arm.recipe.kind)")
+        XCTAssertTrue(TransitionSelector.isBlend(arm.recipe.kind), "\(arm.recipe.kind)")
+        let playB = try XCTUnwrap(firstIndex(rig.host.log, "setPlaying B true"))
+        let pauseA = try XCTUnwrap(firstIndex(rig.host.log, "setPlaying A false"))
+        XCTAssertLessThan(playB, pauseA, "the outgoing keeps playing while the incoming comes in")
+        return arm
+    }
+
+    func testSpotifyToAppleMusicUsesTheNormalPolicy() async throws {
+        let rig = Rig()
+        _ = try await runBlendPair(rig) { rig in
+            rig.addStream("SpotOut", service: .spotify, trackID: Self.spotifyA, duration: 200,
+                          analysis: makeAnalysis(bpm: 128, key: "8A"))
+            rig.addStream("AppleIn", service: .appleMusic, trackID: Self.appleB, duration: 200,
+                          analysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64))
+        }
+    }
+
+    func testYouTubeToYouTubeIsNotRestricted() async throws {
+        let rig = Rig()
+        _ = try await runBlendPair(rig) { rig in
+            rig.add("YtOut", local: false, duration: 200, analysis: makeAnalysis(bpm: 128, key: "8A"))
+            rig.add("YtIn", local: false, duration: 200, analysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64))
+        }
+    }
+
+    func testNoOverlapPairRule() {
+        func item(_ source: QueueSource) -> QueueItem { QueueItem(source: source, title: "t", artist: "a") }
+        let sp1 = item(.stream(service: .spotify, trackID: Self.spotifyA))
+        let sp2 = item(.stream(service: .spotify, trackID: Self.spotifyB))
+        let am = item(.stream(service: .appleMusic, trackID: Self.appleB))
+        let am2 = item(.stream(service: .appleMusic, trackID: "1440857780"))
+        let yt1 = item(.youtube(videoID: "dQw4w9WgXcQ"))
+        let yt2 = item(.youtube(videoID: "abcdefghijk"))
+        let local = item(.local(path: "/music/a.wav"))
+        XCTAssertTrue(AutopilotController.isNoOverlapPair(sp1, sp2))
+        XCTAssertTrue(AutopilotController.isNoOverlapPair(am, am2))
+        XCTAssertFalse(AutopilotController.isNoOverlapPair(sp1, am), "different services")
+        XCTAssertFalse(AutopilotController.isNoOverlapPair(yt1, yt2), "YouTube allows concurrent streams")
+        XCTAssertFalse(AutopilotController.isNoOverlapPair(local, sp1))
+        XCTAssertFalse(AutopilotController.isNoOverlapPair(sp1, local))
+        XCTAssertFalse(AutopilotController.isNoOverlapPair(local, local))
+    }
+
+    // MARK: Queue: .stream items
+
+    func testStreamItemsPersistAndReloadWithTheirServiceAndPrefixedKeys() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-queue-\(UUID().uuidString)", isDirectory: true)
+        let url = dir.appendingPathComponent("queue.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = QueueModel(storageURL: url)
+        let sp = QueueItem(source: .stream(service: .spotify, trackID: Self.spotifyA), title: "Spot", artist: "S",
+                           durationSeconds: 201, artworkURL: nil, pinned: true)
+        let am = QueueItem(source: .stream(service: .appleMusic, trackID: Self.appleB), title: "Apple", artist: "A", durationSeconds: 180)
+        let yt = QueueItem(source: .youtube(videoID: "dQw4w9WgXcQ"), title: "Tube", artist: "Y")
+        model.append([sp, am, yt])
+        model.markPlayed(am.id)
+        model.flush()
+
+        let restored = QueueModel(storageURL: url)
+        XCTAssertEqual(restored.items, model.items)
+        XCTAssertEqual(restored.items[0].source, .stream(service: .spotify, trackID: Self.spotifyA))
+        XCTAssertEqual(restored.items[1].source.service, .appleMusic)
+        XCTAssertEqual(restored.items[2].source, .youtube(videoID: "dQw4w9WgXcQ"), "YouTube keeps its own case")
+        XCTAssertEqual(restored.items.map(\.trackID), ["sp:" + Self.spotifyA, "am:" + Self.appleB, "dQw4w9WgXcQ"])
+        XCTAssertTrue(restored.items[0].pinned)
+        XCTAssertEqual(restored.playedIDs, [am.id])
+        XCTAssertEqual(restored.upcoming.map(\.title), ["Spot", "Tube"])
+        XCTAssertTrue(restored.isUpcoming(trackID: "sp:" + Self.spotifyA), "keyed by the prefixed ID")
+        XCTAssertFalse(restored.isUpcoming(trackID: Self.spotifyA), "the bare Spotify ID is not a queue key")
+        XCTAssertFalse(restored.isUpcoming(trackID: "am:" + Self.appleB), "played items are not upcoming")
+    }
+
+    func testAVersionOneQueueFileStillLoadsAlongsideStreamItems() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-queue-\(UUID().uuidString)", isDirectory: true)
+        let url = dir.appendingPathComponent("queue.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let id1 = UUID(), id2 = UUID()
+        let fixture = """
+        {"version":1,"playedIDs":["\(id1.uuidString)"],"items":[
+          {"id":"\(id1.uuidString)","pinned":false,"title":"Old Tube","artist":"A","durationSeconds":200,
+           "source":{"youtube":{"videoID":"dQw4w9WgXcQ"}}},
+          {"id":"\(id2.uuidString)","pinned":true,"title":"Old Local","artist":"B",
+           "source":{"local":{"path":"/music/old.mp3"}}}]}
+        """
+        try Data(fixture.utf8).write(to: url)
+        let model = QueueModel(storageURL: url)
+        XCTAssertEqual(model.items.map(\.title), ["Old Tube", "Old Local"])
+        XCTAssertEqual(model.items[0].source, .youtube(videoID: "dQw4w9WgXcQ"))
+        XCTAssertEqual(model.playedIDs, [id1])
+        // New items append and the file is rewritten in a form that reloads.
+        model.append([QueueItem(source: .stream(service: .spotify, trackID: Self.spotifyB), title: "New", artist: "C")])
+        model.flush()
+        let again = QueueModel(storageURL: url)
+        XCTAssertEqual(again.items.map(\.title), ["Old Tube", "Old Local", "New"])
+        XCTAssertEqual(again.items[2].source.service, .spotify)
+    }
+
+    func testSmartOrderHandlesStreamItemsWithoutAnalyzingThem() async {
+        let queue = QueueModel()
+        let provider = FakeAnalysis()
+        let ids = ["4uLU6hMCjMI75M1A2tKUQC", "5ChkMS8OtdzJeqyybCc9R5", "7qiZfU4dY1lWllzX7mPBI3", "0VjIjW4GlUZAMYd2vXMi3b"]
+        var items: [QueueItem] = []
+        for (i, id) in ids.enumerated() {
+            let source: QueueSource = i % 2 == 0 ? .stream(service: .spotify, trackID: id)
+                                                 : .stream(service: .appleMusic, trackID: "14408577\(80 + i)")
+            let item = QueueItem(source: source, title: "T\(i)", artist: "x", durationSeconds: 200, pinned: i == 0)
+            provider.cache[item.trackID] = makeAnalysis(bpm: 120 + Double(i * 4), key: ["8A", "3B", "9A", "12A"][i], energy: Double(3 + i * 2),
+                                                        source: .live)
+            items.append(item)
+        }
+        queue.append(items)
+        await queue.smartOrder(using: provider, arc: .build)
+        XCTAssertEqual(Set(queue.items.map(\.id)), Set(items.map(\.id)), "a permutation: nothing lost or duplicated")
+        XCTAssertEqual(queue.items.first?.id, items[0].id, "the pinned item keeps its slot")
+        XCTAssertTrue(provider.analyzeCalls.isEmpty, "streaming items are never analyzed offline")
+    }
+}

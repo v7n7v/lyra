@@ -120,7 +120,7 @@ struct QueuePanelView: View {
                 ContentUnavailableView(
                     "Queue Is Empty",
                     systemImage: "list.number",
-                    description: Text("Add local tracks from Local Files, or open a YouTube Music playlist and press Queue Playlist.")
+                    description: Text("Add local tracks from Local Files, or open a playlist in a streaming tab and press Queue Playlist.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -413,10 +413,18 @@ private struct QueueRow: View {
                 Text(item.title.isEmpty ? "Unknown Track" : item.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Text(item.artist.isEmpty ? (item.source.isLocal ? "Local file" : "YouTube Music") : item.artist)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if let service = item.source.service {
+                        // Streaming rows carry their service's symbol (and name when the artist is unknown).
+                        Image(systemName: service.symbolName)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .help(service.displayName)
+                    }
+                    Text(item.artist.isEmpty ? (item.source.service?.displayName ?? "Local file") : item.artist)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)

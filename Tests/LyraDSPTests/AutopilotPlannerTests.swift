@@ -1089,4 +1089,56 @@ final class AutopilotPlannerTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(kindsSeen.count, 8, "kinds exercised: \(kindsSeen)")
     }
+
+    // MARK: - No-overlap policy (Phase D plan section 4)
+
+    func testNoOverlapRestrictsEveryStyleAndPairToQuickCutOrEchoOut() {
+        var constraints = TransitionConstraints()
+        constraints.noOverlap = true
+        // Pairs whose natural choice covers blends, tempo ramps, risers, washes, cuts and spinbacks.
+        let pairs: [(TrackAnalysis, TrackAnalysis)] = [
+            (analysis(bpm: 126, key: "8A", energy: 6), analysis(bpm: 127, key: "9A", energy: 6.4)),     // eq blend
+            (analysis(bpm: 126, key: "8A", energy: 6), analysis(bpm: 126, key: "10A", energy: 6)),      // short blend
+            (analysis(bpm: 126, key: "8A", energy: 4), analysis(bpm: 126, key: "8A", energy: 8)),       // riser / loop roll
+            (analysis(bpm: 126, key: "8A", energy: 8), analysis(bpm: 126, key: "8A", energy: 4)),       // reverb wash
+            (analysis(bpm: 120, key: "8A"), analysis(bpm: 126, key: "8A")),                              // tempo ramp
+            (analysis(bpm: 120, key: "8A"), analysis(bpm: 140, key: "8A")),                              // cut / spinback
+            (analysis(bpm: 126, key: "8A"), analysis(bpm: 126, key: "3B"))                               // key clash
+        ]
+        var unrestrictedKinds = Set<TransitionKind>()
+        for (i, pair) in pairs.enumerated() {
+            for style in [TransitionStyle.smart, .variety, .classic] {
+                let free = plan(pair.0, pair.1, style: style)
+                unrestrictedKinds.insert(free.recipe.kind)
+                let p = plan(pair.0, pair.1, style: style, constraints: constraints)
+                XCTAssertTrue([.quickCut, .echoOut].contains(p.recipe.kind), "pair \(i) \(style): \(p.recipe.kind)")
+                XCTAssertTrue([.quickCut, .echoOut].contains(p.choice.kind), "pair \(i) \(style) choice: \(p.choice.kind)")
+                XCTAssertFalse(p.recipe.requiresBeatMatch, "pair \(i) \(style): no beat-match into the stream")
+                XCTAssertTrue(p.issues.isEmpty, "pair \(i) \(style): \(p.issues)")
+                // No pre-roll: the incoming source starts exactly at the layout's audible entry beat, never before it.
+                XCTAssertEqual(p.recipe.incomingStartBeat, p.layout.audibleEntryBeat, "pair \(i) \(style)")
+                XCTAssertGreaterThanOrEqual(p.recipe.incomingStartBeat, 0)
+            }
+        }
+        XCTAssertFalse(unrestrictedKinds.isDisjoint(with: Self.blendKinds),
+                      "the same pairs do blend without the constraint (\(unrestrictedKinds)), so the filter is what restricts them")
+    }
+
+    func testNoOverlapKeepsScoringAmongTheAllowedKinds() {
+        var constraints = TransitionConstraints()
+        constraints.noOverlap = true
+        // Unknown grids (live analyses that never locked): energy way up -> the cut on the one outranks the echo out,
+        // exactly as without the constraint; flat energy -> the echo out.
+        let low = analysis(energy: 4, gridConfidence: 0, source: .live)
+        let high = analysis(energy: 8, gridConfidence: 0, source: .live)
+        let up = TransitionSelector.choose(from: track("o", low), to: track("i", high), style: .smart, constraints: constraints)
+        XCTAssertEqual(up.kind, .quickCut)
+        let flat = TransitionSelector.choose(from: track("o", low), to: track("i", low), style: .smart, constraints: constraints)
+        XCTAssertEqual(flat.kind, .echoOut)
+        // A grid-less pair still gets a runnable restricted plan.
+        let blind = TransitionSelector.plan(from: track("x", duration: 200, nil), to: track("y", duration: 200, nil),
+                                            style: .variety, constraints: constraints)
+        XCTAssertTrue([.quickCut, .echoOut].contains(blind.recipe.kind))
+        XCTAssertTrue(blind.issues.isEmpty)
+    }
 }

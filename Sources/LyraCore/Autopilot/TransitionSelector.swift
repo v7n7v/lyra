@@ -141,6 +141,10 @@ public enum TransitionSelector {
         var inAnalysis = inA
         if inAnalysis.durationSeconds <= 0 { inAnalysis.durationSeconds = to.durationSeconds }
 
+        // No overlap also means no pre-roll: the incoming source starts exactly at its start beat.
+        var constraints = constraints
+        if constraints.noOverlap { constraints.preRollBeats = 0 }
+
         var warnings: [String] = []
         var choice = choose(from: from, to: to, style: style, history: history, arc: arc,
                             constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate)
@@ -378,7 +382,16 @@ public enum TransitionSelector {
                 out.append(Candidate(kind: kind, length: normalised, weight: 0.2, reason: "alternate: \(kind.rawValue)"))
             }
         }
+        // Plan §4: two tracks of one one-stream-per-account service can never play together, so only
+        // transitions where the outgoing source stops at the incoming start survive. The scoring among
+        // them is untouched (the safety alternates above guarantee the list is never empty).
+        if c.noOverlap { out = out.filter { allowsNoOverlap($0.kind) } }
         return out
+    }
+
+    /// Kinds whose outgoing source is silent from the incoming start on (no blended overlap).
+    static func allowsNoOverlap(_ kind: TransitionKind) -> Bool {
+        kind == .quickCut || kind == .echoOut
     }
 
     // MARK: Picking
