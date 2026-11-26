@@ -284,6 +284,9 @@ public struct DeckView: View {
                     )
             }
             .shadow(color: Color.black.opacity(0.45), radius: 12, y: 5)
+            .overlay(alignment: .topLeading) {
+                if isNextUp { nextBadge.padding(5) }
+            }
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -303,6 +306,8 @@ public struct DeckView: View {
                     }
 
                     Spacer(minLength: 0)
+
+                    if !isCompact { analysisBadges }
                 }
 
                 Text(titleText)
@@ -319,6 +324,8 @@ public struct DeckView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
+                if isCompact { analysisBadges }
+
                 if !isCompact, let album = state.track?.album, !album.isEmpty {
                     Text(album)
                         .font(.system(size: 11.5, weight: .regular))
@@ -332,6 +339,79 @@ public struct DeckView: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Autopilot badges (analysis key / BPM, NEXT)
+
+    private var analysis: TrackAnalysis? { viewModel.deckAnalysis[deck] }
+
+    /// This deck holds the track autopilot will play next and is not on air yet.
+    private var isNextUp: Bool {
+        if let preview = viewModel.autopilotReadoutPreview { return preview.nextDeck == deck }
+        guard viewModel.autopilotIsEnabled,
+              let nextID = viewModel.autopilotNextTrackID,
+              let trackID = state.track?.id else { return false }
+        return nextID == trackID && !isOnAir
+    }
+
+    private var nextBadge: some View {
+        HStack(spacing: 4) {
+            // The LED's bloom overflows its lens; pin the layout size so the badge stays compact.
+            HardwareLED(color: StudioPalette.ledAmber, isOn: true, width: 6, height: 6)
+                .frame(width: 6, height: 6)
+            Text("NEXT")
+                .font(.system(size: 8.5, weight: .black, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(Color.white.opacity(0.92))
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 16)
+        .hardwarePill(tint: nil, interactive: false)
+        .help("Autopilot has this track ready for the next transition")
+        .accessibilityLabel("Next up")
+    }
+
+    /// Camelot key and analyzed tempo from the cached analysis (hidden until a track is analyzed).
+    @ViewBuilder
+    private var analysisBadges: some View {
+        if analysis?.key != nil || analysis?.grid != nil {
+            HStack(spacing: 4) {
+                if let key = analysis?.key {
+                    let sure = key.confidence >= 0.5
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(sure ? StudioPalette.ledGreen : StudioPalette.ledAmber)
+                            .frame(width: 4.5, height: 4.5)
+                            .opacity(sure ? 0.95 : 0.8)
+                        Text(key.camelot)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(sure ? 0.92 : 0.6))
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 16)
+                    .hardwarePill(tint: nil, interactive: false)
+                    .help("Key \(key.camelot) (\(key.displayName))" + (sure ? "" : " · low confidence"))
+                }
+                if let grid = analysis?.grid {
+                    let sure = grid.confidence >= BeatGrid.minimumConfidenceForBeatmatch
+                    HStack(spacing: 3) {
+                        Image(systemName: "metronome")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.5))
+                        Text(String(format: "%.1f", grid.bpm))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(sure ? 0.92 : 0.6))
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 16)
+                    .hardwarePill(tint: nil, interactive: false)
+                    .help(String(format: "Analyzed tempo %.1f BPM (grid confidence %.0f%%)", grid.bpm, grid.confidence * 100))
+                }
+            }
+            .lineLimit(1)
+        }
     }
 
     private var bpmAndTempoStrip: some View {

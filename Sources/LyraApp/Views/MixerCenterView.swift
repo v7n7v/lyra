@@ -176,8 +176,11 @@ public struct MixerCenterView: View {
 
     // MARK: - Crossfader & 3D Backlit Performance Bar
 
+    /// Fixed footprint (158 pt): curve row 26 + crossfader 44 + autopilot row 24 + performance
+    /// bar 40 + three 8 pt gaps. The autopilot controls live inside this budget, so the mixer
+    /// card is exactly as tall as before they existed.
     private var crossfaderSection: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack(spacing: 10) {
                 HardwareSegmented(
                     selection: Binding(
@@ -191,35 +194,129 @@ public struct MixerCenterView: View {
                 .frame(width: 186)
                 .help("Crossfader curve")
 
-                Spacer()
-
-                Button {
-                    viewModel.showSettings = true
-                } label: {
-                    let s = viewModel.settings
-                    Text("\(Self.fmtDuration(s.autoMixFadeInSeconds)) · \(Self.fmtDuration(s.autoMixCenterHoldSeconds)) hold · \(Self.fmtDuration(s.autoMixFadeOutSeconds))")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
-                .help("Configure 3-Phase Auto-Mix Curve in Studio Settings")
+                MixerStatusWindow(
+                    autopilot: viewModel.autopilot,
+                    autopilotEnabled: autopilotOn,
+                    preview: viewModel.autopilotReadoutPreview,
+                    autoMixActive: viewModel.isAutoTransitioning,
+                    autoMixProgress: viewModel.autoTransitionProgress,
+                    autoMixLabel: viewModel.activeStuntLabel ?? "AUTO-MIX",
+                    timingText: autoMixTimingText,
+                    openSettings: { viewModel.showSettings = true }
+                )
             }
+            .frame(height: 26)
 
             crossfader
 
-            // Always-present fixed-height Auto-Mix meter: the card never changes size.
-            AutoMixMeter(
-                isActive: viewModel.isAutoTransitioning,
-                progress: viewModel.autoTransitionProgress,
-                phase: viewModel.isAutoTransitioning ? (viewModel.activeStuntLabel ?? "AUTO-MIX") : "AUTO-MIX READY"
-            )
-            .frame(height: 14)
+            autopilotRow
 
             performanceBar
+        }
+    }
+
+    private var autoMixTimingText: String {
+        let s = viewModel.settings
+        return "\(Self.fmtDuration(s.autoMixFadeInSeconds)) · \(Self.fmtDuration(s.autoMixCenterHoldSeconds)) hold · \(Self.fmtDuration(s.autoMixFadeOutSeconds))"
+    }
+
+    private var autopilotOn: Bool {
+        viewModel.autopilotReadoutPreview?.enabled ?? viewModel.autopilotIsEnabled
+    }
+
+    // MARK: - Autopilot controls (24 pt row)
+
+    private var autopilotRow: some View {
+        let settings = viewModel.settings.autopilot
+        let on = autopilotOn
+        return HStack(spacing: 6) {
+            Button {
+                viewModel.toggleAutopilot()
+            } label: {
+                Text("AUTO")
+                    .font(.system(size: 10.5, weight: .black, design: .rounded))
+                    .ledLegend(StudioPalette.ledGreen, isOn: on)
+                    .offset(y: -1.5)
+                    .frame(width: 42, height: 24)
+            }
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: on, cornerRadius: 7)
+            .help("Autopilot: plays the queue unattended with beat-matched, phrase-aligned transitions (⇧⌘A)")
+
+            HardwareSegmented(
+                selection: Binding(
+                    get: { settings.style },
+                    set: { style in viewModel.updateAutopilotSettings { $0.style = style } }
+                ),
+                options: [(value: TransitionStyle.classic, label: "Classic"),
+                          (value: TransitionStyle.variety, label: "Variety"),
+                          (value: TransitionStyle.smart, label: "Smart")],
+                ledColor: StudioPalette.ledBlue,
+                height: 24
+            )
+            .frame(width: 172)
+            .help("Transition style: Classic = EQ blends only · Variety = rotates techniques · Smart = chooses by key, tempo and energy")
+
+            HardwareSegmented(
+                selection: Binding(
+                    get: { settings.preferredLengthBeats <= 24 ? 16.0 : 32.0 },
+                    set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
+                ),
+                options: [(value: 16.0, label: "16"), (value: 32.0, label: "32")],
+                ledColor: StudioPalette.ledBlue,
+                height: 24
+            )
+            .frame(width: 68)
+            .help("Blend length in beats (the planner may shorten it)")
+
+            Menu {
+                Picker("Energy arc", selection: Binding(
+                    get: { settings.arc },
+                    set: { arc in viewModel.updateAutopilotSettings { $0.arc = arc } }
+                )) {
+                    Text("Steady").tag(EnergyArc.steady)
+                    Text("Build").tag(EnergyArc.build)
+                    Text("Peak, then cool").tag(EnergyArc.peakThenCool)
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(Self.arcLegend(settings.arc))
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .tracking(0.4)
+                    .ledLegend(StudioPalette.ledAmber, isOn: settings.arc != .steady)
+                    .offset(y: -1.5)
+                    .frame(width: 48, height: 24)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: settings.arc != .steady, cornerRadius: 7)
+            .help("Energy arc across the set: Steady, Build or Peak then cool")
+
+            Button {
+                viewModel.skipAutopilot()
+            } label: {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(on ? 0.88 : 0.34))
+                    .offset(y: -1.5)
+                    .frame(width: 26, height: 24)
+            }
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: false, cornerRadius: 7)
+            .disabled(!on)
+            .help("Skip: start the next transition at the next phrase")
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 24)
+    }
+
+    private static func arcLegend(_ arc: EnergyArc) -> String {
+        switch arc {
+        case .steady: return "STEADY"
+        case .build: return "BUILD"
+        case .peakThenCool: return "PEAK"
         }
     }
 
@@ -239,14 +336,14 @@ public struct MixerCenterView: View {
             ) { newPosition, isFinal in
                 viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
             }
-            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
 
             Text("B")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(StudioPalette.ledAmber)
                 .frame(width: 14)
         }
-        .frame(height: 48)
+        .frame(height: 44)
         .help("Crossfader (double-click centers)")
     }
 
@@ -316,8 +413,8 @@ public struct MixerCenterView: View {
                 isActive: viewModel.isAutoTransitioning,
                 cornerRadius: 11
             )
-            .disabled(viewModel.isAutoTransitioning)
-            .help("Smart Auto-Mix")
+            .disabled(viewModel.isAutoTransitioning || autopilotOn)
+            .help(autopilotOn ? "Autopilot is mixing: turn it off for a manual Auto-Mix" : "Smart Auto-Mix")
         }
         .frame(maxWidth: .infinity)
     }
@@ -352,41 +449,137 @@ public struct MixerCenterView: View {
     }
 }
 
-/// Fixed-size Auto-Mix status strip: a recessed track that fills with green
-/// light during a transition. Same footprint whether idle or running.
-private struct AutoMixMeter: View {
-    var isActive: Bool
-    var progress: Double
-    var phase: String
+/// Recessed readout window beside the crossfader-curve keys. One fixed footprint, three uses:
+/// the autopilot readout (phase countdown plus the planned transition), the manual Auto-Mix
+/// phase with its progress, or (idle) the Auto-Mix timing button.
+private struct MixerStatusWindow: View {
+    @ObservedObject var autopilot: AutopilotController
+    var autopilotEnabled: Bool
+    var preview: AutopilotReadoutPreview?
+    var autoMixActive: Bool
+    var autoMixProgress: Double
+    var autoMixLabel: String
+    var timingText: String
+    var openSettings: () -> Void
+
+    private struct Readout {
+        var title: String
+        var detail: String?
+        var progress: Double?
+        var warning: Bool = false
+    }
+
+    private var readout: Readout? {
+        if autopilotEnabled {
+            let phase = preview?.phase ?? autopilot.phase
+            let summary = preview?.summary ?? autopilot.planSummary
+            return Self.readout(for: phase, summary: summary)
+        }
+        if autoMixActive {
+            return Readout(
+                title: autoMixLabel.replacingOccurrences(of: "AUTO-MIX • ", with: ""),
+                detail: "Auto-Mix",
+                progress: min(1, max(0, autoMixProgress))
+            )
+        }
+        return nil
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.up)))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private static func readout(for phase: AutopilotPhase, summary: String?) -> Readout {
+        switch phase {
+        case .off:
+            return Readout(title: "AUTOPILOT", detail: "Starting…", progress: nil)
+        case .waitingForTracks:
+            return Readout(title: "WAITING FOR TRACKS", detail: "Add tracks to the queue", progress: nil)
+        case .playing(let secondsToMix):
+            if let secondsToMix {
+                return Readout(title: "MIX IN \(clock(secondsToMix))", detail: summary, progress: nil)
+            }
+            return Readout(title: "PLAYING", detail: summary ?? "Planning the next mix…", progress: nil)
+        case .preparing(let nextTitle):
+            return Readout(title: "PREPARING", detail: nextTitle, progress: nil)
+        case .armed(let secondsToStart):
+            return Readout(title: "ARMED · \(clock(secondsToStart))", detail: summary, progress: nil)
+        case .transitioning(let beat, let lengthBeats):
+            let length = max(1, lengthBeats)
+            return Readout(
+                title: "MIXING \(Int(max(0, beat).rounded(.down)))/\(Int(length))",
+                detail: summary,
+                progress: min(1, max(0, beat / length))
+            )
+        case .recovering(let reason):
+            return Readout(title: "RECOVERING", detail: reason, progress: nil, warning: true)
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(phase.replacingOccurrences(of: "AUTO-MIX • ", with: ""))
-                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                .tracking(0.6)
-                .foregroundStyle(isActive ? StudioPalette.ledGreen : Color.white.opacity(0.32))
+        Group {
+            if let readout {
+                window(readout)
+            } else {
+                Button(action: openSettings) {
+                    Text(timingText)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 9)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+                }
+                .buttonStyle(.plain)
+                .hardwarePill(tint: nil, interactive: true)
+                .help("Configure 3-Phase Auto-Mix Curve in Studio Settings")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 26)
+    }
+
+    private func window(_ readout: Readout) -> some View {
+        let accent = readout.warning ? StudioPalette.ledAmber : StudioPalette.ledGreen
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(readout.title)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .tracking(0.5)
+                .foregroundStyle(accent)
+                .shadow(color: accent.opacity(0.55), radius: 2.5)
                 .lineLimit(1)
-                .frame(width: 104, alignment: .leading)
+            Text(readout.detail ?? " ")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 26)
+        .background {
             GeometryReader { proxy in
-                let p = CGFloat(min(1, max(0, isActive ? progress : 0)))
-                ZStack(alignment: .leading) {
+                ZStack(alignment: .bottomLeading) {
                     Capsule().fill(HardwareSurface.recess)
+                    if let progress = readout.progress {
+                        // Progress is a soft light filling the window from the left (text stays on top).
+                        Rectangle()
+                            .fill(LinearGradient(colors: [accent.opacity(0.20), accent.opacity(0.07)], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(0, proxy.size.width * progress))
+                    }
                     Capsule().strokeBorder(
-                        LinearGradient(colors: [Color.black.opacity(0.7), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                        LinearGradient(colors: [Color.black.opacity(0.75), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
                         lineWidth: 0.75
                     )
-                    if isActive {
-                        Capsule()
-                            .fill(LinearGradient(colors: [StudioPalette.ledGreen.opacity(0.75), StudioPalette.ledGreen], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(4, proxy.size.width * p))
-                            .shadow(color: StudioPalette.ledGreen.opacity(0.6), radius: 3)
-                    }
                 }
+                .clipShape(Capsule())
             }
-            .frame(height: 5)
+            .allowsHitTesting(false)
         }
-        .padding(.horizontal, 2)
-        .animation(.linear(duration: 0.1), value: progress)
+        .help([readout.title, readout.detail].compactMap { $0 }.joined(separator: " · "))
+        .animation(.linear(duration: 0.1), value: readout.progress)
     }
 }
 
