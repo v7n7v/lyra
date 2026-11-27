@@ -89,6 +89,21 @@ public struct HotCue: Codable, Sendable, Equatable, Identifiable {
 
 /// Stored per-track DJ memory (hot cues, BPM override, gain trim, learned waveform,
 /// and the autopilot's track analysis).
+/// A track's user-set mix points (M7 "song range"), in seconds on the 1.0× track timeline.
+/// `mixInSeconds`: where the track should enter when mixed in (its audible entry).
+/// `mixOutSeconds`: where the mix out of this track should start (the transition's beat 0 on the outgoing).
+public struct SongRange: Codable, Sendable, Equatable {
+    public var mixInSeconds: Double?
+    public var mixOutSeconds: Double?
+
+    public init(mixInSeconds: Double? = nil, mixOutSeconds: Double? = nil) {
+        self.mixInSeconds = mixInSeconds
+        self.mixOutSeconds = mixOutSeconds
+    }
+
+    public var isEmpty: Bool { mixInSeconds == nil && mixOutSeconds == nil }
+}
+
 public struct TrackMemory: Codable, Sendable, Equatable {
     public var trackID: String
     public var title: String
@@ -107,6 +122,11 @@ public struct TrackMemory: Codable, Sendable, Equatable {
     /// User tempo correction for half/double-time detections (M1): 0.5, 1 or 2. `nil` (older files) = 1.
     /// Stored analysis stays raw; readers apply the multiplier.
     public var tempoMultiplier: Double?
+    /// User mix points (M7). `nil` = none.
+    public var songRange: SongRange?
+    /// Exact tempo the user set with BPM nudge / whole-number (M7). Unlike a tapped tempo (`savedBPM`),
+    /// it replaces the analysed grid's tempo for the Autopilot. `nil` = use the analysis.
+    public var bpmOverride: Double?
 
     public init(
         trackID: String,
@@ -119,7 +139,9 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         lastPlayed: Date = Date(),
         learnedWaveform: [WaveformSlice]? = nil,
         analysis: TrackAnalysis? = nil,
-        tempoMultiplier: Double? = nil
+        tempoMultiplier: Double? = nil,
+        songRange: SongRange? = nil,
+        bpmOverride: Double? = nil
     ) {
         self.trackID = trackID
         self.title = title
@@ -132,6 +154,8 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         self.learnedWaveform = learnedWaveform
         self.analysis = analysis
         self.tempoMultiplier = tempoMultiplier
+        self.songRange = songRange
+        self.bpmOverride = bpmOverride
     }
 }
 

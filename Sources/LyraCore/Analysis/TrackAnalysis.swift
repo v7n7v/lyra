@@ -193,6 +193,13 @@ public struct TrackAnalysis: Codable, Sendable, Equatable {
     public var key: MusicalKey?
     public var energy: EnergyProfile?
     public var loudness: LoudnessInfo?
+    /// The user's mix points (M7), filled in on read by `AnalysisService` from the track memory.
+    /// Transient: never encoded, so stored analyses never carry it.
+    public var songRange: SongRange?
+
+    private enum CodingKeys: String, CodingKey {
+        case version, source, durationSeconds, grid, phrases, key, energy, loudness
+    }
 
     public init(version: Int = TrackAnalysis.currentVersion, source: AnalysisSource, durationSeconds: Double,
                 grid: BeatGrid? = nil, phrases: PhraseMap? = nil, key: MusicalKey? = nil,

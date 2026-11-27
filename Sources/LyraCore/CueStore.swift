@@ -108,6 +108,57 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// The user's mix points for a track (M7), nil when none.
+    public func songRange(for trackID: String) -> SongRange? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let range = file.tracks[trackID]?.songRange, !range.isEmpty else { return nil }
+        return range
+    }
+
+    /// Stores (or clears, with nil or an empty range) the user's mix points for a track.
+    public func setSongRange(trackID: String, title: String, artist: String, range: SongRange?) {
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        memory.songRange = (range?.isEmpty ?? true) ? nil : range
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// Forgets a tapped / saved tempo (M7: an exact BPM override replaces it).
+    public func clearSavedBPM(trackID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var memory = file.tracks[trackID], memory.savedBPM != nil else { return }
+        memory.savedBPM = nil
+        memory.bpmIsUserSet = nil
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
+    /// The user's exact tempo for a track (M7 BPM nudge / whole number), nil when none.
+    public func bpmOverride(for trackID: String) -> Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let bpm = file.tracks[trackID]?.bpmOverride, bpm.isFinite, bpm >= 40, bpm <= 250 else { return nil }
+        return bpm
+    }
+
+    /// Stores (or clears, with nil) the user's exact tempo for a track. Values outside 40...250 clear it.
+    public func setBPMOverride(trackID: String, title: String, artist: String, bpm: Double?) {
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        if let bpm, bpm.isFinite, bpm >= 40, bpm <= 250 { memory.bpmOverride = bpm } else { memory.bpmOverride = nil }
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
     /// Stores a per-track gain trim (in dB) for a track, creating its memory if needed.
     public func setTrimDB(trackID: String, trimDB: Float) {
         lock.lock()

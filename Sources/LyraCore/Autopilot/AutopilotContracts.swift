@@ -78,6 +78,17 @@ public struct QueueItem: Codable, Sendable, Identifiable, Hashable {
     public var trackID: String { source.trackID }
 }
 
+/// How the Autopilot handles tempo in a beat-matched transition (M7, djay's tempo modes).
+public enum AutopilotTempoMode: String, Codable, Sendable, CaseIterable {
+    /// Never change a track's tempo: only pairs already within a hair of each other are beat-matched;
+    /// everything else gets a non-synced transition (crossfade / echo out / cut).
+    case holdNative
+    /// Match the incoming to the outgoing and stay at the matched tempo.
+    case sync
+    /// Match, then glide the new track back to its own tempo after the transition (the behaviour before M7).
+    case syncThenGlide
+}
+
 /// User-facing autopilot options (persisted by the app).
 public struct AutopilotSettings: Codable, Sendable, Equatable {
     public var style: TransitionStyle
@@ -96,10 +107,13 @@ public struct AutopilotSettings: Codable, Sendable, Equatable {
     public var continueWhenQueueEnds: Bool
     /// Silence trim (M6): skip silent track starts/ends when choosing mix points, and mix out of dead air.
     public var skipSilence: Bool
+    /// Tempo handling in transitions (M7). Default: the pre-M7 behaviour.
+    public var tempoMode: AutopilotTempoMode
 
     public init(style: TransitionStyle = .smart, arc: EnergyArc = .steady, preferredLengthBeats: Double = 32,
                 smartOrderOnStart: Bool = false, localSyncRange: Double = 0.03, prerollSeconds: Double = 45,
-                targetLUFS: Double = -10, continueWhenQueueEnds: Bool = true, skipSilence: Bool = true) {
+                targetLUFS: Double = -10, continueWhenQueueEnds: Bool = true, skipSilence: Bool = true,
+                tempoMode: AutopilotTempoMode = .syncThenGlide) {
         self.style = style
         self.arc = arc
         self.preferredLengthBeats = preferredLengthBeats
@@ -109,11 +123,12 @@ public struct AutopilotSettings: Codable, Sendable, Equatable {
         self.targetLUFS = targetLUFS
         self.continueWhenQueueEnds = continueWhenQueueEnds
         self.skipSilence = skipSilence
+        self.tempoMode = tempoMode
     }
 
     private enum CodingKeys: String, CodingKey {
         case style, arc, preferredLengthBeats, smartOrderOnStart, localSyncRange, prerollSeconds, targetLUFS
-        case continueWhenQueueEnds, skipSilence
+        case continueWhenQueueEnds, skipSilence, tempoMode
     }
 
     /// Field by field, so files from older versions (missing keys) or with an unknown style keep everything else.
@@ -131,7 +146,8 @@ public struct AutopilotSettings: Codable, Sendable, Equatable {
             prerollSeconds: ((try? c.decodeIfPresent(Double.self, forKey: .prerollSeconds)) ?? nil) ?? d.prerollSeconds,
             targetLUFS: ((try? c.decodeIfPresent(Double.self, forKey: .targetLUFS)) ?? nil) ?? d.targetLUFS,
             continueWhenQueueEnds: ((try? c.decodeIfPresent(Bool.self, forKey: .continueWhenQueueEnds)) ?? nil) ?? d.continueWhenQueueEnds,
-            skipSilence: ((try? c.decodeIfPresent(Bool.self, forKey: .skipSilence)) ?? nil) ?? d.skipSilence
+            skipSilence: ((try? c.decodeIfPresent(Bool.self, forKey: .skipSilence)) ?? nil) ?? d.skipSilence,
+            tempoMode: ((try? c.decodeIfPresent(String.self, forKey: .tempoMode)) ?? nil).flatMap(AutopilotTempoMode.init(rawValue:)) ?? d.tempoMode
         )
     }
 }

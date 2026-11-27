@@ -9,6 +9,16 @@ public enum InterfaceMode: String, Codable, Sendable, CaseIterable {
     case advanced
 }
 
+/// What the deck SYNC button matches (M7; Traktor's Beat Sync vs Tempo Sync).
+public enum SyncMode: String, Codable, Sendable, CaseIterable {
+    /// Tempo + beat for local files, tempo only for streams (a stream can't be phase-nudged cleanly).
+    case auto
+    /// Match the tempo only.
+    case tempo
+    /// Match the tempo and line the beats up (phase).
+    case tempoAndBeat
+}
+
 /// Persistent user-configurable studio playback, Auto-Mix, and FX bank settings.
 public struct StudioSettings: Codable, Sendable, Equatable {
     public var defaultStartOffsetSeconds: Double
@@ -32,6 +42,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// False only on a fresh install until the first-launch choice is made. Settings files written
     /// before modes existed decode as (advanced, chosen) so existing users see no change.
     public var interfaceModeChosen: Bool
+    /// SYNC behaviour (M7).
+    public var syncMode: SyncMode
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -51,7 +63,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         autopilot: AutopilotSettings = AutopilotSettings(),
         enabledServices: [StreamingService] = [.youtubeMusic],
         interfaceMode: InterfaceMode = .advanced,
-        interfaceModeChosen: Bool = false
+        interfaceModeChosen: Bool = false,
+        syncMode: SyncMode = .auto
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -67,6 +80,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.enabledServices = Self.normalizedServices(enabledServices)
         self.interfaceMode = interfaceMode
         self.interfaceModeChosen = interfaceModeChosen
+        self.syncMode = syncMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -90,6 +104,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let modeName = (try? c.decodeIfPresent(String.self, forKey: .interfaceMode)) ?? nil
         let mode = modeName.flatMap(InterfaceMode.init(rawValue:)) ?? .advanced
         let modeChosen = (try? c.decodeIfPresent(Bool.self, forKey: .interfaceModeChosen)) ?? nil
+        let syncName = (try? c.decodeIfPresent(String.self, forKey: .syncMode)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -105,7 +120,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             autopilot: autopilot,
             enabledServices: services,
             interfaceMode: mode,
-            interfaceModeChosen: modeChosen ?? true
+            interfaceModeChosen: modeChosen ?? true,
+            syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto
         )
     }
 

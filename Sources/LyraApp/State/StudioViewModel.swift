@@ -62,9 +62,12 @@ public struct DeckUIState: Equatable {
     public var isShowingAgentWindow: Bool = false
     /// Half/double-time correction for the loaded track (M1): 0.5, 1 or 2. A tapped tempo is never scaled.
     public var tempoMultiplier: Double = 1
+    /// The user's exact tempo for the loaded track (M7 BPM nudge / whole number); wins over the
+    /// corrected analysis but not over a tapped tempo.
+    public var bpmOverride: Double? = nil
 
     public var displayBPM: Double {
-        manualBPM ?? ((track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0)) * tempoMultiplier)
+        manualBPM ?? bpmOverride ?? ((track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0)) * tempoMultiplier)
     }
     public var isLocalMode: Bool { if case .localFile = track?.source { return true }; return false }
 
@@ -89,6 +92,7 @@ public struct DeckUIState: Equatable {
             && lhs.localOverview?.duration == rhs.localOverview?.duration
             && lhs.learnedWaveform == rhs.learnedWaveform
             && lhs.tempoMultiplier == rhs.tempoMultiplier
+            && lhs.bpmOverride == rhs.bpmOverride
             && lhs.hotCues == rhs.hotCues
             && lhs.manualBPM == rhs.manualBPM
             && lhs.isAgentConnected == rhs.isAgentConnected
@@ -677,6 +681,8 @@ public final class StudioViewModel: ObservableObject {
     private func applyStoredMemory(for deck: DeckID, trackID: String) {
         // Runs on every load: resets the tempo correction to this track's stored one (1 when none).
         applyTempoMultiplierMemory(deck: deck, trackID: trackID)
+        let override = cueStore.bpmOverride(for: trackID)
+        modifyDeck(deck) { $0.bpmOverride = override }   // M7: reset or restore on every load
         guard let memory = cueStore.memory(for: trackID) else { return }
         modifyDeck(deck) { state in
             state.hotCues = memory.hotCues
