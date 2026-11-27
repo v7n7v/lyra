@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AVFoundation
 import LyraCore
 import LyraDSP
@@ -101,6 +102,8 @@ struct QueuePanelView: View {
     @State private var isOrdering = false
     @State private var showClearConfirm = false
     @State private var analysisCache: [UUID: TrackAnalysis] = [:]
+    /// Mirror of `settings.autopilot.continueWhenQueueEnds` ("Keep playing when the queue ends").
+    @State private var keepPlaying: Bool
 
     init(viewModel: StudioViewModel, nowPlayingA: String?, nowPlayingB: String?) {
         self.viewModel = viewModel
@@ -108,6 +111,7 @@ struct QueuePanelView: View {
         self.nowPlayingA = nowPlayingA
         self.nowPlayingB = nowPlayingB
         self._arc = State(initialValue: viewModel.autopilot.settings.arc)
+        self._keepPlaying = State(initialValue: viewModel.autopilot.settings.continueWhenQueueEnds)
     }
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
@@ -130,6 +134,7 @@ struct QueuePanelView: View {
                             item: item,
                             position: position(of: item),
                             isPlayed: queue.isPlayed(item.id),
+                            isAutoAdded: queue.isAutoAdded(item.id),
                             playingDeck: playingDeck(for: item),
                             badges: badges(for: item),
                             theme: theme,
@@ -156,6 +161,7 @@ struct QueuePanelView: View {
 
             footer
         }
+        .onReceive(viewModel.$settings.map(\.autopilot.continueWhenQueueEnds).removeDuplicates()) { keepPlaying = $0 }
         .task(id: queue.items.map(\.id)) { refreshAnalysis() }
         .task {
             // Analysis can land after a row appears (autopilot prep, live beat tracking): keep badges fresh.
@@ -274,10 +280,38 @@ struct QueuePanelView: View {
             Spacer()
             Text("Drag to reorder · Delete removes · pin to hold a slot")
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .layoutPriority(-1)
+            keepPlayingToggle
         }
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
+    }
+
+    /// "Keep playing when the queue ends": Autopilot tops the queue up from history and the library.
+    private var keepPlayingToggle: some View {
+        Button {
+            let value = !keepPlaying
+            keepPlaying = value
+            viewModel.updateAutopilotSettings { $0.continueWhenQueueEnds = value }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "infinity")
+                Text("Keep playing")
+            }
+            .font(.system(size: 11.5, weight: .semibold))
+            .ledLegend(StudioPalette.ledGreen, isOn: keepPlaying, offColor: Color.white.opacity(0.88))
+            .padding(.horizontal, 12)
+            .offset(y: -1)
+            .frame(height: 28)
+            .fixedSize()
+        }
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: keepPlaying, cornerRadius: 9)
+        .help("Keep playing when the queue ends: Autopilot adds tracks from your history and library so the music never stops")
+        .accessibilityLabel("Keep playing when the queue ends")
+        .accessibilityValue(keepPlaying ? "On" : "Off")
     }
 
     // MARK: Row data
@@ -385,6 +419,8 @@ private struct QueueRow: View {
     let item: QueueItem
     let position: Int?
     let isPlayed: Bool
+    /// Added by the never-dry queue rather than by the user (shows an "Auto" tag).
+    let isAutoAdded: Bool
     let playingDeck: DeckID?
     let badges: Badges
     let theme: StudioColorTheme
@@ -410,9 +446,21 @@ private struct QueueRow: View {
             artwork
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title.isEmpty ? "Unknown Track" : item.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.title.isEmpty ? "Unknown Track" : item.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    if isAutoAdded {
+                        Text("Auto")
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 14)
+                            .hardwarePill(tint: nil, interactive: false)
+                            .fixedSize()
+                            .help("Added automatically by Keep playing")
+                    }
+                }
                 HStack(spacing: 4) {
                     if let service = item.source.service {
                         // Streaming rows carry their service's symbol (and name when the artist is unknown).

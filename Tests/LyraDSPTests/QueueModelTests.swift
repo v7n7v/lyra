@@ -389,4 +389,69 @@ final class QueueModelTests: XCTestCase {
         XCTAssertNil(QueueImportParser.safeArtworkURL("javascript:alert(1)"))
         XCTAssertNil(QueueImportParser.safeArtworkURL(nil))
     }
+
+    // MARK: - Auto-added items (M5)
+
+    func testAutoAddedItemsAreRememberedAndAppendLikeNormalOnes() {
+        let (model, base) = makeModel(["a", "b"])
+        let auto = [item("x"), item("y")]
+        let added = model.appendAutoAdded(auto)
+        XCTAssertEqual(added, auto)
+        XCTAssertEqual(titles(model.items), ["a", "b", "x", "y"])
+        XCTAssertTrue(model.isAutoAdded(auto[0].id))
+        XCTAssertTrue(model.isAutoAdded(auto[1].id))
+        XCTAssertFalse(model.isAutoAdded(base[0].id), "user-added items carry no tag")
+        XCTAssertEqual(titles(model.upcoming), ["a", "b", "x", "y"])
+    }
+
+    func testAutoAddedIgnoresItemsAlreadyQueuedAndReportsOnlyWhatWasAdded() {
+        let (model, base) = makeModel(["a"])
+        let fresh = item("n")
+        XCTAssertEqual(model.appendAutoAdded([base[0], fresh, fresh]).map(\.title), ["n"])
+        XCTAssertFalse(model.isAutoAdded(base[0].id), "an item that was already there is not retagged")
+        XCTAssertEqual(model.items.count, 2)
+        XCTAssertTrue(model.appendAutoAdded([]).isEmpty)
+    }
+
+    func testAutoTagsFollowTheItemsOutOfTheQueue() {
+        let model = QueueModel()
+        let auto = [item("x"), item("y"), item("z")]
+        model.appendAutoAdded(auto)
+        model.remove(ids: [auto[0].id])
+        XCTAssertFalse(model.isAutoAdded(auto[0].id))
+        XCTAssertTrue(model.isAutoAdded(auto[1].id))
+        model.markPlayed(auto[1].id)
+        model.removePlayed()
+        XCTAssertEqual(model.autoAddedIDs, [auto[2].id])
+        model.clear()
+        XCTAssertTrue(model.autoAddedIDs.isEmpty)
+    }
+
+    func testAutoAddedItemsPlayAndOrderLikeAnyOther() {
+        let model = QueueModel()
+        let user = item("u")
+        let auto = item("a")
+        model.append([user])
+        model.appendAutoAdded([auto])
+        XCTAssertEqual(model.nextItem(after: nil)?.title, "u")
+        model.markPlayed(user.id)
+        XCTAssertEqual(model.nextItem(after: user.id)?.title, "a")
+        XCTAssertTrue(model.isAutoAdded(auto.id), "the tag survives being played (the row just dims)")
+        XCTAssertTrue(model.isUpcoming(trackID: auto.trackID))
+        model.setPinned(auto.id, true)
+        XCTAssertEqual(model.items.last?.pinned, true)
+    }
+
+    func testAutoTagsAreNotPersisted() throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let model = QueueModel(storageURL: url)
+        let auto = item("auto")
+        model.appendAutoAdded([auto])
+        model.flush()
+        let reloaded = QueueModel(storageURL: url)
+        XCTAssertEqual(titles(reloaded.items), ["auto"], "the item itself persists")
+        XCTAssertFalse(reloaded.isAutoAdded(auto.id), "the tag is in memory only")
+        XCTAssertTrue(reloaded.autoAddedIDs.isEmpty)
+    }
 }

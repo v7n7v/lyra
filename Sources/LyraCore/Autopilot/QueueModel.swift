@@ -13,6 +13,9 @@ public final class QueueModel: ObservableObject {
     @Published public private(set) var items: [QueueItem] = []
     /// IDs of items played this session, in play order.
     @Published public private(set) var playedIDs: [UUID] = []
+    /// Items the never-dry queue (M5) added on its own. In memory only (not persisted); the panel tags them "Auto".
+    /// Deliberately not `@Published`: it only changes together with `items`, which already refreshes observers.
+    public private(set) var autoAddedIDs: Set<UUID> = []
 
     private let storageURL: URL?
     private var playedSet: Set<UUID> = []
@@ -37,6 +40,8 @@ public final class QueueModel: ObservableObject {
 
     public func isPlayed(_ id: UUID) -> Bool { playedSet.contains(id) }
 
+    public func isAutoAdded(_ id: UUID) -> Bool { autoAddedIDs.contains(id) }
+
     public func item(withID id: UUID) -> QueueItem? { items.first { $0.id == id } }
 
     /// True when an unplayed item with this stable track identity is already queued.
@@ -57,6 +62,18 @@ public final class QueueModel: ObservableObject {
 
     public func append(_ newItems: [QueueItem]) {
         insert(newItems, at: items.count)
+    }
+
+    /// Appends items chosen by the never-dry queue and remembers them as auto-added.
+    /// Returns the items actually added (those whose ID was not already queued).
+    @discardableResult
+    public func appendAutoAdded(_ newItems: [QueueItem]) -> [QueueItem] {
+        var seen = Set(items.map(\.id))
+        let fresh = newItems.filter { seen.insert($0.id).inserted }
+        guard !fresh.isEmpty else { return [] }
+        autoAddedIDs.formUnion(fresh.map(\.id))   // before `items` changes, so observers see the tag
+        insert(fresh, at: items.count)
+        return fresh
     }
 
     /// Inserts at `index` (clamped to the valid range). Items whose ID is already queued are ignored.
@@ -87,6 +104,7 @@ public final class QueueModel: ObservableObject {
         items.removeAll { ids.contains($0.id) }
         playedIDs.removeAll { ids.contains($0) }
         playedSet.subtract(ids)
+        autoAddedIDs.subtract(ids)
         scheduleSave()
     }
 
@@ -95,6 +113,7 @@ public final class QueueModel: ObservableObject {
         items = []
         playedIDs = []
         playedSet = []
+        autoAddedIDs = []
         scheduleSave()
     }
 

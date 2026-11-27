@@ -371,6 +371,20 @@ final class KeyEnergyLoudnessTests: XCTestCase {
         XCTAssertTrue(LoudnessMeter.measure(interleaved: nan, frameCount: Int(rate), sampleRate: rate).integratedLUFS.isFinite)
     }
 
+    func testLoudnessMeasureReportsTheAudibleRangeAndLeavesTheLoudnessAlone() {
+        // M6: 3 s of silence, 8 s of tone, 4 s of silence. The range is found and the loudness is the tone's.
+        let rate = 48000.0
+        let silenceA = [Float](repeating: 0, count: Int(3 * rate))
+        let tone = sine(freq: 1000, amp: 0.1, seconds: 8, sampleRate: rate)
+        let silenceB = [Float](repeating: 0, count: Int(4 * rate))
+        let s = silenceA + tone + silenceB
+        let info = LoudnessMeter.measure(interleaved: interleaved(left: s, right: s), frameCount: s.count, sampleRate: rate)
+        XCTAssertEqual(info.audibleStartSeconds ?? -1, 3, accuracy: 0.06)
+        XCTAssertEqual(info.audibleEndSeconds ?? -1, 11, accuracy: 0.06)
+        XCTAssertEqual(info.integratedLUFS, -20, accuracy: 0.3, "the gate ignores the silence")
+        XCTAssertEqual(info.peakDBFS, -20, accuracy: 0.05)
+    }
+
     func testLoudnessTrimHelper() {
         let info = LoudnessInfo(integratedLUFS: -14, peakDBFS: -1)
         XCTAssertEqual(info.trimDB(toTarget: -10), 4, accuracy: 1e-4)
