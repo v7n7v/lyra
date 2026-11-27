@@ -604,10 +604,22 @@ extension StudioViewModel: AutopilotDeckHost {
         let trackSecondsAtBeat = trackNow - secondsSinceBeat * deckRate
 
         return AutopilotLiveBeat(
-            bpm: estimate.bpm * tempoMultiplier(for: deck),   // M1: the user's half/double-time correction
+            bpm: liveBPMInUserTempoSpace(estimate.bpm, deck: deck),
             confidence: estimate.confidence,
             beatEngineFrame: UInt64(beatEngineFrameValue),
             trackSecondsAtBeat: trackSecondsAtBeat
         )
+    }
+}
+
+extension StudioViewModel {
+    /// The tracker's tempo in the same space as the deck's corrected grid: with an exact BPM override (M7)
+    /// it is folded into the override's octave (×½ / ×1 / ×2, whichever is closest); otherwise the ×2 / /2
+    /// correction (M1) is applied. Keeps the Autopilot's live-phase gate comparing like with like.
+    func liveBPMInUserTempoSpace(_ trackerBPM: Double, deck: DeckID) -> Double {
+        guard let override = deckState(deck).bpmOverride, override > 0, trackerBPM > 0 else {
+            return trackerBPM * tempoMultiplier(for: deck)
+        }
+        return [0.5, 1, 2].map { trackerBPM * $0 }.min { abs(log($0 / override)) < abs(log($1 / override)) } ?? trackerBPM
     }
 }

@@ -324,8 +324,6 @@ public struct DeckView: View {
                     }
 
                     Spacer(minLength: 0)
-
-                    if !isCompact { analysisBadges }
                 }
 
                 Text(titleText)
@@ -353,7 +351,9 @@ public struct DeckView: View {
                         .truncationMode(.tail)
                 }
 
-                if isCompact { analysisBadges }
+                // Under the artist at every width: inline with the caption it made the regular card wider than
+                // its slot (≈1500–1700 pt windows), and the self-measured width then kept it there.
+                analysisBadges
 
                 if !isCompact, let album = state.track?.album, !album.isEmpty {
                     Text(album)

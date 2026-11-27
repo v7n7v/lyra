@@ -340,7 +340,9 @@ private struct WaveformStageHost: View {
             expandedMode: expandedMode,
             telemetry: telemetry,
             learnedOverviewA: viewModel.deckA.learnedWaveform,
-            learnedOverviewB: viewModel.deckB.learnedWaveform
+            learnedOverviewB: viewModel.deckB.learnedWaveform,
+            songRangeA: viewModel.deckA.songRange,
+            songRangeB: viewModel.deckB.songRange
         )
     }
 }

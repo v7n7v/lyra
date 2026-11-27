@@ -395,6 +395,15 @@ public final class StudioViewModel: ObservableObject {
                 self.updateMasterParams { $0.crossfader = -0.2 }
             }
         }
+        //   LYRA_QA_LIBRARY=<service rawValue>   open the Library drawer on that crate (layout QA)
+        if let qaTab = env["LYRA_QA_LIBRARY"] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                guard let self else { return }
+                if let service = StreamingService(rawValue: qaTab) { self.selectedLibraryTab = .streaming(service) }
+                self.isLibraryExpanded = true
+            }
+        }
         if env["LYRA_AUTOPLAY"] != nil {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(7))
