@@ -75,7 +75,7 @@ Requirements: **macOS 26 (Tahoe) or later**, on Apple Silicon or Intel.
 Each release ships with a `.sha256` file. To check your download:
 
 ```bash
-shasum -a 256 -c Lyra-1.0.0-macOS.zip.sha256
+shasum -a 256 -c Lyra-1.1.0-macOS.zip.sha256
 ```
 
 ### Permissions Lyra asks for

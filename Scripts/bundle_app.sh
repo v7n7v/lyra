@@ -8,7 +8,7 @@
 #                   "Apple Development"/"Developer ID" identity (keeps macOS
 #                   permissions stable across rebuilds), else ad-hoc.
 #                   "-" forces ad-hoc signing (used for public releases).
-#   LYRA_VERSION    CFBundleShortVersionString (default 1.0.0)
+#   LYRA_VERSION    CFBundleShortVersionString (default 1.1.0)
 #   LYRA_UNIVERSAL  1 = build a universal (arm64 + x86_64) binary
 #   LYRA_DEV_HOOKS  1 = compile the test hooks (LYRA_AUTOLOAD_A/B, LYRA_DEMO, …) into
 #                   an optimized build for local performance testing. Never set for releases.
@@ -23,7 +23,7 @@ if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
 fi
 
 CONFIG="${1:-release}"
-VERSION="${LYRA_VERSION:-1.0.0}"
+VERSION="${LYRA_VERSION:-1.1.0}"
 BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
 ARCH_FLAGS=()
 if [[ "${LYRA_UNIVERSAL:-0}" == "1" ]]; then
