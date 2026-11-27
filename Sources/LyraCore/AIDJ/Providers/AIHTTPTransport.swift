@@ -25,6 +25,10 @@ public protocol AIHTTPTransport: Sendable {
 
 /// Default transport: an ephemeral URLSession with no cookies, no cache and no credential storage.
 public final class URLSessionAITransport: AIHTTPTransport, @unchecked Sendable {
+    /// The default transport. One shared instance, so every provider, test-connection and model-list call reuses a
+    /// single URLSession (connection reuse, no leaked sessions: a URLSession retains its delegate until invalidated).
+    public static let shared = URLSessionAITransport()
+
     private let session: URLSession
 
     public init() {
@@ -39,6 +43,8 @@ public final class URLSessionAITransport: AIHTTPTransport, @unchecked Sendable {
         config.timeoutIntervalForResource = 300
         session = URLSession(configuration: config, delegate: RefuseRedirects(), delegateQueue: nil)
     }
+
+    deinit { session.finishTasksAndInvalidate() }
 
     public func send(_ request: URLRequest) async throws -> AIHTTPResponse {
         let (data, response) = try await session.data(for: request)

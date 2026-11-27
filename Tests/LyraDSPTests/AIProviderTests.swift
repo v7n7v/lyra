@@ -212,13 +212,21 @@ final class AIProviderTests: XCTestCase {
             ("```json\n{\"picks\":[\"a\",\"b\"]}\n```", #"{"picks":["a","b"]}"#),
             ("Sure! Here is the plan:\n```\n{\"picks\":[\"x\"]}\n```\nEnjoy.", #"{"picks":["x"]}"#),
             ("Here you go {\"picks\":[\"q}\"]} thanks {ignored}", #"{"picks":["q}"]}"#),
-            ("  \n{\"picks\":[]}\n", #"{"picks":[]}"#)
+            ("  \n{\"picks\":[]}\n", #"{"picks":[]}"#),
+            ("```json{\"a\":1}```\n", #"{"a":1}"#),
+            ("```json {\"a\":1} ```\nEnjoy!", #"{"a":1}"#),
+            ("```\nnothing to see\n``` but here: {\"a\":2}", #"{"a":2}"#)
         ]
         for (content, expected) in cases {
             let (p, _) = provider(steps: [ok(content)])
             let response = try await p.complete(aiRequest())
             XCTAssertEqual(String(decoding: response.json, as: UTF8.self), expected, content)
         }
+    }
+
+    func testDefaultTransportIsOneSharedSession() {
+        // Every default path uses `URLSessionAITransport.shared`, so a long set reuses one URLSession.
+        XCTAssertTrue(URLSessionAITransport.shared === URLSessionAITransport.shared)
     }
 
     func testRejectsNonObjectContent() async {

@@ -5,7 +5,7 @@ import Foundation
 public enum AIProviderFactory {
     /// The provider for `config`, reading its key from `secrets`. Never logs the key.
     public static func make(config: AIProviderConfig, secrets: any AISecretStore) -> any AIProvider {
-        make(config: config, secrets: secrets, transport: URLSessionAITransport(), memory: .shared)
+        make(config: config, secrets: secrets, transport: URLSessionAITransport.shared, memory: .shared)
     }
 
     /// Same, with an injected transport (tests).
@@ -21,7 +21,7 @@ public enum AIProviderFactory {
 
     /// A tiny request (schema `{"ok": boolean}`). Success carries the model name the provider reports.
     public static func testConnection(config: AIProviderConfig, secrets: any AISecretStore,
-                                      transport: any AIHTTPTransport = URLSessionAITransport(),
+                                      transport: any AIHTTPTransport = URLSessionAITransport.shared,
                                       memory: AIProviderMemory = .shared) async -> Result<String, AIProviderError> {
         let provider = make(config: config, secrets: secrets, transport: transport, memory: memory)
         let request = AIRequest(
@@ -44,7 +44,7 @@ public enum AIProviderFactory {
 
     /// The model IDs the endpoint offers (for the model picker in Settings).
     public static func listModels(config: AIProviderConfig, secrets: any AISecretStore,
-                                  transport: any AIHTTPTransport = URLSessionAITransport()) async -> Result<[String], AIProviderError> {
+                                  transport: any AIHTTPTransport = URLSessionAITransport.shared) async -> Result<[String], AIProviderError> {
         let key = secrets.secret(for: .aiProvider(config.kind))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if config.kind.requiresKey, key.isEmpty { return .failure(.missingKey) }
         do {

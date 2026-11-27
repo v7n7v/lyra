@@ -155,7 +155,10 @@ public enum AIProviderSupport {
         var body = text
         if let fence = body.range(of: "```"), let firstBrace = body.firstIndex(of: "{"), fence.lowerBound < firstBrace {
             var inner = body[fence.upperBound...]
-            if let newline = inner.firstIndex(of: "\n") { inner = inner[inner.index(after: newline)...] }
+            // Skip the info string ("json") only when it really is one: the newline must come before the first "{".
+            if let newline = inner.firstIndex(of: "\n"), let brace = inner.firstIndex(of: "{"), newline < brace {
+                inner = inner[inner.index(after: newline)...]
+            }
             if let closing = inner.range(of: "```") { inner = inner[..<closing.lowerBound] }
             body = String(inner)
         } else if let fence = body.range(of: "```"), body.firstIndex(of: "{") == nil {
@@ -163,10 +166,18 @@ public enum AIProviderSupport {
         }
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("[") { throw AIProviderError.invalidJSON("The reply is a list, not a JSON object") }
-        let bytes = Array(trimmed.utf8)
+        if let found = firstObject(in: trimmed) { return found }
+        // The fenced body had no object (odd fence placement): scan the whole original text as well.
+        if trimmed != text.trimmingCharacters(in: .whitespacesAndNewlines),
+           let found = firstObject(in: text.trimmingCharacters(in: .whitespacesAndNewlines)) { return found }
+        throw AIProviderError.invalidJSON("The reply did not contain a JSON object")
+    }
+
+    private static func firstObject(in text: String) -> Data? {
+        let bytes = Array(text.utf8)
         var searchFrom = 0
         var attempts = 0
-        while attempts < 8, let start = bytes[searchFrom...].firstIndex(of: UInt8(ascii: "{")) {
+        while attempts < 8, searchFrom < bytes.count, let start = bytes[searchFrom...].firstIndex(of: UInt8(ascii: "{")) {
             attempts += 1
             if let end = balancedEnd(bytes, from: start) {
                 let slice = Data(bytes[start...end])
@@ -174,7 +185,7 @@ public enum AIProviderSupport {
             }
             searchFrom = start + 1
         }
-        throw AIProviderError.invalidJSON("The reply did not contain a JSON object")
+        return nil
     }
 
     /// Index of the `}` closing the object that opens at `start`, honouring strings and escapes.

@@ -10,7 +10,7 @@ public struct AnthropicProvider: AIProvider {
     private let apiKey: String
     private let transport: any AIHTTPTransport
 
-    public init(config: AIProviderConfig, apiKey: String, transport: any AIHTTPTransport = URLSessionAITransport()) {
+    public init(config: AIProviderConfig, apiKey: String, transport: any AIHTTPTransport = URLSessionAITransport.shared) {
         self.config = config
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.transport = transport

@@ -46,7 +46,7 @@ public struct OpenAICompatibleProvider: AIProvider {
     private let memory: AIProviderMemory
 
     /// `apiKey` may be empty for local servers (then no Authorization header is sent).
-    public init(config: AIProviderConfig, apiKey: String, transport: any AIHTTPTransport = URLSessionAITransport(),
+    public init(config: AIProviderConfig, apiKey: String, transport: any AIHTTPTransport = URLSessionAITransport.shared,
                 memory: AIProviderMemory = .shared) {
         self.config = config
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
