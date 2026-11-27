@@ -70,10 +70,15 @@ extension TutorialCatalog {
 
     // MARK: Decks
 
-    private static let twoSongs: [TutorialAction] = [
+    /// Starting Over on A, Flying Temple on B.
+    private static let twoSongsLoads: [TutorialAction] = [
         .loadSample(sampleID: startingOver, deck: .a, autoPlay: false),
         .loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false),
     ]
+    /// Deck A audible alone (the play demo).
+    private static let twoSongs: [TutorialAction] = deckAOnlyAdvanced + twoSongsLoads
+    /// Both decks audible with the crossfader in the middle (the Sync demo plays both).
+    private static let twoSongsBoth: [TutorialAction] = bothDecksAdvanced + twoSongsLoads
 
     static let advancedDecks = TutorialLesson(
         id: "adv-decks", title: "Decks",
@@ -99,6 +104,7 @@ extension TutorialCatalog {
                 id: "platter", title: "The platter",
                 body: "The platter turns while the song plays. Drag it to scrub through the song, or give it a small push to nudge the beat. Right-click it for the platter style.",
                 anchor: .deckPlatter(.a),
+                setup: deckAOnlyAdvanced + [.loadSample(sampleID: startingOver, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 30),
                     .play(.a),
@@ -131,7 +137,7 @@ extension TutorialCatalog {
                 id: "sync", title: "Sync two songs",
                 body: "SYNC makes this deck match the other deck's speed, so the beats line up. Deck A is at 122 and Deck B at 128, so press SYNC on Deck A.",
                 anchor: .deckSync(.a),
-                setup: twoSongs,
+                setup: twoSongsBoth,
                 demo: [
                     .seek(.a, seconds: 30),
                     .seek(.b, seconds: 30),
@@ -156,18 +162,21 @@ extension TutorialCatalog {
                 id: "tempo-fix", title: "Fix a half or double reading",
                 body: "Sometimes Lyra reads a song at half or double its real speed. The /2 and ×2 keys fix the reading, and Lyra remembers it for that song.",
                 anchor: .deckTempoFix(.a),
-                setup: [.loadSample(sampleID: gloryDays, deck: .a, autoPlay: false)],
+                setup: deckAOnlyAdvanced + [
+                    .loadSample(sampleID: gloryDays, deck: .a, autoPlay: false),
+                    .setTempoMultiplier(.a, 1),
+                ],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
                     .spotlight(.deckBPM(.a)),
-                    .caption("Glory Days reads about 184 BPM"),
+                    .caption("Lyra hears Glory Days at half speed: about 92 BPM"),
                     .wait(seconds: 3),
                     .spotlight(.deckTempoFix(.a)),
-                    .caption("Pressing /2: the reading becomes 92"),
-                    .setTempoMultiplier(.a, 0.5),
+                    .caption("Pressing ×2: the reading becomes 184"),
+                    .setTempoMultiplier(.a, 2),
                     .wait(seconds: 5),
-                    .caption("Pressing it again goes back to 184"),
+                    .caption("Pressing it again goes back to 92"),
                     .setTempoMultiplier(.a, 1),
                     .wait(seconds: 3),
                     .pause(.a),
@@ -177,7 +186,7 @@ extension TutorialCatalog {
                 id: "nudge-tap", title: "Nudge, round and tap",
                 body: "Click the BPM readout to nudge it a little, round it to a whole number, or tap the beat yourself. Tap tempo means you tap along and Lyra measures your taps.",
                 anchor: .deckBPM(.a),
-                setup: [.loadSample(sampleID: startingOver, deck: .a, autoPlay: false)],
+                setup: deckAOnlyAdvanced + [.loadSample(sampleID: startingOver, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 30),
                     .play(.a),
@@ -201,7 +210,7 @@ extension TutorialCatalog {
 
     // MARK: Hot cues and mix points
 
-    private static let cueSong: [TutorialAction] = [
+    private static let cueSong: [TutorialAction] = deckAOnlyAdvanced + [
         .loadSample(sampleID: flyingTemple, deck: .a, autoPlay: false),
     ]
 
@@ -277,8 +286,8 @@ extension TutorialCatalog {
                     .setMixPointHere(.a, .mixOut),
                     .seek(.a, seconds: 26),
                     .caption("Mix-out is set at 0:40; Autopilot is starting"),
-                    .setAutopilot(true),
                     .play(.a),
+                    .setAutopilot(true),
                     .wait(seconds: 8),
                     .spotlight(.autopilotRow),
                     .caption("Autopilot is getting the next song ready"),
@@ -289,6 +298,7 @@ extension TutorialCatalog {
                     .setAutopilot(false),
                     .pause(.a),
                     .pause(.b),
+                    .glideCrossfader(to: -1, seconds: 0.5),
                     .clearMixPoints(.a),
                 ],
                 goal: TutorialGoal(.autopilotStarted, instruction: "Press Start on the Autopilot strip")),
@@ -296,10 +306,12 @@ extension TutorialCatalog {
 
     // MARK: Mixer
 
-    private static let mixerSongs: [TutorialAction] = [
+    /// Lost Utopia on A, Flying Temple on B, mixer flat; the crossfader on Deck A (or in the middle for two decks).
+    private static let mixerSongs: [TutorialAction] = deckAOnlyAdvanced + mixerLoads
+    private static let mixerSongsBoth: [TutorialAction] = bothDecksAdvanced + mixerLoads
+    private static let mixerLoads: [TutorialAction] = [
         .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false),
         .loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false),
-        .resetMixer,
     ]
 
     static let advancedMixer = TutorialLesson(
@@ -361,7 +373,7 @@ extension TutorialCatalog {
                 id: "bass-swap", title: "The bass swap",
                 body: "Two songs with loud bass sound muddy together. DJs bring the new song in without bass, then swap the basses at the right moment.",
                 anchor: .mixerEQ(.b),
-                setup: mixerSongs,
+                setup: mixerSongsBoth,
                 demo: [
                     .seek(.a, seconds: 40),
                     .seek(.b, seconds: 40),
@@ -410,7 +422,7 @@ extension TutorialCatalog {
                 id: "crossfader", title: "The crossfader",
                 body: "The crossfader blends the two decks. Far left is Deck A only, the middle is both, and far right is Deck B only.",
                 anchor: .crossfader,
-                setup: mixerSongs,
+                setup: mixerSongsBoth,
                 demo: [
                     .seek(.a, seconds: 40),
                     .seek(.b, seconds: 40),
@@ -432,24 +444,21 @@ extension TutorialCatalog {
                 id: "curve", title: "The crossfader curve",
                 body: "The curve sets how the crossfader mixes. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other.",
                 anchor: .crossfaderCurve,
-                setup: mixerSongs,
+                setup: mixerSongsBoth,
                 demo: [
                     .seek(.a, seconds: 40),
                     .seek(.b, seconds: 40),
                     .glideCrossfader(to: -1, seconds: 0.3),
                     .play(.a),
                     .play(.b),
-                    .caption("Blend: a smooth, gradual mix"),
-                    .setCrossfaderCurve(.smoothBlend),
-                    .glideCrossfader(to: 1, seconds: 3),
-                    .caption("Power: the loudness stays even"),
-                    .setCrossfaderCurve(.constantPower),
+                    .spotlight(.crossfaderCurve),
+                    .caption("The curve menu picks how the crossfader mixes"),
+                    .wait(seconds: 3),
+                    .caption("Sliding to Deck B with the curve you have now"),
+                    .glideCrossfader(to: 1, seconds: 4),
+                    .caption("Blend is smooth, Power is even, Cut jumps"),
+                    .wait(seconds: 3),
                     .glideCrossfader(to: -1, seconds: 3),
-                    .caption("Cut: it jumps near the edge"),
-                    .setCrossfaderCurve(.sharpCut),
-                    .glideCrossfader(to: 1, seconds: 3),
-                    .setCrossfaderCurve(.smoothBlend),
-                    .glideCrossfader(to: 0, seconds: 1),
                     .pause(.a),
                     .pause(.b),
                 ],
@@ -467,7 +476,7 @@ extension TutorialCatalog {
                 id: "rack", title: "The effects rack",
                 body: "Each deck has four quick effect slots. Press one to switch that effect on. Right-click a slot to swap it for any of the 20 effects.",
                 anchor: .deckFX(.a),
-                setup: [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false), .resetMixer],
+                setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
@@ -484,7 +493,7 @@ extension TutorialCatalog {
                 id: "wet", title: "How much effect",
                 body: "The amount sets how much effect you hear. At zero you hear only the song. Higher adds more effect on top.",
                 anchor: .deckFX(.a),
-                setup: [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false), .resetMixer],
+                setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
@@ -515,7 +524,7 @@ extension TutorialCatalog {
                 id: "stunts", title: "One-tap stunts",
                 body: "Stunts are one-tap moves that put everything back by themselves. Bass Drop cuts the bass and slams it back, Echo Freeze floats an echo, Vinyl Brake stops the song like a turntable.",
                 anchor: .performanceBar,
-                setup: [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false), .resetMixer],
+                setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
@@ -536,9 +545,9 @@ extension TutorialCatalog {
 
     // MARK: Autopilot, advanced
 
-    private static let blendSetup: [TutorialAction] = [
-        .setAutopilot(false),
-        .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false),
+    /// Deck A playing a song with about 38 s left, so Autopilot adopts it and a blend is heard soon.
+    private static let blendSetup: [TutorialAction] = [.setAutopilot(false)] + deckAOnlyAdvanced + [
+        .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
         nearEnd(lostUtopia, .a, before: 38),
     ]
 
@@ -618,15 +627,17 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.styleChanged, instruction: "Choose a different style")),
             TutorialStep(
                 id: "watch", title: "Watch a real blend",
-                body: "Press Start and watch. The first song starts close to its end, so Autopilot blends into the next one within about half a minute.",
+                body: "The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue, within about half a minute.",
                 anchor: .autopilotRow,
                 setup: blendSetup,
                 demo: [
                     .caption("Adding a song to follow, then pressing Start"),
                     .queueSamples([ascend]),
                     .setTransitionBars(4),
-                    .setAutopilot(true),
+                    .setAutopilot(false),
+                    nearEnd(lostUtopia, .a, before: 38),
                     .play(.a),
+                    .setAutopilot(true),
                     .wait(seconds: 8),
                     .spotlight(.autopilotRow),
                     .caption("The readout counts down to the mix"),
@@ -645,12 +656,7 @@ extension TutorialCatalog {
                 id: "mix-now", title: "Mix now",
                 body: "Mix now blends into the next song immediately. While it works, the button counts the mix, for example Mixing 40%.",
                 anchor: .mixNow,
-                setup: [
-                    .setAutopilot(false),
-                    .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
-                    .seek(.a, seconds: 60),
-                    .loadSample(sampleID: ascend, deck: .b, autoPlay: false),
-                ],
+                setup: mixNowSetup + [.resetMixer],
                 demo: [
                     .caption("Pressing Mix now"),
                     .mixNow,
@@ -692,7 +698,7 @@ extension TutorialCatalog {
                     .caption("They will play in this order"),
                     .wait(seconds: 4),
                 ],
-                goal: TutorialGoal(.queued, instruction: "Add any song with its Queue button")),
+                goal: TutorialGoal(.queued, instruction: "Press the add-to-queue button (a list with a plus)")),
             TutorialStep(
                 id: "smart-order", title: "Smart Order",
                 body: "Smart Order reorders the songs that have not played yet, by tempo, key and energy, so they flow together. Pinned songs keep their place.",
@@ -779,11 +785,11 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "midi", title: "MIDI controllers",
-                body: "A MIDI controller is a hardware box of knobs and buttons. In Settings, click a control on screen, then move the knob on your controller to link them.",
-                anchor: .settingsButton,
+                body: "A MIDI controller is a hardware box of knobs and buttons. Open Audio routing, click a control in the MIDI list, then move the knob on your controller to link them.",
+                anchor: .routingButton,
                 demo: [
-                    .spotlight(.settingsButton),
-                    .caption("Settings: link a controller's knobs and buttons"),
+                    .spotlight(.routingButton),
+                    .caption("Audio routing: link a controller's knobs and buttons"),
                     .wait(seconds: 4),
                 ]),
         ])

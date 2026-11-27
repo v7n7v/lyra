@@ -111,7 +111,7 @@ final class TutorialCatalogTests: XCTestCase {
             }
         }
         XCTAssertEqual(used, Set(TutorialSampleLibrary.samples.map(\.id)), "every sample song is used somewhere")
-        // The headline demos: Sync 122 -> 128 and Glory Days 184 -> 92.
+        // The headline demos: Sync 122 -> 128, and Glory Days (Lyra reads 92, it really runs at 184) -> x2 -> 184.
         let decks = TutorialCatalog.lesson(id: "adv-decks")!
         let sync = decks.steps.first { $0.id == "sync" }!
         XCTAssertTrue(sync.setup.contains(.loadSample(sampleID: "starting-over", deck: .a, autoPlay: false)))
@@ -120,7 +120,11 @@ final class TutorialCatalogTests: XCTestCase {
         XCTAssertEqual(TutorialSampleLibrary.sample(id: "starting-over")?.bpm, 122)
         XCTAssertEqual(TutorialSampleLibrary.sample(id: "flying-temple")?.bpm, 128)
         let liteFix = TutorialCatalog.lesson(id: "lite-tempo-fix")!
-        XCTAssertTrue(liteFix.steps.contains { $0.demo.contains(.setTempoMultiplier(.a, 0.5)) })
+        XCTAssertTrue(liteFix.steps.contains { $0.demo.contains(.setTempoMultiplier(.a, 2)) })
+        XCTAssertFalse(liteFix.steps.contains { $0.demo.contains(.setTempoMultiplier(.a, 0.5)) }, "Lyra reads Glory Days at 92, so /2 would give 46")
+        let decksFix = decks.steps.first { $0.id == "tempo-fix" }!
+        XCTAssertTrue(decksFix.demo.contains(.setTempoMultiplier(.a, 2)))
+        XCTAssertFalse(decksFix.demo.contains(.setTempoMultiplier(.a, 0.5)))
         XCTAssertEqual(TutorialSampleLibrary.sample(id: "glory-days")?.bpm, 184)
     }
 
@@ -128,6 +132,8 @@ final class TutorialCatalogTests: XCTestCase {
         for (lessonID, stepID) in [("lite-autopilot", "start"), ("adv-autopilot", "watch")] {
             let step = TutorialCatalog.lesson(id: lessonID)!.steps.first { $0.id == stepID }!
             XCTAssertTrue(step.demo.contains(.setAutopilot(true)))
+            // Deck A is already playing when Autopilot starts, so Autopilot adopts that song.
+            XCTAssertTrue(step.setup.contains(.loadSample(sampleID: "lost-utopia", deck: .a, autoPlay: true)), "\(lessonID)/\(stepID)")
             let seeks = step.setup.compactMap { action -> Double? in
                 if case .seek(_, let seconds) = action { return seconds }
                 return nil
@@ -137,6 +143,83 @@ final class TutorialCatalogTests: XCTestCase {
             let remaining = length - (seeks.first ?? 0)
             XCTAssertTrue((35...40).contains(remaining), "\(lessonID)/\(stepID): \(remaining) s left")
         }
+    }
+
+    func testDeckAPlaysBeforeAutopilotStartsInEveryDemo() {
+        // Autopilot with nothing playing loads the queue head onto Deck A, so Deck A must already be playing.
+        var checked = 0
+        for (lesson, step) in allSteps() {
+            guard let start = step.demo.firstIndex(of: .setAutopilot(true)),
+                  let play = step.demo.firstIndex(of: .play(.a)) else { continue }
+            checked += 1
+            XCTAssertLessThan(play, start, "\(lesson.id)/\(step.id): .play(.a) must come before .setAutopilot(true)")
+        }
+        XCTAssertGreaterThanOrEqual(checked, 3)
+    }
+
+    func testDemosThatPlayDeckAStartFromAnAudibleCrossfader() {
+        // A blend leaves the crossfader on the incoming deck, so every step that plays Deck A puts it back first.
+        var checked = 0
+        for (lesson, step) in allSteps() where step.demo.contains(.play(.a)) {
+            checked += 1
+            var position: Double?
+            for action in step.setup + step.demo {
+                if case .glideCrossfader(let to, _) = action { position = to }
+                if action == .play(.a) { break }
+            }
+            XCTAssertNotNil(position, "\(lesson.id)/\(step.id): no crossfader glide before .play(.a)")
+            XCTAssertLessThanOrEqual(position ?? 1, 0, "\(lesson.id)/\(step.id): crossfader not on Deck A before .play(.a)")
+        }
+        XCTAssertGreaterThanOrEqual(checked, 15)
+    }
+
+    func testTempoFixLessonsMatchWhatLyraReadsForGloryDays() {
+        // Lyra's BPM search tops out below 184, so Glory Days reads about 92: x2 makes it 184, never /2.
+        for (lessonID, stepID) in [("lite-tempo-fix", "reading"), ("lite-tempo-fix", "double"), ("adv-decks", "tempo-fix")] {
+            let step = TutorialCatalog.lesson(id: lessonID)!.steps.first { $0.id == stepID }!
+            let text = step.body + step.demo.compactMap { action -> String? in
+                if case .caption(let caption) = action { return caption }
+                return nil
+            }.joined(separator: " ")
+            XCTAssertTrue(text.contains("92"), "\(lessonID)/\(stepID)")
+            XCTAssertFalse(text.contains("reads about 184"), "\(lessonID)/\(stepID)")
+        }
+        // Every goal must be doable from the state its own setup leaves.
+        let double = TutorialCatalog.lesson(id: "lite-tempo-fix")!.steps.first { $0.id == "double" }!
+        XCTAssertTrue(double.setup.contains(.setTempoMultiplier(.a, 1)))
+        XCTAssertTrue(double.goal?.instruction.contains("×2") ?? false)
+        let half = TutorialCatalog.lesson(id: "lite-tempo-fix")!.steps.first { $0.id == "half" }!
+        XCTAssertNil(half.goal)
+    }
+
+    func testDemosNeverChangeSettingsTheLessonDoesNotRestore() {
+        // Keep playing and the crossfader curve are not saved and restored by the app, so demos leave them alone.
+        for (lesson, step) in allSteps() {
+            for action in actions(step) {
+                switch action {
+                case .setKeepPlaying, .setCrossfaderCurve:
+                    XCTFail("\(lesson.id)/\(step.id) changes a setting nothing restores: \(action)")
+                default: break
+                }
+            }
+        }
+    }
+
+    func testCardsDescribeTheRealInterface() {
+        let midi = TutorialCatalog.lesson(id: "adv-outputs")!.steps.first { $0.id == "midi" }!
+        XCTAssertEqual(midi.anchor, .routingButton)
+        XCTAssertTrue(midi.body.contains("Audio routing"))
+        XCTAssertFalse(midi.body.contains("In Settings"))
+        let settings = TutorialCatalog.lesson(id: "welcome")!.steps.first { $0.id == "settings" }!
+        XCTAssertFalse(settings.body.lowercased().contains("theme"))
+        let load = TutorialCatalog.lesson(id: "your-music")!.steps.first { $0.id == "load" }!
+        XCTAssertFalse(load.body.lowercased().contains("drag"))
+        for (lessonID, stepID) in [("lite-autopilot", "queue"), ("adv-set-list", "queue")] {
+            let step = TutorialCatalog.lesson(id: lessonID)!.steps.first { $0.id == stepID }!
+            XCTAssertTrue(step.goal?.instruction.contains("add-to-queue") ?? false, lessonID)
+        }
+        let keep = TutorialCatalog.lesson(id: "lite-autopilot")!.steps.first { $0.id == "keep-playing" }!
+        XCTAssertTrue(keep.body.contains("History and Local Files"))
     }
 
     // MARK: Console rules

@@ -24,7 +24,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "queue", title: "Add songs to the queue",
-                body: "The queue is your playlist. Press Queue on a song in Local Files to add it, and Autopilot plays the queue in order.",
+                body: "The queue is your playlist. Press the add-to-queue button (a list with a plus) on a song in Local Files, and Autopilot plays the queue in order.",
                 anchor: .localFiles,
                 setup: [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
@@ -36,34 +36,36 @@ extension TutorialCatalog {
                     .caption("They will play in this order"),
                     .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.queued, instruction: "Press Queue on any song")),
+                goal: TutorialGoal(.queued, instruction: "Press the add-to-queue button (a list with a plus)")),
             TutorialStep(
                 id: "keep-playing", title: "Keep playing",
-                body: "When the queue runs out, Keep playing picks more songs like yours, so the music never stops. Switch it off if you want silence at the end.",
+                body: "When the queue runs out, Keep playing adds songs from your History and Local Files, so the music never stops. Switch it off if you want silence at the end.",
                 anchor: .keepPlaying,
                 setup: [.setCrateOpen(true), .selectCrateTab(.queue)],
                 demo: [
                     .spotlight(.keepPlaying),
-                    .caption("Keep playing is on: the music never runs dry"),
-                    .setKeepPlaying(true),
+                    .caption("Keep playing: when it is on, the music never runs dry"),
                     .wait(seconds: 4),
+                    .caption("Switch it off if you want silence at the end"),
+                    .wait(seconds: 3),
                 ],
                 goal: TutorialGoal(.keepPlayingChanged, instruction: "Click Keep playing")),
             TutorialStep(
                 id: "start", title: "Press Start",
-                body: "Press Start and Lyra plays the first song, then mixes into the next one near the end. For this lesson, the song starts close to its end.",
+                body: "The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue.",
                 anchor: .liteAutopilot,
-                setup: [
-                    .setAutopilot(false),
-                    .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false),
+                setup: [.setAutopilot(false)] + deckAOnly + [
+                    .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
                     nearEnd(lostUtopia, .a, before: 38),
                 ],
                 demo: [
                     .caption("Adding one more song to follow"),
                     .queueSamples([ascend]),
+                    .setAutopilot(false),
+                    nearEnd(lostUtopia, .a, before: 38),
+                    .play(.a),
                     .caption("Starting Autopilot near the end of a song"),
                     .setAutopilot(true),
-                    .play(.a),
                     .wait(seconds: 8),
                     .spotlight(.liteAutopilot),
                     .caption("Lyra gets the next song ready"),
@@ -84,20 +86,13 @@ extension TutorialCatalog {
                     .caption("The song keeps playing; I will pause it now"),
                     .pause(.a),
                     .pause(.b),
+                    .glideCrossfader(to: -1, seconds: 0.5),
                     .wait(seconds: 2),
                 ],
                 goal: TutorialGoal(.autopilotStopped, instruction: "Press Stop on the Autopilot panel")),
         ])
 
     // MARK: Mix now and transition styles
-
-    /// Deck A playing mid-song, Deck B loaded and waiting: what Mix now needs.
-    private static let mixNowSetup: [TutorialAction] = [
-        .setAutopilot(false),
-        .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
-        .seek(.a, seconds: 60),
-        .loadSample(sampleID: ascend, deck: .b, autoPlay: false),
-    ]
 
     static let liteMixNow = TutorialLesson(
         id: "lite-mix-now", title: "Mix now and transition styles",
@@ -183,6 +178,12 @@ extension TutorialCatalog {
 
     // MARK: Fix a wrong tempo
 
+    /// Glory Days: Lyra's BPM search tops out below 184, so it hears the song at half speed and reads about 92.
+    private static let gloryDaysOnA: [TutorialAction] = deckAOnly + [
+        .loadSample(sampleID: gloryDays, deck: .a, autoPlay: false),
+        .setTempoMultiplier(.a, 1),
+    ]
+
     static let liteTempoFix = TutorialLesson(
         id: "lite-tempo-fix", title: "Fix a wrong tempo",
         summary: "When a song's BPM reads half or double, set it right with one key.",
@@ -190,44 +191,49 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "reading", title: "Read the tempo",
-                body: "BPM means beats per minute: the speed of the song. Lyra measures it for you, and Glory Days reads about 184.",
+                body: "BPM means beats per minute: the speed of the song. Lyra measures it for you, but it hears Glory Days at half speed. It reads about 92, and the song really runs at 184.",
                 anchor: .liteTempoFix(.a),
-                setup: [
-                    .loadSample(sampleID: gloryDays, deck: .a, autoPlay: false),
-                    .setTempoMultiplier(.a, 1),
-                ],
+                setup: gloryDaysOnA,
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
                     .spotlight(.liteTempoFix(.a)),
-                    .caption("Glory Days reads about 184 BPM"),
-                    .wait(seconds: 5),
+                    .caption("Lyra reads Glory Days at about 92 BPM"),
+                    .wait(seconds: 4),
+                    .caption("The song really runs at 184, twice as fast"),
+                    .wait(seconds: 3),
                     .pause(.a),
                 ]),
             TutorialStep(
-                id: "half", title: "Halve it with /2",
-                body: "Some songs feel half as fast as Lyra reads them. Press /2 and the reading becomes 92. Lyra remembers it for that song.",
+                id: "double", title: "Double it with ×2",
+                body: "When Lyra reads a song at half its real speed, press ×2. Glory Days goes from 92 to 184. Lyra remembers the fix for that song.",
                 anchor: .liteTempoFix(.a),
-                setup: [.loadSample(sampleID: gloryDays, deck: .a, autoPlay: false)],
+                setup: gloryDaysOnA,
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
-                    .caption("Pressing /2: 184 becomes 92 BPM"),
-                    .setTempoMultiplier(.a, 0.5),
+                    .caption("Pressing ×2: 92 becomes 184 BPM"),
+                    .setTempoMultiplier(.a, 2),
                     .wait(seconds: 5),
                     .caption("The music is the same, only the reading changed"),
                     .wait(seconds: 3),
-                    .caption("Pressing the lit key again goes back to 184"),
+                    .caption("Pressing the lit key again goes back to 92"),
                     .setTempoMultiplier(.a, 1),
                     .wait(seconds: 3),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.tempoFixChanged, deck: .a, instruction: "Press /2 next to Deck A's BPM")),
+                goal: TutorialGoal(.tempoFixChanged, deck: .a, instruction: "Press ×2 next to Deck A's BPM")),
             TutorialStep(
-                id: "double", title: "Double it with ×2",
-                body: "If a song reads half its real speed, press ×2 instead. Pressing a lit key again undoes it.",
+                id: "half", title: "Halve it with /2",
+                body: "Some songs are read at double their real speed. Press /2 to halve the reading. Pressing a lit key again undoes it.",
                 anchor: .liteTempoFix(.a),
-                goal: TutorialGoal(.tempoFixChanged, deck: .a, instruction: "Press the lit key again to go back")),
+                demo: [
+                    .spotlight(.liteTempoFix(.a)),
+                    .caption("/2 halves the reading, for songs read too fast"),
+                    .wait(seconds: 4),
+                    .caption("×2 doubles it, for songs read too slow"),
+                    .wait(seconds: 3),
+                ]),
             TutorialStep(
                 id: "why", title: "Why it matters",
                 body: "Autopilot and Sync use this number to line songs up. A right reading means cleaner blends.",
@@ -266,6 +272,7 @@ extension TutorialCatalog {
                 id: "play-both", title: "Start both songs",
                 body: "Both decks can play at once. With the crossfader on the left you only hear Deck A.",
                 anchor: .liteDeck(.a),
+                setup: [.glideCrossfader(to: -1, seconds: 0.3)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .seek(.b, seconds: 40),

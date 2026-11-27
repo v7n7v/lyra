@@ -365,6 +365,8 @@ public final class TutorialSession: ObservableObject {
     /// Opens the lesson list; anything running stops first.
     public func openPicker() {
         cancelWork()
+        spotlight = nil
+        tourLessons = []
         state = .picker
     }
 

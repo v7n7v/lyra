@@ -224,9 +224,11 @@ final class TutorialSessionTests: XCTestCase {
         let session = makeSession([lessonOne()])
         session.start(lessonID: "one")
         await settle(session)
+        XCTAssertNotNil(session.spotlight)
         session.openPicker()
         XCTAssertEqual(session.state, .picker)
         XCTAssertNil(session.caption)
+        XCTAssertNil(session.spotlight)
     }
 
     func testLessonsForConsoleIncludesBothAndKeepsCatalogOrder() {

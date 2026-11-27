@@ -46,6 +46,27 @@ extension TutorialCatalog {
     }
 }
 
+// MARK: - Known, audible console states for demos
+
+extension TutorialCatalog {
+    /// Before a demo that plays Deck A: Deck B paused and the crossfader on Deck A, so the demo is heard even
+    /// after a blend left the mixer on the other side. Safe on both consoles.
+    static let deckAOnly: [TutorialAction] = [.pause(.b), .glideCrossfader(to: -1, seconds: 0.3)]
+    /// Before a demo that plays both decks: both paused and the crossfader in the middle.
+    static let bothDecks: [TutorialAction] = [.pause(.a), .pause(.b), .glideCrossfader(to: 0, seconds: 0.3)]
+    /// `deckAOnly` plus EQ flat, filter off, FX off and faders up (Advanced only).
+    static let deckAOnlyAdvanced: [TutorialAction] = deckAOnly + [.resetMixer]
+    /// `bothDecks` plus EQ flat, filter off, FX off and faders up (Advanced only).
+    static let bothDecksAdvanced: [TutorialAction] = bothDecks + [.resetMixer]
+
+    /// Deck A playing mid-song, Deck B loaded and waiting: what Mix now needs (heard from the start).
+    static let mixNowSetup: [TutorialAction] = [.setAutopilot(false)] + deckAOnly + [
+        .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
+        .seek(.a, seconds: 60),
+        .loadSample(sampleID: ascend, deck: .b, autoPlay: false),
+    ]
+}
+
 // MARK: - Both consoles
 
 extension TutorialCatalog {
@@ -96,11 +117,11 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "settings", title: "Settings",
-                body: "Settings holds your preferences, like the colour theme and Autopilot defaults. It also lists the credits for the free sample songs.",
+                body: "Settings holds your preferences: how songs load, Deck SYNC, Autopilot defaults and the effect bank. Open it any time to change them.",
                 anchor: .settingsButton,
                 demo: [
                     .spotlight(.settingsButton),
-                    .caption("Settings: themes, Autopilot defaults and credits"),
+                    .caption("Settings: loading, Deck SYNC, Autopilot and effects"),
                     .wait(seconds: 4),
                 ]),
         ])
@@ -175,7 +196,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "load", title: "Load a song onto a deck",
-                body: "Each song has a Deck A and a Deck B button. Press one to load the song there, or drag the song onto a deck.",
+                body: "Each song has a Deck A and a Deck B button. Press one to load the song there.",
                 anchor: .localFiles,
                 setup: [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
