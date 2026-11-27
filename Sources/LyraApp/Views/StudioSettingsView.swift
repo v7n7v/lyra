@@ -6,6 +6,7 @@ private enum StudioSettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
     case autopilot = "Autopilot"
     case fxBank = "20-FX Studio Bank"
+    case aiDJ = "AI DJ"
 
     var id: String { rawValue }
 }
@@ -43,6 +44,7 @@ public struct StudioSettingsView: View {
                 case .general: generalTab
                 case .autopilot: autopilotTab
                 case .fxBank: fxBankTab
+                case .aiDJ: AIDJSettingsView(viewModel: viewModel)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
