@@ -335,6 +335,10 @@ public enum AgentCommand: Codable, Sendable, Equatable {
     case togglePlayPause
     case seek(seconds: Double)
     case setPlaybackRate(Double)
+    /// Key lock (AI DJ, B6): `true` pins the media element's `preservesPitch` so a tempo change keeps the key,
+    /// `false` lets the pitch follow the rate (varispeed). Until the first one arrives the helper leaves the
+    /// element at WebKit's default (pitch preserved). The helper re-asserts it on load and on every rate change.
+    case setKeyLock(Bool)
     case setVolume(Double)
     case syncCookies([SerializableCookie])
     case pulseAudioHandshake(durationMs: Int)

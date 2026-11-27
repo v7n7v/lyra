@@ -37,6 +37,13 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     private let playingFlag = Atomic<Bool>(false)
     private let playheadFrames = Atomic<Double>(0) // in target-rate frames
     private let rateValue = Atomic<Double>(1)
+    /// Key lock (B6): when set, tempo changes keep the pitch (time-stretch) instead of varispeed.
+    private let keyLockFlag = Atomic<Bool>(false)
+    /// Bumped by every discontinuity the control side causes (seek, load, unload), so the render thread
+    /// re-primes the time-stretcher instead of blending across the jump.
+    private let discontinuityEpoch = Atomic<UInt64>(0)
+    /// Render thread only. Preallocated in init.
+    private let stretcher = TimeStretcher()
 
     public init(targetSampleRate: Double = 48000) {
         self.targetSampleRate = targetSampleRate
@@ -153,6 +160,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         boxLock.unlock()
         durationValue.store(durationSeconds, ordering: .relaxed)
         playheadFrames.store(0, ordering: .relaxed)
+        markDiscontinuity()
         loadedFlag.store(true, ordering: .relaxed)
 
         return LocalTrackOverview(
@@ -172,6 +180,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         boxLock.unlock()
         durationValue.store(0, ordering: .relaxed)
         playheadFrames.store(0, ordering: .relaxed)
+        markDiscontinuity()
         loadedFlag.store(false, ordering: .relaxed)
     }
 
@@ -197,9 +206,24 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         set { rateValue.store(min(1.5, max(0.1, newValue)), ordering: .relaxed) }
     }
 
+    /// Key lock: keep the pitch when `playbackRate` is not 1 (time-stretch, `TimeStretcher`) instead of varispeed.
+    /// Off by default, so a deck sounds exactly as it always did until it is turned on. Applies to rates from
+    /// `TimeStretcher.minimumRate` up; below that (spinbacks, brakes) the deck stays varispeed on purpose.
+    /// Safe from any thread; takes effect on the next render block and is seamless (the stretcher is primed on
+    /// the playhead).
+    public var keyLockEnabled: Bool {
+        get { keyLockFlag.load(ordering: .relaxed) }
+        set { keyLockFlag.store(newValue, ordering: .relaxed) }
+    }
+
     public func seek(to seconds: Double) {
         let clamped = min(max(0, seconds), duration)
         playheadFrames.store(clamped * targetSampleRate, ordering: .relaxed)
+        markDiscontinuity()
+    }
+
+    private func markDiscontinuity() {
+        _ = discontinuityEpoch.add(1, ordering: .relaxed)
     }
 
     // MARK: - Rendering (real-time safe)
@@ -235,6 +259,29 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         let totalFrames = box.frameCount
         let rate = rateValue.load(ordering: .relaxed)
         var position = playheadFrames.load(ordering: .relaxed)
+
+        // Key lock: the time-stretcher renders, advancing the playhead exactly as the varispeed loop below does.
+        if keyLockFlag.load(ordering: .relaxed) && rate >= TimeStretcher.minimumRate {
+            let epoch = discontinuityEpoch.load(ordering: .relaxed)
+            if !stretcher.isPrimed || stretcher.seenEpoch != epoch {
+                stretcher.reset()
+                stretcher.seenEpoch = epoch
+            }
+            let produced = stretcher.render(source: samples, sourceFrames: totalFrames, position: &position,
+                                            rate: rate, left: left, right: right, frameCount: frameCount)
+            if produced < frameCount {
+                if position >= Double(totalFrames) {
+                    playingFlag.store(false, ordering: .relaxed)
+                    position = Double(totalFrames)
+                }
+                fillZero(left + produced, frameCount: frameCount - produced)
+                fillZero(right + produced, frameCount: frameCount - produced)
+            }
+            playheadFrames.store(position, ordering: .relaxed)
+            return
+        }
+        // Varispeed. Drop any stretcher state so key lock re-primes on the playhead when it is next used.
+        if stretcher.isPrimed { stretcher.reset() }
 
         var frame = 0
         while frame < frameCount {

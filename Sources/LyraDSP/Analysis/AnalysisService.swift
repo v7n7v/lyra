@@ -34,6 +34,13 @@ public final class AnalysisService: AutopilotAnalysisProviding {
     private let engineSampleRate: Double
     private let liveEstimateSource: (DeckID) -> LiveBeatEstimate?
     private let liveFrameSource: (DeckID) -> UInt64
+    /// Key and energy heard so far on a stream deck (B6). Defaults to "nothing": the app wires it to the
+    /// engine's per-deck `LiveKeyEnergyAnalyzer` (see `LiveAnalyzer.keyEnergy`).
+    public var liveKeyEnergySource: (DeckID) -> LiveKeyEnergyResult? = { _ in nil }
+    /// Clears a deck's key/energy listening. Called the first time `liveAnalysis` sees a different track on the
+    /// deck, so the analyzer never mixes two songs even when nothing else resets it on load.
+    public var liveKeyEnergyReset: ((DeckID) -> Void)?
+    private var keyEnergyTrackOnDeck: [DeckID: String] = [:]
 
     private var memoryCache: [String: TrackAnalysis] = [:]
     private var inFlight: [String: Task<TrackAnalysis?, Never>] = [:]
@@ -138,8 +145,51 @@ public final class AnalysisService: AutopilotAnalysisProviding {
     }
 
     public func liveAnalysis(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? {
-        corrected(rawLiveAnalysis(for: item, on: deck), for: item)
+        corrected(rawLiveAnalysisWithKeyEnergy(for: item, on: deck), for: item)
     }
+
+    /// The live grid merge plus the live key and energy (B6). Key and energy are remembered in `CueStore` once
+    /// confident (`LiveAnalysisMerge`), onto the STORED analysis only, so a grid that is not yet confident enough
+    /// to keep is never persisted by this path. An offline or manual analysis is never changed.
+    private func rawLiveAnalysisWithKeyEnergy(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? {
+        let base = rawLiveAnalysis(for: item, on: deck)
+        if keyEnergyTrackOnDeck[deck] != item.trackID {
+            keyEnergyTrackOnDeck[deck] = item.trackID
+            if let reset = liveKeyEnergyReset {
+                reset(deck)   // a new song: start listening afresh; nothing to merge yet
+                return base
+            }
+        }
+        guard let heard = trustedKeyEnergy(on: deck) else { return base }
+
+        // Remember it (stored analysis only).
+        let stored = storedAnalysis(trackID: item.trackID)
+        if stored == nil || stored?.source == .live {
+            let start = stored ?? TrackAnalysis(source: .live, durationSeconds: item.durationSeconds ?? 0)
+            let updated = LiveAnalysisMerge.merging(heard, into: start)
+            if updated != stored {
+                memoryCache[item.trackID] = updated
+                cueStore.setAnalysis(trackID: item.trackID, title: item.title, artist: item.artist, analysis: updated)
+            }
+        }
+        // And hand it out with whatever grid the caller already gets.
+        let carrier = base ?? TrackAnalysis(source: .live, durationSeconds: item.durationSeconds ?? 0)
+        return LiveAnalysisMerge.merging(heard, into: carrier)
+    }
+
+    /// The deck's live key/energy result when it is confident and plausibly belongs to the track now loaded:
+    /// it cannot be based on more audio than has played (a result left from the previous track, should the
+    /// analyzer not have been reset on load, is refused until the new track has played that long).
+    private func trustedKeyEnergy(on deck: DeckID) -> LiveKeyEnergyResult? {
+        guard let heard = liveKeyEnergySource(deck), LiveAnalysisMerge.isConfident(heard) else { return nil }
+        guard let position = trackPositionProvider?(deck), position.isFinite else { return nil }
+        let rate = min(2, max(0.25, trackRateProvider?(deck) ?? 1))
+        guard heard.analyzedSeconds <= position / rate + Self.keyEnergyPositionSlack else { return nil }
+        return heard
+    }
+
+    /// Slack (seconds) allowed between the audio a key/energy result is based on and the deck's position.
+    nonisolated static let keyEnergyPositionSlack: Double = 5
 
     /// Live merge on RAW values: the tracker measures the audible tempo (never scaled), and the stored
     /// grid it is compared with is raw too. The result is stored raw.
