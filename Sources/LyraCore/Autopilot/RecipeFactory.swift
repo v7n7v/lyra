@@ -38,10 +38,18 @@ public struct RecipeRequest: Sendable, Equatable {
     /// (the default, the pre-M7 behaviour), `.sync` stays at the matched tempo, `.holdNative` never changes a
     /// tempo (the incoming rate is forced to 1.0 and there is no glide).
     public var tempoMode: AutopilotTempoMode
+    /// AI DJ (M8): decorates a slam kind (echo out, reverb wash, loop roll, riser build, spinback) with a moment.
+    /// Ignored for every other kind (see `RecipeFactory.supports`).
+    public var moment: TransitionMoment?
+    /// 0...1: scales a moment's wetness, riser length and brake depth.
+    public var intensity: Double
 
     public init(kind: TransitionKind, lengthBeats: Double, incomingPhraseStartBeat: Int = 0, incomingRate: Double = 1.0,
                 outgoingBPM: Double? = nil, incomingBPM: Double? = nil, preRollBeats: Double = 8,
-                midsCut: Bool = false, variant: Int = 0, tempoMode: AutopilotTempoMode = .syncThenGlide) {
+                midsCut: Bool = false, variant: Int = 0, tempoMode: AutopilotTempoMode = .syncThenGlide,
+                moment: TransitionMoment? = nil, intensity: Double = 0.5) {
+        self.moment = moment
+        self.intensity = intensity.isFinite ? min(max(intensity, 0), 1) : 0.5
         self.tempoMode = tempoMode
         self.kind = kind
         self.lengthBeats = lengthBeats
@@ -195,11 +203,109 @@ public enum RecipeFactory {
             summary = "Quick cut · incoming on the one"
         }
 
+        // AI DJ (M8): a moment replaces the outgoing side of a slam kind; the layout (and so the mix-point
+        // placement, the incoming entry and the fallbacks) stays the base kind's.
+        var appliedMoment: TransitionMoment?
+        if let moment = request.moment, supports(moment, kind: request.kind) {
+            lanes = LaneBuilder()
+            events = []
+            summary = addMoment(moment, &lanes, &events, layout: layout, start: startBeat,
+                                intensity: request.intensity, variant: request.variant)
+            appliedMoment = moment
+        }
+
         return TransitionRecipe(kind: request.kind, lengthBeats: length,
                                 incomingEntryBeat: phrase - Int(drop),
                                 incomingStartBeat: startBeat,
                                 requiresBeatMatch: requiresBeatMatch,
-                                tempo: tempo, lanes: lanes.build(), fxEvents: events, summary: summary)
+                                tempo: tempo, lanes: lanes.build(), fxEvents: events, summary: summary,
+                                moment: appliedMoment)
+    }
+
+    // MARK: Moments (AI DJ, M8)
+
+    /// Base kinds a moment can decorate: the slam kinds, whose layout always leaves at least four beats of run-up
+    /// before the drop. Blends overlap two sources and a quick cut has no run-up, so they never get a moment.
+    public static func supports(_ moment: TransitionMoment, kind: TransitionKind) -> Bool {
+        switch kind {
+        case .echoOut, .reverbWash, .loopRoll, .riserBuild, .spinback: return true
+        case .eqBlend, .filterSweep, .tempoRampBlend, .quickCut, .crossfade: return false
+        }
+    }
+
+    /// Builds the outgoing side of a moment on top of the shared slam incoming. Every moment cuts the outgoing
+    /// source dead on the drop beat (`drop`), so the recipe ends with a single audible source like any slam.
+    private static func addMoment(_ moment: TransitionMoment, _ lanes: inout LaneBuilder, _ events: inout [FXEvent],
+                                  layout: RecipeLayout, start: Double, intensity i: Double, variant: Int) -> String {
+        let drop = layout.audibleEntryBeat
+        let length = layout.lengthBeats
+        addSlamIncoming(&lanes, layout: layout, start: start)
+
+        switch moment {
+        case .dropSwap:
+            // Bass leaves a beat before the entry, a short noise riser runs over the last 4...8 beats, the
+            // incoming bass (held back until now, still muted) is fully back on the drop beat.
+            let run = min(drop, 4 + (4 * i).rounded())
+            let from = drop - run
+            events.append(FXEvent(beat: from, role: .outgoing, mode: .noiseSweep, enabled: true))
+            events.append(FXEvent(beat: drop, role: .outgoing, mode: nil, enabled: false))
+            lanes.add(.fxWet(.outgoing), from, 0, .linear)
+            lanes.add(.fxWet(.outgoing), drop - 0.25, 0.5 + 0.4 * i, .exponential)
+            lanes.add(.fxWet(.outgoing), drop, 0, .step)
+            lanes.add(.eqLow(.outgoing), drop - 1, 0, .step)
+            lanes.add(.eqLow(.outgoing), length, 1.0, .step)
+            lanes.add(.channelFader(.outgoing), drop, 0, .step)
+            lanes.add(.eqLow(.incoming), min(start, drop - 0.5), 0, .step)
+            lanes.add(.eqLow(.incoming), drop - 0.5, 0, .linear)
+            lanes.add(.eqLow(.incoming), drop, 1.0, .linear)
+            return "\(beats(length))-beat drop swap · bass out on beat \(beats(drop - 1) + 1), drop on beat \(beats(drop) + 1)"
+
+        case .echoFreeze:
+            // The echo engages on the outgoing's last beat and runs fully wet, the source is killed on the drop
+            // and only the frozen echo rings under the incoming.
+            let mode: DeckFXMode = abs(variant) % 2 == 0 ? .tapeDelay : .echoOut
+            let wet = 0.75 + 0.25 * i
+            events.append(FXEvent(beat: drop - 1, role: .outgoing, mode: mode, enabled: true, beatFraction: 0.75))
+            events.append(FXEvent(beat: length, role: .outgoing, mode: nil, enabled: false))
+            lanes.add(.fxWet(.outgoing), drop - 1, 0, .linear)
+            lanes.add(.fxWet(.outgoing), drop - 0.25, wet, .easeInOut)
+            lanes.add(.fxWet(.outgoing), length, 0, .step)
+            lanes.add(.eqLow(.outgoing), drop - 1, 0, .step)
+            lanes.add(.eqLow(.outgoing), length, 1.0, .step)
+            lanes.add(.eqMid(.outgoing), drop, 0, .step)
+            lanes.add(.eqMid(.outgoing), length, 1.0, .step)
+            lanes.add(.eqHigh(.outgoing), drop, 0, .step)
+            lanes.add(.eqHigh(.outgoing), length, 1.0, .step)
+            lanes.add(.channelFader(.outgoing), drop + (length - drop) / 2, 1.0, .linear)
+            lanes.add(.channelFader(.outgoing), length, 0, .easeInOut)
+            return "\(beats(length))-beat echo freeze · freeze on beat \(beats(drop - 1) + 1), incoming on beat \(beats(drop) + 1)"
+
+        case .brakeCut:
+            // The outgoing brakes over one to two beats (pitch dives), then cuts on the drop. Local outgoing decks only
+            // (the Autopilot substitutes an echo freeze for a stream, which can't be braked).
+            let brake = 1 + i
+            lanes.add(.playbackRate(.outgoing), drop - brake, 1.0, .linear)
+            lanes.add(.playbackRate(.outgoing), drop - 0.1, 0.25 - 0.1 * i, .exponential)
+            lanes.add(.playbackRate(.outgoing), drop, 1.0, .step)   // reset while muted
+            lanes.add(.channelFader(.outgoing), drop - 0.1, 1.0, .linear)
+            lanes.add(.channelFader(.outgoing), drop, 0, .linear)
+            return "\(beats(length))-beat brake cut · cut on beat \(beats(drop) + 1)"
+
+        case .filterBuild:
+            // Outgoing high-pass rises towards +0.8 over up to eight beats under a noise riser, both cut dead on the drop.
+            let run = min(drop, 8)
+            let from = drop - run
+            events.append(FXEvent(beat: from, role: .outgoing, mode: .noiseSweep, enabled: true))
+            events.append(FXEvent(beat: drop, role: .outgoing, mode: nil, enabled: false))
+            lanes.add(.fxWet(.outgoing), from, 0, .linear)
+            lanes.add(.fxWet(.outgoing), drop - 0.25, 0.6 + 0.3 * i, .exponential)
+            lanes.add(.fxWet(.outgoing), drop, 0, .step)
+            lanes.add(.filter(.outgoing), from, 0, .linear)
+            lanes.add(.filter(.outgoing), drop - 0.25, 0.5 + 0.3 * i, .exponential)
+            lanes.add(.filter(.outgoing), length, 0, .step)
+            lanes.add(.channelFader(.outgoing), drop, 0, .step)
+            return "\(beats(length))-beat filter build · \(beats(run)) beats of high-pass, drop on beat \(beats(drop) + 1)"
+        }
     }
 
     /// The reference 32-beat EQ blend exactly as specified in the implementation plan.
