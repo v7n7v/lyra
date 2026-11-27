@@ -31,10 +31,6 @@ public final class LiveAnalyzer: @unchecked Sendable {
     private var hopSeconds: Double = 512.0 / 48000.0
     private var estimatedBPM: Double = 120
 
-    /// Key and energy of the music passing through (B6). Fed from `process`, analysed on a background queue;
-    /// `AnalysisService` merges its result into the track's live analysis once it is confident.
-    public let keyEnergy: LiveKeyEnergyAnalyzer
-
     public init(sampleRate: Double = 48000, fftSize: Int = 1024) {
         self.sampleRate = Swift.max(8000, sampleRate)
         var size = 16
@@ -51,12 +47,9 @@ public final class LiveAnalyzer: @unchecked Sendable {
         self.imagPart = Array(repeating: 0, count: size / 2)
         self.fluxHistory = Array(repeating: 0, count: 1024)
         self.orderedFlux = Array(repeating: 0, count: 1024)
-        self.keyEnergy = LiveKeyEnergyAnalyzer(sampleRate: self.sampleRate)
-        self.keyEnergy.startPolling()
     }
 
     deinit {
-        keyEnergy.stopPolling()
         if let s = fftSetup { vDSP_destroy_fftsetup(s) }
     }
 
@@ -69,12 +62,10 @@ public final class LiveAnalyzer: @unchecked Sendable {
         estimatedBPM = 120
         for i in fluxHistory.indices { fluxHistory[i] = 0 }
         for i in orderedFlux.indices { orderedFlux[i] = 0 }
-        keyEnergy.reset()
     }
 
     public func process(left: UnsafePointer<Float>, right: UnsafePointer<Float>, frameCount: Int) {
         guard frameCount > 0 else { return }
-        keyEnergy.process(left: left, right: right, frameCount: frameCount)
         let n = vDSP_Length(frameCount)
         var pL: Float = 0, pR: Float = 0, rL: Float = 0, rR: Float = 0
         vDSP_maxmgv(left, 1, &pL, n)

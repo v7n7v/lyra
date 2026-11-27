@@ -126,9 +126,13 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         cueInterleaved = Self.makeBuffer(frames: frames * 2)
         cueReadScratch = Self.makeBuffer(frames: frames * 2)
         castInterleaved = Self.makeBuffer(frames: frames * 2)
+        liveKeyEnergyA.startPolling()
+        liveKeyEnergyB.startPolling()
     }
 
     deinit {
+        liveKeyEnergyA.stopPolling()
+        liveKeyEnergyB.stopPolling()
         stop()
         chainA.tapCapture.stop()
         chainB.tapCapture.stop()
@@ -721,6 +725,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             tapReader(for: chain).read(ring: chain.tapRing, left: left, right: right, frameCount: frameCount)
             liveTracker(for: chain).process(left: left, right: right, frameCount: frameCount)
             liveLoudness(for: chain).process(left: left, right: right, frameCount: frameCount)
+            liveKeyEnergy(for: chain).process(left: left, right: right, frameCount: frameCount)
         }
 
         let trimGain = powf(10, params.trimDB / 20)
@@ -839,6 +844,19 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         return (left, right)
     }
 
+    /// Test hook: writes audio into a deck's tap ring as the process tap would.
+    func pushTapAudioForTesting(_ deck: DeckID, left: [Float], right: [Float]) {
+        let chain = deck == .a ? chainA : chainB
+        var interleaved = [Float](repeating: 0, count: left.count * 2)
+        for i in 0..<left.count { interleaved[2 * i] = left[i]; interleaved[2 * i + 1] = right[i] }
+        _ = chain.tapRing.writeInterleaved(interleaved, frameCount: left.count)
+    }
+
+    /// Test hook: runs the deck's key/energy analysis drain now instead of waiting for its 0.5 s timer.
+    func drainLiveKeyEnergyForTesting(_ deck: DeckID) {
+        (deck == .a ? liveKeyEnergyA : liveKeyEnergyB).drain()
+    }
+
     // MARK: - Cue render (real-time, no allocation)
 
     private func renderCue(frameCount: Int, output: UnsafeMutablePointer<AudioBufferList>) {
@@ -882,6 +900,10 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let liveLoudnessA = LiveLoudnessMeter(sampleRate: DualDeckAudioEngine.sampleRate)
     private let liveLoudnessB = LiveLoudnessMeter(sampleRate: DualDeckAudioEngine.sampleRate)
 
+    /// Key and energy listeners (B6), fed the same pre-trim stream signal; stream decks only.
+    private let liveKeyEnergyA = LiveKeyEnergyAnalyzer(sampleRate: DualDeckAudioEngine.sampleRate)
+    private let liveKeyEnergyB = LiveKeyEnergyAnalyzer(sampleRate: DualDeckAudioEngine.sampleRate)
+
     @inline(__always)
     private func tapReader(for chain: DeckChain) -> DriftCompensatedReader {
         chain === chainA ? tapReaderA : tapReaderB
@@ -895,6 +917,17 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     @inline(__always)
     private func liveLoudness(for chain: DeckChain) -> LiveLoudnessMeter {
         chain === chainA ? liveLoudnessA : liveLoudnessB
+    }
+
+    @inline(__always)
+    private func liveKeyEnergy(for chain: DeckChain) -> LiveKeyEnergyAnalyzer {
+        chain === chainA ? liveKeyEnergyA : liveKeyEnergyB
+    }
+
+    /// Key and energy heard on a streaming deck since its track loaded (B6), or `nil` until the first
+    /// analysis checkpoint (about 30 s of audible audio).
+    public func liveKeyEnergy(for deck: DeckID) -> LiveKeyEnergyResult? {
+        (deck == .a ? liveKeyEnergyA : liveKeyEnergyB).result
     }
 
     /// Loudness measured on a streaming deck since its track loaded: gated integrated LUFS, sample peak (dBFS,
@@ -920,6 +953,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     public func resetLiveAnalysis(for deck: DeckID) {
         (deck == .a ? liveTrackerA : liveTrackerB).reset()
         (deck == .a ? liveLoudnessA : liveLoudnessB).reset()
+        (deck == .a ? liveKeyEnergyA : liveKeyEnergyB).reset()
     }
 
     /// Backlog, applied rate ratio, and resync/underrun counters of a tap deck's reader.

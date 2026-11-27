@@ -34,8 +34,8 @@ public final class AnalysisService: AutopilotAnalysisProviding {
     private let engineSampleRate: Double
     private let liveEstimateSource: (DeckID) -> LiveBeatEstimate?
     private let liveFrameSource: (DeckID) -> UInt64
-    /// Key and energy heard so far on a stream deck (B6). Defaults to "nothing": the app wires it to the
-    /// engine's per-deck `LiveKeyEnergyAnalyzer` (see `LiveAnalyzer.keyEnergy`).
+    /// Key and energy heard so far on a stream deck (B6). Defaults to "nothing": the engine initializer wires it to the
+    /// engine's per-deck `LiveKeyEnergyAnalyzer` (`DualDeckAudioEngine.liveKeyEnergy(for:)`).
     public var liveKeyEnergySource: (DeckID) -> LiveKeyEnergyResult? = { _ in nil }
     /// Clears a deck's key/energy listening. Called the first time `liveAnalysis` sees a different track on the
     /// deck, so the analyzer never mixes two songs even when nothing else resets it on load.
@@ -55,6 +55,9 @@ public final class AnalysisService: AutopilotAnalysisProviding {
                   sampleRate: 48_000,
                   liveEstimate: { [engine] deck in engine.liveBeatEstimate(for: deck) },
                   liveFrame: { [engine] deck in engine.liveFrameCounter(for: deck) })
+        // The engine resets the deck's listener on every load (`resetLiveAnalysis`), so no `liveKeyEnergyReset`
+        // is needed here; `trustedKeyEnergy` still refuses a result longer than the audio that has played.
+        liveKeyEnergySource = { [engine] deck in engine.liveKeyEnergy(for: deck) }
     }
 
     /// Engine-free initializer (tests, tools). `liveEstimate` / `liveFrame` read a deck's live

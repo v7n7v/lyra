@@ -293,17 +293,11 @@ final class LiveAnalysisMergeTests: XCTestCase {
 
 @MainActor
 final class LiveRememberingTests: XCTestCase {
-    private var tempURLs: [URL] = []
     private let item = QueueItem(source: .youtube(videoID: "abcdefghijk"), title: "Stream", artist: "Art", durationSeconds: 200)
-
-    override func tearDown() {
-        for url in tempURLs { try? FileManager.default.removeItem(at: url) }
-        super.tearDown()
-    }
 
     private func makeStore() -> CueStore {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-b6-store-\(UUID().uuidString).json")
-        tempURLs.append(url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return CueStore(storageURL: url)
     }
 
@@ -414,5 +408,67 @@ final class LiveRememberingTests: XCTestCase {
         let first = try XCTUnwrap(store.analysis(for: item.trackID))
         for _ in 0..<5 { _ = service.liveAnalysis(for: item, on: .a) }
         XCTAssertEqual(store.analysis(for: item.trackID), first)
+    }
+}
+
+// MARK: - End to end: engine stream path -> AnalysisService -> CueStore
+
+@MainActor
+final class LiveKeyEnergyEngineWiringTests: XCTestCase {
+    /// Streams `mono` through a deck's tap ring and the engine's render path, one second at a time.
+    private func stream(_ engine: DualDeckAudioEngine, _ mono: [Float], deck: DeckID = .a) {
+        let second = Int(rate)
+        var position = 0
+        while position + second <= mono.count {
+            let slice = Array(mono[position..<(position + second)])
+            engine.pushTapAudioForTesting(deck, left: slice, right: slice)
+            _ = engine.renderOfflineForTesting(frames: second)
+            engine.drainLiveKeyEnergyForTesting(deck)
+            position += second
+        }
+    }
+
+    func testStreamTapFeedReachesLiveAnalysisAndASecondTrackIsAnalysedAfterReset() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-b6-wiring-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let store = CueStore(storageURL: url)
+        let engine = DualDeckAudioEngine()
+        engine.setDeckMode(.a, isLocal: false)
+        let service = AnalysisService(cueStore: store, engine: engine)
+        service.trackPositionProvider = { _ in 120 }
+        let first = QueueItem(source: .youtube(videoID: "firstfirst1"), title: "First", artist: "A", durationSeconds: 200)
+        let second = QueueItem(source: .youtube(videoID: "secondsecon"), title: "Second", artist: "B", durationSeconds: 200)
+
+        // Nothing heard yet.
+        XCTAssertNil(engine.liveKeyEnergy(for: .a))
+        XCTAssertNil(service.liveAnalysis(for: first, on: .a)?.key)
+
+        // D minor pad for 40 s through the stream path.
+        stream(engine, LiveSynth.chord(rootMidi: 62, intervals: [0, 3, 7], seconds: 40))
+        let heardFirst = try XCTUnwrap(engine.liveKeyEnergy(for: .a), "the stream tap never fed the analyzer")
+        XCTAssertGreaterThanOrEqual(heardFirst.analyzedSeconds, LiveAnalysisMerge.minimumSeconds)
+        let live = try XCTUnwrap(service.liveAnalysis(for: first, on: .a))
+        XCTAssertEqual(live.key?.pitchClass, 2)
+        XCTAssertEqual(live.key?.isMinor, true)
+        XCTAssertNotNil(live.energy)
+        XCTAssertEqual(store.analysis(for: first.trackID)?.key?.pitchClass, 2, "remembered for next time")
+
+        // A new track loads on the same deck: the app resets live analysis; the listener starts afresh.
+        engine.resetLiveAnalysis(for: .a)
+        engine.drainLiveKeyEnergyForTesting(.a)
+        XCTAssertNil(engine.liveKeyEnergy(for: .a))
+        stream(engine, LiveSynth.chord(rootMidi: 60, intervals: [0, 4, 7], seconds: 40))
+        let liveSecond = try XCTUnwrap(service.liveAnalysis(for: second, on: .a))
+        XCTAssertEqual(liveSecond.key?.pitchClass, 0)
+        XCTAssertEqual(liveSecond.key?.isMinor, false)
+        XCTAssertEqual(store.analysis(for: second.trackID)?.key?.pitchClass, 0)
+        XCTAssertEqual(store.analysis(for: first.trackID)?.key?.pitchClass, 2, "first track's memory is untouched")
+    }
+
+    func testLocalDeckIsNotListenedTo() {
+        let engine = DualDeckAudioEngine()
+        engine.setDeckMode(.a, isLocal: true)
+        stream(engine, LiveSynth.chord(rootMidi: 62, intervals: [0, 3, 7], seconds: 35))
+        XCTAssertNil(engine.liveKeyEnergy(for: .a))
     }
 }
