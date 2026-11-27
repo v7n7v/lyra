@@ -52,7 +52,10 @@ public final class LiveLoudnessMeter: @unchecked Sendable {
     private var peak: Float = 0
 
     // Cross-thread.
-    private let resetRequested = Atomic<Bool>(false)
+    /// Reset handshake: `reset()` bumps `requestedGen`; the render thread clears its state, publishes the zeroed
+    /// snapshot and only then sets `handledGen = requestedGen`. Readers see "no measurement" while they differ.
+    private let requestedGen = Atomic<UInt64>(0)
+    private let handledGen = Atomic<UInt64>(0)
     private let sequence = Atomic<UInt64>(0)
     private let publishedLUFS = Atomic<UInt64>(0)
     private let publishedPeak = Atomic<UInt64>(0)
@@ -87,14 +90,19 @@ public final class LiveLoudnessMeter: @unchecked Sendable {
     /// The current measurement, or nil when nothing has been measured since the last reset (or the deck only
     /// delivered silence).
     public var snapshot: Snapshot? {
-        if resetRequested.load(ordering: .acquiring) { return nil }
+        // A pending reset hides everything published before it, even though the render thread has not run yet.
+        let handled = handledGen.load(ordering: .acquiring)
+        if requestedGen.load(ordering: .acquiring) != handled { return nil }
         for _ in 0..<8 {
             let before = sequence.load(ordering: .acquiring)
             if before & 1 == 1 { continue }   // a write is in progress
             let lufs = Double(bitPattern: publishedLUFS.load(ordering: .relaxed))
             let peak = Double(bitPattern: publishedPeak.load(ordering: .relaxed))
             let seconds = Double(bitPattern: publishedSeconds.load(ordering: .relaxed))
-            if sequence.load(ordering: .acquiring) == before {
+            atomicMemoryFence(ordering: .acquiring)   // the data loads above complete before the re-check below
+            if sequence.load(ordering: .relaxed) == before {
+                // A reset requested while we read: the data may belong to the previous track.
+                if requestedGen.load(ordering: .acquiring) != handled { return nil }
                 return seconds > 0 ? Snapshot(lufs: lufs, peakDBFS: peak, seconds: seconds) : nil
             }
         }
@@ -103,14 +111,18 @@ public final class LiveLoudnessMeter: @unchecked Sendable {
 
     /// Discards everything measured (a new track loaded). Safe from any thread.
     public func reset() {
-        resetRequested.store(true, ordering: .releasing)
+        requestedGen.wrappingAdd(1, ordering: .acquiringAndReleasing)
     }
 
     // MARK: Render thread
 
     /// Feeds one block of the deck's audio. Real-time safe.
     public func process(left: UnsafePointer<Float>, right: UnsafePointer<Float>, frameCount: Int) {
-        if resetRequested.exchange(false, ordering: .acquiringAndReleasing) { clearState() }
+        let requested = requestedGen.load(ordering: .acquiring)
+        if requested != handledGen.load(ordering: .relaxed) {
+            clearState()   // publishes the zeroed snapshot first
+            handledGen.store(requested, ordering: .releasing)
+        }
         guard frameCount > 0 else { return }
         // Hot-loop state lives in locals (no exclusivity checks per sample) and is written back at the end.
         var shelfL = self.shelfL, rlbL = self.rlbL, shelfR = self.shelfR, rlbR = self.rlbR
@@ -211,7 +223,8 @@ public final class LiveLoudnessMeter: @unchecked Sendable {
     /// Sequence-locked write (single writer): odd while in progress.
     private func publish(lufs: Double, peak: Double, seconds: Double) {
         let start = sequence.load(ordering: .relaxed)
-        sequence.store(start | 1, ordering: .releasing)
+        sequence.store(start | 1, ordering: .relaxed)
+        atomicMemoryFence(ordering: .releasing)   // the odd marker is visible before any data store below
         publishedLUFS.store(lufs.bitPattern, ordering: .relaxed)
         publishedPeak.store(peak.bitPattern, ordering: .relaxed)
         publishedSeconds.store(seconds.bitPattern, ordering: .relaxed)

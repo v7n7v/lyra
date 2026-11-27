@@ -152,6 +152,32 @@ final class LiveLoudnessTests: XCTestCase {
         XCTAssertEqual(after.seconds, 9.7, accuracy: 0.3)
     }
 
+    func testReaderNeverSeesOldSignalAfterResetReturns() throws {
+        let meter = LiveLoudnessMeter()
+        let loud = signal([(3, 0.3, 1000)])
+        let silence = signal([(1, 0, 0)])
+        let phase = Atomic<Int>(0)   // 2 = reset() has returned and only silence is being fed
+        let flags = Flags()
+        let done = expectation(description: "reader finished")
+        DispatchQueue.global().async {
+            while !flags.stop.load(ordering: .acquiring) {
+                let p = phase.load(ordering: .acquiring)
+                if p == 2, meter.snapshot != nil { flags.bad.add(1, ordering: .relaxed) }
+            }
+            done.fulfill()
+        }
+        for _ in 0..<20 {
+            phase.store(1, ordering: .releasing)
+            feed(meter, loud)
+            meter.reset()
+            phase.store(2, ordering: .releasing)
+            feed(meter, silence, block: 64)
+        }
+        flags.stop.store(true, ordering: .releasing)
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(flags.bad.load(ordering: .relaxed), 0)
+    }
+
     func testBadInputIsHarmless() throws {
         let meter = LiveLoudnessMeter()
         var s = signal([(5, 0.1, 1000)])

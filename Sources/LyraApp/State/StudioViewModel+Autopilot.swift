@@ -204,7 +204,10 @@ extension StudioViewModel {
     func deadAirTick() {
         let state = queueAutomation
         let playing = DeckID.allCases.filter { isPlaying($0) }
+        // Nothing queued means skipToNext would do nothing: stay unarmed so the guard is not consumed and no
+        // false "Skipped silence" status replaces the refill's "The queue has ended" notice.
         var eligible = autopilotIsEnabled && autopilot.settings.skipSilence && playing.count == 1
+            && !queue.upcoming.isEmpty
         if case .playing = autopilot.phase {} else { eligible = false }
         guard eligible, let deck = playing.first, let track = deckState(deck).track else {
             state.deadAir.restartTimer()   // not applicable right now
