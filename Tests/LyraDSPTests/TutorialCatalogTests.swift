@@ -222,6 +222,23 @@ final class TutorialCatalogTests: XCTestCase {
         XCTAssertTrue(keep.body.contains("History and Local Files"))
     }
 
+    func testAdvancedLessonsNeverMentionAStartButtonForAutopilot() {
+        // The Advanced console turns Autopilot on and off with the AUTO keycap; "Start" exists only on Lite.
+        for (lesson, step) in allSteps() where lesson.console == .advanced {
+            var texts = [step.title, step.body]
+            if let goal = step.goal { texts.append(goal.instruction) }
+            for case .caption(let text) in actions(step) { texts.append(text) }
+            for text in texts {
+                XCTAssertFalse(text.contains("Start and Stop"), "\(lesson.id)/\(step.id): \(text)")
+                XCTAssertFalse(text.contains("Press Start"), "\(lesson.id)/\(step.id): \(text)")
+                XCTAssertFalse(text.contains("pressing Start"), "\(lesson.id)/\(step.id): \(text)")
+            }
+            if let goal = step.goal, goal.kind == .autopilotStarted {
+                XCTAssertTrue(goal.instruction.contains("AUTO"), "\(lesson.id)/\(step.id)")
+            }
+        }
+    }
+
     // MARK: Console rules
 
     func testLiteAndSharedLessonsOnlyUseAnchorsAndActionsLiteShows() {

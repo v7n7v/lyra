@@ -300,11 +300,18 @@ extension TutorialCatalog {
                 id: "autopilot", title: "Autopilot does it for you",
                 body: "During a blend, Autopilot moves the crossfader by itself. You can still grab it any time.",
                 anchor: .liteCrossfader,
+                setup: mixNowSetup,
                 demo: [
-                    .caption("Pausing both songs"),
+                    .spotlight(.liteCrossfader),
+                    .caption("Watch the crossfader during a blend"),
+                    .mixNow,
+                    .wait(seconds: 4),
+                    .caption("It slides to Deck B by itself"),
+                    .wait(seconds: 12),
+                    .caption("Pausing the music to finish"),
                     .pause(.a),
                     .pause(.b),
-                    .wait(seconds: 4),
+                    .glideCrossfader(to: -1, seconds: 0.5),
                 ]),
         ])
 }

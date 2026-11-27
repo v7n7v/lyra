@@ -301,7 +301,7 @@ extension TutorialCatalog {
                     .glideCrossfader(to: -1, seconds: 0.5),
                     .clearMixPoints(.a),
                 ],
-                goal: TutorialGoal(.autopilotStarted, instruction: "Press Start on the Autopilot strip")),
+                goal: TutorialGoal(.autopilotStarted, instruction: "Press AUTO on the Autopilot strip")),
         ])
 
     // MARK: Mixer
@@ -558,11 +558,11 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "strip", title: "The Autopilot strip",
-                body: "Press Start and Autopilot plays your queue, mixing from song to song. Its readout counts down to the next mix.",
+                body: "Press AUTO and Autopilot plays your queue, mixing from song to song. Press it again to stop. Its readout counts down to the next mix.",
                 anchor: .autopilotRow,
                 demo: [
                     .spotlight(.autopilotRow),
-                    .caption("Start and Stop are on this strip"),
+                    .caption("AUTO turns Autopilot on and off"),
                     .wait(seconds: 3),
                     .caption("The readout counts down to the next mix"),
                     .wait(seconds: 3),
@@ -627,11 +627,11 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.styleChanged, instruction: "Choose a different style")),
             TutorialStep(
                 id: "watch", title: "Watch a real blend",
-                body: "The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue, within about half a minute.",
+                body: "The song on Deck A is near its end. Press AUTO and Autopilot mixes into the next song in your queue, within about half a minute.",
                 anchor: .autopilotRow,
                 setup: blendSetup,
                 demo: [
-                    .caption("Adding a song to follow, then pressing Start"),
+                    .caption("Adding a song to follow, then pressing AUTO"),
                     .queueSamples([ascend]),
                     .setTransitionBars(4),
                     .setAutopilot(false),
@@ -651,7 +651,7 @@ extension TutorialCatalog {
                     .caption("Autopilot is stopped; the music keeps playing"),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.autopilotStarted, instruction: "Press Start on the Autopilot strip")),
+                goal: TutorialGoal(.autopilotStarted, instruction: "Press AUTO on the Autopilot strip")),
             TutorialStep(
                 id: "mix-now", title: "Mix now",
                 body: "Mix now blends into the next song immediately. While it works, the button counts the mix, for example Mixing 40%.",
