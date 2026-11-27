@@ -224,9 +224,8 @@ extension TutorialCatalog {
                     .spotlight(.historyList),
                     .caption("Everything you played is listed here"),
                     .wait(seconds: 3),
-                    .selectCrateTab(.localFiles),
-                    .caption("Back to Local Files"),
-                    .wait(seconds: 1),
+                    .caption("Deck A or Deck B on a row plays it again"),
+                    .wait(seconds: 2.5),
                 ]),
         ])
 }
@@ -259,7 +258,7 @@ extension TutorialAction {
     var impliedConsoleAction: ConsoleAction? {
         switch self {
         case .setHotCue, .triggerHotCue, .clearHotCue: return .hotCue
-        case .selectFX, .glideFXWet: return .effects
+        case .selectFX, .glideFXWet, .showXYPad: return .effects
         case .stunt: return .stunt
         case .tapTempo: return .tapBPM
         case .glideEQ, .glideFilter, .resetMixer: return .eqFilter

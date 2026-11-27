@@ -35,6 +35,10 @@ extension TutorialCatalog {
                     .spotlight(.queueList),
                     .caption("They will play in this order"),
                     .wait(seconds: 3),
+                    .selectCrateTab(.localFiles),
+                    .spotlight(.localFiles),
+                    .caption("Your turn: add a song from Local Files"),
+                    .wait(seconds: 2),
                 ],
                 goal: TutorialGoal(.queued, instruction: "Press the add-to-queue button (a list with a plus)")),
             TutorialStep(

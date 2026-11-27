@@ -121,6 +121,7 @@ enum TutorialShowcase {
         private let timeout: Double
 
         private var cancellable: AnyCancellable?
+        private var historyCancellable: AnyCancellable?
         private var opened: Set<String> = []
         private var demoSeen: Set<String> = []
         private var written: Set<String> = []       // picture actually written (or not wanted: no snapshot dir)
@@ -180,7 +181,40 @@ enum TutorialShowcase {
 
         // MARK: Driving
 
+        /// Pictures for a public guide: only the sample songs on the decks, in the queue and in History,
+        /// and a neutral status line. The owner's queue comes back in restoreOwnerData; History is filtered
+        /// in memory only (it is read from the cue store, never written from this array).
+        private func stageSamples() async {
+            historyCancellable = viewModel.$history.sink { [weak self] entries in
+                guard entries.contains(where: { !TutorialSampleLibrary.isSample(title: $0.track.title, artist: $0.track.artist) })
+                else { return }
+                // @Published delivers in willSet: filter once the new value has landed.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, !self.isFinishing else { return }
+                        self.viewModel.history = self.viewModel.history.filter {
+                            TutorialSampleLibrary.isSample(title: $0.track.title, artist: $0.track.artist)
+                        }
+                    }
+                }
+            }
+            let ids = TutorialSampleLibrary.samples.map(\.id)
+            // queue.clear() directly, not .clearQueue: that keeps a backup the lessons' restore would put back
+            // mid-tour. The owner's queue comes back from savedQueueItems at the end.
+            viewModel.queue.clear()
+            for action: TutorialAction in [
+                .pause(.a), .pause(.b), .queueSamples(ids),
+                .loadSample(sampleID: "starting-over", deck: .a, autoPlay: false),
+                .loadSample(sampleID: "flying-temple", deck: .b, autoPlay: false),
+            ] {
+                await viewModel.perform(action)
+            }
+            viewModel.statusMessage = "Ready"
+        }
+
         private func run() async {
+            await stageSamples()
+            try? await Task.sleep(for: .seconds(1.5))      // loads and analysis settle before the first picture
             let lowered = target.lowercased()
             if lowered == "lite" || lowered == "advanced" {
                 let mode: InterfaceMode = lowered == "lite" ? .lite : .advanced
@@ -325,7 +359,8 @@ enum TutorialShowcase {
             do {
                 try png.write(to: url, options: .atomic)
                 written.insert(key)
-                TutorialShowcase.log("wrote \(url.lastPathComponent)")
+                TutorialShowcase.log("wrote \(url.lastPathComponent) (crate: \(viewModel.isLibraryExpanded ? "open" : "closed"), "
+                    + "\(viewModel.selectedLibraryTab), full: \(viewModel.showFullLibrarySheet), room: \(viewModel.crateHasRoom))")
             } catch {
                 TutorialShowcase.log("could not write \(url.lastPathComponent): \(error.localizedDescription)")
             }
@@ -354,6 +389,7 @@ enum TutorialShowcase {
 
         /// The tour queues sample songs and marks lessons complete. Put the owner's queue and lesson progress back.
         private func restoreOwnerData() {
+            historyCancellable = nil
             session.stopDemo()
             viewModel.queue.clear()
             viewModel.queue.insert(savedQueueItems, at: 0)

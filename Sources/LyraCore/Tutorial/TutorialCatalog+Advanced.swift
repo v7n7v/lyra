@@ -516,11 +516,14 @@ extension TutorialCatalog {
                 demo: [
                     .spotlight(.xyPad),
                     .caption("Press XY Pad to show the pad"),
+                    .showXYPad(.a, true),
                     .wait(seconds: 2),
                     .caption("Left and right sweep the filter"),
-                    .wait(seconds: 3),
+                    .glideFilter(.a, to: -0.6, seconds: 1.5),
+                    .glideFilter(.a, to: 0, seconds: 1.5),
                     .caption("Up and down change the amount of effect"),
-                    .wait(seconds: 3),
+                    .glideFXWet(.a, to: 0.7, seconds: 1.5),
+                    .glideFXWet(.a, to: 0, seconds: 1.5),
                 ]),
             TutorialStep(
                 id: "stunts", title: "One-tap stunts",
@@ -700,6 +703,10 @@ extension TutorialCatalog {
                     .spotlight(.queueList),
                     .caption("They will play in this order"),
                     .wait(seconds: 4),
+                    .selectCrateTab(.localFiles),
+                    .spotlight(.localFiles),
+                    .caption("Your turn: add a song from Local Files"),
+                    .wait(seconds: 2),
                 ],
                 goal: TutorialGoal(.queued, instruction: "Press the add-to-queue button (a list with a plus)")),
             TutorialStep(
@@ -738,17 +745,20 @@ extension TutorialCatalog {
             TutorialStep(
                 id: "tidy-history", title: "Remove Played and History",
                 body: "Remove Played clears songs that already played from the list. They stay in History, so you can load them again.",
-                anchor: .historyList,
-                setup: [.setCrateOpen(true)],
+                anchor: .queueList,
+                setup: [.setCrateOpen(true), .selectCrateTab(.queue)],
                 demo: [
+                    .spotlight(.queueList),
+                    .caption("Remove Played tidies the set list"),
+                    .wait(seconds: 3),
                     .selectCrateTab(.history),
                     .spotlight(.historyList),
                     .caption("Played songs are remembered in History"),
                     .wait(seconds: 4),
                     .selectCrateTab(.queue),
                     .spotlight(.queueList),
-                    .caption("Remove Played tidies the set list"),
-                    .wait(seconds: 3),
+                    .caption("Back to the set list"),
+                    .wait(seconds: 1.5),
                 ]),
         ])
 

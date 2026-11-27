@@ -786,6 +786,9 @@ public struct LibraryDrawerView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: Bool.self) { $0.size.height >= Self.minimumCrateHeight } action: { hasRoom in
+                    if !isFullOverlay, viewModel.crateHasRoom != hasRoom { viewModel.crateHasRoom = hasRoom }
+                }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             } else {
                 collapsedDock
@@ -803,7 +806,7 @@ public struct LibraryDrawerView: View {
         .tutorialAnchor(.crate)
     }
 
-    private static let minimumCrateHeight: CGFloat = 240
+    nonisolated private static let minimumCrateHeight: CGFloat = 240
 
     private var notEnoughRoomBar: some View {
         HStack(spacing: 10) {
@@ -1149,10 +1152,11 @@ public struct LibraryDrawerView: View {
                         Image(systemName: "waveform")
                             .foregroundStyle(theme.deckA)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(url.deletingPathExtension().lastPathComponent)
+                            Text(localTitle(url))
                                 .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(url.path)
+                            Text(localSubtitle(url))
                                 .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                                .truncationMode(.middle)
                         }
                         Spacer()
                         rowActions(
@@ -1180,7 +1184,10 @@ public struct LibraryDrawerView: View {
     private var filteredLocalFiles: [URL] {
         localSearchText.isEmpty
             ? viewModel.localLibraryFiles
-            : viewModel.localLibraryFiles.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(localSearchText) }
+            : viewModel.localLibraryFiles.filter {
+                $0.lastPathComponent.localizedCaseInsensitiveContains(localSearchText)
+                    || localTitle($0).localizedCaseInsensitiveContains(localSearchText)
+            }
     }
 
     /// The per-row actions shared by Local Files and History: optional Queue, then Deck A / Deck B.
@@ -1194,6 +1201,20 @@ public struct LibraryDrawerView: View {
                                help: "Load on Deck \(deck.rawValue)") { onLoad(deck) }
             }
         }
+    }
+
+    /// A bundled sample shows its real title; any other file its name without the extension.
+    private func localTitle(_ url: URL) -> String {
+        TutorialSampleLibrary.sample(forFileURL: url)?.title ?? url.deletingPathExtension().lastPathComponent
+    }
+
+    /// A bundled sample says what it is (not a path inside Lyra.app); other files show their folder, with
+    /// the home folder written as ~.
+    private func localSubtitle(_ url: URL) -> String {
+        if let sample = TutorialSampleLibrary.sample(forFileURL: url) {
+            return "Sample song · \(sample.artist) · free to use (CC0)"
+        }
+        return (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {

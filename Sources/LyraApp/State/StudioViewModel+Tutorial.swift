@@ -58,6 +58,9 @@ final class TutorialRuntime {
     var autopilotTouchedByTutorial = false
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
+    /// True while the full crate is open because a lesson needed the crate and the drawer had no room
+    /// (a short Advanced window): closed again when the spotlight leaves the crate or the lesson ends.
+    var fullCrateOpenedByTutorial = false
 
     var dirtyDeck: [TutorialDirty] = [[], []]
     var dirtyCrossfader = false
@@ -224,6 +227,36 @@ extension StudioViewModel {
                 MainActor.assumeIsolated { self?.reportTutorial(.crateTabChanged) }
             }
             .store(in: &runtime.cancellables)
+        tutorial.$spotlight
+            .removeDuplicates()
+            .sink { [weak self] anchor in
+                MainActor.assumeIsolated {
+                    guard let anchor, !anchor.isInCrate else { return }
+                    self?.closeTutorialFullCrate()
+                }
+            }
+            .store(in: &runtime.cancellables)
+    }
+
+    /// Opens the crate for a lesson. When the drawer is too short to show anything (Advanced in a window
+    /// under ~1100 pt tall: "Make the window taller..."), opens the full crate over the console instead,
+    /// so the lesson's spotlight has something to point at.
+    func openCrateForTutorial(gen: Int) async {
+        if !isLibraryExpanded {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isLibraryExpanded = true }
+            _ = await tutorialSleep(0.45, gen: gen)     // the drawer lays out and reports its room
+        }
+        guard tutorialRuntime.generation == gen, !crateHasRoom, !showFullLibrarySheet else { return }
+        tutorialRuntime.fullCrateOpenedByTutorial = true
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showFullLibrarySheet = true }
+    }
+
+    /// Closes the full crate if a lesson opened it (never one the learner opened).
+    func closeTutorialFullCrate() {
+        let runtime = tutorialRuntime
+        guard runtime.fullCrateOpenedByTutorial else { return }
+        runtime.fullCrateOpenedByTutorial = false
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showFullLibrarySheet = false }
     }
 
     private func tutorialStateChanged(to state: TutorialState) {
@@ -278,6 +311,8 @@ extension StudioViewModel {
             tutorial.console = snapshot.mode
         }
         runtime.modeChangedByTutorial = false
+        closeTutorialFullCrate()
+        tutorialXYPadDecks = []
         if let backup = runtime.queueBackup {
             runtime.queueBackup = nil
             queue.clear()
@@ -328,6 +363,8 @@ extension StudioViewModel: TutorialActionPerformer {
 
         case .selectFX(let deck, let slot):
             return tutorialDeckLoaded(deck) && Self.tutorialFXSlots.contains(slot) && isActionAllowed(.effects)
+        case .showXYPad:
+            return isActionAllowed(.effects)
         case .glideFXWet(let deck, _, _):
             return tutorialDeckLoaded(deck) && isActionAllowed(.effects)
         case .stunt(let deck, _):
@@ -459,6 +496,8 @@ extension StudioViewModel: TutorialActionPerformer {
         // Effects
         case .selectFX(let deck, let slot):
             selectFXSlot(deck: deck, slotIndex: slot)
+        case .showXYPad(let deck, let show):
+            if show { tutorialXYPadDecks.insert(deck) } else { tutorialXYPadDecks.remove(deck) }
         case .glideFXWet(let deck, let target, let seconds):
             await tutorialGlideDeck(deck, from: Double(liveDeckChannelParams(deck).fxWet), to: target,
                                     seconds: seconds, range: 0...1, gen: gen) { params, value in
@@ -522,7 +561,12 @@ extension StudioViewModel: TutorialActionPerformer {
             }
             tutorial.console = mode
         case .setCrateOpen(let open):
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isLibraryExpanded = open }
+            if open {
+                await openCrateForTutorial(gen: gen)
+            } else {
+                closeTutorialFullCrate()
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isLibraryExpanded = false }
+            }
         case .selectCrateTab(let tab):
             switch tab {
             case .streaming: selectedLibraryTab = selectedLibraryTab.streamingService != nil ? selectedLibraryTab : .youtubeMusic
@@ -530,9 +574,7 @@ extension StudioViewModel: TutorialActionPerformer {
             case .history: selectedLibraryTab = .history
             case .queue: selectedLibraryTab = .queue
             }
-            if !isLibraryExpanded {
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isLibraryExpanded = true }
-            }
+            await openCrateForTutorial(gen: gen)
 
         // Pacing (the session handles captions and the spotlight itself)
         case .wait(let seconds):
@@ -619,7 +661,11 @@ extension StudioViewModel: TutorialActionPerformer {
         }
         guard !tutorialCancelled(gen), !items.isEmpty else { return }
         addLocalFiles(urls)   // the library knows them too (Keep playing draws from it)
+        // A lesson's setup queues quietly: "Already in the queue" on the status line would read as a
+        // comment on what the learner did.
+        let status = statusMessage
         QueueIntake.add(items, to: self)
+        statusMessage = status
     }
 
     private func tutorialTap(_ deck: DeckID, taps: Int, gen: Int) async {

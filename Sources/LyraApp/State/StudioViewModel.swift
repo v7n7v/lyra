@@ -142,6 +142,12 @@ public final class StudioViewModel: ObservableObject {
     @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
     @Published public var colorTheme: StudioColorTheme = .prismNeon
     @Published public var showFullLibrarySheet: Bool = false
+    /// False while the console's crate drawer is open but too short to show a list ("Make the window
+    /// taller..."). Reported by LibraryDrawerView; the tutorial opens the full crate instead then.
+    @Published public var crateHasRoom: Bool = true
+    /// Decks whose "FX | XY Pad" switch a lesson has flipped to the pad (DeckView follows it; emptied when
+    /// the lesson ends, which puts the rack back).
+    @Published public var tutorialXYPadDecks: Set<DeckID> = []
     @Published public var activeStuntLabel: String? = nil
     @Published public var deckATapPID: Int32? = nil
     @Published public var deckBTapPID: Int32? = nil
@@ -1894,8 +1900,8 @@ public final class StudioViewModel: ObservableObject {
             }
             modifyDeck(deck) { $0.isTapActive = attached }
             statusMessage = attached
-                ? "Deck \(deck.rawValue) audio tap locked (GPU PID \(candidate.pid))"
-                : "Deck \(deck.rawValue) tap standby — grant System Audio Recording in Privacy & Security"
+                ? "Deck \(deck.rawValue) is hearing the streaming player"
+                : "Deck \(deck.rawValue) can't hear the player yet — allow System Audio Recording in Privacy & Security"
         } else {
             if deck == .a { deckATapPID = nil } else { deckBTapPID = nil }
             modifyDeck(deck) { $0.isTapActive = false }

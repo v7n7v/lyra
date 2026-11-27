@@ -1,12 +1,12 @@
 import Foundation
 
 /// The written step-by-step guide ("Learn Lyra") built from the same lessons the in-app tutorial plays.
-/// Each step references one picture at `images/<lessonID>--<stepID>.png` (the showcase run writes them).
+/// Each step references one picture at `images/<lessonID>--<stepID>.jpg` (the showcase run writes them).
 /// Deterministic: the same lessons always give the same text.
 public enum TutorialMarkdown {
     /// Relative path of the picture for a step.
     public static func imagePath(lessonID: String, stepID: String) -> String {
-        "images/\(lessonID)--\(stepID).png"
+        "images/\(lessonID)--\(stepID).jpg"
     }
 
     public static func render(_ lessons: [TutorialLesson]) -> String {

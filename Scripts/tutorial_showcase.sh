@@ -6,10 +6,10 @@
 # What it does:
 #   1. Builds Lyra.app with the dev hooks if it is missing or was built without them
 #      (LYRA_DEV_HOOKS=1 ./Scripts/bundle_app.sh release). Never ship that build: package_release.sh rebuilds.
-#   2. Launches Lyra (the bundle's own binary) twice, "lite" then "advanced", at 1440x900. Each run plays
+#   2. Launches Lyra (the bundle's own binary) twice, "lite" (1440x900) then "advanced" (1600x1000). Each run plays
 #      every step's demo with the bundled sample songs, writes one picture per step, and quits.
 #   3. Exports the guide with TutorialMarkdown to docs/tutorial/README.md, pictures in docs/tutorial/images/
-#      (<lessonID>--<stepID>.png, downscaled to at most 1600 px wide).
+#      (<lessonID>--<stepID>.jpg, at most 1440 px wide).
 #   4. If ffmpeg is installed: dist/lyra-tour.mp4, a slideshow of those pictures, 3 s each (dist/ is gitignored).
 #
 # It plays real audio and opens a Lyra window for several minutes: run it when you are not DJing, and quit
@@ -43,7 +43,10 @@ BIN="$APP/Contents/MacOS/Lyra"
 DOCS_DIR="$ROOT_DIR/docs/tutorial"
 IMAGES_DIR="$DOCS_DIR/images"
 MAX_SECONDS="${LYRA_SHOWCASE_MAX_SECONDS:-2400}"
-WINDOW_SIZE="1440x900"
+# Lite fits 1440x900. Advanced needs 920 pt of height for its waveform strip and 1480 pt of width for the full top
+# bar; 1600x1000 also fits a 1080p screen. (Its crate drawer has no room at that height: the lessons open the full
+# crate instead, as they do for anyone with a window that size.)
+window_size() { [[ "$1" == "advanced" ]] && echo "1600x1000" || echo "1440x900"; }
 
 if pgrep -x Lyra > /dev/null 2>&1; then
     echo "error: Lyra is running. Quit it first (the showcase uses your real Lyra data folder)." >&2
@@ -102,7 +105,7 @@ for MODE in lite advanced; do
     run_lyra "$MODE" \
         LYRA_TUTORIAL_SHOWCASE="$MODE" \
         LYRA_QA_INTERFACE_MODE="$MODE" \
-        LYRA_WINDOW_SIZE="$WINDOW_SIZE" \
+        LYRA_WINDOW_SIZE="$(window_size "$MODE")" \
         LYRA_TUTORIAL_SNAPSHOT_DIR="$WORK_DIR/$MODE" \
         LYRA_TUTORIAL_QUIT_WHEN_DONE=1 \
         LYRA_TUTORIAL_TIMEOUT="$((MAX_SECONDS - 60))"
@@ -120,12 +123,15 @@ mkdir -p "$WORK_DIR/images"
 cp "$WORK_DIR"/lite/*.png "$WORK_DIR/images/"
 cp -n "$WORK_DIR"/advanced/*.png "$WORK_DIR/images/" || true
 
-# Pictures: at most 1600 px wide (a retina window renders at 2x).
+# Pictures: at most 1440 px wide (a retina window renders at 2x), as JPEG at quality 75. The labels stay sharp
+# and the whole guide is about 12 MB instead of ~48 MB of PNG.
 for PNG in "$WORK_DIR"/images/*.png; do
     WIDTH="$(sips -g pixelWidth "$PNG" 2>/dev/null | awk '/pixelWidth/ { print $2 }')"
-    if [[ -n "$WIDTH" && "$WIDTH" -gt 1600 ]]; then
-        sips --resampleWidth 1600 "$PNG" > /dev/null
+    if [[ -n "$WIDTH" && "$WIDTH" -gt 1440 ]]; then
+        sips --resampleWidth 1440 "$PNG" > /dev/null
     fi
+    sips -s format jpeg -s formatOptions 75 "$PNG" --out "${PNG%.png}.jpg" > /dev/null
+    rm "$PNG"
 done
 
 # 3. The written guide.
@@ -143,7 +149,7 @@ fi
 mkdir -p "$DOCS_DIR"
 rm -rf "$IMAGES_DIR"
 mkdir -p "$IMAGES_DIR"
-cp "$WORK_DIR"/images/*.png "$IMAGES_DIR/"
+cp "$WORK_DIR"/images/*.jpg "$IMAGES_DIR/"
 cp "$WORK_DIR/README.md" "$DOCS_DIR/README.md"
 
 # Every picture the guide refers to should exist.
@@ -153,7 +159,7 @@ while IFS= read -r REF; do
         echo "⚠️  the guide refers to $REF but there is no picture for it" >&2
         MISSING=$((MISSING + 1))
     fi
-done < <(grep -o 'images/[A-Za-z0-9._-]*\.png' "$DOCS_DIR/README.md" | awk '!seen[$0]++')
+done < <(grep -o 'images/[A-Za-z0-9._-]*\.jpg' "$DOCS_DIR/README.md" | awk '!seen[$0]++')
 
 # 4. Video (optional).
 VIDEO=""
@@ -167,7 +173,7 @@ if [[ "${LYRA_SHOWCASE_NO_VIDEO:-0}" != "1" ]] && command -v ffmpeg > /dev/null 
         [[ -f "$DOCS_DIR/$REF" ]] || continue
         printf "file '%s'\nduration 3\n" "$DOCS_DIR/$REF" >> "$LIST"
         LAST="$DOCS_DIR/$REF"
-    done < <(grep -o 'images/[A-Za-z0-9._-]*\.png' "$DOCS_DIR/README.md" | awk '!seen[$0]++')
+    done < <(grep -o 'images/[A-Za-z0-9._-]*\.jpg' "$DOCS_DIR/README.md" | awk '!seen[$0]++')
     if [[ -n "$LAST" ]]; then
         printf "file '%s'\n" "$LAST" >> "$LIST"     # the concat demuxer needs the last file repeated
         ffmpeg -y -loglevel error -f concat -safe 0 -i "$LIST" \
@@ -181,7 +187,7 @@ fi
 echo
 echo "✅ Done. Wrote:"
 echo "   docs/tutorial/README.md"
-echo "   docs/tutorial/images/ ($(find "$IMAGES_DIR" -name '*.png' | wc -l | tr -d ' ') pictures)"
+echo "   docs/tutorial/images/ ($(find "$IMAGES_DIR" -name '*.jpg' | wc -l | tr -d ' ') pictures)"
 [[ -n "$VIDEO" ]] && echo "   $VIDEO"
 if [[ "$MISSING" -gt 0 ]]; then
     echo "⚠️  $MISSING pictures the guide refers to are missing (see above)."

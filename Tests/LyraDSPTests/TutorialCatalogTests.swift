@@ -555,7 +555,7 @@ final class TutorialCatalogTests: XCTestCase {
         let imageLines = text.split(separator: "\n").filter { $0.contains("](images/") }
         XCTAssertEqual(imageLines.count, allSteps().count)
         for (lesson, step) in allSteps() {
-            let path = "images/\(lesson.id)--\(step.id).png"
+            let path = "images/\(lesson.id)--\(step.id).jpg"
             let matches = imageLines.filter { $0.hasSuffix("](\(path))") }
             XCTAssertEqual(matches.count, 1, path)
             XCTAssertTrue(matches[0].hasPrefix("   ![\(step.title)]("), path)
@@ -608,5 +608,44 @@ final class TutorialCatalogTests: XCTestCase {
     func testMarkdownIsDeterministic() {
         XCTAssertEqual(TutorialMarkdown.render(lessons), TutorialMarkdown.render(lessons))
         XCTAssertTrue(TutorialMarkdown.render([]).contains("# Credits"))
+    }
+
+    func testSampleLookupByFileOnlyMatchesTheSamplesFolder() {
+        let bundled = URL(fileURLWithPath: "/Applications/Lyra.app/Contents/Resources/Samples/flying-temple.m4a")
+        XCTAssertEqual(TutorialSampleLibrary.sample(forFileURL: bundled)?.title, "Flying Temple")
+        let elsewhere = URL(fileURLWithPath: "/Users/someone/Music/flying-temple.m4a")
+        XCTAssertNil(TutorialSampleLibrary.sample(forFileURL: elsewhere))
+        let unknown = URL(fileURLWithPath: "/Applications/Lyra.app/Contents/Resources/Samples/other.m4a")
+        XCTAssertNil(TutorialSampleLibrary.sample(forFileURL: unknown))
+    }
+
+    func testIsSampleNeedsTitleAndArtist() {
+        XCTAssertTrue(TutorialSampleLibrary.isSample(title: "Glory Days", artist: "Tricks & Traps"))
+        XCTAssertFalse(TutorialSampleLibrary.isSample(title: "Glory Days", artist: "Someone Else"))
+        XCTAssertFalse(TutorialSampleLibrary.isSample(title: "Another Song", artist: "Tricks & Traps"))
+    }
+
+    /// The card and the picture both show the console as the demo leaves it: a demo that switches crate tabs
+    /// must end on the tab that holds its step's control, or the spotlight has nothing to point at.
+    func testDemosEndOnTheTabThatHoldsTheirAnchor() {
+        func tab(for anchor: TutorialAnchor) -> TutorialCrateTab? {
+            switch anchor {
+            case .localFiles: return .localFiles
+            case .historyList: return .history
+            case .queueList, .smartOrder, .keepPlaying: return .queue
+            default: return nil
+            }
+        }
+        for lesson in lessons {
+            for step in lesson.steps {
+                guard let anchor = step.anchor, let wanted = tab(for: anchor) else { continue }
+                let lastTab = (step.setup + step.demo).compactMap { action -> TutorialCrateTab? in
+                    if case .selectCrateTab(let tab) = action { return tab }
+                    return nil
+                }.last
+                guard let lastTab else { continue }
+                XCTAssertEqual(lastTab, wanted, "\(lesson.id)/\(step.id) ends on \(lastTab), its anchor is in \(wanted)")
+            }
+        }
     }
 }

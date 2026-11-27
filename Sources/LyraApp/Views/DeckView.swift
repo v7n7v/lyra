@@ -949,6 +949,9 @@ public struct DeckView: View {
         // The XY pad has no deck of its own in the anchor list: Deck A's whole lower section stands for it,
         // including the "FX | XY Pad" switch the learner presses to reveal the pad.
         .tutorialAnchorIf(deck == .a, .xyPad)
+        .onChange(of: viewModel.tutorialXYPadDecks.contains(deck)) { _, showPad in
+            withAnimation(.easeInOut(duration: 0.2)) { lowerMode = showPad ? .xyPrismPad : .fxRack }
+        }
     }
 
     private var fxRackStrip: some View {

@@ -65,6 +65,17 @@ public enum TutorialAnchor: Hashable, Codable, Sendable {
     case performanceBar        // one-tap stunts
     case xyPad
     case waveformStage
+
+    /// Controls inside the crate (the drawer, or the full crate when the drawer has no room).
+    public var isInCrate: Bool {
+        switch self {
+        case .crate, .crateTabs, .crateServiceMenu, .crateSearch, .cratePaneToggle, .localFiles,
+             .historyList, .queueList, .keepPlaying, .smartOrder:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 // MARK: - What "Show me" does
@@ -113,6 +124,7 @@ public enum TutorialAction: Hashable, Sendable {
 
     // Effects
     case selectFX(DeckID, slot: Int)
+    case showXYPad(DeckID, Bool)          // the deck's "FX | XY Pad" switch: true shows the pad
     case glideFXWet(DeckID, to: Double, seconds: Double)          // 0...1 (0 = FX off)
     case stunt(DeckID, TutorialStunt)
 
@@ -276,6 +288,18 @@ public enum TutorialSampleLibrary {
     ]
 
     public static func sample(id: String) -> TutorialSample? { samples.first { $0.id == id } }
+
+    /// The bundled sample a file is, by its file name inside a folder named "Samples" (the app bundle's
+    /// Contents/Resources/Samples, or Assets/Samples in a checkout). Nil for any other file.
+    public static func sample(forFileURL url: URL) -> TutorialSample? {
+        guard url.deletingLastPathComponent().lastPathComponent == "Samples" else { return nil }
+        return samples.first { $0.fileName == url.lastPathComponent }
+    }
+
+    /// True for a track that is one of the bundled samples (same title, by Tricks & Traps).
+    public static func isSample(title: String, artist: String) -> Bool {
+        artist == Self.artist && samples.contains { $0.title == title }
+    }
 }
 
 // MARK: - The app side
