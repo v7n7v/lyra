@@ -95,6 +95,8 @@ public final class AutopilotController: ObservableObject {
     /// off, streams come in with transitions that don't depend on their phase. Local incoming tracks
     /// (exact grid and position) and streaming OUTGOING decks (long-locked tracker) still beat-match.
     public var beatMatchStreamingIncoming = false
+    /// AI DJ (M8): optional advisor consulted synchronously in `makePlan`. nil = today's behaviour.
+    public weak var transitionAdvisor: (any AutopilotTransitionAdvisor)?
     /// Shortest interval between rate commands to a streaming incoming deck (seconds).
     public var streamRateUpdateInterval: Double = 0.5
     /// Mix now: how long to wait for a local track's analysis before planning without it.
@@ -1067,14 +1069,15 @@ public final class AutopilotController: ObservableObject {
         }
         let from = plannerTrack(out, analysis: outA, duration: outDuration)
         let to = plannerTrack(inc, analysis: incPlanned, duration: incDuration)
+        let advice = transitionAdvisor?.advice(outgoing: out, incoming: inc)
         let plan = TransitionSelector.plan(from: from, to: to, style: settings.style, history: history, arc: settings.arc,
-                                           constraints: constraints, outgoingPlaybackRate: rate)
+                                           constraints: constraints, outgoingPlaybackRate: rate, advice: advice)
         // Decision 4: a streaming outgoing deck can't be spun back. Re-plan without grids (an echo out).
         if plan.choice.kind == .spinback, !out.source.isLocal {
             return TransitionSelector.plan(from: plannerTrack(out, analysis: Self.gridless(outA), duration: outDuration),
                                            to: plannerTrack(inc, analysis: Self.mixPointsOnly(incA), duration: incDuration),
                                            style: settings.style, history: history, arc: settings.arc,
-                                           constraints: constraints, outgoingPlaybackRate: rate)
+                                           constraints: constraints, outgoingPlaybackRate: rate, advice: advice)
         }
         return plan
     }

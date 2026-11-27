@@ -44,6 +44,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var interfaceModeChosen: Bool
     /// SYNC behaviour (M7).
     public var syncMode: SyncMode
+    /// AI DJ (M8): provider, last request, budget. Keys are in the Keychain, never here.
+    public var aiDJ: AIDJSettings
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -64,7 +66,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         enabledServices: [StreamingService] = [.youtubeMusic],
         interfaceMode: InterfaceMode = .advanced,
         interfaceModeChosen: Bool = false,
-        syncMode: SyncMode = .auto
+        syncMode: SyncMode = .auto,
+        aiDJ: AIDJSettings = AIDJSettings()
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -81,6 +84,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.interfaceMode = interfaceMode
         self.interfaceModeChosen = interfaceModeChosen
         self.syncMode = syncMode
+        self.aiDJ = aiDJ
     }
 
     public init(from decoder: Decoder) throws {
@@ -105,6 +109,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let mode = modeName.flatMap(InterfaceMode.init(rawValue:)) ?? .advanced
         let modeChosen = (try? c.decodeIfPresent(Bool.self, forKey: .interfaceModeChosen)) ?? nil
         let syncName = (try? c.decodeIfPresent(String.self, forKey: .syncMode)) ?? nil
+        let aiDJ = (try? c.decodeIfPresent(AIDJSettings.self, forKey: .aiDJ)) ?? AIDJSettings()
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -121,7 +126,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             enabledServices: services,
             interfaceMode: mode,
             interfaceModeChosen: modeChosen ?? true,
-            syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto
+            syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto,
+            aiDJ: aiDJ
         )
     }
 

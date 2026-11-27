@@ -182,6 +182,12 @@ public final class StudioViewModel: ObservableObject {
         return controller
     }()
 
+    // AI DJ (M8). The session is built on first use (StudioViewModel+AIDJ.swift, B5); keys live in the Keychain (B1).
+    let aiSecrets = KeychainStore()
+    public private(set) lazy var aiDJSession: AIDJSessionController = makeAIDJSession()
+    /// Key lock on both decks (StudioViewModel+KeyLock.swift, B6).
+    @Published public internal(set) var keyLockEnabled: Bool = false
+
     /// Mirror of `autopilot.isEnabled` (see `configureAutopilot`). Views observe this, never the
     /// controller's 10 Hz phase stream, so enabling/disabling is the only thing that redraws them.
     @Published public internal(set) var autopilotIsEnabled: Bool = false

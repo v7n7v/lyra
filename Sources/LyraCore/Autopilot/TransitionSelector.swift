@@ -122,7 +122,7 @@ public enum TransitionSelector {
     public static func choose(from: PlannerTrack, to: PlannerTrack, style: TransitionStyle,
                               history: [TransitionSignature] = [], arc: EnergyArc = .steady,
                               constraints: TransitionConstraints = TransitionConstraints(),
-                              outgoingPlaybackRate: Double = 1.0) -> TransitionChoice {
+                              outgoingPlaybackRate: Double = 1.0, advice: TransitionAdvice? = nil) -> TransitionChoice {
         let features = pairFeatures(from: from, to: to, constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate)
         let candidates = candidates(for: features, constraints: constraints)
 
@@ -172,7 +172,7 @@ public enum TransitionSelector {
     public static func plan(from: PlannerTrack, to: PlannerTrack, style: TransitionStyle,
                             history: [TransitionSignature] = [], arc: EnergyArc = .steady,
                             constraints: TransitionConstraints = TransitionConstraints(),
-                            outgoingPlaybackRate: Double = 1.0) -> TransitionPlan {
+                            outgoingPlaybackRate: Double = 1.0, advice: TransitionAdvice? = nil) -> TransitionPlan {
         let outA = from.analysis ?? TrackAnalysis(source: .manual, durationSeconds: from.durationSeconds)
         let inA = to.analysis ?? TrackAnalysis(source: .manual, durationSeconds: to.durationSeconds)
         var outAnalysis = outA
@@ -185,8 +185,9 @@ public enum TransitionSelector {
         if constraints.noOverlap { constraints.preRollBeats = 0 }
 
         var warnings: [String] = []
+        // AI DJ (M8): `advice` is frozen in the contract; B4 makes `choose` honour it within the constraints.
         var choice = choose(from: from, to: to, style: style, history: history, arc: arc,
-                            constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate)
+                            constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate, advice: advice)
         var layout = RecipeFactory.layout(kind: choice.kind, lengthBeats: choice.lengthBeats)
         var mix = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: layout,
                                       minimumConfidence: constraints.minimumGridConfidence,
