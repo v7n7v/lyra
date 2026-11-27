@@ -324,3 +324,23 @@ public final class CoreMIDIController: ObservableObject {
         }
     }
 }
+
+extension MIDIControlTarget {
+    /// The console action a mapped control performs, for the Lite check (`isActionAllowed`). nil for controls
+    /// Lite shows or that are always allowed (crossfader, master volume, channel faders, play).
+    var consoleAction: ConsoleAction? {
+        switch self {
+        case .deckAEQLow, .deckAEQMid, .deckAEQHigh, .deckAFilter,
+             .deckBEQLow, .deckBEQMid, .deckBEQHigh, .deckBFilter:
+            return .eqFilter
+        case .deckAFXWet, .deckBFXWet:
+            return .effects
+        case .cueVolume, .cueMasterMix:
+            return .headphoneCue
+        case .deckACue, .deckBCue:
+            return .cueReturn
+        case .crossfader, .masterVolume, .deckAFader, .deckBFader, .deckAPlay, .deckBPlay:
+            return nil
+        }
+    }
+}

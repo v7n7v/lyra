@@ -1110,40 +1110,27 @@ public struct LibraryDrawerView: View {
 
     private var localTab: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Button {
+            HStack(spacing: 6) {
+                FlatTextButton(title: "Add Files", symbol: "plus", help: "Add audio files or a folder") {
                     let panel = NSOpenPanel()
                     panel.allowsMultipleSelection = true
                     panel.canChooseDirectories = true
                     panel.canChooseFiles = true
                     panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
                     if panel.runModal() == .OK { viewModel.addLocalFiles(panel.urls) }
-                } label: {
-                    Label("Add Folder / Files", systemImage: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
                 }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
 
-                TextField("Search local tracks…", text: $localSearchText)
-                    .textFieldStyle(.roundedBorder)
+                FlatSearchField(prompt: "Search local tracks", text: $localSearchText)
+                    .frame(maxWidth: 260)
 
-                Button {
+                FlatTextButton(title: "Queue All", symbol: "text.badge.plus",
+                               help: "Add every track shown to the end of the queue") {
                     QueueIntake.addLocal(filteredLocalFiles, to: viewModel)
-                } label: {
-                    Label("Queue All", systemImage: "text.badge.plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
                 }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
                 .disabled(filteredLocalFiles.isEmpty)
                 Spacer()
                 Text("\(filteredLocalFiles.count) tracks")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
 
@@ -1166,9 +1153,10 @@ public struct LibraryDrawerView: View {
                                 .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
-                        localQueuePill(url: url)
-                        localLoadPill("→ Deck A", deck: .a, url: url)
-                        localLoadPill("→ Deck B", deck: .b, url: url)
+                        rowActions(
+                            onQueue: { QueueIntake.addLocal([url], to: viewModel) },
+                            onLoad: { viewModel.loadLocalFile(deck: $0, url: url) }
+                        )
                     }
                     .contextMenu {
                         Button("Add to Queue") { QueueIntake.addLocal([url], to: viewModel) }
@@ -1192,27 +1180,17 @@ public struct LibraryDrawerView: View {
             : viewModel.localLibraryFiles.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(localSearchText) }
     }
 
-    private func localQueuePill(url: URL) -> some View {
-        Button {
-            QueueIntake.addLocal([url], to: viewModel)
-        } label: {
-            Label("Queue", systemImage: "plus")
-                .font(.system(size: 11.5, weight: .semibold))
-                .padding(.horizontal, 11)
-                .frame(height: 34)
+    /// The per-row actions shared by Local Files and History: optional Queue, then Deck A / Deck B.
+    private func rowActions(onQueue: (() -> Void)? = nil, onLoad: @escaping (DeckID) -> Void) -> some View {
+        HStack(spacing: 2) {
+            if let onQueue {
+                FlatIconButton(symbol: "text.badge.plus", help: "Add to the end of the queue", action: onQueue)
+            }
+            ForEach([DeckID.a, .b], id: \.self) { deck in
+                FlatTextButton(title: "Deck \(deck.rawValue)", tint: theme.accent(for: deck),
+                               help: "Load on Deck \(deck.rawValue)") { onLoad(deck) }
+            }
         }
-        .buttonStyle(.plain)
-        .hardwarePill(tint: nil, interactive: true)
-        .help("Add to the end of the queue")
-    }
-
-    private func localLoadPill(_ title: String, deck: DeckID, url: URL) -> some View {
-        Button(title) { viewModel.loadLocalFile(deck: deck, url: url) }
-            .font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 11)
-            .frame(height: 34)
-            .hardwarePill(tint: theme.accent(for: deck).opacity(0.16), interactive: true)
-            .buttonStyle(.plain)
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -1245,14 +1223,7 @@ public struct LibraryDrawerView: View {
             } else {
                 List(viewModel.history) { entry in
                     HStack(spacing: 12) {
-                        Text(entry.deck.rawValue)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 9)
-                            .frame(height: 26)
-                            .hardwarePill(
-                                tint: theme.accent(for: entry.deck).opacity(0.16),
-                                interactive: false
-                            )
+                        FlatTag(text: entry.deck.rawValue, tint: theme.accent(for: entry.deck))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.track.title.isEmpty ? "Unknown Track" : entry.track.title)
                                 .font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -1262,23 +1233,13 @@ public struct LibraryDrawerView: View {
                         Spacer()
                         Text(entry.playedAt, style: .time)
                             .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        localHistoryPill("→ Deck A", deck: .a, entry: entry)
-                        localHistoryPill("→ Deck B", deck: .b, entry: entry)
+                        rowActions(onLoad: { reload(entry, to: $0) })
                     }
                     .listRowBackground(Color.white.opacity(0.03))
                 }
                 .scrollContentBackground(.hidden)
             }
         }
-    }
-
-    private func localHistoryPill(_ title: String, deck: DeckID, entry: MixHistoryEntry) -> some View {
-        Button(title) { reload(entry, to: deck) }
-            .font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 11)
-            .frame(height: 34)
-            .hardwarePill(tint: theme.accent(for: deck).opacity(0.16), interactive: true)
-            .buttonStyle(.plain)
     }
 
     private func reload(_ entry: MixHistoryEntry, to deck: DeckID) {
@@ -1299,13 +1260,6 @@ public struct LibraryDrawerView: View {
     }
 }
 
-// MARK: - Web command channel
-
-public enum WebCommand: Equatable {
-    case back, forward, home, reload, syncCookies
-    case loadURL(String)
-}
-
 /// Lightweight AppKit container hosting a persistent `WKWebView` without recreating it.
 @MainActor
 public final class WebViewHostNSView: NSView {
@@ -1323,67 +1277,5 @@ public final class WebViewHostNSView: NSView {
             webView.topAnchor.constraint(equalTo: topAnchor),
             webView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
-    }
-}
-
-// MARK: - YouTube Music browser
-
-/// Hosts a persistent `SharedYTMusicWebStore` `WKWebView` so inline & overlay views
-/// seamlessly share the exact YouTube Music / Google Sign-In session with zero reload.
-@MainActor
-public struct YTMusicBrowserWebView: NSViewRepresentable {
-    public var viewModel: StudioViewModel
-    public var pane: YTMusicPane
-    @Binding public var command: WebCommand?
-
-    public init(viewModel: StudioViewModel, pane: YTMusicPane = .library, command: Binding<WebCommand?>) {
-        self.viewModel = viewModel
-        self.pane = pane
-        self._command = command
-    }
-
-    public func makeNSView(context: Context) -> WebViewHostNSView {
-        let store = SharedYTMusicWebStore.shared
-        store.setViewModel(viewModel)
-        let host = WebViewHostNSView(frame: .zero)
-        host.attach(store.webView(for: pane))
-        return host
-    }
-
-    public func updateNSView(_ host: WebViewHostNSView, context: Context) {
-        let store = SharedYTMusicWebStore.shared
-        store.setViewModel(viewModel)
-        let targetWebView = store.webView(for: pane)
-        host.attach(targetWebView)
-
-        guard let command else { return }
-        Task { @MainActor in
-            self.command = nil
-        }
-        switch command {
-        case .back:
-            if targetWebView.canGoBack { targetWebView.goBack() }
-        case .forward:
-            if targetWebView.canGoForward { targetWebView.goForward() }
-        case .reload:
-            targetWebView.reload()
-        case .home:
-            let homeURL = pane == .library
-                ? "https://music.youtube.com/library"
-                : "https://music.youtube.com/search"
-            if let url = URL(string: homeURL) {
-                targetWebView.load(URLRequest(url: url))
-            }
-        case .loadURL(let urlString):
-            if let url = URL(string: urlString) {
-                targetWebView.load(URLRequest(url: url))
-            }
-        case .syncCookies:
-            store.syncCookies()
-        }
-    }
-
-    public static func dismantleNSView(_ host: WebViewHostNSView, coordinator: ()) {
-        // Intentionally preserve SharedYTMusicWebStore.shared WebViews across transitions.
     }
 }

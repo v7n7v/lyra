@@ -2023,6 +2023,8 @@ public final class StudioViewModel: ObservableObject {
     // MARK: MIDI mapping
 
     private func handleMIDIControl(_ target: MIDIControlTarget, value: Float) {
+        // Lite hides EQ, filter, FX and the headphone section: a controller must not change what can't be seen.
+        if let action = target.consoleAction, !isActionAllowed(action) { return }
         let clamped = min(1, max(0, value))
         switch target {
         case .crossfader:
@@ -2069,6 +2071,7 @@ public final class StudioViewModel: ObservableObject {
     }
 
     private func handleMIDITrigger(_ target: MIDIControlTarget) {
+        if let action = target.consoleAction, !isActionAllowed(action) { return }
         switch target {
         case .deckAPlay: togglePlayPause(.a)
         case .deckBPlay: togglePlayPause(.b)

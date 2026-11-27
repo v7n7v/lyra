@@ -95,12 +95,17 @@ public enum ConsoleAction: String, CaseIterable, Sendable, Hashable {
     case effects
     case stunt
     case xyPad
+    /// Channel EQ and filter (Lite has no knobs for them; reached only from a MIDI controller).
+    case eqFilter
+    /// Headphone cue level and cue/master mix (Lite has no headphone section; MIDI only).
+    case headphoneCue
 }
 
 public enum InterfaceModePresentation {
     /// Actions the Lite console has no visible control for. A stray key or menu command must not
     /// trigger something the user cannot see, so these are disabled in Lite.
-    public static let hiddenInLite: Set<ConsoleAction> = [.cueReturn, .tapBPM, .hotCue, .effects, .stunt, .xyPad]
+    public static let hiddenInLite: Set<ConsoleAction> = [.cueReturn, .tapBPM, .hotCue, .effects, .stunt, .xyPad,
+                                                          .eqFilter, .headphoneCue]
 
     /// Whether `action` may run in `mode`. Advanced allows everything.
     public static func isAllowed(_ action: ConsoleAction, in mode: InterfaceMode) -> Bool {

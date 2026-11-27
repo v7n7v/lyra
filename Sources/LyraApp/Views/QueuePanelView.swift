@@ -183,73 +183,48 @@ struct QueuePanelView: View {
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            Label("Set List", systemImage: "list.number")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .hardwarePill(tint: nil, interactive: false)
+        HStack(spacing: 6) {
+            Text("Set List")
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.trailing, 4)
 
             Button {
                 runSmartOrder()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     if isOrdering {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     } else {
-                        Image(systemName: "wand.and.stars")
+                        Image(systemName: "wand.and.stars").font(.system(size: 10.5, weight: .semibold))
                     }
                     Text(isOrdering ? "Ordering…" : "Smart Order")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .fixedSize()
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .ledLegend(StudioPalette.ledBlue, isOn: isOrdering, offColor: Color.white.opacity(0.88))
-                .padding(.horizontal, 14)
-                .offset(y: -1.5)
-                .frame(height: 32)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: isOrdering, cornerRadius: 9)
+            .buttonStyle(FlatButtonStyle(isOn: isOrdering))
             .disabled(isOrdering || queue.upcoming.count < 2)
             .help("Reorder the unplayed tracks by tempo, key and energy. Pinned tracks keep their place.")
 
-            HardwareSegmented(
-                selection: arcBinding,
-                options: [
-                    (value: EnergyArc.steady, label: "Steady"),
-                    (value: EnergyArc.build, label: "Build"),
-                    (value: EnergyArc.peakThenCool, label: "Peak → Cool")
-                ],
-                ledColor: StudioPalette.ledAmber,
-                height: 26
-            )
-            .frame(maxWidth: 330)
+            FlatTabGroup {
+                ForEach([(EnergyArc.steady, "Steady"), (.build, "Build"), (.peakThenCool, "Peak → Cool")],
+                        id: \.0) { value, label in
+                    FlatTab(title: label, isOn: arc == value) { arcBinding.wrappedValue = value }
+                }
+            }
             .help("Energy arc Smart Order aims for")
 
             Spacer(minLength: 6)
 
             if queue.playedIDs.count > 0 {
-                Button {
-                    queue.removePlayed()
-                } label: {
-                    Label("Remove Played", systemImage: "checkmark.circle")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
+                FlatTextButton(title: "Remove Played", symbol: "checkmark.circle") { queue.removePlayed() }
             }
 
-            Button {
+            FlatTextButton(title: "Clear", symbol: "trash", help: "Clear the queue") {
                 if queue.items.count > 1 { showClearConfirm = true } else { queue.clear() }
-            } label: {
-                Label("Clear", systemImage: "trash")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
             }
-            .buttonStyle(.plain)
-            .hardwarePill(tint: nil, interactive: true)
             .disabled(queue.items.isEmpty)
         }
     }
@@ -270,7 +245,7 @@ struct QueuePanelView: View {
         let unknown = upcoming.filter { $0.durationSeconds == nil }.count
         return HStack(spacing: 14) {
             HStack(spacing: 6) {
-                HardwareLED(color: StudioPalette.ledGreen, isOn: !upcoming.isEmpty, width: 12, height: 3)
+                Circle().fill(upcoming.isEmpty ? Color.white.opacity(0.2) : StudioPalette.ledGreen).frame(width: 6, height: 6)
                 Text("\(upcoming.count) up next")
             }
             Text("\(queue.playedIDs.count) played")
@@ -291,25 +266,14 @@ struct QueuePanelView: View {
 
     /// "Keep playing when the queue ends": Autopilot tops the queue up from history and the library.
     private var keepPlayingToggle: some View {
-        Button {
+        FlatTextButton(
+            title: "Keep playing", symbol: "infinity", isOn: keepPlaying,
+            help: "Keep playing when the queue ends: Autopilot adds tracks from your history and library so the music never stops"
+        ) {
             let value = !keepPlaying
             keepPlaying = value
             viewModel.updateAutopilotSettings { $0.continueWhenQueueEnds = value }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "infinity")
-                Text("Keep playing")
-            }
-            .font(.system(size: 11.5, weight: .semibold))
-            .ledLegend(StudioPalette.ledGreen, isOn: keepPlaying, offColor: Color.white.opacity(0.88))
-            .padding(.horizontal, 12)
-            .offset(y: -1)
-            .frame(height: 28)
-            .fixedSize()
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: keepPlaying, cornerRadius: 9)
-        .help("Keep playing when the queue ends: Autopilot adds tracks from your history and library so the music never stops")
         .accessibilityLabel("Keep playing when the queue ends")
         .accessibilityValue(keepPlaying ? "On" : "Off")
     }
@@ -451,13 +415,7 @@ private struct QueueRow: View {
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                     if isAutoAdded {
-                        Text("Auto")
-                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 14)
-                            .hardwarePill(tint: nil, interactive: false)
-                            .fixedSize()
+                        FlatTag(text: "Auto")
                             .help("Added automatically by Keep playing")
                     }
                 }
@@ -478,15 +436,7 @@ private struct QueueRow: View {
             Spacer(minLength: 8)
 
             if let deck = playingDeck {
-                HStack(spacing: 6) {
-                    HardwareLED(color: theme.accent(for: deck), isOn: true, width: 14, height: 3)
-                    Text("DECK \(deck.rawValue)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .ledLegend(theme.accent(for: deck), isOn: true)
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .hardwarePill(tint: nil, interactive: false)
+                FlatTag(text: "Deck \(deck.rawValue)", tint: theme.accent(for: deck))
             }
 
             if let key = badges.key { badge(key) }
@@ -497,16 +447,12 @@ private struct QueueRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 44, alignment: .trailing)
 
-            Button(action: onPinToggle) {
-                Image(systemName: item.pinned ? "pin.fill" : "pin")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .ledLegend(StudioPalette.ledAmber, isOn: item.pinned, offColor: Color.white.opacity(0.7))
-                    .offset(y: -1)
-                    .frame(width: 28, height: 22)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: item.pinned, cornerRadius: 7)
-            .help(item.pinned ? "Unpin: Smart Order may move this track" : "Pin: Smart Order keeps this track in its slot")
+            FlatIconButton(
+                symbol: item.pinned ? "pin.fill" : "pin",
+                help: item.pinned ? "Unpin: Smart Order may move this track" : "Pin: Smart Order keeps this track in its slot",
+                isOn: item.pinned,
+                action: onPinToggle
+            )
 
             Menu {
                 Button("Load on Deck A") { onLoad(.a) }
@@ -517,8 +463,8 @@ private struct QueueRow: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .bold))
-                    .frame(width: 24, height: 24)
-                    .hardwarePill(tint: nil, interactive: true)
+                    .frame(width: 26, height: 24)
+                    .flatChrome()
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -577,14 +523,7 @@ private struct QueueRow: View {
             .foregroundStyle(.secondary)
     }
 
-    private func badge(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.primary.opacity(0.9))
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .hardwarePill(tint: nil, interactive: false)
-    }
+    private func badge(_ text: String) -> some View { FlatTag(text: text) }
 
     static func formatDuration(_ seconds: Double) -> String {
         let total = max(0, Int(seconds.rounded()))

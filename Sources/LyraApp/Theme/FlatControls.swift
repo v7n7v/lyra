@@ -123,3 +123,72 @@ struct FlatIconButton: View {
         .accessibilityLabel(help)
     }
 }
+
+/// A flat button with a short title and optional icon (toolbar actions like "Add Files", "Clear").
+/// `isOn` marks a toggled-on state (soft fill, bright label); `tint` colours a small dot before the title.
+struct FlatTextButton: View {
+    let title: String
+    var symbol: String? = nil
+    var isOn = false
+    var tint: Color? = nil
+    var help: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let tint {
+                    Circle().fill(tint).frame(width: 6, height: 6)
+                }
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+        }
+        .buttonStyle(FlatButtonStyle(isOn: isOn))
+        .help(help ?? title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// A small read-only label on a soft fill (BPM, key, "Auto").
+struct FlatTag: View {
+    let text: String
+    var tint: Color? = nil
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(tint ?? Color.white.opacity(0.78))
+            .padding(.horizontal, 7)
+            .frame(height: 18)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill((tint ?? .white).opacity(0.08)))
+            .fixedSize()
+    }
+}
+
+/// A plain search field on a soft fill, matching the crate's YouTube search.
+struct FlatSearchField: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.45))
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+    }
+}

@@ -198,18 +198,33 @@ extension StudioViewModel {
         return provider
     }
 
-    /// Dead-air guard: while Autopilot is playing a track with no transition armed or running, and the deck has
+    /// Dead-air guard: while Autopilot is playing a track and no transition is running, and the on-air deck has
     /// been silent (below -50 dBFS) for 3 s near the end of the track, skip to the next one instead of waiting
     /// out the silence. Reads the deck's existing meter snapshot; one skip per track.
+    ///
+    /// It also acts while the next track is loading or armed: near the end of a stream that is where Autopilot
+    /// usually is (the stream preroll starts well before the mix), and the skip then pulls the armed mix in.
+    /// While armed the incoming deck may already be running muted, so the on-air deck is the outgoing one.
     func deadAirTick() {
         let state = queueAutomation
         let playing = DeckID.allCases.filter { isPlaying($0) }
         // Nothing queued means skipToNext would do nothing: stay unarmed so the guard is not consumed and no
         // false "Skipped silence" status replaces the refill's "The queue has ended" notice.
-        var eligible = autopilotIsEnabled && autopilot.settings.skipSilence && playing.count == 1
-            && !queue.upcoming.isEmpty
-        if case .playing = autopilot.phase {} else { eligible = false }
-        guard eligible, let deck = playing.first, let track = deckState(deck).track else {
+        var onAir: DeckID?
+        switch autopilot.phase {
+        case .playing, .preparing:
+            onAir = playing.count == 1 ? playing.first : nil
+        case .armed:
+            if playing.count == 1 {
+                onAir = playing.first
+            } else if playing.count == 2 {
+                onAir = autopilotOutgoingDeck   // the incoming deck is pre-rolling, muted
+            }
+        default:
+            onAir = nil
+        }
+        let eligible = autopilotIsEnabled && autopilot.settings.skipSilence && !queue.upcoming.isEmpty
+        guard eligible, let deck = onAir, let track = deckState(deck).track else {
             state.deadAir.restartTimer()   // not applicable right now
             return
         }
@@ -527,6 +542,21 @@ extension StudioViewModel: AutopilotDeckHost {
         params.filter = 0
         params.fxEnabled = false
         params.fxWet = 0
+    }
+
+    /// The crossfader curve the user chose. While a transition runs the live curve is temporarily
+    /// `.sharpCut` (the recipe's faders do the blending), so the curve key shows the saved choice instead.
+    public var userCrossfaderCurve: CrossfaderCurve { autopilotSavedCurve ?? masterParams.crossfaderCurve }
+
+    /// Sets the user's curve. During a transition it replaces the curve restored afterwards and leaves
+    /// the transition's own curve alone.
+    public func setUserCrossfaderCurve(_ curve: CrossfaderCurve) {
+        if autopilotSavedCurve != nil {
+            objectWillChange.send()
+            autopilotSavedCurve = curve
+        } else {
+            updateMasterParams { $0.crossfaderCurve = curve }
+        }
     }
 
     public func restoreAfterTransition() {

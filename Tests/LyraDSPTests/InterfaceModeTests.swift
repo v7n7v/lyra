@@ -136,7 +136,7 @@ final class InterfaceModeTests: XCTestCase {
     }
 
     func testLiteDisablesActionsWithNoVisibleControl() {
-        for action in [ConsoleAction.cueReturn, .tapBPM, .hotCue, .effects, .stunt, .xyPad] {
+        for action in [ConsoleAction.cueReturn, .tapBPM, .hotCue, .effects, .stunt, .xyPad, .eqFilter, .headphoneCue] {
             XCTAssertFalse(InterfaceModePresentation.isAllowed(action, in: .lite), "\(action)")
         }
     }
@@ -151,7 +151,7 @@ final class InterfaceModeTests: XCTestCase {
     func testAllowedActionsTable() {
         let lite = Set(ConsoleAction.allCases.filter { InterfaceModePresentation.isAllowed($0, in: .lite) })
         XCTAssertEqual(lite, Set(ConsoleAction.allCases).subtracting(InterfaceModePresentation.hiddenInLite))
-        XCTAssertEqual(InterfaceModePresentation.hiddenInLite.count, 6)
+        XCTAssertEqual(InterfaceModePresentation.hiddenInLite.count, 8)
     }
 
     // MARK: Tempo fix keys

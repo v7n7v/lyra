@@ -405,6 +405,28 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         XCTAssertEqual(plan.outgoingStartSeconds, 0.2 + 320 * spb, accuracy: 1e-6)
         if case .beatMatched(_, _, let inBeat, _) = plan.mixPoint { XCTAssertEqual(inBeat, 130) }
     }
+
+    func testGridlessRePlansKeepTheUserMixPoints() throws {
+        // The retime fallback and the streaming spinback re-plan distrust the grids; the mix points stay.
+        var out = gridAnalysis(bpm: 128, duration: 240)
+        out.songRange = SongRange(mixOutSeconds: 150)
+        let gridless = try XCTUnwrap(AutopilotController.gridless(out))
+        XCTAssertEqual(gridless.grid?.confidence, 0)
+        XCTAssertEqual(gridless.songRange, SongRange(mixOutSeconds: 150))
+
+        var inc = gridAnalysis(bpm: 124, duration: 240)
+        inc.songRange = SongRange(mixInSeconds: 33)
+        let reduced = try XCTUnwrap(AutopilotController.mixPointsOnly(inc))
+        XCTAssertNil(reduced.grid)
+        XCTAssertEqual(reduced.songRange, SongRange(mixInSeconds: 33))
+        XCTAssertNil(AutopilotController.mixPointsOnly(gridAnalysis()))
+        XCTAssertNil(AutopilotController.mixPointsOnly(nil))
+
+        let plan = TransitionSelector.plan(
+            from: PlannerTrack(id: "o", title: "o", artist: "a", durationSeconds: 240, analysis: gridless),
+            to: PlannerTrack(id: "i", title: "i", artist: "a", durationSeconds: 240, analysis: reduced), style: .crossfade)
+        XCTAssertEqual(plan.incomingStartSeconds, 33, accuracy: 1e-9)
+    }
 }
 
 // MARK: - Tempo modes

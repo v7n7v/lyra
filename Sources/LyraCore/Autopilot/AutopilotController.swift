@@ -1072,7 +1072,7 @@ public final class AutopilotController: ObservableObject {
         // Decision 4: a streaming outgoing deck can't be spun back. Re-plan without grids (an echo out).
         if plan.choice.kind == .spinback, !out.source.isLocal {
             return TransitionSelector.plan(from: plannerTrack(out, analysis: Self.gridless(outA), duration: outDuration),
-                                           to: plannerTrack(inc, analysis: nil, duration: incDuration),
+                                           to: plannerTrack(inc, analysis: Self.mixPointsOnly(incA), duration: incDuration),
                                            style: settings.style, history: history, arc: settings.arc,
                                            constraints: constraints, outgoingPlaybackRate: rate)
         }
@@ -1122,11 +1122,12 @@ public final class AutopilotController: ObservableObject {
         // Fall back to a plan without grids, then start it at the earliest moment.
         let bothLocal = p.outgoingItem.source.isLocal && p.incomingItem.source.isLocal
         let gridlessOut = Self.gridless(p.outgoingAnalysis)
-        var fallback = makePlan(out: p.outgoingItem, inc: p.incomingItem, outA: gridlessOut, incA: nil,
+        let incomingMixPoints = Self.mixPointsOnly(p.incomingAnalysis)
+        var fallback = makePlan(out: p.outgoingItem, inc: p.incomingItem, outA: gridlessOut, incA: incomingMixPoints,
                                 outDuration: duration, incDuration: p.incomingItem.durationSeconds ?? 0,
                                 rate: rate, bothLocal: bothLocal)
         q.outgoingAnalysis = gridlessOut
-        q.incomingAnalysis = nil
+        q.incomingAnalysis = incomingMixPoints
         fallback = Self.startNoEarlier(fallback, earliestTrackSeconds: earliest, secondsPerBeat: q.trackSecondsPerBeat,
                                        duration: duration, exactly: pullEarlier)
         q.plan = fallback
@@ -1135,11 +1136,24 @@ public final class AutopilotController: ObservableObject {
 
     /// The same track knowledge with the beat grid distrusted (confidence 0): tempo is kept so FX still
     /// lock to the outgoing track's beat length, but the planner will not beat-match.
-    static func gridless(_ a: TrackAnalysis?) -> TrackAnalysis? {
-        guard let a, let g = a.grid, g.bpm > 0 else { return nil }
-        return TrackAnalysis(source: .manual, durationSeconds: a.durationSeconds,
-                             grid: BeatGrid(bpm: g.bpm, firstBeatSeconds: g.firstBeatSeconds, beatsPerBar: g.beatsPerBar,
-                                            downbeatPhase: g.downbeatPhase, confidence: 0))
+    /// The user's mix points (song range) are kept.
+    nonisolated static func gridless(_ a: TrackAnalysis?) -> TrackAnalysis? {
+        guard let a, let g = a.grid, g.bpm > 0 else { return mixPointsOnly(a) }
+        var result = TrackAnalysis(source: .manual, durationSeconds: a.durationSeconds,
+                                   grid: BeatGrid(bpm: g.bpm, firstBeatSeconds: g.firstBeatSeconds, beatsPerBar: g.beatsPerBar,
+                                                  downbeatPhase: g.downbeatPhase, confidence: 0))
+        result.songRange = a.songRange
+        return result
+    }
+
+    /// An incoming track's knowledge reduced to the user's mix points, for the grid-less re-plans (retime
+    /// fallback, streaming spinback): nothing else is trusted, but a mix-in the user set still applies.
+    /// nil when the user set none.
+    nonisolated static func mixPointsOnly(_ a: TrackAnalysis?) -> TrackAnalysis? {
+        guard let a, let range = a.songRange, !range.isEmpty else { return nil }
+        var result = TrackAnalysis(source: .manual, durationSeconds: a.durationSeconds)
+        result.songRange = range
+        return result
     }
 
     static func retimeToPhrase(_ plan: TransitionPlan, out: TrackAnalysis?, earliestTrackSeconds: Double,

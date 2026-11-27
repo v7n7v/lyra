@@ -192,8 +192,8 @@ public struct MixerCenterView: View {
             HStack(spacing: 10) {
                 HardwareSegmented(
                     selection: Binding(
-                        get: { master.crossfaderCurve },
-                        set: { curve in viewModel.updateMasterParams { $0.crossfaderCurve = curve } }
+                        get: { viewModel.userCrossfaderCurve },
+                        set: { curve in viewModel.setUserCrossfaderCurve(curve) }
                     ),
                     options: CrossfaderCurve.allCases.map { (value: $0, label: $0.rawValue) },
                     ledColor: StudioPalette.ledAmber,

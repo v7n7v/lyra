@@ -374,28 +374,3 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
         }
     }
 }
-
-// MARK: - SwiftUI host
-
-/// Hosts the persistent Library web view of a non-YouTube service (moves it between the inline drawer
-/// and the full-height sheet without reloading).
-@MainActor
-struct ServiceBrowserWebView: NSViewRepresentable {
-    let service: StreamingService
-    var pane: ServicePane = .library
-    let viewModel: StudioViewModel
-
-    func makeNSView(context: Context) -> WebViewHostNSView {
-        let host = WebViewHostNSView(frame: .zero)
-        host.attach(ServiceLibraryStore.shared.browser(for: service, pane: pane, viewModel: viewModel).webView)
-        return host
-    }
-
-    func updateNSView(_ host: WebViewHostNSView, context: Context) {
-        host.attach(ServiceLibraryStore.shared.browser(for: service, pane: pane, viewModel: viewModel).webView)
-    }
-
-    static func dismantleNSView(_ host: WebViewHostNSView, coordinator: ()) {
-        // The browser (and its web view) outlives the view; the store releases it when the tab is removed.
-    }
-}
