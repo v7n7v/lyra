@@ -153,6 +153,14 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     /// Opens the service's sign-in page in this Library web view (the session is copied to the decks
     /// once the page returns to the player).
     func beginSignIn() {
+        // Free crates: the login page must load into a web view that is on screen, so a pane that is
+        // hidden (or showing something else) is revealed in the selected crate tab first.
+        if let viewModel, let tab = viewModel.selectedLibraryTab.streamingService {
+            CrateLayoutStore.shared.reveal(
+                CratePaneSlot(service: service, page: pane.cratePage), tab: tab,
+                enabled: viewModel.settings.enabledServices
+            )
+        }
         webView.load(URLRequest(url: service.signInURL))
         viewModel?.statusMessage = "Sign in to \(service.displayName) in the Library tab"
     }

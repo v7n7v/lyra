@@ -10,14 +10,6 @@ public enum YTMusicPane: String, CaseIterable, Sendable {
     case search
 }
 
-private enum YTMusicLayoutMode: String, CaseIterable, Identifiable {
-    case split = "Split"
-    case library = "Library"
-    case search = "Search"
-
-    var id: String { rawValue }
-}
-
 /// Persistent singleton store owning both `libraryWebView` and `searchWebView`
 /// sharing `WKWebsiteDataStore.default()`, so login and pages persist across inline/sheet switches.
 @MainActor
@@ -753,12 +745,8 @@ public struct LibraryDrawerView: View {
 
     @State private var pasteText = ""
     @State private var localSearchText = ""
-    @State private var ytSearchQuery = ""
-    @State private var layoutMode: YTMusicLayoutMode = .split
-    /// Split / Library / Search for the Apple Music and Spotify crates (shared by both services).
-    @State private var serviceLayoutMode: YTMusicLayoutMode = .split
-    @State private var libraryCommand: WebCommand?
-    @State private var searchCommand: WebCommand?
+    /// Free crates: the per-tab pane layouts, shared by the inline drawer and the full-height sheet.
+    @ObservedObject private var crates = CrateLayoutStore.shared
     @State private var dropTargetedA = false
     @State private var dropTargetedB = false
 
@@ -780,8 +768,8 @@ public struct LibraryDrawerView: View {
                     if isFullOverlay || proxy.size.height >= Self.minimumCrateHeight {
                         Group {
                             switch viewModel.selectedLibraryTab {
-                            case .youtubeMusic: youTubeTab
-                            case .service(let service): serviceTab(service)
+                            case .youtubeMusic: crateTab(.youtubeMusic)
+                            case .service(let service): crateTab(service)
                             case .localFiles: localTab
                             case .history: historyTab
                             case .queue:
@@ -935,17 +923,11 @@ public struct LibraryDrawerView: View {
 
     // MARK: - Expanded / Full Overlay Header
 
-    /// True while a non-YouTube service tab is selected (the header's YouTube sign-in wording doesn't apply).
-    private var headerServiceIsNotYouTube: Bool {
-        if let service = viewModel.selectedLibraryTab.streamingService { return service != .youtubeMusic }
-        return false
-    }
-
     private var expandedHeader: some View {
         HStack(spacing: 12) {
             if isFullOverlay {
                 Label(
-                    (viewModel.isYouTubeSignedIn || headerServiceIsNotYouTube) ? "Music Crate" : "Music Crate & YouTube Sign-In",
+                    crateShowsYouTubeSignIn ? "Music Crate & YouTube Sign-In" : "Music Crate",
                     systemImage: "music.note.list"
                 )
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -973,22 +955,14 @@ public struct LibraryDrawerView: View {
 
             if isFullOverlay {
                 Button {
-                    if let service = viewModel.selectedLibraryTab.streamingService, service != .youtubeMusic {
-                        // A service tab: copy its session (cookies + storage) to both decks.
-                        ServiceLibraryStore.shared.browser(for: service, viewModel: viewModel).scheduleSessionCapture()
-                        viewModel.statusMessage = "\(service.displayName) crate updated; syncing login to Deck A & Deck B"
-                    } else {
-                        libraryCommand = .syncCookies
-                        viewModel.statusMessage = viewModel.isYouTubeSignedIn
-                            ? "YouTube Music crate updated"
-                            : "Synced YouTube Music login to Deck A & Deck B"
-                    }
+                    // Copies the session of every service the crate shows (cookies + storage) to both decks.
+                    syncShownLogins()
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                         viewModel.showFullLibrarySheet = false
                     }
                 } label: {
                     Label(
-                        (viewModel.isYouTubeSignedIn || headerServiceIsNotYouTube) ? "Done" : "Done & Sync Login to Decks",
+                        crateShowsYouTubeSignIn ? "Done & Sync Login to Decks" : "Done",
                         systemImage: "checkmark.circle.fill"
                     )
                     .font(.system(size: 12.5, weight: .semibold))
@@ -1008,7 +982,7 @@ public struct LibraryDrawerView: View {
                     }
                 } label: {
                     Label(
-                        (viewModel.isYouTubeSignedIn || headerServiceIsNotYouTube) ? "Expand Crate" : "Sign In / Expand",
+                        crateShowsYouTubeSignIn ? "Sign In / Expand" : "Expand Crate",
                         systemImage: "arrow.up.left.and.arrow.down.right"
                     )
                     .font(.system(size: 12, weight: .semibold))
@@ -1021,60 +995,77 @@ public struct LibraryDrawerView: View {
         }
     }
 
-    // MARK: - Streaming service crate (Apple Music, Spotify)
+    // MARK: - Free crates (YouTube Music, Apple Music, Spotify)
 
-    /// The pane the toolbar's navigation buttons act on: Search when only Search is shown, else Library.
-    private func serviceBrowser(_ service: StreamingService) -> ServiceLibraryBrowser {
-        ServiceLibraryStore.shared.browser(for: service, pane: serviceLayoutMode == .search ? .search : .library,
-                                           viewModel: viewModel)
+    private var enabledServices: [StreamingService] { viewModel.settings.enabledServices }
+
+    /// The layout of a crate tab: each of its two panes shows any enabled service's Browse or Search page.
+    private func crateLayout(_ tab: StreamingService) -> CrateLayout {
+        crates.layout(for: tab, enabled: enabledServices)
     }
 
-    private func servicePane(_ service: StreamingService, _ pane: ServicePane) -> some View {
-        ServiceBrowserWebView(service: service, pane: pane, viewModel: viewModel)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-            )
+    /// True while the selected tab's crate shows YouTube Music and it is not signed in (header wording).
+    private var crateShowsYouTubeSignIn: Bool {
+        if let tab = viewModel.selectedLibraryTab.streamingService {
+            return crateLayout(tab).visibleServices.contains(.youtubeMusic) && !viewModel.isYouTubeSignedIn
+        }
+        return !viewModel.isYouTubeSignedIn
+    }
+
+    /// "Done" in the full-height sheet: copies the session of every service the crate shows to both decks.
+    private func syncShownLogins() {
+        guard let tab = viewModel.selectedLibraryTab.streamingService else {
+            viewModel.statusMessage = "Synced YouTube Music login to Deck A & Deck B"
+            SharedYTMusicWebStore.shared.setViewModel(viewModel)
+            SharedYTMusicWebStore.shared.syncCookies()
+            return
+        }
+        let layout = crateLayout(tab)
+        for service in layout.visibleServices {
+            guard let side = layout.visibleSide(showing: service) else { continue }
+            CratePaneBridge.syncLogin(layout.slot(side), viewModel)
+        }
+        let names = layout.visibleServices.map(\.displayName).joined(separator: " & ")
+        viewModel.statusMessage = layout.visibleServices == [.youtubeMusic]
+            ? (viewModel.isYouTubeSignedIn ? "YouTube Music crate updated" : "Synced YouTube Music login to Deck A & Deck B")
+            : "\(names) crate updated; syncing login to Deck A & Deck B"
     }
 
     @ViewBuilder
-    private func serviceTab(_ service: StreamingService) -> some View {
-        if !viewModel.settings.enabledServices.contains(service) {
+    private func crateTab(_ tab: StreamingService) -> some View {
+        if !enabledServices.contains(tab) {
             // The service was removed while its tab was selected: fall back to YouTube Music.
             Color.clear.onAppear { viewModel.selectedLibraryTab = .youtubeMusic }
         } else {
+            let layout = crateLayout(tab)
             VStack(spacing: 8) {
-                serviceToolbar(service)
+                crateToolbar(tab, layout)
 
                 if isFullOverlay || viewModel.isDraggingYouTubeTrack {
                     dropZoneStrip
                 }
 
                 if !isFullOverlay && viewModel.showFullLibrarySheet {
+                    // The web views live in the full-height sheet right now (a web view has one host).
                     VStack(spacing: 8) {
-                        Image(systemName: service.symbolName)
+                        Image(systemName: layout.visibleServices.count == 1 ? layout.visibleServices[0].symbolName : "music.note.list")
                             .font(.system(size: 24))
                             .foregroundStyle(.secondary)
-                        Text("\(service.displayName) is open in the full-height crate sheet")
+                        Text("\(layout.visibleServices.map(\.displayName).joined(separator: " & ")) is open in the full-height crate sheet")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16))
                 } else {
-                    // Same split as the YouTube Music crate: browse (left) and search (right).
                     GeometryReader { geo in
+                        let sides = layout.visibleSides
+                        let paneWidth = sides.count == 2 ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width
                         HStack(spacing: 10) {
-                            if serviceLayoutMode != .search {
-                                servicePane(service, .library)
-                                    .frame(width: serviceLayoutMode == .split ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width,
-                                           height: geo.size.height)
-                            }
-                            if serviceLayoutMode != .library {
-                                servicePane(service, .search)
-                                    .frame(width: serviceLayoutMode == .split ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width,
-                                           height: geo.size.height)
+                            // Identified by side, so a pane keeps its web view when the mode or its slot changes.
+                            ForEach(sides, id: \.self) { side in
+                                cratePane(tab, side: side, layout: layout)
+                                    .frame(width: paneWidth, height: geo.size.height)
                             }
                         }
                     }
@@ -1084,224 +1075,89 @@ public struct LibraryDrawerView: View {
         }
     }
 
-    private func serviceToolbar(_ service: StreamingService) -> some View {
-        HStack(spacing: 8) {
-            Label(service.displayName, systemImage: service.symbolName)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .fixedSize()
+    private func cratePane(_ tab: StreamingService, side: CrateSide, layout: CrateLayout) -> some View {
+        let slot = layout.slot(side)
+        return GeometryReader { geo in
+            VStack(spacing: 6) {
+                CratePaneHeader(
+                    viewModel: viewModel,
+                    slot: slot,
+                    width: geo.size.width,
+                    enabled: enabledServices,
+                    onService: { service in
+                        crates.update(tab: tab, enabled: enabledServices) {
+                            $0.settingService(service, on: side, enabled: enabledServices)
+                        }
+                    },
+                    onPage: { page in
+                        crates.update(tab: tab, enabled: enabledServices) {
+                            $0.settingPage(page, on: side, enabled: enabledServices)
+                        }
+                    }
+                )
                 .padding(.horizontal, 4)
 
+                CratePaneWebView(slot: slot, viewModel: viewModel)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    )
+            }
+        }
+    }
+
+    /// The crate toolbar: layout mode, the account controls of every service on screen (named when there
+    /// are several), and the YouTube link paste field while a pane shows YouTube Music. Navigation and
+    /// Queue Playlist live in each pane's own header.
+    private func crateToolbar(_ tab: StreamingService, _ layout: CrateLayout) -> some View {
+        let labels = layout.modeLabels()
+        let services = layout.visibleServices
+        let modeBinding = Binding<CrateLayoutMode>(
+            get: { layout.mode },
+            set: { mode in
+                crates.update(tab: tab, enabled: enabledServices) { $0.settingMode(mode) }
+            }
+        )
+        return HStack(spacing: 8) {
             HardwareSegmented(
-                selection: $serviceLayoutMode,
-                options: YTMusicLayoutMode.allCases.map { (value: $0, label: $0.rawValue) },
+                selection: modeBinding,
+                options: [
+                    (value: CrateLayoutMode.split, label: labels.split),
+                    (value: CrateLayoutMode.leftOnly, label: labels.left),
+                    (value: CrateLayoutMode.rightOnly, label: labels.right)
+                ],
                 height: 22
             )
-            .frame(width: 170)
+            .frame(width: 220)
 
-            navButton("chevron.left") { serviceBrowser(service).goBack() }
-            navButton("chevron.right") { serviceBrowser(service).goForward() }
-            navButton("arrow.clockwise") { serviceBrowser(service).reload() }
-            navButton("house") { serviceBrowser(service).goHome() }
-
-            ServiceAccountMenu(viewModel: viewModel, service: service)
-
-            Group {
-                if serviceLayoutMode == .split {
-                    Menu {
-                        Button("From Library Pane") {
-                            ServiceLibraryStore.shared.browser(for: service, pane: .library, viewModel: viewModel).requestQueuePlaylist()
-                        }
-                        Button("From Search Pane") {
-                            ServiceLibraryStore.shared.browser(for: service, pane: .search, viewModel: viewModel).requestQueuePlaylist()
-                        }
-                    } label: {
-                        Label("Queue Playlist", systemImage: "text.badge.plus")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                } else {
-                    Button {
-                        serviceBrowser(service).requestQueuePlaylist()
-                    } label: {
-                        Label("Queue Playlist", systemImage: "text.badge.plus")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                    }
-                    .buttonStyle(.plain)
+            ForEach(services) { service in
+                if let side = layout.visibleSide(showing: service) {
+                    CrateAccountChip(
+                        viewModel: viewModel, service: service, slot: layout.slot(side),
+                        named: services.count > 1, theme: theme
+                    )
                 }
             }
-            .hardwarePill(tint: nil, interactive: true)
-            .help("Add every track of the open \(service.displayName) playlist or album to the queue")
 
             Spacer(minLength: 4)
 
-            if !viewModel.serviceSignedIn.contains(service) {
+            if services.contains(.youtubeMusic) {
+                TextField("Paste YT link…", text: $pasteText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 140, maxWidth: 210)
+                    .onSubmit { loadPasted(.a) }
+
+                loadButton("→ 1", deck: .a)
+                loadButton("→ 2", deck: .b)
+            } else if services.count == 1, !viewModel.serviceSignedIn.contains(services[0]) {
                 Text("Sign in to browse your library and play on the decks")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-    }
-
-    // MARK: - 2-Section YouTube Music Crate (Library + Search)
-
-    private var youTubeTab: some View {
-        VStack(spacing: 8) {
-            ytCrateToolbar
-
-            if isFullOverlay || viewModel.isDraggingYouTubeTrack {
-                dropZoneStrip
-            }
-
-            if !isFullOverlay && viewModel.showFullLibrarySheet {
-                VStack(spacing: 8) {
-                    Image(systemName: "person.badge.key")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.secondary)
-                    Text("YouTube Music is open in the full-height crate sheet")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16))
-            } else {
-                GeometryReader { geo in
-                    HStack(spacing: 10) {
-                        if layoutMode != .search {
-                            libraryPane
-                                .frame(
-                                    width: layoutMode == .split ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width,
-                                    height: geo.size.height
-                                )
-                        }
-                        if layoutMode != .library {
-                            searchPane
-                                .frame(
-                                    width: layoutMode == .split ? max(240, (geo.size.width - 10) * 0.5) : geo.size.width,
-                                    height: geo.size.height
-                                )
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private var ytCrateToolbar: some View {
-        HStack(spacing: 8) {
-            HardwareSegmented(
-                selection: $layoutMode,
-                options: YTMusicLayoutMode.allCases.map { (value: $0, label: $0.rawValue) },
-                height: 22
-            )
-            .frame(width: 200)
-
-            quickSectionPill("Playlists", url: "https://music.youtube.com/library/playlists")
-            quickSectionPill("Liked", url: "https://music.youtube.com/playlist?list=LM")
-            quickSectionPill("Albums", url: "https://music.youtube.com/library/albums")
-            quickSectionPill("Home", url: "https://music.youtube.com")
-
-            if viewModel.isYouTubeSignedIn {
-                Menu {
-                    Button("Switch Account…") {
-                        SharedYTMusicWebStore.shared.setViewModel(viewModel)
-                        SharedYTMusicWebStore.shared.openNativeSignInWindow()
-                    }
-                    Button("Sync Cookies to Decks") {
-                        libraryCommand = .syncCookies
-                        viewModel.statusMessage = "Synced YouTube Music cookies to decks"
-                    }
-                } label: {
-                    Label("Signed In", systemImage: "checkmark.circle")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .hardwarePill(tint: nil, interactive: true)
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    SharedYTMusicWebStore.shared.setViewModel(viewModel)
-                    SharedYTMusicWebStore.shared.openNativeSignInWindow()
-                } label: {
-                    Label("Sign In", systemImage: "person.crop.circle")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: theme.deckA.opacity(0.16), interactive: true)
-
-                Button {
-                    libraryCommand = .syncCookies
-                    viewModel.statusMessage = "Synced YouTube Music login cookies to decks"
-                } label: {
-                    Label("Sync Login to Decks", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
-            }
-
-            queuePlaylistControl
-
-            Spacer(minLength: 4)
-
-            TextField("Paste YT link…", text: $pasteText)
-                .textFieldStyle(.roundedBorder)
-                .frame(minWidth: 140, maxWidth: 210)
-                .onSubmit { loadPasted(.a) }
-
-            loadButton("→ 1", deck: .a)
-            loadButton("→ 2", deck: .b)
-        }
-    }
-
-    /// "Queue Playlist": asks the page script of the pane showing the playlist / album to send its tracks.
-    @ViewBuilder
-    private var queuePlaylistControl: some View {
-        let label = Label("Queue Playlist", systemImage: "text.badge.plus")
-            .font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-        if layoutMode == .split {
-            Menu {
-                Button("From Library Pane") { queuePlaylist(from: .library) }
-                Button("From Search Pane") { queuePlaylist(from: .search) }
-            } label: {
-                label.hardwarePill(tint: nil, interactive: true)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .help("Add every track of the open playlist or album to the queue")
-        } else {
-            Button {
-                queuePlaylist(from: layoutMode == .search ? .search : .library)
-            } label: {
-                label
-            }
-            .buttonStyle(.plain)
-            .hardwarePill(tint: nil, interactive: true)
-            .help("Add every track of the open playlist or album to the queue")
-        }
-    }
-
-    private func queuePlaylist(from pane: YTMusicPane) {
-        let store = SharedYTMusicWebStore.shared
-        store.setViewModel(viewModel)
-        store.coordinator(for: pane).requestQueueScan()
     }
 
     private var dropZoneStrip: some View {
@@ -1350,99 +1206,6 @@ public struct LibraryDrawerView: View {
         .onDrop(of: [.url, .plainText], isTargeted: isTargeted) { providers in
             handleYouTubeDrop(providers, deck: deck)
         }
-    }
-
-    private var libraryPane: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Label("Your Library", systemImage: "books.vertical")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                navButton("chevron.left") { libraryCommand = .back }
-                navButton("chevron.right") { libraryCommand = .forward }
-                navButton("arrow.clockwise") { libraryCommand = .reload }
-                navButton("house") { libraryCommand = .loadURL("https://music.youtube.com/library") }
-            }
-            .padding(.horizontal, 4)
-
-            YTMusicBrowserWebView(viewModel: viewModel, pane: .library, command: $libraryCommand)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                )
-        }
-    }
-
-    private var searchPane: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Label("Search Any Song", systemImage: "magnifyingglass")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                TextField("Search any song, artist, or remix…", text: $ytSearchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { submitYouTubeSearch() }
-
-                Button {
-                    submitYouTubeSearch()
-                } label: {
-                    Text("Search")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: theme.deckA.opacity(0.18), interactive: true)
-
-                navButton("chevron.left") { searchCommand = .back }
-                navButton("chevron.right") { searchCommand = .forward }
-            }
-            .padding(.horizontal, 4)
-
-            YTMusicBrowserWebView(viewModel: viewModel, pane: .search, command: $searchCommand)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                )
-        }
-    }
-
-    private func submitYouTubeSearch() {
-        let trimmed = ytSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
-            searchCommand = .loadURL("https://music.youtube.com/search")
-            return
-        }
-        searchCommand = .loadURL("https://music.youtube.com/search?q=\(encoded)")
-    }
-
-    private func quickSectionPill(_ title: String, url: String) -> some View {
-        Button(title) {
-            if layoutMode == .search { layoutMode = .split }
-            libraryCommand = .loadURL(url)
-        }
-        .font(.system(size: 11.5, weight: .semibold))
-        .padding(.horizontal, 10)
-        .frame(height: 32)
-        .hardwarePill(tint: nil, interactive: true)
-        .buttonStyle(.plain)
-    }
-
-    private func navButton(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 28, height: 28)
-        }
-        .buttonStyle(.plain)
-        .hardwarePill(tint: nil, interactive: true)
     }
 
     private func loadButton(_ title: String, deck: DeckID) -> some View {
@@ -1705,6 +1468,9 @@ public enum WebCommand: Equatable {
 @MainActor
 public final class WebViewHostNSView: NSView {
     func attach(_ webView: WKWebView) {
+        // A pane's slot can change (free crates): drop the web view it showed before. It stays alive in
+        // its store and moves to whichever host wants it next.
+        for stale in subviews where stale !== webView { stale.removeFromSuperview() }
         guard webView.superview !== self else { return }
         webView.removeFromSuperview()
         webView.translatesAutoresizingMaskIntoConstraints = false
