@@ -19,10 +19,12 @@
 # and the com.glassdeck.studio preferences), and macOS ignores a changed $HOME for it, so the run cannot use a
 # temporary profile. What protects it instead:
 #   - LYRA_QA_INTERFACE_MODE is set, so the run never saves settings.json (the hook refuses to run without it);
-#   - before it quits, the hook puts your queue and your Learn Lyra progress back as they were.
+#   - before it quits, the hook puts your queue (songs and played marks) and your Learn Lyra progress back as
+#     they were. That also holds when the run ends by Ctrl-C, by the script's own timeout (SIGTERM) or by
+#     the hook's timeout: all of them quit Lyra normally, and the restore runs on the way out.
 # What still lands in your profile: the sample songs show up in Mix History, hot cues / mix points the lessons
 # set on the sample songs, and the analysis / waveform caches for them. None of it touches your own tracks.
-# If a run is killed (not stopped by the script), check your queue.
+# Only if Lyra is killed hard (SIGKILL, a crash, power loss) does the restore not run: then check your queue.
 #
 # Environment:
 #   LYRA_SHOWCASE_MAX_SECONDS   hard limit per run before the script stops Lyra itself (default 2400)

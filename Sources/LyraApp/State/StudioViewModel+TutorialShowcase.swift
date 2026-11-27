@@ -25,8 +25,10 @@ import LyraCore
 //   LYRA_TUTORIAL_TIMEOUT=<seconds>
 //        safety net for unattended runs (default 1800): quit if the tour has not finished by then.
 //
-// The showcase plays real audio and changes the queue. Before it quits, it puts the queue and the
-// tutorial's completed-lesson list back the way they were.
+// The showcase plays real audio and changes the queue. Whatever way it ends (the tour finishes, the timeout,
+// Ctrl-C or SIGTERM from the script, which both go through NSApp.terminate), it puts the queue (items and
+// played marks) and the tutorial's completed-lesson list back the way they were and writes the queue to disk.
+// Only SIGKILL or a crash skips that.
 
 extension StudioViewModel {
     /// Called once from the dev-hooks block in `start()`. Does nothing unless a LYRA_TUTORIAL_* variable is set.
@@ -121,13 +123,15 @@ enum TutorialShowcase {
         private var cancellable: AnyCancellable?
         private var opened: Set<String> = []
         private var demoSeen: Set<String> = []
-        private var captured: Set<String> = []      // picture reserved (about to be, or already, written)
-        private var written: Set<String> = []       // picture done (or not wanted)
+        private var written: Set<String> = []       // picture actually written (or not wanted: no snapshot dir)
+        private var shown: (lessonID: String, index: Int, key: String)?   // the step on screen right now
+        private var terminateObserver: NSObjectProtocol?
         private var isFinishing = false
         private var tourLastLessonID: String?
 
         // What the run changes in the owner's data, put back before quitting.
         private let savedQueueItems: [QueueItem]
+        private let savedPlayedIDs: [UUID]
         private let savedProgress: Any?
 
         init(viewModel: StudioViewModel, target: String, snapshotDir: URL?, quitWhenDone: Bool, timeout: Double) {
@@ -138,6 +142,7 @@ enum TutorialShowcase {
             self.quitWhenDone = quitWhenDone
             self.timeout = timeout
             self.savedQueueItems = viewModel.queue.items
+            self.savedPlayedIDs = viewModel.queue.playedIDs
             self.savedProgress = UserDefaults.standard.object(forKey: TutorialSession.progressKey)
         }
 
@@ -147,6 +152,18 @@ enum TutorialShowcase {
             }
             cancellable = session.$state.sink { [weak self] state in
                 MainActor.assumeIsolated { self?.handle(state) }
+            }
+            // Ctrl-C / SIGTERM / Quit all end in NSApp.terminate: put the owner's queue back first. The restore
+            // flushes the queue itself, so it does not matter whether this runs before or after shutdown().
+            terminateObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isFinishing else { return }
+                    self.isFinishing = true
+                    self.cancellable = nil
+                    self.restoreOwnerData()
+                }
             }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(4))      // let the launch settle
@@ -234,46 +251,68 @@ enum TutorialShowcase {
         // MARK: Watching the session
 
         private func handle(_ state: TutorialState) {
+            guard !isFinishing else { return }
             switch state {
             case .running(let lessonID, let index, let demoPlaying, _, _):
                 guard let lesson = session.lessons.first(where: { $0.id == lessonID }),
                       lesson.steps.indices.contains(index) else { return }
                 let step = lesson.steps[index]
                 let key = TutorialShowcase.fileStem(lessonID: lessonID, stepID: step.id)
+                if let shown, shown.key != key {
+                    // The session moved on before the picture was taken. @Published delivers in willSet, so
+                    // the window still shows the step being left: take it now, under its own name.
+                    writeSnapshot(shown.key)
+                }
+                shown = (lessonID, index, key)
                 if opened.insert(key).inserted {
                     // Fallback: a step without a demo is shot 2.5 s after it opens; a step whose demo never
                     // reports as finished is shot once the demo should long be over.
                     let delay = step.demo.isEmpty ? 2.5 : max(2.5, TutorialShowcase.demoSeconds(step) + 8)
                     Task { @MainActor [weak self] in
                         try? await Task.sleep(for: .seconds(delay))
-                        self?.capture(key, after: 0)
+                        // A demo can outlast its nominal length (loading, analysis, blends): wait it out.
+                        while let self, !self.isFinishing, self.isAt(lessonID, index), self.isDemoPlaying {
+                            try? await Task.sleep(for: .seconds(1))
+                        }
+                        self?.captureIfStillAt(lessonID, index, key)
                     }
                 }
                 if demoPlaying {
                     demoSeen.insert(key)
                 } else if demoSeen.contains(key) {
-                    capture(key, after: 0.35)        // the demo just finished: give the card a moment to settle
+                    // The demo just finished: give the card a moment to settle, then shoot if still here.
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(0.35))
+                        self?.captureIfStillAt(lessonID, index, key)
+                    }
                 }
-            case .finished(let lessonID):
-                // A tour reports "finished" for its last lesson; a single lesson is driven by `drive`.
-                if tourLastLessonID == lessonID { finishAfterLastPicture() }
-            case .idle, .picker:
-                break
+            case .finished, .idle, .picker:
+                // Leaving a step for good (the tour ended or was exited): the window still shows its last step.
+                if let shown { writeSnapshot(shown.key) }
+                shown = nil
+                if case .finished(let lessonID) = state, tourLastLessonID == lessonID {
+                    // A tour reports "finished" for its last lesson; a single lesson is driven by `drive`.
+                    finishAfterLastPicture()
+                }
             }
         }
 
-        private func capture(_ key: String, after delay: Double) {
-            guard !captured.contains(key) else { return }
-            captured.insert(key)
-            Task { @MainActor [weak self] in
-                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-                self?.writeSnapshot(key)
-            }
+        private var isDemoPlaying: Bool {
+            if case .running(_, _, let playing, _, _) = session.state { return playing }
+            return false
         }
 
+        /// Delayed shots only draw while that step is still the one on screen and its demo is not playing.
+        private func captureIfStillAt(_ lessonID: String, _ index: Int, _ key: String) {
+            guard !isFinishing, isAt(lessonID, index), !isDemoPlaying else { return }
+            writeSnapshot(key)
+        }
+
+        /// Draws the main window into `<key>.png`. A key counts as done only when its picture was written
+        /// (or no picture is wanted); an earlier picture of the same key is never overwritten.
         private func writeSnapshot(_ key: String) {
-            defer { written.insert(key) }
-            guard let snapshotDir else { return }
+            guard !written.contains(key) else { return }
+            guard let snapshotDir else { written.insert(key); return }
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
                   let view = window.contentView?.superview ?? window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -285,6 +324,7 @@ enum TutorialShowcase {
             let url = snapshotDir.appendingPathComponent("\(key).png")
             do {
                 try png.write(to: url, options: .atomic)
+                written.insert(key)
                 TutorialShowcase.log("wrote \(url.lastPathComponent)")
             } catch {
                 TutorialShowcase.log("could not write \(url.lastPathComponent): \(error.localizedDescription)")
@@ -317,6 +357,8 @@ enum TutorialShowcase {
             session.stopDemo()
             viewModel.queue.clear()
             viewModel.queue.insert(savedQueueItems, at: 0)
+            for id in savedPlayedIDs { viewModel.queue.markPlayed(id) }   // keeps the played order
+            viewModel.queue.flush()                                       // on disk whatever the quit order
             if let savedProgress {
                 UserDefaults.standard.set(savedProgress, forKey: TutorialSession.progressKey)
             } else {
