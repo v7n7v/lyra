@@ -155,10 +155,23 @@ public final class AIDJTransitionAdvisor: AIDJTransitionAdvising {
         var kinds: [TransitionKind] = []
         for item in sorted where !kinds.contains(item.entry.kind) { kinds.append(item.entry.kind) }
 
+        // The advice carries ONE length range, which the selector applies to whichever kind it honours. On grids the
+        // profile does not trust, a beat-matched kind survives only as the first choice (capped at 8 beats, and the
+        // whole range is then capped with it); behind another kind it would escape the cap, so it is dropped.
+        var capBeatMatched = false
+        if !confident {
+            if let first = kinds.first, beatMatchedKinds.contains(first) {
+                capBeatMatched = true
+            } else {
+                kinds.removeAll { beatMatchedKinds.contains($0) }
+            }
+        }
+
         // One length range for the advice: the span of the three preferred kinds.
         let top = sorted.filter { kinds.prefix(3).contains($0.entry.kind) }
         let minBeats = top.map(\.entry.minBeats).min()
-        let maxBeats = top.map(\.entry.maxBeats).max()
+        var maxBeats = top.map(\.entry.maxBeats).max()
+        if capBeatMatched { maxBeats = maxBeats.map { min($0, 8) } }
 
         let intensity = context.targetEnergy.isFinite ? min(max(context.targetEnergy / 10, 0), 1) : 0.5
 

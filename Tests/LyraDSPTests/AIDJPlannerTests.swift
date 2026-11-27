@@ -492,6 +492,60 @@ final class AIDJTransitionAdvisorTests: XCTestCase {
         XCTAssertEqual(capped.maxLengthBeats, 8)
     }
 
+    /// End to end: advisor, then the real selector, on grids between the selector's floor (0.6) and the profile's (0.8).
+    private func assertNoLongBeatMatchedBlend(playbook: [PlaybookEntry], file: StaticString = #filePath, line: UInt = #line) async {
+        var profile = planProfile
+        profile.playbook = playbook
+        let o = makeAnalysis(bpm: 128, key: "8A", energy: 6, confidence: 0.7)
+        let i = makeAnalysis(bpm: 128.5, key: "9A", energy: 6, confidence: 0.7)
+        let adv = advisor()
+        await adv.prepare(outgoing: outItem, incoming: inItem, context: ctx(out: o, inc: i, profile: profile))
+        guard let advice = adv.advice(outgoing: outItem, incoming: inItem) else { return XCTFail("no advice", file: file, line: line) }
+        let from = PlannerTrack(id: "o", title: "O", artist: "A", durationSeconds: 300, analysis: o)
+        let to = PlannerTrack(id: "i", title: "I", artist: "B", durationSeconds: 300, analysis: i)
+        let plan = TransitionSelector.plan(from: from, to: to, style: .smart, advice: advice)
+        if [.eqBlend, .filterSweep, .tempoRampBlend].contains(plan.choice.kind) {
+            XCTAssertLessThanOrEqual(plan.choice.lengthBeats, 8, "\(plan.choice.kind) \(plan.choice.lengthBeats) beats on unsteady grids",
+                                     file: file, line: line)
+        }
+        let choice = TransitionSelector.choose(from: from, to: to, style: .smart, advice: advice)
+        if [.eqBlend, .filterSweep, .tempoRampBlend].contains(choice.kind) {
+            XCTAssertLessThanOrEqual(choice.lengthBeats, 8, file: file, line: line)
+        }
+    }
+
+    func testUnsteadyGridsNeverLeakALongBlendThroughTheSharedRange() async {
+        await assertNoLongBeatMatchedBlend(playbook: [
+            PlaybookEntry(kind: .eqBlend, weight: 1.0, minBeats: 8, maxBeats: 32),
+            PlaybookEntry(kind: .echoOut, weight: 0.7, minBeats: 8, maxBeats: 16),
+            PlaybookEntry(kind: .crossfade, weight: 0.5, minBeats: 8, maxBeats: 32)])
+        await assertNoLongBeatMatchedBlend(playbook: [
+            PlaybookEntry(kind: .filterSweep, weight: 1.0, minBeats: 8, maxBeats: 16),
+            PlaybookEntry(kind: .echoOut, weight: 0.7, minBeats: 8, maxBeats: 16),
+            PlaybookEntry(kind: .crossfade, weight: 0.5, minBeats: 8, maxBeats: 32)])
+        // A capped kind behind an uncapped one is dropped, so the shared range cannot be used to lengthen it.
+        await assertNoLongBeatMatchedBlend(playbook: [
+            PlaybookEntry(kind: .echoOut, weight: 1.0, minBeats: 8, maxBeats: 16),
+            PlaybookEntry(kind: .eqBlend, weight: 0.7, minBeats: 8, maxBeats: 32),
+            PlaybookEntry(kind: .crossfade, weight: 0.5, minBeats: 8, maxBeats: 32)])
+    }
+
+    func testUnsteadyGridsCapTheAdvisedRangeAndDropLaterBeatMatchedKinds() {
+        let shaky = analysis(confidence: 0.7)
+        var profile = planProfile
+        profile.playbook = [PlaybookEntry(kind: .eqBlend, weight: 1.0, minBeats: 8, maxBeats: 32),
+                            PlaybookEntry(kind: .echoOut, weight: 0.7, minBeats: 8, maxBeats: 16),
+                            PlaybookEntry(kind: .crossfade, weight: 0.5, minBeats: 8, maxBeats: 32)]
+        let capped = AIDJTransitionAdvisor.deterministicAdvice(context: ctx(out: shaky, inc: shaky, profile: profile))
+        XCTAssertEqual(capped.preferredKinds.first, .eqBlend)
+        XCTAssertEqual(capped.maxLengthBeats, 8)
+        profile.playbook = [PlaybookEntry(kind: .echoOut, weight: 1.0, minBeats: 8, maxBeats: 16),
+                            PlaybookEntry(kind: .eqBlend, weight: 0.7, minBeats: 8, maxBeats: 32)]
+        let dropped = AIDJTransitionAdvisor.deterministicAdvice(context: ctx(out: shaky, inc: shaky, profile: profile))
+        XCTAssertEqual(dropped.preferredKinds, [.echoOut])
+        XCTAssertEqual(dropped.maxLengthBeats, 16)
+    }
+
     func testAnEmptyPlaybookStillAdvisesSomethingMusical() {
         var empty = planProfile
         empty.playbook = []
