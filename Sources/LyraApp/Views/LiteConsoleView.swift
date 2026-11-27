@@ -42,6 +42,11 @@ public struct LiteConsoleView: View {
                     topBar(isNarrow: proxy.size.width < 1480)
                         .layoutPriority(2)
 
+                    // Centre the decks + Up next block in tall windows instead of leaving one empty band.
+                    if !viewModel.isLibraryExpanded {
+                        Spacer(minLength: 0)
+                    }
+
                     HStack(alignment: .top, spacing: 14) {
                         LiteDeckCard(deck: .a, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
@@ -322,7 +327,7 @@ private struct LiteDeckCard: View {
         let bpm = viewModel.effectiveBPM(deck)
         let hasTrack = state.track != nil
         return HStack(spacing: 6) {
-            tempoKey("÷2", .half, current: multiplier)
+            tempoKey("/2", .half, current: multiplier)
                 .disabled(!hasTrack)
 
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -338,7 +343,7 @@ private struct LiteDeckCard: View {
             .padding(.horizontal, 12)
             .frame(height: 40)
             .hardwarePill(tint: nil, interactive: false)
-            .help("Tempo of this song. If it reads half or double, tap ÷2 or ×2. Lyra remembers it for this song.")
+            .help("Tempo of this song. If it reads half or double, tap /2 or ×2. Lyra remembers it for this song.")
 
             tempoKey("×2", .double, current: multiplier)
                 .disabled(!hasTrack)

@@ -539,7 +539,7 @@ public struct DeckView: View {
         let keyWidth: CGFloat = isCompact ? 20 : 22
         let hasTrack = state.track != nil
         return HStack(spacing: isCompact ? 1 : 2) {
-            tempoFixKey(title: "÷2", doubling: false, isOn: state.tempoMultiplier == 0.5, width: keyWidth,
+            tempoFixKey(title: "/2", doubling: false, isOn: state.tempoMultiplier == 0.5, width: keyWidth,
                         help: "Tempo detected at double speed: halve it (remembered for this track)")
             tempoFixKey(title: "×2", doubling: true, isOn: state.tempoMultiplier == 2, width: keyWidth,
                         help: "Tempo detected at half speed: double it (remembered for this track)")

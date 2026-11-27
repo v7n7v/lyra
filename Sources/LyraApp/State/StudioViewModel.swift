@@ -88,6 +88,7 @@ public struct DeckUIState: Equatable {
             && lhs.localOverview?.path == rhs.localOverview?.path
             && lhs.localOverview?.duration == rhs.localOverview?.duration
             && lhs.learnedWaveform == rhs.learnedWaveform
+            && lhs.tempoMultiplier == rhs.tempoMultiplier
             && lhs.hotCues == rhs.hotCues
             && lhs.manualBPM == rhs.manualBPM
             && lhs.isAgentConnected == rhs.isAgentConnected
@@ -143,6 +144,8 @@ public final class StudioViewModel: ObservableObject {
     let engine = DualDeckAudioEngine()
     let cueStore = CueStore()
     private let settingsStore = StudioSettingsStore()
+    /// Dev hook only (LYRA_QA_INTERFACE_MODE): layout QA runs never write the user's settings file.
+    private var settingsPersistenceDisabled = false
 
     // Autopilot (Phase B). `autopilot.host` is set by the AutopilotDeckHost conformance (B4).
     public let queue = QueueModel(storageURL: LyraPaths.applicationSupport.appendingPathComponent("queue.json"))
@@ -209,6 +212,15 @@ public final class StudioViewModel: ObservableObject {
 
     public init() {
         self.settings = settingsStore.load()
+        #if DEBUG || LYRA_DEV_HOOKS
+        // LYRA_QA_INTERFACE_MODE=lite|advanced|fresh shows that console (fresh = the first-launch choice)
+        // for layout QA, in memory only: settings are never saved during such a run.
+        if let qa = ProcessInfo.processInfo.environment["LYRA_QA_INTERFACE_MODE"] {
+            settingsPersistenceDisabled = true
+            settings.interfaceMode = qa == "lite" ? .lite : .advanced
+            settings.interfaceModeChosen = qa != "fresh"
+        }
+        #endif
         midiController.onControlChange = { [weak self] target, value in
             Task { @MainActor [weak self] in
                 self?.handleMIDIControl(target, value: value)
@@ -909,7 +921,7 @@ public final class StudioViewModel: ObservableObject {
             }
             settings.favoriteFXSlots = normalized
         }
-        settingsStore.save(settings)
+        if !settingsPersistenceDisabled { settingsStore.save(settings) }
     }
 
     public func setFXSlot(index: Int, mode: DeckFXMode) {

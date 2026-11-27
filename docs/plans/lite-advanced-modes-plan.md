@@ -1,6 +1,6 @@
 # Lite and Advanced modes, and what to add or remove (plan)
 
-Status: proposal, 2026-11-26. Inputs: four web research passes (djay Pro and consumer auto-mix; VirtualDJ, rekordbox, Serato; Traktor, Mixxx, Engine DJ and real-time beat tracking; AI-DJ apps and user needs), Lyra's live sessions, and the current code. Research items the passes could not verify are marked *(unverified)*.
+Status: M1–M6 built 2026-11-26 (Sonnet swarm, each package approved by an Opus critic; merged with 461 tests passing). Live checks with real music still to do. M7–M9 not started. Originally a proposal, 2026-11-26. Inputs: four web research passes (djay Pro and consumer auto-mix; VirtualDJ, rekordbox, Serato; Traktor, Mixxx, Engine DJ and real-time beat tracking; AI-DJ apps and user needs), Lyra's live sessions, and the current code. Research items the passes could not verify are marked *(unverified)*.
 
 ## 1. The short answers
 
