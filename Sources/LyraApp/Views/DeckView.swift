@@ -945,9 +945,10 @@ public struct DeckView: View {
                 }
             }
             .frame(height: 112)
-            // The XY pad has no deck of its own in the anchor list: Deck A's lower strip stands for it.
-            .tutorialAnchorIf(deck == .a, .xyPad)
         }
+        // The XY pad has no deck of its own in the anchor list: Deck A's whole lower section stands for it,
+        // including the "FX | XY Pad" switch the learner presses to reveal the pad.
+        .tutorialAnchorIf(deck == .a, .xyPad)
     }
 
     private var fxRackStrip: some View {
@@ -1805,6 +1806,6 @@ private final class HardwarePitchSliderNSView: NSView {
 private extension View {
     /// `.tutorialAnchor(_:)` for one of several identical views (e.g. only Deck A's): publishes nothing otherwise.
     func tutorialAnchorIf(_ condition: Bool, _ anchor: TutorialAnchor) -> some View {
-        anchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { condition ? [anchor: $0] : [:] }
+        transformAnchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { if condition { $0[anchor] = $1 } }
     }
 }

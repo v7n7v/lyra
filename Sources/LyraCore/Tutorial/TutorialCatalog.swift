@@ -59,6 +59,13 @@ extension TutorialCatalog {
     /// `bothDecks` plus EQ flat, filter off, FX off and faders up (Advanced only).
     static let bothDecksAdvanced: [TutorialAction] = bothDecks + [.resetMixer]
 
+    /// Puts all five samples in Local Files (loading a sample adds it to the library), leaving Starting Over on
+    /// Deck A and Flying Temple on Deck B, paused. For steps whose "Try it" needs songs in the list: on a fresh
+    /// install Local Files is empty.
+    static let samplesInLocalFiles: [TutorialAction] = [.pause(.a), .pause(.b)] + [gloryDays, ascend, lostUtopia, startingOver]
+        .map { TutorialAction.loadSample(sampleID: $0, deck: .a, autoPlay: false) }
+        + [.loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false)]
+
     /// Deck A playing mid-song, Deck B loaded and waiting: what Mix now needs (heard from the start).
     static let mixNowSetup: [TutorialAction] = [.setAutopilot(false)] + deckAOnly + [
         .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
@@ -77,7 +84,7 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "hello", title: "Welcome to Lyra",
-                body: "Lyra plays songs and mixes them like a DJ. You can mix by hand, or let Lyra do it for you. This tutorial uses free sample songs, so your own music is never touched.",
+                body: "Lyra plays songs and mixes them like a DJ. You can mix by hand, or let Lyra do it for you. This tutorial uses free sample songs, so you don't need any music of your own.",
                 demo: [
                     .caption("Lyra is a DJ app: it plays and mixes songs"),
                     .wait(seconds: 3),
@@ -186,9 +193,9 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "local-files", title: "Local Files",
-                body: "Local Files lists the songs on your Mac. Use Add Files, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.",
+                body: "Local Files lists the songs on your Mac; the five sample songs are already here. Use Add Files, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.",
                 anchor: .localFiles,
-                setup: [.setCrateOpen(true), .selectCrateTab(.localFiles)],
+                setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
                     .spotlight(.localFiles),
                     .caption("Add Files, or drop songs onto this list"),
@@ -198,7 +205,7 @@ extension TutorialCatalog {
                 id: "load", title: "Load a song onto a deck",
                 body: "Each song has a Deck A and a Deck B button. Press one to load the song there.",
                 anchor: .localFiles,
-                setup: [.setCrateOpen(true), .selectCrateTab(.localFiles)],
+                setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
                     .caption("Loading Starting Over onto Deck A"),
                     .loadSample(sampleID: startingOver, deck: .a, autoPlay: false),
@@ -207,7 +214,7 @@ extension TutorialCatalog {
                     .loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.loaded, instruction: "Press Deck A or Deck B on any song")),
+                goal: TutorialGoal(.loaded, instruction: "Press Deck A or Deck B on any song in the list")),
             TutorialStep(
                 id: "history", title: "History",
                 body: "History lists songs you played, newest first. You can load any of them again with the same deck buttons.",

@@ -26,7 +26,7 @@ extension TutorialCatalog {
                 id: "queue", title: "Add songs to the queue",
                 body: "The queue is your playlist. Press the add-to-queue button (a list with a plus) on a song in Local Files, and Autopilot plays the queue in order.",
                 anchor: .localFiles,
-                setup: [.setCrateOpen(true), .selectCrateTab(.localFiles)],
+                setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
                     .caption("Adding three sample songs to the queue"),
                     .queueSamples([lostUtopia, ascend, flyingTemple]),
@@ -83,7 +83,7 @@ extension TutorialCatalog {
                     .caption("Stopping Autopilot"),
                     .setAutopilot(false),
                     .wait(seconds: 3),
-                    .caption("The song keeps playing; I will pause it now"),
+                    .caption("The song keeps playing until you pause it"),
                     .pause(.a),
                     .pause(.b),
                     .glideCrossfader(to: -1, seconds: 0.5),
@@ -236,7 +236,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "why", title: "Why it matters",
-                body: "Autopilot and Sync use this number to line songs up. A right reading means cleaner blends.",
+                body: "Autopilot uses this number to line songs up. A right reading means cleaner blends.",
                 anchor: .liteTempoFix(.a),
                 demo: [
                     .spotlight(.liteTempoFix(.a)),
@@ -286,6 +286,9 @@ extension TutorialCatalog {
                 id: "slide", title: "Slide from A to B",
                 body: "Drag the crossfader slowly to the right. Deck A fades out while Deck B fades in.",
                 anchor: .liteCrossfader,
+                // Both decks playing (no seek: a song already playing keeps going), crossfader on Deck A, so the
+                // slide is heard even if the learner started only one deck in the previous step.
+                setup: [.glideCrossfader(to: -1, seconds: 0.3), .play(.a), .play(.b)],
                 demo: [
                     .spotlight(.liteCrossfader),
                     .caption("Sliding right: Deck B comes in"),

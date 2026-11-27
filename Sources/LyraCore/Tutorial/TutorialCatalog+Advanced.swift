@@ -348,7 +348,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "eq", title: "Tone controls (EQ)",
-                body: "EQ means three tone knobs: bass, mids and treble. Turning one down removes that part of the sound, and the middle position is flat.",
+                body: "EQ means three tone knobs: LOW (bass), MID and HI (treble). Turning one down removes that part of the sound; the middle position is flat.",
                 anchor: .mixerEQ(.a),
                 setup: mixerSongs,
                 demo: [
@@ -397,7 +397,7 @@ extension TutorialCatalog {
                     .pause(.b),
                     .resetMixer,
                 ],
-                goal: TutorialGoal(.eqChanged, deck: .b, instruction: "Turn Deck B's bass knob down")),
+                goal: TutorialGoal(.eqChanged, deck: .b, instruction: "Turn Deck B's LOW knob down")),
             TutorialStep(
                 id: "filter", title: "The filter sweep",
                 body: "The filter hides part of the sound. Turn it left to hide the highs, so the song sounds muffled, or right to hide the bass. The middle is off.",
@@ -474,13 +474,13 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "rack", title: "The effects rack",
-                body: "Each deck has four quick effect slots. Press one to switch that effect on. Right-click a slot to swap it for any of the 20 effects.",
+                body: "Each deck has four effect slots. Press one to pick an effect, then press FX ON to hear it. Right-click a slot to swap in any of the 20 effects.",
                 anchor: .deckFX(.a),
                 setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
-                    .caption("Choosing the first effect slot"),
+                    .caption("Picking the first slot, then FX ON"),
                     .selectFX(.a, slot: 0),
                     .glideFXWet(.a, to: 0.6, seconds: 1),
                     .wait(seconds: 5),
@@ -488,10 +488,10 @@ extension TutorialCatalog {
                     .glideFXWet(.a, to: 0, seconds: 1),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Press an effect slot on Deck A")),
+                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Pick an effect slot on Deck A, then press FX ON")),
             TutorialStep(
                 id: "wet", title: "How much effect",
-                body: "The amount sets how much effect you hear. At zero you hear only the song. Higher adds more effect on top.",
+                body: "The WET knob sets how much effect you hear. At zero you hear only the song; turn it up for more.",
                 anchor: .deckFX(.a),
                 setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
@@ -508,13 +508,15 @@ extension TutorialCatalog {
                     .glideFXWet(.a, to: 0, seconds: 1.5),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.fxChanged, instruction: "Change an effect's amount")),
+                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Turn the WET knob on Deck A")),
             TutorialStep(
                 id: "xy-pad", title: "The XY pad",
-                body: "The XY pad changes two things at once. Drag across it to sweep the filter, and drag up and down to add more or less effect.",
+                body: "Press XY Pad above the effects to swap the rack for the pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
                 anchor: .xyPad,
                 demo: [
                     .spotlight(.xyPad),
+                    .caption("Press XY Pad to show the pad"),
+                    .wait(seconds: 2),
                     .caption("Left and right sweep the filter"),
                     .wait(seconds: 3),
                     .caption("Up and down change the amount of effect"),
@@ -522,19 +524,19 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "stunts", title: "One-tap stunts",
-                body: "Stunts are one-tap moves that put everything back by themselves. Bass Drop cuts the bass and slams it back, Echo Freeze floats an echo, Vinyl Brake stops the song like a turntable.",
+                body: "Stunts are one-tap moves that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song like a turntable.",
                 anchor: .performanceBar,
                 setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
-                    .caption("Bass Drop: the bass leaves, then slams back"),
+                    .caption("Drop: the bass leaves, then slams back"),
                     .stunt(.a, .bassDrop),
                     .wait(seconds: 5),
-                    .caption("Echo Freeze: the sound floats on an echo"),
+                    .caption("Echo: the sound floats on an echo"),
                     .stunt(.a, .echoFreeze),
                     .wait(seconds: 4),
-                    .caption("Vinyl Brake: the song slows to a stop"),
+                    .caption("Brake: the song slows to a stop"),
                     .stunt(.a, .vinylBrake),
                     .wait(seconds: 3),
                     .pause(.a),
@@ -688,12 +690,13 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "queue", title: "Your set list",
-                body: "The Queue tab is your set list, the songs that will play, in order. Drag a song to move it, or press Delete to remove it.",
-                anchor: .queueList,
-                setup: [.setCrateOpen(true), .selectCrateTab(.queue)],
+                body: "Your set list is the Queue tab: the songs that will play, in order. Add songs with the add-to-queue button in Local Files, drag to reorder, or press Delete to remove one.",
+                anchor: .localFiles,
+                setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
                     .caption("Adding three sample songs to the set list"),
                     .queueSamples([ascend, gloryDays, lostUtopia]),
+                    .selectCrateTab(.queue),
                     .spotlight(.queueList),
                     .caption("They will play in this order"),
                     .wait(seconds: 4),

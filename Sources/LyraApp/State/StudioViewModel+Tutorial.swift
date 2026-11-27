@@ -52,7 +52,10 @@ final class TutorialRuntime {
 
     var snapshot: TutorialSettingsSnapshot?
     var modeChangedByTutorial = false
-    var autopilotStartedByTutorial = false
+    /// Whether Autopilot was on when the lesson started, and whether the tutorial switched it since: the
+    /// restore puts the learner's own state back (on or off), and only if a lesson touched it.
+    var autopilotWasOn = false
+    var autopilotTouchedByTutorial = false
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
 
@@ -228,7 +231,11 @@ extension StudioViewModel {
         let running = state.tutorialIsRunning
         runtime.listening = running
         if running {
-            if runtime.snapshot == nil { runtime.snapshot = tutorialSnapshot() }
+            if runtime.snapshot == nil {
+                runtime.snapshot = tutorialSnapshot()
+                runtime.autopilotWasOn = autopilotIsEnabled
+                runtime.autopilotTouchedByTutorial = false
+            }
         } else if let snapshot = runtime.snapshot {
             runtime.snapshot = nil
             restoreAfterTutorial(snapshot)
@@ -255,9 +262,9 @@ extension StudioViewModel {
         runtime.performing += 1
         defer { runtime.performing -= 1 }
 
-        if runtime.autopilotStartedByTutorial {
-            runtime.autopilotStartedByTutorial = false
-            if autopilotIsEnabled { toggleAutopilot() }
+        if runtime.autopilotTouchedByTutorial {
+            runtime.autopilotTouchedByTutorial = false
+            if autopilotIsEnabled != runtime.autopilotWasOn { toggleAutopilot() }
         }
         updateAutopilotSettings {
             $0.style = snapshot.style
@@ -473,7 +480,7 @@ extension StudioViewModel: TutorialActionPerformer {
         case .setAutopilot(let on):
             if autopilotIsEnabled != on {
                 toggleAutopilot()
-                runtime.autopilotStartedByTutorial = on
+                runtime.autopilotTouchedByTutorial = true
             }
         case .mixNow:
             mixNow()

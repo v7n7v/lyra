@@ -94,7 +94,6 @@ private struct TutorialStepCard: View {
             buttons
         }
         .padding(14)
-        .background(nextShortcut)
     }
 
     // MARK: Header
@@ -195,18 +194,6 @@ private struct TutorialStepCard: View {
                 prominent: goalMet || step.goal == nil || tour
             ) { session.next() }
         }
-    }
-
-    /// Return = Next while a step is showing, unless the learner is typing in a text field.
-    private var nextShortcut: some View {
-        Button("") {
-            guard !ConsoleShortcutButtons.isTypingInTextInput else { return }
-            session.next()
-        }
-        .keyboardShortcut(.return, modifiers: [])
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 }
 

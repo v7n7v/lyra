@@ -14,7 +14,7 @@ cd "$ROOT_DIR"
 LYRA_UNIVERSAL=1 SIGN_IDENTITY=- LYRA_VERSION="$VERSION" ./Scripts/bundle_app.sh release
 
 # The Learn Lyra sample songs must be inside the app (bundle_app.sh copies them): refuse to ship without them.
-SAMPLE_COUNT="$(find Lyra.app/Contents/Resources/Samples -name '*.m4a' 2>/dev/null | wc -l | tr -d ' ')"
+SAMPLE_COUNT="$( (find Lyra.app/Contents/Resources/Samples -name '*.m4a' 2>/dev/null || true) | wc -l | tr -d ' ')"
 if [[ "$SAMPLE_COUNT" -lt 1 ]]; then
     echo "error: Lyra.app has no sample songs in Contents/Resources/Samples (run Scripts/fetch_samples.sh)" >&2
     exit 1

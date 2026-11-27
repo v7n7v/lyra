@@ -222,6 +222,52 @@ final class TutorialCatalogTests: XCTestCase {
         XCTAssertTrue(keep.body.contains("History and Local Files"))
     }
 
+    func testEffectsCardsNameTheRealControls() {
+        // A slot only picks an effect; FX ON switches it on, and the knob is labelled WET.
+        let effects = TutorialCatalog.lesson(id: "adv-effects")!
+        let rack = effects.steps.first { $0.id == "rack" }!
+        XCTAssertTrue(rack.body.contains("FX ON"))
+        XCTAssertTrue(rack.demo.contains { if case .caption(let c) = $0 { return c.contains("FX ON") }; return false })
+        let wet = effects.steps.first { $0.id == "wet" }!
+        XCTAssertTrue(wet.body.contains("WET"))
+        XCTAssertTrue(wet.goal?.instruction.contains("WET") ?? false)
+        let pad = effects.steps.first { $0.id == "xy-pad" }!
+        XCTAssertTrue(pad.body.contains("XY Pad"), "the pad is behind the FX | XY Pad switch")
+    }
+
+    func testListGoalsHaveSongsInTheListFromTheirOwnSetup() {
+        // On a fresh install Local Files is empty: a goal that needs a song in the list loads the samples
+        // (which adds them to Local Files) in its own setup.
+        var checked = 0
+        for (lesson, step) in allSteps() {
+            guard let goal = step.goal, goal.kind == .loaded || goal.kind == .queued else { continue }
+            checked += 1
+            let loadsSample = step.setup.contains { if case .loadSample = $0 { return true }; return false }
+            XCTAssertTrue(loadsSample, "\(lesson.id)/\(step.id): the list may be empty")
+            XCTAssertTrue(step.setup.contains(.selectCrateTab(.localFiles)), "\(lesson.id)/\(step.id): show the list")
+        }
+        XCTAssertGreaterThanOrEqual(checked, 3)
+    }
+
+    func testDemosThatSlideToDeckBHaveDeckBPlaying() {
+        // Sliding the crossfader to B is silent unless Deck B plays (in the setup or earlier in the demo).
+        for (lesson, step) in allSteps() {
+            var bPlaying = step.setup.contains(.play(.b)) || step.setup.contains {
+                if case .loadSample(_, .b, true) = $0 { return true }; return false
+            }
+            for action in step.demo {
+                if action == .play(.b) { bPlaying = true }
+                if case .loadSample(_, .b, true) = action { bPlaying = true }
+                if case .mixNow = action { break }
+                if case .setAutopilot(true) = action { break }
+                if case .glideCrossfader(let to, _) = action, to > 0.5 {
+                    XCTAssertTrue(bPlaying, "\(lesson.id)/\(step.id): slides to Deck B but Deck B isn't playing")
+                    break
+                }
+            }
+        }
+    }
+
     func testAdvancedLessonsNeverMentionAStartButtonForAutopilot() {
         // The Advanced console turns Autopilot on and off with the AUTO keycap; "Start" exists only on Lite.
         for (lesson, step) in allSteps() where lesson.console == .advanced {
