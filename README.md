@@ -57,6 +57,12 @@ It is built natively for macOS in Swift with a real-time audio engine and Core A
   <img src="docs/images/lyra-deck-mixer.png" width="820" alt="Deck and mixer close-up: hot cues, effects and LED-lit hardware controls">
 </p>
 
+## Learn Lyra
+
+New to DJing? Lyra teaches itself. Press **Learn** in the top bar (or **Help ▸ Learn Lyra**) and pick a lesson. Every step explains a control, lights it up on the real console, and offers two things: **Show me**, where Lyra performs the feature itself with real audio from bundled sample songs, and **Try it**, where you do it and Lyra notices. **Watch the tour** plays every demo in order, hands-free, in either console.
+
+The [step-by-step guide with pictures](docs/tutorial/README.md) is generated from the same tour. The sample songs are CC0 by Tricks & Traps ([credits](Assets/Samples/CREDITS.md)).
+
 ## Download and install
 
 1. Download `Lyra-<version>-macOS.zip` from the [latest release](https://github.com/v7n7v/lyra/releases/latest) and unzip it.

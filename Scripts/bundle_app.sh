@@ -12,6 +12,7 @@
 #   LYRA_UNIVERSAL  1 = build a universal (arm64 + x86_64) binary
 #   LYRA_DEV_HOOKS  1 = compile the test hooks (LYRA_AUTOLOAD_A/B, LYRA_DEMO, …) into
 #                   an optimized build for local performance testing. Never set for releases.
+#                   (Scripts/tutorial_showcase.sh uses it for the LYRA_TUTORIAL_* hooks.)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +54,18 @@ if [[ -f "$ROOT_DIR/Assets/AppIconSource.png" ]]; then
     done
     iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
     rm -rf "$ICON_TMP"
+fi
+
+# Learn Lyra sample songs (CC0, see Assets/Samples/CREDITS.md): Contents/Resources/Samples/<name>.m4a.
+# The tutorial reads them from there (Bundle.main.resourceURL/Samples). Copied before signing, so the
+# signature seals them. Re-create the files with Scripts/fetch_samples.sh.
+SAMPLES_SRC="$ROOT_DIR/Assets/Samples"
+if compgen -G "$SAMPLES_SRC/*.m4a" > /dev/null; then
+    mkdir -p "$APP_DIR/Contents/Resources/Samples"
+    cp "$SAMPLES_SRC"/*.m4a "$APP_DIR/Contents/Resources/Samples/"
+    cp "$SAMPLES_SRC/CREDITS.md" "$APP_DIR/Contents/Resources/Samples/"
+else
+    echo "⚠️  No sample songs in Assets/Samples: Learn Lyra will have nothing to play (run Scripts/fetch_samples.sh)."
 fi
 
 # Bundle identifiers keep the app's original "com.glassdeck" prefix so existing

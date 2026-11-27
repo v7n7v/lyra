@@ -435,6 +435,7 @@ public final class StudioViewModel: ObservableObject {
                 self.mixNow()
             }
         }
+        installTutorialShowcaseIfRequested(environment: env)   // LYRA_TUTORIAL_* (see +TutorialShowcase)
         if env["LYRA_AUTOPLAY"] != nil {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(7))
