@@ -85,6 +85,27 @@ public enum ResolverRules {
         return candidate(from: best.row, query: query)
     }
 
+    /// The resolver's decision: needs no genre flag from the session.
+    ///
+    /// Pass 1 uses `contextGeEz` (or Ethiopic script in the query). When that finds nothing and pass 1 was not
+    /// already Ethiopian-aware, pass 2 retries with Ge'ez/transliteration matching, but only on rows whose artist
+    /// matches strongly (every query artist word, spelling variants allowed), so Latin transliterations such as
+    /// "Tizita" by "Aster Aweke" against "Tezeta" by "Aster Awekey" resolve while unrelated songs stay rejected.
+    public static func resolve(rows: [SearchRow], query: SongQuery, contextGeEz: Bool) -> TrackCandidate? {
+        let first = contextGeEz || ResolverText.containsEthiopic(query.title + " " + query.artist)
+        if let found = pick(rows: rows, query: query, matchesGeEz: first) { return found }
+        guard !first else { return nil }
+        let artistTokens = ResolverText.tokens(query.artist)
+        guard !artistTokens.isEmpty else { return nil }
+        let strong = rows.filter { row in
+            var pool = ResolverText.tokens(row.artist)
+            if row.shelf == .videos { pool += ResolverText.tokens(row.title) }
+            return artistMatch(query: artistTokens, pool: pool, rowArtistTokens: ResolverText.tokens(row.artist), fuzzy: true).strong
+        }
+        guard !strong.isEmpty else { return nil }
+        return pick(rows: strong, query: query, matchesGeEz: true)
+    }
+
     /// Shelf order: Songs, then a top result that is a song, then videos. Other shelves are never used.
     private static func priority(of shelf: SearchRow.Shelf) -> Int? {
         switch shelf {

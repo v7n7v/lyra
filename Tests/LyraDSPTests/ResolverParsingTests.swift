@@ -353,6 +353,40 @@ final class ResolverParsingTests: XCTestCase {
         XCTAssertEqual(ResolverText.translitKey("tezeta"), ResolverText.translitKey("tizita"))
     }
 
+    // The resolver's decision function runs without any genre flag from the session.
+    private func decide(_ rows: [SearchRow], title: String, artist: String, context: Bool = false) -> TrackCandidate? {
+        ResolverRules.resolve(rows: rows, query: SongQuery(title: title, artist: artist, yearHint: nil), contextGeEz: context)
+    }
+
+    func testResolveHandlesLatinTransliterationWithoutAnyContextFlag() {
+        XCTAssertEqual(decide([row(1, "Tezeta", "Aster Awekey")], title: "Tizita", artist: "Aster Aweke")?.videoID, id(1))
+        XCTAssertEqual(decide([row(2, "Yene Habesha", "Tilahun Gesese")], title: "Yene Habesha", artist: "Tilahun Gessesse")?.videoID, id(2))
+        XCTAssertEqual(decide([row(3, "Ere Mela Mela", "Mahmud Ahmed")], title: "Ere Mela Mela", artist: "Mahmoud Ahmed")?.videoID, id(3))
+    }
+
+    func testResolveHandlesGeezTitleRowForLatinQueryWithoutAnyContextFlag() {
+        XCTAssertEqual(decide([row(1, "ትዝታ", "Tilahun Gessesse")], title: "Tizita", artist: "Tilahun Gessesse")?.videoID, id(1))
+        // Still needs the artist.
+        XCTAssertNil(decide([row(1, "ትዝታ", "Mahmoud Ahmed")], title: "Tizita", artist: "Tilahun Gessesse"))
+        XCTAssertNil(decide([row(1, "ትዝታ", "Tilahun Kebede")], title: "Tizita", artist: "Tilahun Gessesse"))
+    }
+
+    func testResolveFallbackStaysStrictForOtherMusic() {
+        // Fuzzy matching is only a second chance and never accepts a partial or unrelated artist.
+        XCTAssertNil(decide([row(1, "Tezeta", "Teddy Afro")], title: "Tizita", artist: "Aster Aweke"))
+        XCTAssertNil(decide([row(1, "Blinding Light", "The Weekend Band")], title: "Save Your Tears", artist: "The Weeknd"))
+        // No artist in the query: nothing to verify, so no second (fuzzy) pass either.
+        XCTAssertNil(decide([row(1, "Tezeta", "Aster Awekey")], title: "Tizita", artist: ""))
+        XCTAssertNil(decide([], title: "Tizita", artist: "Aster Aweke"))
+        // The normal pass is unchanged.
+        XCTAssertEqual(decide([row(1, "Blinding Lights", "The Weeknd")], title: "Blinding Lights", artist: "The Weeknd")?.videoID, id(1))
+    }
+
+    func testResolveHonoursContextFlagAndEthiopicQuery() {
+        XCTAssertEqual(decide([row(1, "Tezeta", "Aster Awekey")], title: "Tizita", artist: "Aster Aweke", context: true)?.videoID, id(1))
+        XCTAssertEqual(decide([row(1, "ትዝታ", "ጥላሁን ገሰሰ")], title: "ትዝታ", artist: "ጥላሁን ገሰሰ")?.videoID, id(1))
+    }
+
     func testEthiopianVersionWordsStillApply() {
         XCTAssertNil(pick([row(1, "ትዝታ live", "Tilahun Gessesse")], title: "Tizita", artist: "Tilahun Gessesse", geez: true))
     }

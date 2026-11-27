@@ -16,8 +16,9 @@ import LyraCore
 /// key exists, `search.list` is tried (at most 50 times a day).
 @MainActor
 final class YouTubeMusicResolver: SongResolving {
-    /// Set by the AI DJ session for Ethiopian sets: accepts Ge'ez-script titles and spelling variants.
-    /// A query written in Ethiopic script turns this on by itself.
+    /// Optional hook the AI DJ session may set for Ethiopian sets: Ge'ez matching is then used on the first
+    /// pass. Not required: `ResolverRules.resolve` retries with Ge'ez/transliteration matching (strong artist
+    /// match only) when the plain pass finds nothing. While set, a cached "not found" is not trusted.
     var isEthiopianContext = false
 
     static let minimumGap: TimeInterval = 0.8
@@ -57,8 +58,8 @@ final class YouTubeMusicResolver: SongResolving {
 
         switch cache.lookup(clean) {
         case .found(let candidate): return candidate
-        case .notFound: return nil
-        case .miss: break
+        case .notFound where !isEthiopianContext: return nil
+        case .notFound, .miss: break
         }
 
         await acquire()
@@ -68,8 +69,8 @@ final class YouTubeMusicResolver: SongResolving {
         // A search that ran while this call waited may have answered the same query.
         switch cache.lookup(clean) {
         case .found(let candidate): return candidate
-        case .notFound: return nil
-        case .miss: break
+        case .notFound where !isEthiopianContext: return nil
+        case .notFound, .miss: break
         }
 
         idleTask?.cancel()
@@ -77,7 +78,7 @@ final class YouTubeMusicResolver: SongResolving {
         if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         try Task.checkCancellation()
 
-        let geez = isEthiopianContext || ResolverText.containsEthiopic(title + artist)
+        let geez = isEthiopianContext
         let searchText = [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
 
         let outcome = await searchPage(text: searchText)
@@ -90,7 +91,7 @@ final class YouTubeMusicResolver: SongResolving {
         switch outcome {
         case .rows(let rows):
             rowsSeen = true
-            pick = ResolverRules.pick(rows: rows, query: clean, matchesGeEz: geez)
+            pick = ResolverRules.resolve(rows: rows, query: clean, contextGeEz: geez)
         case .noResults:
             rowsSeen = true
         case .failed:
@@ -136,7 +137,8 @@ final class YouTubeMusicResolver: SongResolving {
     private func searchPage(text: String) async -> PageOutcome {
         guard let url = URL(string: "https://music.youtube.com/search?q=" + ResolverText.encodeQueryValue(text)),
               StreamingService.youtubeMusic.allowsNavigation(to: url) else { return .failed }
-        let host = ensureHost()
+        // No visible app window (the user closed them all): do not keep Lyra alive for a search.
+        guard let host = ensureHost() else { return .failed }
         guard await host.load(url, timeout: Self.navigationBudget) else { return .failed }
 
         var tracker = SearchPollTracker(expectedQuery: text)
@@ -169,14 +171,18 @@ final class YouTubeMusicResolver: SongResolving {
         // The request URL holds the key: it is never logged and a transport error is dropped unread.
         guard let response = try? await transport.send(request), response.status == 200 else { return nil }
         let rows = YouTubeDataAPIClient.parseSearch(response.data)
-        return ResolverRules.pick(rows: rows, query: query, matchesGeEz: geez)
+        return ResolverRules.resolve(rows: rows, query: query, contextGeEz: geez)
     }
 
     // MARK: The hidden web view
 
-    private func ensureHost() -> SearchHost {
+    private func ensureHost() -> SearchHost? {
         if let host { return host }
-        let created = SearchHost { [weak self] in self?.host = nil }
+        guard SearchHost.hasVisibleAppWindow(excluding: nil) else { return nil }
+        let created = SearchHost { [weak self] in
+            self?.host?.tearDown()
+            self?.host = nil
+        }
         host = created
         return created
     }
@@ -199,7 +205,17 @@ private final class SearchHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var window: NSWindow?
     private var pending: CheckedContinuation<Bool, Never>?
     private var loadGeneration = 0
+    private var currentNavigation: WKNavigation?
+    private var closeObserver: (any NSObjectProtocol)?
     private let onTerminate: () -> Void
+
+    /// True when some ordinary app window (not `excluded`) is on screen or minimised.
+    static func hasVisibleAppWindow(excluding excluded: NSWindow?) -> Bool {
+        NSApp.windows.contains { window in
+            window !== excluded && !(window is NSPanel) && window.level == .normal
+                && window.styleMask.contains(.titled) && (window.isVisible || window.isMiniaturized)
+        }
+    }
 
     init(onTerminate: @escaping () -> Void) {
         self.onTerminate = onTerminate
@@ -227,6 +243,20 @@ private final class SearchHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         window.contentView = webView
         window.orderBack(nil)
         self.window = window
+
+        // The invisible window must never keep Lyra alive: when the last real window closes, drop it.
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+            let closing = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, let mine = self.window, closing !== mine else { return }
+                let others = NSApp.windows.contains { w in
+                    w !== mine && w !== closing && !(w is NSPanel) && w.level == .normal
+                        && w.styleMask.contains(.titled) && (w.isVisible || w.isMiniaturized)
+                }
+                if !others { self.onTerminate() }
+            }
+        }
     }
 
     /// Loads `url`; true once the page finished loading (false on failure or timeout).
@@ -234,7 +264,7 @@ private final class SearchHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         finishPending(false)
         loadGeneration += 1
         let generation = loadGeneration
-        webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: timeout))
+        currentNavigation = webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: timeout))
         return await withCheckedContinuation { continuation in
             pending = continuation
             Task { [weak self] in
@@ -260,6 +290,8 @@ private final class SearchHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func tearDown() {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
         finishPending(false)
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -270,6 +302,7 @@ private final class SearchHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func finishPending(_ value: Bool) {
+        currentNavigation = nil
         guard let continuation = pending else { return }
         pending = nil
         continuation.resume(returning: value)
@@ -292,9 +325,27 @@ private final class SearchHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishPending(true) }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishPending(false) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishPending(false) }
+    // Only the navigation this host started last may complete the pending load: a cancelled or superseded
+    // navigation reports its failure late and must not fail the next search.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === currentNavigation else { return }
+        finishPending(true)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(navigation, error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(navigation, error)
+    }
+
+    private func navigationFailed(_ navigation: WKNavigation?, _ error: Error) {
+        guard navigation === currentNavigation else { return }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
+        finishPending(false)
+    }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         finishPending(false)
