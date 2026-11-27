@@ -322,6 +322,22 @@ public final class TutorialSession: ObservableObject {
     let defaults: UserDefaults
     var demoTask: Task<Void, Never>?
 
+    // Engine bookkeeping (T1, internal; see TutorialSession+Engine.swift).
+    /// The running step-setup task (the demo waits for it).
+    var setupTask: Task<Void, Never>?
+    /// The task that plays a whole tour.
+    var tourTask: Task<Void, Never>?
+    /// The lessons a running tour walks through, in order.
+    var tourLessons: [TutorialLesson] = []
+    /// Bumped whenever work is cancelled or a step is entered, so a stale task can never touch the state.
+    var generation = 0
+    /// True while a step's setup actions are being performed (learner signals the setup itself causes are ignored).
+    var isPerformingSetup = false
+    /// Reading pauses used by the tour. Tests set `.zero`.
+    var pacing = TutorialPacing()
+    /// How the tour and pauses wait. Tests replace it with an immediate one.
+    var sleeper: TutorialSleeper = TutorialSession.realSleeper
+
     public init(lessons: [TutorialLesson] = TutorialCatalog.lessons, defaults: UserDefaults = .standard) {
         self.lessons = lessons
         self.defaults = defaults
@@ -344,20 +360,35 @@ public final class TutorialSession: ObservableObject {
         lessons.filter { $0.console == .both || $0.console.rawValue == console.rawValue }
     }
 
-    // MARK: Navigation (T1 implements)
+    // MARK: Navigation (bodies in TutorialSession+Engine.swift)
 
-    public func openPicker() { state = .picker }
-    public func start(lessonID: String) {}
+    /// Opens the lesson list; anything running stops first.
+    public func openPicker() {
+        cancelWork()
+        state = .picker
+    }
+
+    public func start(lessonID: String) { startLesson(lessonID) }
     /// Plays every step of the console's lessons in order, running each demo, advancing on its own.
-    public func startTour(for console: InterfaceMode) {}
-    public func next() {}
-    public func back() {}
-    public func showMe() {}
-    public func stopDemo() {}
-    public func exit() { state = .idle }
+    public func startTour(for console: InterfaceMode) { startTourEngine(for: console) }
+    public func next() { goNext() }
+    public func back() { goBack() }
+    public func showMe() { playShowMe() }
+    public func stopDemo() { stopDemoEngine() }
+    public func exit() { exitEngine() }
     /// Reports something the learner did; completes a matching "Try it" goal.
-    public func receive(_ signal: TutorialSignal) {}
-    public func resetProgress() {}
+    public func receive(_ signal: TutorialSignal) { receiveEngine(signal) }
 
-    func loadProgress() {}
+    public func resetProgress() {
+        completedLessons = []
+        defaults.removeObject(forKey: Self.progressKey)
+    }
+
+    func loadProgress() {
+        if let ids = defaults.array(forKey: Self.progressKey) as? [String] {
+            completedLessons = Set(ids)
+        } else {
+            completedLessons = []
+        }
+    }
 }
