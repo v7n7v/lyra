@@ -191,6 +191,8 @@ public final class StudioViewModel: ObservableObject {
     var autopilotSavedCurve: CrossfaderCurve?
     /// What the on-screen crossfader and channel faders show while a transition runs (see +TransitionVisual).
     public let transitionVisual = TransitionVisualModel()
+    /// Learn Lyra: lessons, "Show me" demos and progress. The view model performs its actions.
+    public let tutorial = TutorialSession()
     var transitionVisualRecipe: (recipe: TransitionRecipe, outgoing: DeckID)?
     var transitionVisualTimer: Timer?
     var autopilotHostItems: [DeckID: QueueItem] = [:]
@@ -245,6 +247,7 @@ public final class StudioViewModel: ObservableObject {
             settings.interfaceModeChosen = qa != "fresh"
         }
         #endif
+        tutorial.performer = self
         midiController.onControlChange = { [weak self] target, value in
             Task { @MainActor [weak self] in
                 self?.handleMIDIControl(target, value: value)
