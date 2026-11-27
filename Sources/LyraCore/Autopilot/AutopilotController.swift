@@ -464,6 +464,9 @@ public final class AutopilotController: ObservableObject {
         var firstBeat10ms = 0
         var phraseCount = 0
         var duration = 0
+        /// The user's mix points (M7), in centiseconds (-1 = none).
+        var mixIn10ms = -1
+        var mixOut10ms = -1
     }
 
     private struct PlanKey: Equatable {
@@ -476,6 +479,7 @@ public final class AutopilotController: ObservableObject {
         var arc: EnergyArc
         var length: Double
         var sync: Double
+        var tempoMode: AutopilotTempoMode
         var strip: Bool
         var skip: Bool
         var historyCount: Int
@@ -486,6 +490,7 @@ public final class AutopilotController: ObservableObject {
         var arc: EnergyArc
         var length: Double
         var sync: Double
+        var tempoMode: AutopilotTempoMode
     }
 
     private struct Prep {
@@ -1003,7 +1008,8 @@ public final class AutopilotController: ObservableObject {
     // MARK: Plan construction
 
     private func settingsKey() -> SettingsKey {
-        SettingsKey(style: settings.style, arc: settings.arc, length: settings.preferredLengthBeats, sync: settings.localSyncRange)
+        SettingsKey(style: settings.style, arc: settings.arc, length: settings.preferredLengthBeats, sync: settings.localSyncRange,
+                    tempoMode: settings.tempoMode)
     }
 
     private func aKey(_ a: TrackAnalysis?) -> AKey {
@@ -1013,7 +1019,9 @@ public final class AutopilotController: ObservableObject {
                     confidence20: Int(((a.grid?.confidence ?? 0) * 20).rounded()),
                     firstBeat10ms: Int(((a.grid?.firstBeatSeconds ?? 0) * 100).rounded()),
                     phraseCount: a.phrases?.phraseStartBeats.count ?? 0,
-                    duration: Int(a.durationSeconds.rounded()))
+                    duration: Int(a.durationSeconds.rounded()),
+                    mixIn10ms: a.songRange?.mixInSeconds.map { Int(($0 * 100).rounded()) } ?? -1,
+                    mixOut10ms: a.songRange?.mixOutSeconds.map { Int(($0 * 100).rounded()) } ?? -1)
     }
 
     private func makeKey(out: QueueItem, inc: QueueItem, outA: TrackAnalysis?, incA: TrackAnalysis?, rate: Double,
@@ -1021,7 +1029,7 @@ public final class AutopilotController: ObservableObject {
         PlanKey(outgoingID: out.id, incomingID: inc.id, out: aKey(outA), inc: aKey(incA),
                 rate: Int((rate * 1000).rounded()), style: settings.style, arc: settings.arc,
                 length: settings.preferredLengthBeats, sync: bothLocal ? settings.localSyncRange : 0.08,
-                strip: strip, skip: skip, historyCount: history.count)
+                tempoMode: settings.tempoMode, strip: strip, skip: skip, historyCount: history.count)
     }
 
     private func plannerTrack(_ item: QueueItem, analysis a: TrackAnalysis?, duration: Double) -> PlannerTrack {
@@ -1036,7 +1044,10 @@ public final class AutopilotController: ObservableObject {
                           outDuration: Double, incDuration: Double, rate: Double, bothLocal: Bool) -> TransitionPlan {
         var constraints = TransitionConstraints()
         constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
-        constraints.maxLengthBeats = skipRequested ? 16 : max(8, min(32, settings.preferredLengthBeats))
+        // M7: the preference is 8...64 beats; a skip / Mix now ("the next phrase") never exceeds 16.
+        let preferred = max(8, min(64, settings.preferredLengthBeats.isFinite ? settings.preferredLengthBeats : 32))
+        constraints.maxLengthBeats = skipRequested ? min(16, preferred) : preferred
+        constraints.tempoMode = settings.tempoMode
         // Plan §4: one stream per account (Spotify, Apple Music): the pair must never overlap. The selector then
         // allows only a quick cut or an echo out, with no pre-roll and no beat-matching into the stream.
         let noOverlap = Self.isNoOverlapPair(out, inc)

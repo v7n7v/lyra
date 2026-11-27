@@ -63,11 +63,35 @@ public final class AnalysisService: AutopilotAnalysisProviding {
 
     // MARK: - AutopilotAnalysisProviding
 
-    /// Every read below returns the analysis with the user's half/double-time correction applied
-    /// (M1, `CueStore.tempoMultiplier`). The STORED analysis and everything compared with it (live
-    /// confidence, contradiction, hysteresis) stays raw; only the value handed out is scaled.
+    /// Every read below returns the analysis as the user reads the track (M1, M7): the half/double-time
+    /// correction (`CueStore.tempoMultiplier`) or, when the user set an exact tempo, that override
+    /// (`CueStore.bpmOverride`, absolute: the multiplier is not applied on top), plus the user's mix points
+    /// (`songRange`). The STORED analysis and everything compared with it (live confidence, contradiction,
+    /// hysteresis) stays raw; only the value handed out is adjusted.
     private func corrected(_ analysis: TrackAnalysis?, for item: QueueItem) -> TrackAnalysis? {
-        analysis?.applyingTempoMultiplier(cueStore.tempoMultiplier(for: item.trackID))
+        var out: TrackAnalysis?
+        if let override = cueStore.bpmOverride(for: item.trackID) {
+            out = analysis?.applyingBPMOverride(override)
+        } else {
+            out = analysis?.applyingTempoMultiplier(cueStore.tempoMultiplier(for: item.trackID))
+        }
+        return attachingSongRange(out, for: item)
+    }
+
+    /// Fills `songRange` from the track memory: the user's mix-in / mix-out, and, when no mix-in is set, the
+    /// lowest-numbered hot cue in the first half of the track as a mix-in hint (plan 1). A stream with no
+    /// analysis at all gets a duration-only one carrying the range so its mix points still apply (a local file
+    /// without one must stay nil: that is how the autopilot knows to analyse it).
+    private func attachingSongRange(_ analysis: TrackAnalysis?, for item: QueueItem) -> TrackAnalysis? {
+        let memory = cueStore.memory(for: item.trackID)
+        let duration = (analysis?.durationSeconds ?? 0) > 0 ? analysis!.durationSeconds : (item.durationSeconds ?? 0)
+        let range = SongRange.resolved(explicit: memory?.songRange, hotCues: memory.map { Array($0.hotCues.values) } ?? [], durationSeconds: duration)
+        var out = analysis
+        if out == nil, !item.source.isLocal, range != nil {
+            out = TrackAnalysis(source: .manual, durationSeconds: duration)
+        }
+        out?.songRange = range
+        return out
     }
 
     public func cachedAnalysis(for item: QueueItem) -> TrackAnalysis? {
