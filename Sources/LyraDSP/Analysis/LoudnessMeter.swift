@@ -8,6 +8,9 @@ import LyraCore
 /// (L and R both weight 1.0), absolute gate at -70 LUFS, relative gate 10 LU below
 /// the absolute-gated mean. Sample peak is reported in dBFS.
 ///
+/// Alongside loudness it finds the track's audible range (M6, silence trim): the first and last moment
+/// the louder channel's 50 ms RMS is above -60 dBFS, ignoring isolated blips shorter than 100 ms.
+///
 /// Level reference (useful when writing tests): a full-scale 1 kHz sine in ONE
 /// channel measures -3.01 LUFS; the same sine in both channels (L = R) measures
 /// 0 LUFS, because BS.1770 sums the channel powers.
@@ -36,10 +39,19 @@ public enum LoudnessMeter {
         var peak: Float = 0
         var shortSum = 0.0   // used only when the whole input is shorter than one block
 
+        // 10 ms hops of raw (unweighted) square sums per channel, for the audible-range search.
+        let hopFrames = max(1, Int((audibleHopSeconds * sampleRate).rounded()))
+        let hopCount = frames / hopFrames
+        var hopL = [Double](repeating: 0, count: hopCount)
+        var hopR = [Double](repeating: 0, count: hopCount)
+
         interleaved.withUnsafeBufferPointer { src in
             var sub = 0
             var inSub = 0
             var acc = 0.0
+            var hop = 0
+            var inHop = 0
+            var accL = 0.0, accR = 0.0
             for i in 0..<frames {
                 let l = src[2 * i], r = src[2 * i + 1]
                 let la = abs(l), ra = abs(r)
@@ -52,6 +64,16 @@ public enum LoudnessMeter {
                 let p = yl * yl + yr * yr
                 shortSum += p
                 acc += p
+                accL += xl * xl
+                accR += xr * xr
+                inHop += 1
+                if inHop == hopFrames {
+                    if hop < hopCount { hopL[hop] = accL; hopR[hop] = accR }
+                    hop += 1
+                    inHop = 0
+                    accL = 0
+                    accR = 0
+                }
                 inSub += 1
                 if inSub == step {
                     if sub < subCount { subSums[sub] = acc }
@@ -80,7 +102,69 @@ public enum LoudnessMeter {
         }
 
         let peakDB = peak > 0 ? max(peakFloorDBFS, 20 * log10(Double(peak))) : peakFloorDBFS
-        return LoudnessInfo(integratedLUFS: gatedIntegratedLUFS(blockPowers: blockPowers), peakDBFS: peakDB)
+        let range = audibleRange(hopSumsLeft: hopL, hopSumsRight: hopR, hopFrames: hopFrames, sampleRate: sampleRate,
+                                 durationSeconds: Double(frames) / sampleRate)
+        return LoudnessInfo(integratedLUFS: gatedIntegratedLUFS(blockPowers: blockPowers), peakDBFS: peakDB,
+                            audibleStartSeconds: range?.start, audibleEndSeconds: range?.end)
+    }
+
+    // MARK: - Audible range (silence trim)
+
+    /// Level (dBFS RMS of the louder channel over a 50 ms window) below which audio counts as silence.
+    public static let audibleThresholdDBFS = -60.0
+    /// Window length for the RMS test.
+    static let audibleWindowSeconds = 0.05
+    /// Hop between windows (the windows overlap by 40 ms).
+    static let audibleHopSeconds = 0.01
+    /// A loud stretch shorter than this is a blip (click, dither burst), not music.
+    static let audibleMinimumRunSeconds = 0.1
+
+    /// First and last moment the track is audible, or nil when no stretch qualifies (silent or all blips).
+    ///
+    /// A 50 ms window (evaluated every 10 ms) is loud when the louder channel's RMS is above -60 dBFS. A run
+    /// of loud windows counts when it covers at least 100 ms of sound: a lone sound lasting `d` seconds
+    /// lights up `d + 40 ms` worth of window positions, so the run must span `100 ms + 40 ms` of positions.
+    /// `start` is the start of the first qualifying run's first window, `end` the end of the last run's last
+    /// window (each within 50 ms of the true edge), clamped to the track.
+    static func audibleRange(hopSumsLeft: [Double], hopSumsRight: [Double], hopFrames: Int, sampleRate: Double,
+                             durationSeconds: Double) -> (start: Double, end: Double)? {
+        let hopSeconds = Double(hopFrames) / sampleRate
+        let windowHops = max(1, Int((audibleWindowSeconds / hopSeconds).rounded()))
+        let count = min(hopSumsLeft.count, hopSumsRight.count)
+        guard count >= windowHops, hopFrames > 0, sampleRate > 0 else { return nil }
+        let minRun = max(1, Int(((audibleMinimumRunSeconds + audibleWindowSeconds - hopSeconds) / hopSeconds).rounded()))
+        let threshold = pow(10.0, audibleThresholdDBFS / 10.0)          // mean square
+        let denom = Double(windowHops * hopFrames)
+
+        var sumL = 0.0, sumR = 0.0
+        for i in 0..<windowHops { sumL += hopSumsLeft[i]; sumR += hopSumsRight[i] }
+        var first: Int?
+        var lastEnd: Int?
+        var runStart: Int?
+        let windows = count - windowHops + 1
+        for w in 0..<windows {
+            if w > 0 {
+                // Recompute exactly (a handful of adds) so the rolling sum cannot drift over a long track.
+                sumL = 0; sumR = 0
+                for k in w..<(w + windowHops) { sumL += hopSumsLeft[k]; sumR += hopSumsRight[k] }
+            }
+            let loud = max(sumL, sumR) / denom > threshold
+            if loud {
+                if runStart == nil { runStart = w }
+            }
+            if let start = runStart, !loud || w == windows - 1 {
+                let endWindow = loud ? w : w - 1
+                if endWindow - start + 1 >= minRun {
+                    if first == nil { first = start }
+                    lastEnd = endWindow
+                }
+                runStart = nil
+            }
+        }
+        guard let first, let lastEnd else { return nil }
+        let start = Double(first) * hopSeconds
+        let end = min(durationSeconds, Double(lastEnd + windowHops) * hopSeconds)
+        return (max(0, start), max(start, end))
     }
 
     // MARK: - Gating

@@ -720,6 +720,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             // tracker sees the same post-reader signal the mixer does (pre trim/EQ/FX).
             tapReader(for: chain).read(ring: chain.tapRing, left: left, right: right, frameCount: frameCount)
             liveTracker(for: chain).process(left: left, right: right, frameCount: frameCount)
+            liveLoudness(for: chain).process(left: left, right: right, frameCount: frameCount)
         }
 
         let trimGain = powf(10, params.trimDB / 20)
@@ -877,6 +878,9 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     /// Live tempo/phase trackers for the two tap decks (render thread feeds, background analyses).
     private let liveTrackerA = LiveBeatTracker()
     private let liveTrackerB = LiveBeatTracker()
+    /// Streaming loudness meters (M6), fed the same post-reader signal as the beat trackers.
+    private let liveLoudnessA = LiveLoudnessMeter(sampleRate: DualDeckAudioEngine.sampleRate)
+    private let liveLoudnessB = LiveLoudnessMeter(sampleRate: DualDeckAudioEngine.sampleRate)
 
     @inline(__always)
     private func tapReader(for chain: DeckChain) -> DriftCompensatedReader {
@@ -886,6 +890,18 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     @inline(__always)
     private func liveTracker(for chain: DeckChain) -> LiveBeatTracker {
         chain === chainA ? liveTrackerA : liveTrackerB
+    }
+
+    @inline(__always)
+    private func liveLoudness(for chain: DeckChain) -> LiveLoudnessMeter {
+        chain === chainA ? liveLoudnessA : liveLoudnessB
+    }
+
+    /// Loudness measured on a streaming deck since its track loaded: gated integrated LUFS, sample peak (dBFS,
+    /// pre-trim) and seconds of program material measured. `nil` until anything audible has been measured.
+    public func liveLoudness(for deck: DeckID) -> (lufs: Double, peakDBFS: Double, seconds: Double)? {
+        guard let snapshot = (deck == .a ? liveLoudnessA : liveLoudnessB).snapshot else { return nil }
+        return (snapshot.lufs, snapshot.peakDBFS, snapshot.seconds)
     }
 
     /// Latest live tempo and beat-phase estimate for a tap deck, or `nil` when
@@ -903,6 +919,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     /// Discards a deck's live beat history, for example when a new track starts.
     public func resetLiveAnalysis(for deck: DeckID) {
         (deck == .a ? liveTrackerA : liveTrackerB).reset()
+        (deck == .a ? liveLoudnessA : liveLoudnessB).reset()
     }
 
     /// Backlog, applied rate ratio, and resync/underrun counters of a tap deck's reader.

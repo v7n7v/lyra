@@ -33,7 +33,7 @@ extension StudioViewModel {
     func configureAutopilot() {
         let controller = autopilot
         controller.host = self
-        controller.analysis = analysisService
+        controller.analysis = silenceTrimProvider
         // The output device was reset (e.g. a monitor waking): the engine restarted itself, and anything
         // the autopilot scheduled on the paused engine clock has to be planned again.
         engine.onAudioClockInterrupted = { [weak self] in
@@ -74,14 +74,21 @@ extension StudioViewModel {
             }
             .store(in: &autopilotCancellables)
 
-        // Key/BPM badges: pick up analyses that finish (or live grids that improve) in the background.
+        // Key/BPM badges: pick up analyses that finish (or live grids that improve) in the background (every 2 s).
+        // The same 2 Hz loop drives the queue refill, the dead-air guard and the live-loudness trim (M5/M6):
+        // they only read published snapshots, so none of it touches the audio thread.
         analysisRefreshTask?.cancel()
         analysisRefreshTask = Task { @MainActor [weak self] in
+            var tick = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled else { return }
-                self.refreshDeckAnalysis(.a)
-                self.refreshDeckAnalysis(.b)
+                tick += 1
+                if tick % 4 == 0 {
+                    self.refreshDeckAnalysis(.a)
+                    self.refreshDeckAnalysis(.b)
+                }
+                self.runQueueAutomationTick()
             }
         }
 
@@ -121,7 +128,7 @@ extension StudioViewModel {
             statusMessage = "Autopilot off"
         } else {
             controller.host = self
-            controller.analysis = analysisService
+            controller.analysis = silenceTrimProvider
             controller.start()
             statusMessage = "Autopilot on"
         }
@@ -148,6 +155,74 @@ extension StudioViewModel {
         guard !queue.items.contains(where: { $0.id == item.id }) else { return }
         queue.append([item])
         statusMessage = "Queued: \(item.title)"
+    }
+}
+
+// MARK: - Silence trim (M6)
+
+/// The analysis provider the autopilot reads. It is the analysis service, except that with "Skip silence" off
+/// the audible range is hidden, so `MixPointFinder` plans on the full file length as before.
+@MainActor
+final class SilenceTrimAnalysisProvider: AutopilotAnalysisProviding {
+    private let base: AutopilotAnalysisProviding
+    private let skipSilence: () -> Bool
+
+    init(base: AutopilotAnalysisProviding, skipSilence: @escaping () -> Bool) {
+        self.base = base
+        self.skipSilence = skipSilence
+    }
+
+    func cachedAnalysis(for item: QueueItem) -> TrackAnalysis? { trimmed(base.cachedAnalysis(for: item)) }
+    func analyze(_ item: QueueItem) async -> TrackAnalysis? { trimmed(await base.analyze(item)) }
+    func liveAnalysis(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? {
+        trimmed(base.liveAnalysis(for: item, on: deck))
+    }
+
+    private func trimmed(_ analysis: TrackAnalysis?) -> TrackAnalysis? {
+        guard var analysis, analysis.loudness != nil, !skipSilence() else { return analysis }
+        analysis.loudness?.audibleStartSeconds = nil
+        analysis.loudness?.audibleEndSeconds = nil
+        return analysis
+    }
+}
+
+extension StudioViewModel {
+    /// The provider handed to the autopilot controller (created once).
+    var silenceTrimProvider: AutopilotAnalysisProviding {
+        let state = queueAutomation
+        if let existing = state.silenceTrimProvider { return existing }
+        let provider = SilenceTrimAnalysisProvider(base: analysisService) { [weak self] in
+            self?.autopilot.settings.skipSilence ?? true
+        }
+        state.silenceTrimProvider = provider
+        return provider
+    }
+
+    /// Dead-air guard: while Autopilot is playing a track with no transition armed or running, and the deck has
+    /// been silent (below -50 dBFS) for 3 s near the end of the track, skip to the next one instead of waiting
+    /// out the silence. Reads the deck's existing meter snapshot; one skip per track.
+    func deadAirTick() {
+        let state = queueAutomation
+        let playing = DeckID.allCases.filter { isPlaying($0) }
+        // Nothing queued means skipToNext would do nothing: stay unarmed so the guard is not consumed and no
+        // false "Skipped silence" status replaces the refill's "The queue has ended" notice.
+        var eligible = autopilotIsEnabled && autopilot.settings.skipSilence && playing.count == 1
+            && !queue.upcoming.isEmpty
+        if case .playing = autopilot.phase {} else { eligible = false }
+        guard eligible, let deck = playing.first, let track = deckState(deck).track else {
+            state.deadAir.restartTimer()   // not applicable right now
+            return
+        }
+        let meter = telemetry.meter(for: deck)
+        let level = DeadAirGuard.dBFS(linear: max(meter.peakLeft, meter.peakRight))
+        let (current, duration) = position(deck)
+        let key = "\(deckLoadGeneration[deck] ?? 0)|\(track.id)"
+        if state.deadAir.update(trackKey: key, now: CACurrentMediaTime(), levelDBFS: level,
+                                position: current, duration: duration, eligible: true) {
+            let title = track.title.isEmpty ? "the track" : track.title
+            skipAutopilot()
+            statusMessage = "Skipped silence at the end of \(title)"
+        }
     }
 }
 
