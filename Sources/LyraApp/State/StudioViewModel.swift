@@ -60,8 +60,12 @@ public struct DeckUIState: Equatable {
     public var isAgentConnected: Bool = false
     public var isTapActive: Bool = false
     public var isShowingAgentWindow: Bool = false
+    /// Half/double-time correction for the loaded track (M1): 0.5, 1 or 2. A tapped tempo is never scaled.
+    public var tempoMultiplier: Double = 1
 
-    public var displayBPM: Double { manualBPM ?? track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0) }
+    public var displayBPM: Double {
+        manualBPM ?? ((track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0)) * tempoMultiplier)
+    }
     public var isLocalMode: Bool { if case .localFile = track?.source { return true }; return false }
 
     public init(id: DeckID) {
@@ -664,6 +668,8 @@ public final class StudioViewModel: ObservableObject {
     }
 
     private func applyStoredMemory(for deck: DeckID, trackID: String) {
+        // Runs on every load: resets the tempo correction to this track's stored one (1 when none).
+        applyTempoMultiplierMemory(deck: deck, trackID: trackID)
         guard let memory = cueStore.memory(for: trackID) else { return }
         modifyDeck(deck) { state in
             state.hotCues = memory.hotCues

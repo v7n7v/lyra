@@ -104,6 +104,9 @@ public struct TrackMemory: Codable, Sendable, Equatable {
     /// Autopilot analysis (beat grid, phrases, key, energy, loudness). `nil` for
     /// tracks never analyzed and for memory files written before analysis existed.
     public var analysis: TrackAnalysis?
+    /// User tempo correction for half/double-time detections (M1): 0.5, 1 or 2. `nil` (older files) = 1.
+    /// Stored analysis stays raw; readers apply the multiplier.
+    public var tempoMultiplier: Double?
 
     public init(
         trackID: String,
@@ -115,7 +118,8 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         trimDB: Float = 0,
         lastPlayed: Date = Date(),
         learnedWaveform: [WaveformSlice]? = nil,
-        analysis: TrackAnalysis? = nil
+        analysis: TrackAnalysis? = nil,
+        tempoMultiplier: Double? = nil
     ) {
         self.trackID = trackID
         self.title = title
@@ -127,6 +131,7 @@ public struct TrackMemory: Codable, Sendable, Equatable {
         self.lastPlayed = lastPlayed
         self.learnedWaveform = learnedWaveform
         self.analysis = analysis
+        self.tempoMultiplier = tempoMultiplier
     }
 }
 

@@ -88,6 +88,26 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// The user's half/double-time correction for a track (M1): 0.5, 1 or 2 (1 when never set).
+    public func tempoMultiplier(for trackID: String) -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        let m = file.tracks[trackID]?.tempoMultiplier ?? 1
+        return [0.5, 1, 2].contains(m) ? m : 1
+    }
+
+    /// Stores the user's half/double-time correction (0.5, 1 or 2; anything else is stored as 1).
+    public func setTempoMultiplier(trackID: String, title: String, artist: String, multiplier: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        var memory = memoryLocked(for: trackID)
+        if !title.isEmpty { memory.title = title }
+        if !artist.isEmpty { memory.artist = artist }
+        memory.tempoMultiplier = [0.5, 2].contains(multiplier) ? multiplier : nil
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
     /// Stores a per-track gain trim (in dB) for a track, creating its memory if needed.
     public func setTrimDB(trackID: String, trimDB: Float) {
         lock.lock()

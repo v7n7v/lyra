@@ -131,6 +131,19 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         return merged
     }
 
+    /// Records loudness measured while a streaming track played (M6), so the next time it is loaded the
+    /// autopilot's trim can match it. Merges into the stored analysis (creating a `.live` one when none),
+    /// replacing only the loudness. A stored offline (decoded-file) loudness is never overwritten.
+    public func recordLiveLoudness(_ info: LoudnessInfo, for item: QueueItem) {
+        guard info.integratedLUFS.isFinite, info.integratedLUFS > -70, info.integratedLUFS < 0 else { return }
+        let cached = storedAnalysis(trackID: item.trackID)
+        if let cached, cached.source == .offline, cached.loudness != nil { return }
+        var merged = cached ?? TrackAnalysis(source: .live, durationSeconds: item.durationSeconds ?? 0)
+        merged.loudness = info
+        memoryCache[item.trackID] = merged
+        cueStore.setAnalysis(trackID: item.trackID, title: item.title, artist: item.artist, analysis: merged)
+    }
+
     // MARK: - Cache
 
     private func storedAnalysis(trackID: String) -> TrackAnalysis? {

@@ -8,6 +8,10 @@ public enum TransitionStyle: String, Codable, Sendable {
     case variety
     /// The single best musical choice for the pair.
     case smart
+    /// Always a plain volume crossfade, no beat-matching (M4; Apple-style "Crossfade").
+    case crossfade
+    /// Always a hard cut on the incoming's start beat (M4).
+    case cut
 }
 
 /// Kind + final length, used as the memory for Variety mode.
@@ -120,6 +124,8 @@ public enum TransitionSelector {
             picked = blends.isEmpty ? best(of: candidates) : best(of: blends)
         case .variety:
             picked = varietyPick(candidates, history: history, seed: from.id + "|" + to.id)
+        case .crossfade, .cut:
+            picked = best(of: candidates)   // SCAFFOLD placeholder: M4 implements these styles
         }
         return TransitionChoice(kind: picked.kind, lengthBeats: picked.length, midsCut: picked.midsCut,
                                 reason: picked.reason, features: features)

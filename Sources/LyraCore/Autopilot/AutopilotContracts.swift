@@ -92,10 +92,14 @@ public struct AutopilotSettings: Codable, Sendable, Equatable {
     public var prerollSeconds: Double
     /// Loudness target for automatic trim (LUFS).
     public var targetLUFS: Double
+    /// Never-dry queue (M5): when the queue runs out, keep playing from history and the library.
+    public var continueWhenQueueEnds: Bool
+    /// Silence trim (M6): skip silent track starts/ends when choosing mix points, and mix out of dead air.
+    public var skipSilence: Bool
 
     public init(style: TransitionStyle = .smart, arc: EnergyArc = .steady, preferredLengthBeats: Double = 32,
                 smartOrderOnStart: Bool = false, localSyncRange: Double = 0.03, prerollSeconds: Double = 45,
-                targetLUFS: Double = -10) {
+                targetLUFS: Double = -10, continueWhenQueueEnds: Bool = true, skipSilence: Bool = true) {
         self.style = style
         self.arc = arc
         self.preferredLengthBeats = preferredLengthBeats
@@ -103,6 +107,32 @@ public struct AutopilotSettings: Codable, Sendable, Equatable {
         self.localSyncRange = localSyncRange
         self.prerollSeconds = prerollSeconds
         self.targetLUFS = targetLUFS
+        self.continueWhenQueueEnds = continueWhenQueueEnds
+        self.skipSilence = skipSilence
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case style, arc, preferredLengthBeats, smartOrderOnStart, localSyncRange, prerollSeconds, targetLUFS
+        case continueWhenQueueEnds, skipSilence
+    }
+
+    /// Field by field, so files from older versions (missing keys) or with an unknown style keep everything else.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AutopilotSettings()
+        let styleName = (try? c.decodeIfPresent(String.self, forKey: .style)) ?? nil
+        let arcName = (try? c.decodeIfPresent(String.self, forKey: .arc)) ?? nil
+        self.init(
+            style: styleName.flatMap(TransitionStyle.init(rawValue:)) ?? d.style,
+            arc: arcName.flatMap(EnergyArc.init(rawValue:)) ?? d.arc,
+            preferredLengthBeats: ((try? c.decodeIfPresent(Double.self, forKey: .preferredLengthBeats)) ?? nil) ?? d.preferredLengthBeats,
+            smartOrderOnStart: ((try? c.decodeIfPresent(Bool.self, forKey: .smartOrderOnStart)) ?? nil) ?? d.smartOrderOnStart,
+            localSyncRange: ((try? c.decodeIfPresent(Double.self, forKey: .localSyncRange)) ?? nil) ?? d.localSyncRange,
+            prerollSeconds: ((try? c.decodeIfPresent(Double.self, forKey: .prerollSeconds)) ?? nil) ?? d.prerollSeconds,
+            targetLUFS: ((try? c.decodeIfPresent(Double.self, forKey: .targetLUFS)) ?? nil) ?? d.targetLUFS,
+            continueWhenQueueEnds: ((try? c.decodeIfPresent(Bool.self, forKey: .continueWhenQueueEnds)) ?? nil) ?? d.continueWhenQueueEnds,
+            skipSilence: ((try? c.decodeIfPresent(Bool.self, forKey: .skipSilence)) ?? nil) ?? d.skipSilence
+        )
     }
 }
 

@@ -161,10 +161,17 @@ public struct LoudnessInfo: Codable, Sendable, Equatable {
     public var integratedLUFS: Double
     /// Sample peak in dBFS.
     public var peakDBFS: Double
+    /// First / last moment the track is above the silence threshold (−60 dBFS), in seconds (M6).
+    /// `nil` for analyses made before silence trimming existed and for live measurements.
+    public var audibleStartSeconds: Double?
+    public var audibleEndSeconds: Double?
 
-    public init(integratedLUFS: Double, peakDBFS: Double) {
+    public init(integratedLUFS: Double, peakDBFS: Double,
+                audibleStartSeconds: Double? = nil, audibleEndSeconds: Double? = nil) {
         self.integratedLUFS = integratedLUFS
         self.peakDBFS = peakDBFS
+        self.audibleStartSeconds = audibleStartSeconds
+        self.audibleEndSeconds = audibleEndSeconds
     }
 
     /// Trim (dB) that brings this track to `targetLUFS`, clamped to ±12 dB.

@@ -79,7 +79,7 @@ public enum RecipeFactory {
             return RecipeLayout(kind: kind, lengthBeats: drop + tail, audibleEntryBeat: drop, outgoingSourceTailBeats: 0)
         }
         switch kind {
-        case .eqBlend, .filterSweep:
+        case .eqBlend, .filterSweep, .crossfade:   // SCAFFOLD: M4 gives .crossfade its own layout
             let length = max(8, bars(requested))
             return RecipeLayout(kind: kind, lengthBeats: length, audibleEntryBeat: 0, outgoingSourceTailBeats: length)
         case .tempoRampBlend:
@@ -117,7 +117,7 @@ public enum RecipeFactory {
         let length = layout.lengthBeats
 
         switch request.kind {
-        case .eqBlend:
+        case .eqBlend, .crossfade:   // SCAFFOLD: M4 gives .crossfade its own recipe
             addBlend(&lanes, length: length, start: startBeat, midsCut: request.midsCut)
             requiresBeatMatch = true
             tempo = syncTempo(rate: request.incomingRate)

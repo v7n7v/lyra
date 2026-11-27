@@ -529,7 +529,7 @@ extension StudioViewModel: AutopilotDeckHost {
         let trackSecondsAtBeat = trackNow - secondsSinceBeat * deckRate
 
         return AutopilotLiveBeat(
-            bpm: estimate.bpm,
+            bpm: estimate.bpm * tempoMultiplier(for: deck),   // M1: the user's half/double-time correction
             confidence: estimate.confidence,
             beatEngineFrame: UInt64(beatEngineFrameValue),
             trackSecondsAtBeat: trackSecondsAtBeat

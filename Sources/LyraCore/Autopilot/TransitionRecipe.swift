@@ -25,6 +25,9 @@ public enum TransitionKind: String, Codable, Sendable, CaseIterable {
     case quickCut
     /// Vinyl spinback / brake on the outgoing, incoming on the one.
     case spinback
+    /// Plain equal-power volume crossfade, no beat-matching and no EQ/FX (M4): the honest fallback
+    /// when tempos are far apart or a track has no confident beat.
+    case crossfade
 }
 
 /// Which deck a lane or event acts on, relative to the transition.

@@ -1,5 +1,14 @@
 import Foundation
 
+/// Which console the app shows (M2). One engine and one Autopilot: the mode only changes what is on
+/// screen and the defaults; switching never stops the music.
+public enum InterfaceMode: String, Codable, Sendable, CaseIterable {
+    /// "Let Lyra DJ": simple deck cards, crossfader, big Autopilot panel.
+    case lite
+    /// "I'll DJ": the full console.
+    case advanced
+}
+
 /// Persistent user-configurable studio playback, Auto-Mix, and FX bank settings.
 public struct StudioSettings: Codable, Sendable, Equatable {
     public var defaultStartOffsetSeconds: Double
@@ -18,6 +27,11 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// Streaming services with a Library tab and a deck player (Phase D). YouTube Music is always on;
     /// older settings files without the key decode to just YouTube Music.
     public var enabledServices: [StreamingService]
+    /// Lite or Advanced console (M2).
+    public var interfaceMode: InterfaceMode
+    /// False only on a fresh install until the first-launch choice is made. Settings files written
+    /// before modes existed decode as (advanced, chosen) so existing users see no change.
+    public var interfaceModeChosen: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -35,7 +49,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         favoriteFXSlots: [DeckFXMode] = DeckFXMode.defaultFavoriteSlots,
         platterShowsAlbumArt: Bool = false,
         autopilot: AutopilotSettings = AutopilotSettings(),
-        enabledServices: [StreamingService] = [.youtubeMusic]
+        enabledServices: [StreamingService] = [.youtubeMusic],
+        interfaceMode: InterfaceMode = .advanced,
+        interfaceModeChosen: Bool = false
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -49,6 +65,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.platterShowsAlbumArt = platterShowsAlbumArt
         self.autopilot = Self.sanitized(autopilot)
         self.enabledServices = Self.normalizedServices(enabledServices)
+        self.interfaceMode = interfaceMode
+        self.interfaceModeChosen = interfaceModeChosen
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +86,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         // Decoded as raw strings so a service this build doesn't know (a newer file) is skipped, not fatal.
         let serviceNames = (try? c.decodeIfPresent([String].self, forKey: .enabledServices)) ?? nil
         let services = serviceNames?.compactMap(StreamingService.init(rawValue:)) ?? [.youtubeMusic]
+        // A file without the key predates modes: an existing user, who keeps the full console.
+        let modeName = (try? c.decodeIfPresent(String.self, forKey: .interfaceMode)) ?? nil
+        let mode = modeName.flatMap(InterfaceMode.init(rawValue:)) ?? .advanced
+        let modeChosen = (try? c.decodeIfPresent(Bool.self, forKey: .interfaceModeChosen)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -81,7 +103,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             favoriteFXSlots: slots,
             platterShowsAlbumArt: platterArt,
             autopilot: autopilot,
-            enabledServices: services
+            enabledServices: services,
+            interfaceMode: mode,
+            interfaceModeChosen: modeChosen ?? true
         )
     }
 
