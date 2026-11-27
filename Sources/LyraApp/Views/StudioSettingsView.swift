@@ -186,12 +186,40 @@ public struct StudioSettingsView: View {
             .toggleStyle(.switch)
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            // M7: what the deck SYNC key matches (also on the SYNC key's right-click menu).
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Deck SYNC")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Tempo only matches the speed. Tempo + beat also moves the deck so its beats land on the other deck's. Auto does both for local files and tempo only when a deck is a stream (a stream can't be nudged as cleanly). Beat matching needs both decks playing with a confident beat grid.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HardwareSegmented(
+                    selection: Binding(
+                        get: { settings.syncMode },
+                        set: { viewModel.setSyncMode($0) }
+                    ),
+                    options: [
+                        (value: SyncMode.tempo, label: "Tempo only"),
+                        (value: SyncMode.tempoAndBeat, label: "Tempo + beat"),
+                        (value: SyncMode.auto, label: "Auto")
+                    ],
+                    ledColor: StudioPalette.ledBlue,
+                    height: 30
+                )
+            }
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
         }
     }
 
     // MARK: - Tab 2: Autopilot
 
     private var autopilotTab: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             Toggle(isOn: Binding(
                 get: { settings.autopilot.continueWhenQueueEnds },
@@ -227,13 +255,62 @@ public struct StudioSettingsView: View {
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
-            Text("Transition style, blend length and energy arc are on the mixer (Advanced) and in the Lite Autopilot panel.")
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Transition length")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("How long a blend lasts, in bars. The planner may shorten it when the tracks don't have room.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HardwareSegmented(
+                    selection: Binding(
+                        get: { DeckControlMath.snappedBlendLength(settings.autopilot.preferredLengthBeats) },
+                        set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
+                    ),
+                    options: DeckControlMath.blendLengthOptionsBeats.map { (value: $0, label: "\(Int($0 / 4)) bars") },
+                    ledColor: StudioPalette.ledBlue,
+                    height: 30
+                )
+            }
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tempo mode")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Hold tempo never changes a track's tempo: only tracks already at the same tempo are beat-matched. Sync matches the next track and stays at that tempo. Sync, then glide back matches, then eases the new track back to its own tempo after the transition.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HardwareSegmented(
+                    selection: Binding(
+                        get: { settings.autopilot.tempoMode },
+                        set: { mode in viewModel.updateAutopilotSettings { $0.tempoMode = mode } }
+                    ),
+                    options: [
+                        (value: AutopilotTempoMode.holdNative, label: "Hold tempo"),
+                        (value: AutopilotTempoMode.sync, label: "Sync"),
+                        (value: AutopilotTempoMode.syncThenGlide, label: "Sync, then glide back")
+                    ],
+                    ledColor: StudioPalette.ledGreen,
+                    height: 30
+                )
+            }
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            Text("Transition style and energy arc are on the mixer (Advanced) and in the Lite Autopilot panel.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
-
-            Spacer()
         }
+        .padding(.trailing, 4)
+        }
+        .scrollIndicators(.automatic)
     }
 
     // MARK: - Tab 3: 20-FX Studio Bank

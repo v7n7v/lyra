@@ -147,6 +147,12 @@ struct LyraStudioApp: App {
                     .disabled(!viewModel.isActionAllowed(.cueReturn))
                 Button("Tap BPM Deck A") { viewModel.tapBPM(.a) }
                     .disabled(!viewModel.isActionAllowed(.tapBPM))
+                Button("Set Mix-In Here (Deck A)") { viewModel.setMixPointHere(.a, .mixIn) }
+                    .disabled(!viewModel.isActionAllowed(.hotCue))
+                Button("Set Mix-Out Here (Deck A)") { viewModel.setMixPointHere(.a, .mixOut) }
+                    .disabled(!viewModel.isActionAllowed(.hotCue))
+                Button("Clear Mix Points (Deck A)") { viewModel.clearMixPoints(.a) }
+                    .disabled(!viewModel.isActionAllowed(.hotCue))
                 Divider()
                 Button("Show / Hide Deck A Agent") { viewModel.toggleAgentWindow(.a) }
             }
@@ -156,6 +162,12 @@ struct LyraStudioApp: App {
                     .disabled(!viewModel.isActionAllowed(.cueReturn))
                 Button("Tap BPM Deck B") { viewModel.tapBPM(.b) }
                     .disabled(!viewModel.isActionAllowed(.tapBPM))
+                Button("Set Mix-In Here (Deck B)") { viewModel.setMixPointHere(.b, .mixIn) }
+                    .disabled(!viewModel.isActionAllowed(.hotCue))
+                Button("Set Mix-Out Here (Deck B)") { viewModel.setMixPointHere(.b, .mixOut) }
+                    .disabled(!viewModel.isActionAllowed(.hotCue))
+                Button("Clear Mix Points (Deck B)") { viewModel.clearMixPoints(.b) }
+                    .disabled(!viewModel.isActionAllowed(.hotCue))
                 Divider()
                 Button("Show / Hide Deck B Agent") { viewModel.toggleAgentWindow(.b) }
             }
@@ -178,12 +190,22 @@ struct LyraStudioApp: App {
                     Text("Crossfade").tag(TransitionStyle.crossfade)
                     Text("Cut").tag(TransitionStyle.cut)
                 }
-                Picker("Blend Length", selection: Binding(
-                    get: { viewModel.settings.autopilot.preferredLengthBeats <= 24 ? 16.0 : 32.0 },
+                Picker("Transition Length", selection: Binding(
+                    get: { DeckControlMath.snappedBlendLength(viewModel.settings.autopilot.preferredLengthBeats) },
                     set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
                 )) {
-                    Text("16 Beats").tag(16.0)
-                    Text("32 Beats").tag(32.0)
+                    Text("2 Bars (8 Beats)").tag(8.0)
+                    Text("4 Bars (16 Beats)").tag(16.0)
+                    Text("8 Bars (32 Beats)").tag(32.0)
+                    Text("16 Bars (64 Beats)").tag(64.0)
+                }
+                Picker("Tempo Mode", selection: Binding(
+                    get: { viewModel.settings.autopilot.tempoMode },
+                    set: { mode in viewModel.updateAutopilotSettings { $0.tempoMode = mode } }
+                )) {
+                    Text("Hold Tempo").tag(AutopilotTempoMode.holdNative)
+                    Text("Sync").tag(AutopilotTempoMode.sync)
+                    Text("Sync, Then Glide Back").tag(AutopilotTempoMode.syncThenGlide)
                 }
                 Picker("Energy Arc", selection: Binding(
                     get: { viewModel.settings.autopilot.arc },
@@ -209,6 +231,14 @@ struct LyraStudioApp: App {
                 Button("Nudge Crossfader Right") { viewModel.nudgeCrossfader(delta: 0.08) }
                 Button("Mix Now") { viewModel.mixNow() }
                     .disabled(!viewModel.mixNowAvailable)
+                Picker("Sync Mode", selection: Binding(
+                    get: { viewModel.settings.syncMode },
+                    set: { viewModel.setSyncMode($0) }
+                )) {
+                    Text("Tempo Only").tag(SyncMode.tempo)
+                    Text("Tempo + Beat").tag(SyncMode.tempoAndBeat)
+                    Text("Auto (Beat for Files, Tempo for Streams)").tag(SyncMode.auto)
+                }
                 Divider()
                 Button(viewModel.isRecording ? "Stop Recording" : "Record Mix") {
                     viewModel.toggleRecording()
