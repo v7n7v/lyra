@@ -148,9 +148,13 @@ public struct TransitionRecipe: Codable, Sendable, Equatable {
     public var fxEvents: [FXEvent]
     /// Human-readable summary for the UI, e.g. "32-beat EQ blend · bass swap on 17".
     public var summary: String
+    /// AI DJ (M8): the special moment this recipe decorates its base kind with (nil for every ordinary recipe).
+    public var moment: TransitionMoment?
 
     public init(kind: TransitionKind, lengthBeats: Double, incomingEntryBeat: Int, incomingStartBeat: Double,
-                requiresBeatMatch: Bool, tempo: TempoPlan, lanes: [AutomationLane], fxEvents: [FXEvent], summary: String) {
+                requiresBeatMatch: Bool, tempo: TempoPlan, lanes: [AutomationLane], fxEvents: [FXEvent], summary: String,
+                moment: TransitionMoment? = nil) {
+        self.moment = moment
         self.kind = kind
         self.lengthBeats = lengthBeats
         self.incomingEntryBeat = incomingEntryBeat

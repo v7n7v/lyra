@@ -90,6 +90,9 @@ public struct TransitionChoice: Sendable, Equatable {
     public var midsCut: Bool
     public var reason: String
     public var features: PairFeatures
+    /// AI DJ (M8): the moment decorating this kind (only when `RecipeFactory.supports` it) and the advice intensity.
+    public var moment: TransitionMoment? = nil
+    public var intensity: Double = 0.5
     public var signature: TransitionSignature { TransitionSignature(kind: kind, lengthBeats: lengthBeats) }
 }
 
@@ -125,6 +128,15 @@ public enum TransitionSelector {
                               outgoingPlaybackRate: Double = 1.0, advice: TransitionAdvice? = nil) -> TransitionChoice {
         let features = pairFeatures(from: from, to: to, constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate)
         let candidates = candidates(for: features, constraints: constraints)
+
+        // AI DJ (M8): honour the advisor's preference among the candidates the constraints already allow.
+        // With nothing allowed (or no advice) the choice below is exactly today's.
+        if let advice, let honoured = honouredCandidate(advice, candidates: candidates, constraints: constraints) {
+            let moment = advice.moment.flatMap { RecipeFactory.supports($0, kind: honoured.kind) ? $0 : nil }
+            let why = advice.reason.isEmpty ? honoured.reason : advice.reason
+            return TransitionChoice(kind: honoured.kind, lengthBeats: honoured.length, midsCut: honoured.midsCut,
+                                    reason: "AI DJ: " + why, features: features, moment: moment, intensity: advice.intensity)
+        }
 
         let picked: Candidate
         switch style {
@@ -164,6 +176,32 @@ public enum TransitionSelector {
                                 reason: picked.reason, features: features)
     }
 
+    /// The candidate `advice` asks for: the first of its preferred kinds that is among `candidates` (already
+    /// filtered by no-overlap, tempo mode and grid confidence), the heaviest of that kind within the advised
+    /// length range, with the length clamped to the range and normalised by `RecipeFactory.layout`. Blends never
+    /// get longer than the user's limit or than the longest option the selector itself offered. nil when no
+    /// preferred kind is allowed.
+    static func honouredCandidate(_ advice: TransitionAdvice, candidates: [Candidate],
+                                  constraints c: TransitionConstraints) -> Candidate? {
+        for kind in advice.preferredKinds {
+            let ofKind = candidates.filter { $0.kind == kind }
+            guard !ofKind.isEmpty else { continue }
+            let lo = advice.minLengthBeats.flatMap { $0.isFinite ? $0 : nil }
+            let hi = advice.maxLengthBeats.flatMap { $0.isFinite ? $0 : nil }
+            let inRange = ofKind.filter { ($0.length >= (lo ?? 0)) && ($0.length <= (hi ?? .infinity)) }
+            var picked = best(of: inRange.isEmpty ? ofKind : inRange)
+            var length = picked.length
+            if let lo { length = max(length, lo) }
+            if let hi { length = min(length, hi) }
+            if isBlend(kind) {
+                length = min(length, max(8, c.maxLengthBeats), ofKind.map(\.length).max() ?? length)
+            }
+            picked.length = RecipeFactory.layout(kind: kind, lengthBeats: length).lengthBeats
+            return picked
+        }
+        return nil
+    }
+
     // MARK: Plan
 
     /// Chooses, places (`MixPointFinder`), builds (`RecipeFactory`) and validates a transition.
@@ -185,7 +223,6 @@ public enum TransitionSelector {
         if constraints.noOverlap { constraints.preRollBeats = 0 }
 
         var warnings: [String] = []
-        // AI DJ (M8): `advice` is frozen in the contract; B4 makes `choose` honour it within the constraints.
         var choice = choose(from: from, to: to, style: style, history: history, arc: arc,
                             constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate, advice: advice)
         var layout = RecipeFactory.layout(kind: choice.kind, lengthBeats: choice.lengthBeats)
@@ -229,6 +266,14 @@ public enum TransitionSelector {
         var plan = assemble(choice: choice, layout: layout, mix: mix, outgoing: outAnalysis, incoming: inAnalysis,
                             history: history, constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate,
                             warnings: warnings)
+        if !plan.issues.isEmpty, plan.choice.moment != nil {
+            // A moment that fails validation drops back to its plain base kind before anything harsher.
+            var plain = plan.choice
+            plain.moment = nil
+            plan = assemble(choice: plain, layout: layout, mix: mix, outgoing: outAnalysis, incoming: inAnalysis,
+                            history: history, constraints: constraints, outgoingPlaybackRate: outgoingPlaybackRate,
+                            warnings: plan.warnings + ["Moment failed validation (\(plan.issues.first?.message ?? "")); playing the plain \(plain.kind.rawValue)"])
+        }
         if !plan.issues.isEmpty {
             // Never hand the app a recipe it must refuse.
             let cut = TransitionChoice(kind: .quickCut, lengthBeats: 4, midsCut: false,
@@ -288,7 +333,8 @@ public enum TransitionSelector {
         let recipe = RecipeFactory.make(RecipeRequest(
             kind: choice.kind, lengthBeats: choice.lengthBeats, incomingPhraseStartBeat: phrase, incomingRate: rate,
             outgoingBPM: outBPM, incomingBPM: inBPM, preRollBeats: constraints.preRollBeats,
-            midsCut: choice.midsCut, variant: history.count, tempoMode: constraints.tempoMode))
+            midsCut: choice.midsCut, variant: history.count, tempoMode: constraints.tempoMode,
+            moment: choice.moment, intensity: choice.intensity))
 
         var incomingStart = 0.0
         switch mix {

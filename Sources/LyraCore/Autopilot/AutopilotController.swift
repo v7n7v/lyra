@@ -485,6 +485,8 @@ public final class AutopilotController: ObservableObject {
         var strip: Bool
         var skip: Bool
         var historyCount: Int
+        /// AI DJ (M8): advice that arrives after a plan was cached must re-plan it (before it is armed).
+        var advice: TransitionAdvice?
     }
 
     private struct SettingsKey: Equatable {
@@ -1031,7 +1033,14 @@ public final class AutopilotController: ObservableObject {
         PlanKey(outgoingID: out.id, incomingID: inc.id, out: aKey(outA), inc: aKey(incA),
                 rate: Int((rate * 1000).rounded()), style: settings.style, arc: settings.arc,
                 length: settings.preferredLengthBeats, sync: bothLocal ? settings.localSyncRange : 0.08,
-                tempoMode: settings.tempoMode, strip: strip, skip: skip, historyCount: history.count)
+                tempoMode: settings.tempoMode, strip: strip, skip: skip, historyCount: history.count,
+                advice: transitionAdvice(out: out, inc: inc))
+    }
+
+    /// AI DJ (M8): the advisor's advice for the pair, with a vinyl brake swapped for an echo freeze when the
+    /// outgoing deck is a stream (streams can't be braked, as with spinbacks).
+    private func transitionAdvice(out: QueueItem, inc: QueueItem) -> TransitionAdvice? {
+        transitionAdvisor?.advice(outgoing: out, incoming: inc)?.substitutingUnavailableMoments(outgoingIsLocal: out.source.isLocal)
     }
 
     private func plannerTrack(_ item: QueueItem, analysis a: TrackAnalysis?, duration: Double) -> PlannerTrack {
@@ -1069,7 +1078,7 @@ public final class AutopilotController: ObservableObject {
         }
         let from = plannerTrack(out, analysis: outA, duration: outDuration)
         let to = plannerTrack(inc, analysis: incPlanned, duration: incDuration)
-        let advice = transitionAdvisor?.advice(outgoing: out, incoming: inc)
+        let advice = transitionAdvice(out: out, inc: inc)
         let plan = TransitionSelector.plan(from: from, to: to, style: settings.style, history: history, arc: settings.arc,
                                            constraints: constraints, outgoingPlaybackRate: rate, advice: advice)
         // Decision 4: a streaming outgoing deck can't be spun back. Re-plan without grids (an echo out).
