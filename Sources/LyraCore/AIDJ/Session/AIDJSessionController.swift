@@ -86,10 +86,19 @@ public final class AIDJSessionController: ObservableObject {
         switch phase {
         case .warmingUp: return true
         case .playing:
+            if isWindingDown { return false }
             if isCoPilot { return !proposals.isEmpty || hasApprovedUpcoming }
             return true
         case .off, .failed: return false
         }
+    }
+
+    /// The set cannot add more songs and no AI song is upcoming (or proposed): the last AI song is on air or
+    /// about to be. The never-dry refill follows it, and the set ends when the next item starts.
+    public var isWindingDown: Bool {
+        guard phase == .playing, request != nil else { return false }
+        guard upcomingAIItems.isEmpty, proposals.isEmpty else { return false }
+        return setLengthReached || outOfSongs
     }
 
     /// A set is warming up or playing (independent of the refill pause).
@@ -146,6 +155,8 @@ public final class AIDJSessionController: ObservableObject {
     private var surpriseVideoID: String?
     private var lastWasFallback = false
     private var setFullNoted = false
+    /// The last pick found nothing to offer and no queries are left to resolve.
+    private var outOfSongs = false
     private var countdownDeadline: Date?
     private var countdownSuppressed = false
     private var advisorAttached = false
@@ -227,6 +238,12 @@ public final class AIDJSessionController: ObservableObject {
         }
     }
 
+    /// The set ran its course (length reached or no songs left): the normal end path, Autopilot keeps playing.
+    private func completeSet() {
+        addNote(.info, "Set complete: Autopilot keeps playing the queue.")
+        stop()
+    }
+
     private func fail(_ message: String) {
         teardown()
         phase = .failed(message)
@@ -303,6 +320,7 @@ public final class AIDJSessionController: ObservableObject {
         surpriseArmed = false
         lastWasFallback = false
         setFullNoted = false
+        outOfSongs = false
         replanPending = false
     }
 
@@ -651,6 +669,7 @@ public final class AIDJSessionController: ObservableObject {
         do {
             let picks = try await selectNextPicks(count: need, gen: gen)
             if !isLive(gen) || phase != .playing { return }
+            outOfSongs = picks.isEmpty && pendingQueries.isEmpty
             if picks.isEmpty {
                 if !isCoPilot, upcomingAIItems.isEmpty { addNote(.info, "No new songs left to pick; the queue plays out.") }
                 return
@@ -663,10 +682,14 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// Finite sets stop adding songs once the queued ones fill the length.
-    private var isSetFull: Bool {
+    private var setLengthReached: Bool {
         guard let request, request.lengthMinutes > 0 else { return false }
         let queued = upcomingAIItems.reduce(0.0) { $0 + ($1.durationSeconds ?? Self.averageSongSeconds) }
-        let full = elapsedSeconds() + queued >= Double(request.lengthMinutes) * 60
+        return elapsedSeconds() + queued >= Double(request.lengthMinutes) * 60
+    }
+
+    private var isSetFull: Bool {
+        let full = setLengthReached
         if full, !setFullNoted {
             setFullNoted = true
             addNote(.info, "Set length reached: the songs already queued are the last ones.")
@@ -724,6 +747,11 @@ public final class AIDJSessionController: ObservableObject {
         }
         updateTiming()
         guard phase == .playing else { return }
+        // The item after the last AI song has started and nothing more can be added: the set is over.
+        if isWindingDown, let last = fresh.last, itemToVideo[last] == nil {
+            completeSet()
+            return
+        }
         requestTopUp()
         prepareAdvice()
     }

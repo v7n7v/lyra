@@ -822,17 +822,73 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertEqual(rig.upcoming.count, 3)
     }
 
-    func testRunningOutOfSongsLeavesTheQueuePlayingOut() async {
+    /// The next item after the AI's last song (what the never-dry refill or the user adds).
+    private func playForeignItem(_ rig: SessionRig) async {
+        let item = AIDJFixtures.candidate(900, plays: 1).queueItem()
+        rig.host.queue.append([item])
+        rig.host.queue.markPlayed(item.id)
+        await rig.session.settle()
+    }
+
+    func testRunningOutOfSongsLetsTheRefillFollowAndEndsTheSet() async {
         let rig = SessionRig(count: 4)
         defer { rig.tearDown() }
         await rig.start()
         XCTAssertEqual(rig.upcoming.count, 3)
+        XCTAssertTrue(rig.session.pausesQueueRefill)
         await rig.playNext()   // one more song exists
         XCTAssertEqual(rig.upcoming.count, 3)
         await rig.playNext()
         XCTAssertEqual(rig.upcoming.count, 2, "nothing left to add; what is queued plays out")
         XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertTrue(rig.session.pausesQueueRefill, "AI songs are still upcoming")
         XCTAssertTrue(rig.host.autopilot.isEnabled)
+        await rig.playNext()
+        await rig.playNext()   // the last AI song is on air
+        XCTAssertEqual(rig.upcoming.count, 0)
+        XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertTrue(rig.session.isWindingDown)
+        XCTAssertFalse(rig.session.pausesQueueRefill, "the never-dry refill may follow the last AI song")
+        XCTAssertEqual(rig.sessionEndedCalls, 0)
+
+        await playForeignItem(rig)
+        XCTAssertEqual(rig.session.phase, .off, "the set ends when the item after the last AI song starts")
+        XCTAssertEqual(rig.sessionEndedCalls, 1)
+        XCTAssertTrue(rig.session.notes.contains { $0.text.hasPrefix("Set complete") })
+        XCTAssertNil(rig.host.autopilot.transitionAdvisor, "advisor detached")
+        XCTAssertTrue(rig.host.autopilot.isEnabled, "Autopilot keeps playing the queue")
+        XCTAssertFalse(rig.session.pausesQueueRefill)
+    }
+
+    func testFiniteSetEndsAfterTheLastAISongHasPlayed() async {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        await rig.start(length: 5)
+        await rig.playNext()
+        XCTAssertEqual(rig.upcoming.count, 2)
+        XCTAssertTrue(rig.session.pausesQueueRefill)
+        rig.clock = rig.clock.addingTimeInterval(210)
+        await rig.playNext()
+        rig.clock = rig.clock.addingTimeInterval(210)
+        await rig.playNext()
+        XCTAssertEqual(rig.upcoming.count, 0)
+        XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertFalse(rig.session.pausesQueueRefill)
+        XCTAssertEqual(rig.sessionEndedCalls, 0)
+        await playForeignItem(rig)
+        XCTAssertEqual(rig.session.phase, .off)
+        XCTAssertEqual(rig.sessionEndedCalls, 1)
+        rig.session.stop()
+        XCTAssertEqual(rig.sessionEndedCalls, 1, "ended once")
+    }
+
+    func testAForeignSongMidSetDoesNotEndASetThatCanStillAddSongs() async {
+        let rig = SessionRig(count: 30)
+        defer { rig.tearDown() }
+        await rig.start()
+        await playForeignItem(rig)
+        XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertEqual(rig.sessionEndedCalls, 0)
     }
 
     func testMorePoolSongsAreResolvedWhenItRunsLow() async {
