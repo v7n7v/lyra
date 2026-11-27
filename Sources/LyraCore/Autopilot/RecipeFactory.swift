@@ -34,10 +34,15 @@ public struct RecipeRequest: Sendable, Equatable {
     public var midsCut: Bool
     /// Varies FX flavour (delay type, reverb type, ...) so repeated kinds don't sound identical.
     public var variant: Int
+    /// Tempo handling (M7): `.syncThenGlide` glides the incoming back to its own tempo after a synced blend
+    /// (the default, the pre-M7 behaviour), `.sync` stays at the matched tempo, `.holdNative` never changes a
+    /// tempo (the incoming rate is forced to 1.0 and there is no glide).
+    public var tempoMode: AutopilotTempoMode
 
     public init(kind: TransitionKind, lengthBeats: Double, incomingPhraseStartBeat: Int = 0, incomingRate: Double = 1.0,
                 outgoingBPM: Double? = nil, incomingBPM: Double? = nil, preRollBeats: Double = 8,
-                midsCut: Bool = false, variant: Int = 0) {
+                midsCut: Bool = false, variant: Int = 0, tempoMode: AutopilotTempoMode = .syncThenGlide) {
+        self.tempoMode = tempoMode
         self.kind = kind
         self.lengthBeats = lengthBeats
         self.incomingPhraseStartBeat = incomingPhraseStartBeat
@@ -132,14 +137,14 @@ public enum RecipeFactory {
         case .eqBlend:
             addBlend(&lanes, length: length, start: startBeat, midsCut: request.midsCut)
             requiresBeatMatch = true
-            tempo = syncTempo(rate: request.incomingRate)
+            tempo = syncTempo(rate: request.incomingRate, mode: request.tempoMode)
             let swap = length / 2
             summary = "\(beats(length))-beat EQ blend\(request.midsCut ? " (mids cut)" : "") · bass swap on beat \(beats(swap) + 1)"
 
         case .filterSweep:
             addFilterSweep(&lanes, &events, length: length, start: startBeat, midsCut: request.midsCut)
             requiresBeatMatch = true
-            tempo = syncTempo(rate: request.incomingRate)
+            tempo = syncTempo(rate: request.incomingRate, mode: request.tempoMode)
             summary = "\(beats(length))-beat filter sweep · bass swap on beat \(beats(length / 2) + 1)"
 
         case .tempoRampBlend:
@@ -207,7 +212,12 @@ public enum RecipeFactory {
 
     private static func beats(_ x: Double) -> Int { Int(x.rounded()) }
 
-    private static func syncTempo(rate: Double) -> TempoPlan {
+    private static func syncTempo(rate: Double, mode: AutopilotTempoMode = .syncThenGlide) -> TempoPlan {
+        switch mode {
+        case .holdNative: return TempoPlan(incomingRate: 1.0)          // no track ever changes tempo
+        case .sync: return TempoPlan(incomingRate: rate)               // stay at the matched tempo
+        case .syncThenGlide: break
+        }
         let delta = abs(rate - 1)
         let glide: Double = delta < 0.004 ? 0 : (delta <= 0.02 ? 32 : 64)
         return TempoPlan(incomingRate: rate, returnToNativeBeats: glide)

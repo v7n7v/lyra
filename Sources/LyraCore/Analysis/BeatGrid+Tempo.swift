@@ -107,7 +107,46 @@ extension BeatGrid {
     }
 }
 
+// M7: exact tempo override (BPM nudge / whole number).
+
+extension BeatGrid {
+    /// Smallest and largest tempo an override may set (the `CueStore.bpmOverride` range).
+    public static let overrideBPMRange: ClosedRange<Double> = 40...250
+
+    /// This grid at exactly `bpm` (the user's override, absolute: the x2 / /2 correction is not applied on top).
+    ///
+    /// The phase is kept: `firstBeatSeconds` stays the anchor beat (the beat the old grid started on, which is
+    /// also the nearest beat of the new constant grid), `downbeatPhase`, `beatsPerBar` and `confidence` are
+    /// unchanged, and the per-beat times are dropped so the result is a constant grid at the exact tempo.
+    /// Phrase indices are beat indices from the anchor, so they stay valid too. An unusable tempo (not finite,
+    /// outside 40...250) returns the grid unchanged.
+    public func withTempo(_ bpm: Double) -> BeatGrid {
+        guard bpm.isFinite, Self.overrideBPMRange.contains(bpm) else { return self }
+        let anchor = beatTimes?.first ?? firstBeatSeconds
+        return BeatGrid(bpm: bpm, firstBeatSeconds: anchor, beatsPerBar: beatsPerBar,
+                        downbeatPhase: downbeatPhase, confidence: confidence, beatTimes: nil)
+    }
+}
+
 extension TrackAnalysis {
+    /// This analysis with the beat grid at exactly `bpm` (M7 override). Key, energy and loudness are untouched;
+    /// an analysis without a grid is returned as is (an override needs a phase to anchor to).
+    ///
+    /// The override lives in the user's corrected tempo space, so it may sit an octave away from the raw grid
+    /// (a track marked x2 and then nudged stores about 2x raw). Phrase indices are beat indices of the raw grid,
+    /// so when the override is nearer to half or double of the raw tempo (in log2 space) the analysis is first
+    /// read at that multiplier, which scales the grid, the downbeat phase and the phrase / intro / outro
+    /// indices together; only then is the tempo set exactly. In the same octave the indices stay as they are.
+    public func applyingBPMOverride(_ bpm: Double?) -> TrackAnalysis {
+        guard let bpm, let grid, bpm.isFinite, BeatGrid.overrideBPMRange.contains(bpm), grid.bpm > 0 else { return self }
+        let ratio = log2(bpm / grid.bpm)
+        let fold = BeatGrid.supportedTempoMultipliers.min { abs(log2($0) - ratio) < abs(log2($1) - ratio) } ?? 1
+        var out = fold == 1 ? self : applyingTempoMultiplier(fold)
+        guard let scaled = out.grid else { return self }
+        out.grid = scaled.withTempo(bpm)
+        return out
+    }
+
     /// This analysis read at the user's tempo correction (0.5, 1 or 2; anything else is 1).
     ///
     /// Scales the beat grid and the phrase map's beat indices (phrase starts that would no longer sit

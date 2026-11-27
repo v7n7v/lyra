@@ -35,16 +35,24 @@ public enum MixPointFinder {
     /// silent tail is never mixed into. The incoming entry is never before the incoming's audible start: it snaps
     /// to the next phrase start (or downbeat, without a phrase map) at or after it, within 60 ms because the
     /// range is measured to 50 ms. Analyses without the fields (older analyses, live measurements) behave as before.
+    ///
+    /// Song range (M7): `outgoing.songRange.mixOutSeconds` makes the grid beat nearest it (bar-aligned when within
+    /// two beats of a bar line) the transition's beat 0, as long as the transition still fits before the outgoing's
+    /// audible end; otherwise the normal search runs. `incoming.songRange.mixInSeconds` makes the grid beat
+    /// nearest it (never before the audible start or `minimumIncomingEntrySeconds`) the incoming's entry, in place
+    /// of the phrase-based one. Without confident grids the seconds are used directly.
     public static func find(outgoing: TrackAnalysis, incoming: TrackAnalysis, layout: RecipeLayout,
                             minimumConfidence: Double = BeatGrid.minimumConfidenceForBeatmatch,
                             minimumIncomingEntrySeconds: Double = 0) -> MixPoint {
         guard let outGrid = outgoing.grid, let inGrid = incoming.grid,
               outGrid.confidence >= minimumConfidence, inGrid.confidence >= minimumConfidence,
               outGrid.bpm > 0, inGrid.bpm > 0,
-              let outBeat = outgoingMixBeat(outgoing, grid: outGrid, layout: layout) else {
+              let outBeat = userMixOutBeat(outgoing, grid: outGrid, layout: layout)
+                ?? outgoingMixBeat(outgoing, grid: outGrid, layout: layout) else {
             return fallback(outgoing: outgoing, incoming: incoming, layout: layout)
         }
-        let inBeat = incomingEntryBeat(incoming, grid: inGrid, minimumSeconds: minimumIncomingEntrySeconds)
+        let inBeat = userMixInBeat(incoming, grid: inGrid, minimumSeconds: minimumIncomingEntrySeconds)
+            ?? incomingEntryBeat(incoming, grid: inGrid, minimumSeconds: minimumIncomingEntrySeconds)
         return .beatMatched(outgoingBeat: outBeat, outgoingSeconds: outGrid.time(ofBeat: Double(outBeat)),
                             incomingBeat: inBeat, incomingSeconds: inGrid.time(ofBeat: Double(inBeat)))
     }
@@ -109,6 +117,43 @@ public enum MixPointFinder {
         return plain
     }
 
+    // MARK: User mix points (M7)
+
+    /// The outgoing mix beat (see `outgoingMixBeat`) for the user's mix-out: the transition's beat 0 sits on the
+    /// grid beat nearest `songRange.mixOutSeconds`, snapped to a bar line when one is within two beats. nil when
+    /// the user set none or the transition would not fit (it must start at beat >= 0 and the outgoing audio it
+    /// needs must exist before the audible end).
+    static func userMixOutBeat(_ track: TrackAnalysis, grid: BeatGrid, layout: RecipeLayout) -> Int? {
+        guard let seconds = track.songRange?.mixOutSeconds, seconds.isFinite, seconds >= 0 else { return nil }
+        var start = Int(grid.beatIndex(at: seconds).rounded())
+        let bar = grid.beatsPerBar
+        let down = start - (((start - grid.downbeatPhase) % bar) + bar) % bar   // downbeat at or before
+        let nearest = (start - down) * 2 <= bar ? down : down + bar
+        if abs(nearest - start) <= 2 { start = nearest }
+        guard start >= 0 else { return nil }
+        let entry = layout.audibleEntryBeat
+        let beat = start + Int(entry.rounded())
+        let total = effectiveTotalBeats(of: track, grid: grid)
+        guard Double(beat) - entry >= 0, Double(beat) + layout.outgoingSourceTailBeats <= Double(total) else { return nil }
+        return beat
+    }
+
+    /// The incoming entry beat for the user's mix-in: the grid beat nearest `songRange.mixInSeconds`, moved to the
+    /// next beat when it would be before the audible start (or before `minimumSeconds`). nil when the user set
+    /// none or too little of the track is left after it for even an 8-beat blend.
+    static func userMixInBeat(_ track: TrackAnalysis, grid: BeatGrid, minimumSeconds: Double = 0) -> Int? {
+        guard let seconds = track.songRange?.mixInSeconds, seconds.isFinite, seconds >= 0 else { return nil }
+        var beat = max(0, Int(grid.beatIndex(at: seconds).rounded()))
+        let floorSeconds = max(minimumSeconds, (audibleStartSeconds(track) ?? 0) - audibleStartSlackSeconds)
+        if floorSeconds > 0, grid.time(ofBeat: Double(beat)) < floorSeconds {
+            beat = max(beat, Int(grid.beatIndex(at: floorSeconds).rounded(.up)))
+        }
+        if track.durationSeconds > 0, grid.time(ofBeat: Double(beat)) + 8 * grid.secondsPerBeat > effectiveEndSeconds(track) {
+            return nil
+        }
+        return beat
+    }
+
     // MARK: Incoming
 
     static func incomingEntryBeat(_ track: TrackAnalysis, grid: BeatGrid, minimumSeconds: Double = 0) -> Int {
@@ -142,10 +187,43 @@ public enum MixPointFinder {
     private static func fallback(outgoing: TrackAnalysis, incoming: TrackAnalysis, layout: RecipeLayout) -> MixPoint {
         let spb = (outgoing.grid.map { $0.bpm > 0 ? 60.0 / $0.bpm : 0.5 }) ?? 0.5
         let entrySeconds = layout.audibleEntryBeat * spb
+        let end = effectiveEndSeconds(outgoing)
         // Leave the (non-synced) tail or four beats, plus a one second margin, before the end.
         let tailSeconds = max(layout.outgoingSourceTailBeats, 4) * spb
-        let outSeconds = max(entrySeconds, effectiveEndSeconds(outgoing) - tailSeconds - 1.0)
-        return .nonBeatmatched(outgoingSeconds: outSeconds, incomingSeconds: audibleStartSeconds(incoming) ?? 0)
+        var outSeconds = max(entrySeconds, end - tailSeconds - 1.0)
+        // The user's mix-out, in seconds, when the whole transition still fits before the audible end.
+        if let mixOut = outgoing.songRange?.mixOutSeconds, mixOut.isFinite, mixOut >= 0 {
+            let entry = mixOut + entrySeconds
+            if end <= 0 || entry + tailSeconds <= end { outSeconds = entry }
+        }
+        var inSeconds = audibleStartSeconds(incoming) ?? 0
+        if let mixIn = incoming.songRange?.mixInSeconds, mixIn.isFinite, mixIn >= 0 {
+            inSeconds = max(mixIn, inSeconds)
+        }
+        return .nonBeatmatched(outgoingSeconds: outSeconds, incomingSeconds: inSeconds)
+    }
+}
+
+// MARK: - Song range resolution (M7)
+
+extension SongRange {
+    /// The mix points the planner should use: the user's own, with a hot cue as the mix-in hint when no mix-in
+    /// is set (plan 1: "when a user has set a hot cue, Autopilot should prefer it as a mix-in point"). The hint is
+    /// the lowest-numbered hot cue that lies in the first half of the track (a cue right at the start carries no
+    /// information); an unknown duration gives no hint. Negative or non-finite points are dropped. nil when empty.
+    public static func resolved(explicit: SongRange?, hotCues: [HotCue], durationSeconds: Double) -> SongRange? {
+        func valid(_ x: Double?) -> Double? {
+            guard let x, x.isFinite, x >= 0 else { return nil }
+            return x
+        }
+        var range = SongRange(mixInSeconds: valid(explicit?.mixInSeconds), mixOutSeconds: valid(explicit?.mixOutSeconds))
+        if range.mixInSeconds == nil, durationSeconds > 0 {
+            let hint = hotCues
+                .filter { $0.positionSeconds.isFinite && $0.positionSeconds > 0.05 && $0.positionSeconds <= durationSeconds / 2 }
+                .min { $0.slot < $1.slot }
+            range.mixInSeconds = hint?.positionSeconds
+        }
+        return range.isEmpty ? nil : range
     }
 }
 

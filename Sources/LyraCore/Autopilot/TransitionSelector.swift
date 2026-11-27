@@ -48,7 +48,14 @@ public struct TransitionConstraints: Sendable, Equatable {
     /// must never play at once. Only transitions where the outgoing source can stop at the incoming
     /// start are allowed (`.quickCut`, `.echoOut`).
     public var noOverlap = false
+    /// Tempo handling (M7). `.holdNative`: only pairs within `holdNativeTolerance` are beat-matched (at the
+    /// incoming's own rate 1.0), there are no tempo-ramp blends, and every other pair gets a non-synced
+    /// kind (crossfade / echo out / cut ...). `.sync` keeps the matched tempo after a blend (no glide back).
+    public var tempoMode: AutopilotTempoMode = .syncThenGlide
     public init() {}
+
+    /// Relative tempo difference below which two tracks count as already in sync when no track may change tempo.
+    public static let holdNativeTolerance: Double = 0.005
 }
 
 /// What the selector learned about a pair (exposed for debugging and UI).
@@ -71,6 +78,8 @@ public struct PairFeatures: Sendable, Equatable {
     public var usesLiveAnalysis: Bool
     /// Enough intro/outro and track length for a 32-beat blend.
     public var roomForLongBlend: Bool
+    /// Enough of both for a 64-beat blend (only when the caller allows one, M7).
+    public var roomForVeryLongBlend: Bool = false
 }
 
 public struct TransitionChoice: Sendable, Equatable {
@@ -186,7 +195,7 @@ public enum TransitionSelector {
         // A blend needs a beat-matched mix point. If the tracks are too short, shorten, then fall back.
         if isBlend(choice.kind), !mix.isBeatMatched {
             var resolved = false
-            for length in [16.0, 8.0] where length < choice.lengthBeats {
+            for length in [32.0, 16.0, 8.0] where length < choice.lengthBeats {
                 let candidate = RecipeFactory.layout(kind: choice.kind, lengthBeats: length)
                 let m = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: candidate,
                                             minimumConfidence: constraints.minimumGridConfidence,
@@ -266,7 +275,8 @@ public enum TransitionSelector {
             startSeconds = outGrid.time(ofBeat: Double(outBeat) - drop)
             outBPM = outGrid.bpm * outgoingPlaybackRate
             inBPM = incoming.grid!.bpm
-            if isBlend(choice.kind), let o = outBPM, let i = inBPM, i > 0 { rate = o / i }
+            // Hold native: no track changes tempo (the selector only blends pairs already within a hair).
+            if isBlend(choice.kind), constraints.tempoMode != .holdNative, let o = outBPM, let i = inBPM, i > 0 { rate = o / i }
         case .nonBeatmatched(let outSeconds, _):
             entrySeconds = outSeconds
             let spb = (outgoing.grid.map { $0.bpm > 0 ? 60.0 / $0.bpm : 0.5 }) ?? 0.5
@@ -276,11 +286,16 @@ public enum TransitionSelector {
         let recipe = RecipeFactory.make(RecipeRequest(
             kind: choice.kind, lengthBeats: choice.lengthBeats, incomingPhraseStartBeat: phrase, incomingRate: rate,
             outgoingBPM: outBPM, incomingBPM: inBPM, preRollBeats: constraints.preRollBeats,
-            midsCut: choice.midsCut, variant: history.count))
+            midsCut: choice.midsCut, variant: history.count, tempoMode: constraints.tempoMode))
 
         var incomingStart = 0.0
-        if case .beatMatched(_, _, _, _) = mix, let grid = incoming.grid {
-            incomingStart = max(0, grid.time(ofBeat: Double(recipe.incomingEntryBeat) + recipe.incomingStartBeat))
+        switch mix {
+        case .beatMatched:
+            if let grid = incoming.grid {
+                incomingStart = max(0, grid.time(ofBeat: Double(recipe.incomingEntryBeat) + recipe.incomingStartBeat))
+            }
+        case .nonBeatmatched(_, let incomingSeconds):
+            incomingStart = max(0, incomingSeconds)   // the audible start / the user's mix-in, used directly
         }
         let issues = RecipeValidator.validate(recipe, outgoingBPM: mix.isBeatMatched ? outBPM : nil,
                                               incomingBPM: mix.isBeatMatched ? inBPM : nil)
@@ -324,12 +339,16 @@ public enum TransitionSelector {
            introEnd - first < 28 { room = false }
         if let o = energyOut, let i = b?.energy?.score, o >= 8, i >= 8 { room = false }
 
+        // A 64-beat blend (M7, only when the caller allows one) needs the same room and tracks of four minutes;
+        // the mix-point finder still shortens it when the outgoing track has no room left.
+        let veryLong = room && constraints.maxLengthBeats >= 64 && from.durationSeconds >= 240 && to.durationSeconds >= 240
+
         return PairFeatures(
             outgoingBPM: outBPM, incomingBPM: inBPM, tempoGap: gap, foldedGap: folded, tempoFold: fold,
             keyCompatibility: HarmonicRules.effectiveCompatibility(from: a?.key, to: b?.key),
             energyDelta: delta, outgoingEnergy: energyOut,
             beatMatchable: gridOK(a) && gridOK(b) && gap != nil,
-            usesLiveAnalysis: live, roomForLongBlend: room)
+            usesLiveAnalysis: live, roomForLongBlend: room, roomForVeryLongBlend: veryLong)
     }
 
     // MARK: Candidates
@@ -358,7 +377,10 @@ public enum TransitionSelector {
         let strongDown = delta <= -2, mildDown = delta <= -1.5 && delta > -2
         let up = delta >= 1.5, down = delta <= -1.5
         let gap = f.tempoGap ?? 1
-        let blendLength: Double = (good && f.roomForLongBlend) ? 32 : 16
+        let blendLength: Double = (good && f.roomForVeryLongBlend) ? 64 : ((good && f.roomForLongBlend) ? 32 : 16)
+        // Hold native (M7): a pair that is not already in sync must not be blended, as that would re-pitch a track.
+        let holdNative = c.tempoMode == .holdNative
+        let holdBlocksBlend = holdNative && gap >= TransitionConstraints.holdNativeTolerance && gap <= c.maxRampRange
 
         let fade = crossfadeLength(c)
         if !f.beatMatchable {
@@ -371,6 +393,12 @@ public enum TransitionSelector {
             if !clash { add(.reverbWash, 16, down ? 0.95 : 0.8, "half/double-time tempo: wash out the outgoing") }
             add(.quickCut, 4, 0.6, "half/double-time tempo: cut on the one")
             if up { add(.riserBuild, 10, 0.9, "half/double-time tempo, energy rising: riser into the drop") }
+        } else if holdBlocksBlend {
+            let why = "holding native tempos, tempo gap \(pct(gap)) can't be blended"
+            add(.crossfade, fade, 1.1, "\(why): plain crossfade")
+            add(.echoOut, 16, 1.0, "\(why): echo out")
+            add(.quickCut, 4, delta >= 2 ? 1.05 : 0.7, "\(why): cut on the one")
+            if up { add(.riserBuild, 10, 0.75, "\(why), energy rising: riser into the drop") }
         } else if gap > c.maxRampRange {
             add(.crossfade, fade, 1.1, "tempo gap \(pct(gap)) is too wide to blend: plain crossfade")
             add(.quickCut, 4, down ? 0.9 : 1.0, "tempo gap \(pct(gap)) is too wide to blend: cut on the one")
@@ -383,8 +411,11 @@ public enum TransitionSelector {
                 if up { add(.riserBuild, 10, 0.8, "tempo gap \(pct(gap)), energy rising: riser into the drop") }
             } else {
                 let length: Double = (good && f.roomForLongBlend) ? 32 : 16
-                add(.tempoRampBlend, length, 1.0, "tempo gap \(pct(gap)): tempo ramp blend")
-                if length == 32 { add(.tempoRampBlend, 16, 0.8, "tempo gap \(pct(gap)): shorter tempo ramp blend") }
+                // A tempo ramp is at least 16 beats: with a shorter limit (M7: 8) it is not offered.
+                if c.maxLengthBeats >= 16 {
+                    add(.tempoRampBlend, length, 1.0, "tempo gap \(pct(gap)): tempo ramp blend")
+                    if length == 32 { add(.tempoRampBlend, 16, 0.8, "tempo gap \(pct(gap)): shorter tempo ramp blend") }
+                }
                 add(.echoOut, 16, 0.55, "tempo gap \(pct(gap)): echo out")
                 if up { add(.riserBuild, 10, 0.75, "tempo gap \(pct(gap)), energy rising: riser into the drop") }
                 add(.quickCut, 4, 0.4, "tempo gap \(pct(gap)): cut on the one")
@@ -401,7 +432,8 @@ public enum TransitionSelector {
         } else {
             let why = good ? "compatible keys and close tempo" : "workable keys (\(compatLabel(compat))) and close tempo"
             add(.eqBlend, blendLength, 1.0, "\(why): \(Int(blendLength))-beat EQ blend")
-            if blendLength == 32 { add(.eqBlend, 16, 0.8, "\(why): 16-beat EQ blend") }
+            if blendLength == 64 { add(.eqBlend, 32, 0.85, "\(why): 32-beat EQ blend") }
+            if blendLength >= 32 { add(.eqBlend, 16, blendLength == 64 ? 0.7 : 0.8, "\(why): 16-beat EQ blend") }
             add(.filterSweep, 16, good ? 0.7 : 0.85, "\(why): filter sweep")
             add(.echoOut, 16, good ? 0.62 : 0.6, "\(why): echo out for a change of texture")
             if strongUp {
@@ -431,6 +463,8 @@ public enum TransitionSelector {
         // transitions where the outgoing source stops at the incoming start survive. The scoring among
         // them is untouched (the safety alternates above guarantee the list is never empty).
         if c.noOverlap { out = out.filter { allowsNoOverlap($0.kind) } }
+        // Hold native / sync: nothing may ramp a tempo (a ramp ends at the incoming native tempo; the safety alternates above keep the list non-empty).
+        if c.tempoMode != .syncThenGlide { out = out.filter { $0.kind != .tempoRampBlend } }
         return out
     }
 
