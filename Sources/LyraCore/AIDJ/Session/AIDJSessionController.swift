@@ -80,7 +80,20 @@ public final class AIDJSessionController: ObservableObject {
     public var isActive: Bool { phase != .off }
     public var isCoPilot: Bool { request?.mode == .coPilot }
     /// True while a set is warming up or playing: the app's never-dry queue refill stays out of the way.
+    /// In co-pilot the pause lifts while nothing approved is upcoming and no proposal is waiting, so the music
+    /// never goes dry (the refill keeps playing until the AI offers songs again).
     public var pausesQueueRefill: Bool {
+        switch phase {
+        case .warmingUp: return true
+        case .playing:
+            if isCoPilot { return !proposals.isEmpty || hasApprovedUpcoming }
+            return true
+        case .off, .failed: return false
+        }
+    }
+
+    /// A set is warming up or playing (independent of the refill pause).
+    private var isRunning: Bool {
         switch phase {
         case .warmingUp, .playing: return true
         case .off, .failed: return false
@@ -137,6 +150,9 @@ public final class AIDJSessionController: ObservableObject {
     private var countdownSuppressed = false
     private var advisorAttached = false
 
+    /// Bumped by every start and every teardown. A task captures it and must not touch state after an
+    /// await unless it still matches (a stale task from a stopped set can never write into a new one).
+    private var generation = 0
     private var startTask: Task<Void, Never>?
     private var planTask: Task<Void, Never>?
     private var replanPending = false
@@ -164,6 +180,7 @@ public final class AIDJSessionController: ObservableObject {
         case .off, .failed: break
         case .warmingUp, .playing: return
         }
+        generation += 1
         resetSessionState()
         self.request = request
         let budget = AITokenBudget(cap: tokenCap)
@@ -228,6 +245,7 @@ public final class AIDJSessionController: ObservableObject {
 
     /// Cancels work, detaches the advisor (only if it is ours) and clears the live UI state.
     private func teardown() {
+        generation += 1
         startTask?.cancel(); startTask = nil
         planTask?.cancel(); planTask = nil
         replanPending = false
@@ -296,7 +314,15 @@ public final class AIDJSessionController: ObservableObject {
 
     // MARK: - Warm-up: pool, ranking, first picks
 
+    /// The task is still wanted: not cancelled and no stop or restart happened since `gen` was captured.
+    private func isLive(_ gen: Int) -> Bool { gen == generation && !Task.isCancelled }
+
+    private func checkLive(_ gen: Int) throws {
+        if !isLive(gen) { throw CancellationError() }
+    }
+
     private func warmUp() async {
+        let gen = generation
         guard let request, let profile, let planner else { return }
         var queries: [SongQuery] = []
 
@@ -310,7 +336,7 @@ public final class AIDJSessionController: ObservableObject {
         } catch {
             initial = SetPlan(isFallback: true)
         }
-        if Task.isCancelled { return }
+        if !isLive(gen) { return }
         if !initial.arc.isEmpty { arc = initial.arc }
         queries.append(contentsOf: initial.discover)
         log(.planReceived, detail: ["stage": "initial", "arcSegments": String(initial.arc.count),
@@ -320,16 +346,18 @@ public final class AIDJSessionController: ObservableObject {
         // Last.fm top tracks for the genre's tags.
         var lastFMCount = 0
         for tag in profile.seedTags.prefix(3) {
-            if Task.isCancelled { return }
+            if !isLive(gen) { return }
             let top = await dependencies.popularity.topTracks(tag: tag, limit: 50)
+            if !isLive(gen) { return }
             lastFMCount += top.count
             queries.append(contentsOf: top)
         }
+        if !isLive(gen) { return }
         queries = Self.uniqueQueries(queries, seen: &queriedKeys)
 
         phase = .warmingUp("Finding songs")
-        let (found, consumed) = await resolve(queries, wanted: poolTarget, progress: true)
-        if Task.isCancelled { return }
+        let (found, consumed) = await resolve(queries, wanted: poolTarget, progress: true, gen: gen)
+        if !isLive(gen) { return }
         pendingQueries = Array(queries.dropFirst(consumed))
 
         guard !found.isEmpty else {
@@ -341,12 +369,12 @@ public final class AIDJSessionController: ObservableObject {
             return
         }
         phase = .warmingUp("Ranking \(found.count) songs")
-        await addToPool(found)
-        if Task.isCancelled { return }
+        await addToPool(found, gen: gen)
+        if !isLive(gen) { return }
 
         do {
-            let picks = try await selectNextPicks(count: lookahead)
-            if Task.isCancelled { return }
+            let picks = try await selectNextPicks(count: lookahead, gen: gen)
+            if !isLive(gen) { return }
             guard !picks.isEmpty else {
                 fail("Lyra could not pick a first song. Try again in a moment.")
                 return
@@ -361,16 +389,18 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// Resolves queries one at a time, skipping failures, until `wanted` songs are found or the list ends.
-    private func resolve(_ queries: [SongQuery], wanted: Int, progress: Bool = false) async -> ([TrackCandidate], Int) {
+    private func resolve(_ queries: [SongQuery], wanted: Int, progress: Bool = false, gen: Int) async -> ([TrackCandidate], Int) {
         var found: [TrackCandidate] = []
         var seen = Set(pool.keys)
         var index = 0
         while index < queries.count, found.count < wanted, index < Self.maxQueries {
-            if Task.isCancelled { break }
+            if !isLive(gen) { break }
             let query = queries[index]
             index += 1
             do {
-                if let candidate = try await dependencies.resolver.resolve(query),
+                let resolved = try await dependencies.resolver.resolve(query)
+                if !isLive(gen) { break }
+                if let candidate = resolved,
                    let clean = Self.sanitized(candidate), seen.insert(clean.videoID).inserted {
                     found.append(clean)
                     if progress { phase = .warmingUp("Finding songs (\(found.count) found)") }
@@ -385,8 +415,9 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// Fetches popularity for `found` and adds the songs to the pool.
-    private func addToPool(_ found: [TrackCandidate]) async {
+    private func addToPool(_ found: [TrackCandidate], gen: Int) async {
         let signals = await dependencies.popularity.signals(for: found)
+        if !isLive(gen) { return }
         for var candidate in found {
             if let extra = signals[candidate.videoID] {
                 candidate.popularity = candidate.popularity.merged(with: extra)
@@ -451,10 +482,10 @@ public final class AIDJSessionController: ObservableObject {
 
     /// Asks the ranker and the planner for up to `count` songs the set does not have yet. Every pick is
     /// validated against the ranked pool; anything else falls back to the ranker's order.
-    private func selectNextPicks(count: Int) async throws -> [AIDJProposal] {
+    private func selectNextPicks(count: Int, gen: Int) async throws -> [AIDJProposal] {
         guard let request, let profile, let planner, count > 0 else { return [] }
-        await replenishPool(minimum: 12)
-        try Task.checkCancellation()
+        await replenishPool(minimum: 12, gen: gen)
+        try checkLive(gen)
         let candidates = availableCandidates()
         guard !candidates.isEmpty else { return [] }
 
@@ -493,7 +524,7 @@ public final class AIDJSessionController: ObservableObject {
         } catch {
             plan = SetPlan(isFallback: true)
         }
-        try Task.checkCancellation()
+        try checkLive(gen)
 
         let allowed = Set(top.map(\.candidate.videoID))
         var chosen: [SetPick] = []
@@ -555,12 +586,12 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// Resolves a few more songs when the pool is running low.
-    private func replenishPool(minimum: Int) async {
+    private func replenishPool(minimum: Int, gen: Int) async {
         guard availableCandidates().count < minimum, !pendingQueries.isEmpty else { return }
         let batch = Array(pendingQueries.prefix(12))
         pendingQueries.removeFirst(min(batch.count, pendingQueries.count))
-        let (found, _) = await resolve(batch, wanted: 10)
-        if !found.isEmpty { await addToPool(found) }
+        let (found, _) = await resolve(batch, wanted: 10, gen: gen)
+        if isLive(gen), !found.isEmpty { await addToPool(found, gen: gen) }
     }
 
     // MARK: - Delivering picks
@@ -612,13 +643,14 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     private func topUp() async {
+        let gen = generation
         guard phase == .playing, !isSetFull else { return }
         let have = isCoPilot ? proposals.count : upcomingAIItems.count
         let need = lookahead - have
         guard need > 0 else { return }
         do {
-            let picks = try await selectNextPicks(count: need)
-            if Task.isCancelled || phase != .playing { return }
+            let picks = try await selectNextPicks(count: need, gen: gen)
+            if !isLive(gen) || phase != .playing { return }
             if picks.isEmpty {
                 if !isCoPilot, upcomingAIItems.isEmpty { addNote(.info, "No new songs left to pick; the queue plays out.") }
                 return
@@ -653,7 +685,7 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     private func handlePlayed(_ ids: [UUID]) {
-        guard pausesQueueRefill, let host else { return }
+        guard isRunning, let host else { return }
         let fresh = ids.filter { handledPlayed.insert($0).inserted }
         guard !fresh.isEmpty else { return }
         for id in fresh {
@@ -966,8 +998,14 @@ public final class AIDJSessionController: ObservableObject {
             addNote(.info, "No answer in \(Int(coPilotCountdownSeconds)) s: playing the AI's pick.")
             approve(top.id, byUser: false)
         case .playMyQueue:
-            countdownSuppressed = true
-            addNote(.info, "No answer in \(Int(coPilotCountdownSeconds)) s: playing your queue.")
+            if let top = proposals.first, host?.queue.upcoming.isEmpty ?? false {
+                // Nothing of the user's is queued either: the music must not stop.
+                addNote(.info, "Your queue is empty: playing the AI's pick.")
+                approve(top.id, byUser: false)
+            } else {
+                countdownSuppressed = true
+                addNote(.info, "No answer in \(Int(coPilotCountdownSeconds)) s: playing your queue.")
+            }
         }
     }
 

@@ -14,7 +14,18 @@ final class AIDJAppState {
     var setIsRunning = false
     /// Key lock as it was before the set turned it on (nil = the set did not touch it).
     var keyLockBeforeSet: Bool?
+    /// The session behind the flag, so the refill pause can follow the co-pilot's "nothing queued, nothing
+    /// proposed" state (the music must never go dry).
+    weak var session: AIDJSessionController?
 }
+
+// INTEGRATION (required when this branch is merged with the log package, swarm/ai-b1-providers):
+// `AIDJDecisionLog` there has `beginSession(_:)` / `endSession()` with the signatures of `AIDJSessionLogging`
+// but does not adopt the protocol, and the session only frames its JSONL file through that protocol. Without
+// the conformance below no ai_sessions/*.jsonl is ever written. The placeholder log on this branch has no
+// such methods, so the line cannot compile here; add it at merge:
+//
+//     extension AIDJDecisionLog: AIDJSessionLogging {}
 
 private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
 
@@ -27,7 +38,11 @@ extension StudioViewModel: AIDJHost {
     }
 
     /// True while an AI DJ set warms up or plays: the never-dry queue refill pauses (the set tops itself up).
-    var aiDJSetIsRunning: Bool { aiDJState.setIsRunning }
+    var aiDJSetIsRunning: Bool {
+        let state = aiDJState
+        guard state.setIsRunning else { return false }
+        return state.session?.pausesQueueRefill ?? true
+    }
 
     public func setAutopilotEnabled(_ on: Bool) {
         if autopilotIsEnabled != on { toggleAutopilot() }
@@ -94,6 +109,7 @@ extension StudioViewModel: AIDJHost {
 
         let state = aiDJState
         state.setIsRunning = true
+        state.session = session
         if ai.keyLockDuringSets {
             if state.keyLockBeforeSet == nil { state.keyLockBeforeSet = keyLockEnabled }
             setKeyLock(true)

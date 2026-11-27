@@ -103,6 +103,62 @@ final class FakeAdvisor: AIDJTransitionAdvising {
     func reset() { resets += 1 }
 }
 
+/// Holds a caller at a point until the test lets it through (one-shot once armed).
+final class TestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private var entered = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func arm() { lock.withLock { armed = true } }
+    var hasEntered: Bool { lock.withLock { entered } }
+
+    func pass() async {
+        let hold = lock.withLock { () -> Bool in
+            guard armed else { return false }
+            armed = false
+            return true
+        }
+        guard hold else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.withLock { waiter = continuation; entered = true }
+        }
+    }
+
+    func release() {
+        let w = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            let w = waiter
+            waiter = nil
+            return w
+        }
+        w?.resume()
+    }
+}
+
+final class GatedPopularity: PopularityProviding, @unchecked Sendable {
+    let base: FakePopularity
+    let gate = TestGate()
+    init(_ base: FakePopularity) { self.base = base }
+    func signals(for candidates: [TrackCandidate]) async -> [String: PopularitySignals] {
+        await base.signals(for: candidates)
+    }
+    func topTracks(tag: String, limit: Int) async -> [SongQuery] {
+        await gate.pass()
+        return await base.topTracks(tag: tag, limit: limit)
+    }
+}
+
+@MainActor
+final class GatedResolver: SongResolving {
+    let base: FakeSongResolver
+    nonisolated let gate = TestGate()
+    init(_ base: FakeSongResolver) { self.base = base }
+    func resolve(_ query: SongQuery) async throws -> TrackCandidate? {
+        await gate.pass()
+        return try await base.resolve(query)
+    }
+}
+
 /// A decision log that also frames sessions.
 @MainActor
 final class FakeSessionLog: AIDJSessionLogging {
@@ -125,6 +181,8 @@ final class SessionRig {
     let advisor = FakeAdvisor()
     let log = FakeSessionLog()
     let provider: FakeAIProvider?
+    let popularityGate: TestGate
+    let resolverGate: TestGate
     let candidates: [TrackCandidate]
     let session: AIDJSessionController
     var clock = Date(timeIntervalSince1970: 1_000_000)
@@ -140,7 +198,11 @@ final class SessionRig {
         let fake: FakeAIProvider? = withProvider ? FakeAIProvider() : nil
         provider = fake
         let theProfile = profile ?? SessionRig.profile()
-        let deps = AIDJDependencies(provider: { fake }, resolver: resolver, popularity: popularity, ranker: ranker,
+        let gatedPopularity = GatedPopularity(popularity)
+        let gatedResolver = GatedResolver(resolver)
+        popularityGate = gatedPopularity.gate
+        resolverGate = gatedResolver.gate
+        let deps = AIDJDependencies(provider: { fake }, resolver: gatedResolver, popularity: gatedPopularity, ranker: ranker,
                                     planner: planner, advisor: advisor, log: log, profile: { _ in theProfile })
         session = AIDJSessionController(host: host, dependencies: deps)
         session.automaticTicks = false
@@ -357,6 +419,68 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertEqual(rig.session.phase, .off)
         XCTAssertTrue(rig.upcoming.isEmpty)
         XCTAssertFalse(rig.host.autopilot.isEnabled)
+    }
+
+    func testStopDuringTheLastFMLookupStaysOffAndStartWorksAgain() async throws {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        rig.popularityGate.arm()
+        rig.session.start(AIDJSessionRequest(genre: .pop))
+        for _ in 0..<200 where !rig.popularityGate.hasEntered { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(rig.popularityGate.hasEntered)
+
+        rig.session.stop()
+        rig.popularityGate.release()
+        try await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertEqual(rig.session.phase, .off, "a stale warm-up never revives the phase")
+        XCTAssertFalse(rig.session.pausesQueueRefill)
+        XCTAssertEqual(rig.sessionEndedCalls, 1)
+        XCTAssertEqual(rig.log.ended, 1)
+        rig.session.stop()
+        XCTAssertEqual(rig.sessionEndedCalls, 1, "a second Stop is a no-op")
+        XCTAssertEqual(rig.log.ended, 1)
+
+        await rig.start()
+        XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertEqual(rig.upcoming.count, 3)
+    }
+
+    func testStopDuringResolveStaysOff() async throws {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        rig.resolverGate.arm()
+        rig.session.start(AIDJSessionRequest(genre: .pop))
+        for _ in 0..<200 where !rig.resolverGate.hasEntered { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(rig.resolverGate.hasEntered)
+
+        rig.session.stop()
+        rig.resolverGate.release()
+        try await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertEqual(rig.session.phase, .off)
+        XCTAssertEqual(rig.sessionEndedCalls, 1)
+        XCTAssertTrue(rig.upcoming.isEmpty)
+        XCTAssertFalse(rig.host.autopilot.isEnabled)
+    }
+
+    func testAStaleWarmUpNeverWritesIntoANewSession() async throws {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        rig.popularityGate.arm()
+        rig.session.start(AIDJSessionRequest(genre: .pop))
+        for _ in 0..<200 where !rig.popularityGate.hasEntered { try await Task.sleep(for: .milliseconds(5)) }
+        rig.session.stop()
+        await rig.start()   // the new set runs through while the old task is still held
+        XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertEqual(rig.upcoming.count, 3)
+
+        rig.popularityGate.release()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(rig.session.phase, .playing)
+        XCTAssertEqual(rig.upcoming.count, 3, "the old task queued nothing")
+        XCTAssertEqual(rig.log.decisions.filter { $0.kind == .pickQueued }.count, 3)
+        XCTAssertEqual(rig.sessionEndedCalls, 1)
     }
 
     func testAdviceIsPreparedForCurrentNextAndNextPlusOne() async throws {
@@ -880,12 +1004,14 @@ final class AIDJSessionTests: XCTestCase {
         rig.session.coPilotTimeout = .playMyQueue
         rig.session.isMusicPlaying = { true }
         await rig.start(.coPilot)
+        let queued = QueueItem(source: .local(path: "/music/next.mp3"), title: "Next", artist: "Me")
+        rig.host.queue.append([queued])
         rig.session.tick()
         rig.clock = rig.clock.addingTimeInterval(60)
         rig.session.tick()
         await rig.session.settle()
 
-        XCTAssertTrue(rig.upcoming.isEmpty, "no AI song was queued")
+        XCTAssertEqual(rig.upcoming.map(\.id), [queued.id], "no AI song was queued; the user's song is next")
         XCTAssertFalse(rig.host.autopilot.isEnabled, "Autopilot is not touched")
         XCTAssertNil(rig.session.coPilotCountdown)
         XCTAssertEqual(rig.session.proposals.count, 3, "the proposals stay for later")
@@ -900,6 +1026,40 @@ final class AIDJSessionTests: XCTestCase {
         rig.host.queue.markPlayed(mine.id)
         rig.session.tick()
         XCTAssertEqual(rig.session.coPilotCountdown, 60)
+    }
+
+    func testTimeoutPlayMyQueueWithAnEmptyQueuePlaysTheAIPick() async {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        rig.session.coPilotTimeout = .playMyQueue
+        rig.session.isMusicPlaying = { true }
+        await rig.start(.coPilot)
+        rig.session.tick()
+        rig.clock = rig.clock.addingTimeInterval(60)
+        rig.session.tick()
+        await rig.session.settle()
+
+        XCTAssertEqual(rig.upcomingIDs, [rig.id(1)], "dead air is never an option: the top proposal plays")
+        XCTAssertTrue(rig.host.autopilot.isEnabled)
+        XCTAssertTrue(rig.session.notes.contains { $0.text.contains("Your queue is empty") })
+        XCTAssertTrue(rig.ranker.learned.isEmpty, "a timeout is not the user's choice")
+    }
+
+    func testCoPilotWithNothingProposedOrApprovedDoesNotHoldTheRefillPause() async {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        await rig.start(.coPilot)
+        XCTAssertTrue(rig.session.pausesQueueRefill, "proposals are waiting")
+        for proposal in rig.session.proposals { rig.session.remove(proposal.id) }
+        XCTAssertTrue(rig.session.proposals.isEmpty)
+        XCTAssertFalse(rig.session.pausesQueueRefill, "nothing to fall back on: the never-dry refill may run")
+        await rig.session.settle()
+        XCTAssertEqual(rig.session.proposals.count, 3)
+        XCTAssertTrue(rig.session.pausesQueueRefill)
+
+        // An approved song upcoming keeps the pause even with no proposals showing.
+        rig.session.approve(rig.session.proposals[0].id)
+        XCTAssertTrue(rig.session.pausesQueueRefill)
     }
 
     func testCountdownDoesNotRunInHandsFreeMode() async {
