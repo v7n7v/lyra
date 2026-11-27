@@ -56,7 +56,9 @@ public enum DeckControlMath {
     /// How far to move the own deck (track seconds, positive = later in the track) so its beats land on the
     /// other deck's beats. Both phases are taken at the same instant, `lookahead` seconds from now, each deck
     /// advancing at its own playback rate, so a seek that lands a moment later is still on the beat.
-    /// The offset is the shortest way round: `abs(result) <= half a beat` of the own grid.
+    /// The offset is the shortest way round: `abs(result) <= half a beat` of the own grid, and it is relative to
+    /// where the own deck will be when the seek lands (`ownPosition + ownRate * lookahead`), not to `ownPosition`;
+    /// use `beatAlignedSeekTarget` to get the position to seek to.
     /// Returns nil when a grid or a position is unusable.
     public static func beatPhaseOffsetSeconds(
         ownGrid: BeatGrid, ownPosition: Double, ownRate: Double,
@@ -79,6 +81,22 @@ public enum DeckControlMath {
         let target = ownGrid.time(ofBeat: ownBeat + delta)
         let offset = target - ownAt
         return offset.isFinite ? offset : nil
+    }
+
+    /// The track position to seek the own deck to so that, once the seek lands `lookahead` seconds from now,
+    /// its beats sit on the other deck's beats: `ownPosition + ownRate * lookahead + offset`.
+    public static func beatAlignedSeekTarget(
+        ownGrid: BeatGrid, ownPosition: Double, ownRate: Double,
+        otherGrid: BeatGrid, otherPosition: Double, otherRate: Double,
+        lookahead: Double = 0
+    ) -> (target: Double, offset: Double)? {
+        guard let offset = beatPhaseOffsetSeconds(
+            ownGrid: ownGrid, ownPosition: ownPosition, ownRate: ownRate,
+            otherGrid: otherGrid, otherPosition: otherPosition, otherRate: otherRate,
+            lookahead: lookahead
+        ) else { return nil }
+        let target = ownPosition + ownRate * lookahead + offset
+        return target.isFinite ? (target, offset) : nil
     }
 
     // MARK: - BPM nudge / whole number

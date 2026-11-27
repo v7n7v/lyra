@@ -72,6 +72,22 @@ final class DeckControlsTests: XCTestCase {
         XCTAssertEqual(same, 0, accuracy: 1e-9)
     }
 
+    func testSeekLandingModelKeepsBeatsAlignedAfterLatency() throws {
+        // Matched tempos: 100 BPM grid at rate 1.2 = 120 effective, 120 BPM grid at 1.0.
+        let own = grid(bpm: 100, first: 0)
+        let other = grid(bpm: 120, first: 0)
+        let ownPos = 20.2, otherPos = 40.1
+        for lookahead in [0.0, 0.02, 0.12, 0.35] {
+            let r = try XCTUnwrap(DeckControlMath.beatAlignedSeekTarget(
+                ownGrid: own, ownPosition: ownPos, ownRate: 1.2,
+                otherGrid: other, otherPosition: otherPos, otherRate: 1.0, lookahead: lookahead))
+            // The seek value X is applied L seconds later, when the other deck has moved on by otherRate * L.
+            XCTAssertEqual(phase(own, at: r.target), phase(other, at: otherPos + 1.0 * lookahead), accuracy: 1e-9,
+                           "lookahead \(lookahead)")
+            XCTAssertLessThanOrEqual(abs(r.offset), own.secondsPerBeat / 2 + 1e-9)
+        }
+    }
+
     func testDifferentRatesAndLookahead() throws {
         // Tempo-matched pair at different rates: 100 BPM grid at rate 1.2 = 120 effective, 120 BPM grid at 1.0.
         // Matched tempos keep the phase difference constant, so the move does not depend on the lookahead.

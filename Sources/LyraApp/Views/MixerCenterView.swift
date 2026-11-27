@@ -221,7 +221,7 @@ public struct MixerCenterView: View {
         case .crossfade, .cut:
             return Self.styleLegend(a.style)
         default:
-            return "\(Self.styleLegend(a.style)) · \(a.preferredLengthBeats <= 24 ? 16 : 32) BEATS"
+            return "\(Self.styleLegend(a.style)) · \(DeckControlMath.blendLengthLegend(beats: a.preferredLengthBeats))"
         }
     }
 

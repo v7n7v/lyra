@@ -50,13 +50,15 @@ extension StudioViewModel {
         let otherNow = position(other)
         // A seek lands a moment after this instant (a stream's a bit later than a local file's).
         let lookahead = isLocal(deck) ? 0.02 : 0.12
-        guard let offset = DeckControlMath.beatPhaseOffsetSeconds(
+        guard let aligned = DeckControlMath.beatAlignedSeekTarget(
             ownGrid: ownGrid, ownPosition: ownNow.current, ownRate: playbackRate(deck),
             otherGrid: otherGrid, otherPosition: otherNow.current, otherRate: playbackRate(other),
             lookahead: lookahead
         ) else { return " (tempo only: no usable beat position)" }
+        let offset = aligned.offset
 
-        var target = ownNow.current + offset
+        // Seek to where the aligned beat is at the landing instant, not to where this deck is now.
+        var target = aligned.target
         // Never seek before the start: take the beat after instead.
         if target < 0 { target += ownGrid.secondsPerBeat }
         let duration = ownNow.duration
