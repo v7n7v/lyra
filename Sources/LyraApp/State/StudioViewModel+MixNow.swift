@@ -13,6 +13,7 @@ extension StudioViewModel {
     public func mixNow() {
         if autopilotIsEnabled {
             skipAutopilot()
+            reportTutorial(.mixNowStarted)
             return
         }
         guard !isAutoTransitioning else { return }
@@ -34,6 +35,7 @@ extension StudioViewModel {
         if started {
             isAutoTransitioning = true
             statusMessage = "Mix now: planning the transition"
+            reportTutorial(.mixNowStarted)
         } else {
             statusMessage = "Mix now needs one deck playing and a track loaded on the other"
         }

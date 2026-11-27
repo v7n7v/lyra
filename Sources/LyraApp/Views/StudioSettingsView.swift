@@ -213,6 +213,20 @@ public struct StudioSettingsView: View {
             }
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            // Credits: the Learn Lyra sample songs (flat text, no panel).
+            HStack(spacing: 6) {
+                Image(systemName: "music.note")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text("Sample songs: Tricks & Traps, CC0 (opengameart.org)")
+                    .font(.system(size: 11))
+                if let url = URL(string: "https://opengameart.org/content/free-rhythm-game-music-pack-1") {
+                    Link("Source", destination: url)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
         }
     }
 

@@ -14,7 +14,9 @@ struct TutorialAnchorFramesKey: PreferenceKey {
 
 extension View {
     /// Tags this view as the spotlight target for `anchor` (cheap: one preference, no redraws).
+    /// Merges into the subtree's value (`transformAnchorPreference`), so a tagged container — a deck card,
+    /// the crate — keeps the tags of the controls inside it (`anchorPreference` would replace them).
     func tutorialAnchor(_ anchor: TutorialAnchor) -> some View {
-        anchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { [anchor: $0] }
+        transformAnchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { $0[anchor] = $1 }
     }
 }

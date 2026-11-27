@@ -26,6 +26,7 @@ enum QueueIntake {
         let room = max(0, maxQueueSize - queue.items.count)
         let accepted = Array(fresh.prefix(room))
         queue.append(accepted)
+        if !accepted.isEmpty { viewModel.reportTutorial(.queued) }
 
         let skipped = items.count - accepted.count
         var message = accepted.isEmpty
@@ -119,6 +120,7 @@ struct QueuePanelView: View {
     var body: some View {
         VStack(spacing: 10) {
             toolbar
+                .tutorialAnchor(.smartOrder)
 
             if queue.items.isEmpty {
                 ContentUnavailableView(
@@ -161,6 +163,7 @@ struct QueuePanelView: View {
 
             footer
         }
+        .tutorialAnchor(.queueList)
         .onReceive(viewModel.$settings.map(\.autopilot.continueWhenQueueEnds).removeDuplicates()) { keepPlaying = $0 }
         .task(id: queue.items.map(\.id)) { refreshAnalysis() }
         .task {
@@ -276,6 +279,7 @@ struct QueuePanelView: View {
         }
         .accessibilityLabel("Keep playing when the queue ends")
         .accessibilityValue(keepPlaying ? "On" : "Off")
+        .tutorialAnchor(.keepPlaying)
     }
 
     // MARK: Row data
@@ -334,6 +338,7 @@ struct QueuePanelView: View {
             refreshAnalysis()
             isOrdering = false
             viewModel.statusMessage = "Smart Order applied (\(Self.arcName(chosenArc)))"
+            viewModel.reportTutorial(.smartOrdered)
         }
     }
 
