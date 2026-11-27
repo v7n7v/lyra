@@ -127,6 +127,7 @@ public struct WaveformStageView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, expandedMode ? 8 : 5)
         .hardwarePanel(tint: nil, cornerRadius: 22)
+        .tutorialAnchor(.waveformStage)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expandedMode)
     }
 }

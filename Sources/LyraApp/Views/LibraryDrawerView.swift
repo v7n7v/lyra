@@ -800,6 +800,7 @@ public struct LibraryDrawerView: View {
         )
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: viewModel.isLibraryExpanded)
         .animation(.easeInOut(duration: 0.18), value: viewModel.isDraggingYouTubeTrack)
+        .tutorialAnchor(.crate)
     }
 
     private static let minimumCrateHeight: CGFloat = 240
@@ -909,6 +910,7 @@ public struct LibraryDrawerView: View {
                               help: isSplit ? "Show one pane" : "Show two panes side by side") {
             crates.update(tab: tab, enabled: enabledServices) { $0.settingMode(isSplit ? .leftOnly : .split) }
         }
+        .tutorialAnchor(.cratePaneToggle)
     }
 
     private var crateSummary: String {
@@ -1172,6 +1174,7 @@ public struct LibraryDrawerView: View {
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             handleFileDrop(providers)
         }
+        .tutorialAnchor(.localFiles)
     }
 
     private var filteredLocalFiles: [URL] {
@@ -1240,6 +1243,7 @@ public struct LibraryDrawerView: View {
                 .scrollContentBackground(.hidden)
             }
         }
+        .tutorialAnchor(.historyList)
     }
 
     private func reload(_ entry: MixHistoryEntry, to deck: DeckID) {

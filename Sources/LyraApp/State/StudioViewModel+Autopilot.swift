@@ -126,11 +126,13 @@ extension StudioViewModel {
         if controller.isEnabled {
             controller.stop()
             statusMessage = "Autopilot off"
+            reportTutorial(.autopilotStopped)
         } else {
             controller.host = self
             controller.analysis = silenceTrimProvider
             controller.start()
             statusMessage = "Autopilot on"
+            reportTutorial(.autopilotStarted)
         }
     }
 
@@ -145,6 +147,7 @@ extension StudioViewModel {
         var updated = autopilot.settings
         mutate(&updated)
         guard updated != autopilot.settings else { return }
+        tutorialNoteAutopilotSettings(from: autopilot.settings, to: updated)
         autopilot.settings = updated
         updateSettings { $0.autopilot = updated }
     }
@@ -155,6 +158,7 @@ extension StudioViewModel {
         guard !queue.items.contains(where: { $0.id == item.id }) else { return }
         queue.append([item])
         statusMessage = "Queued: \(item.title)"
+        reportTutorial(.queued)
     }
 }
 
@@ -570,6 +574,7 @@ extension StudioViewModel: AutopilotDeckHost {
         } else {
             updateMasterParams { $0.crossfaderCurve = curve }
         }
+        reportTutorial(.curveChanged)
     }
 
     public func restoreAfterTransition() {
@@ -624,6 +629,7 @@ extension StudioViewModel: AutopilotDeckHost {
         published.crossfader = final.crossfader
         masterParams = published
         endTransitionVisual()
+        reportTutorial(.transitionFinished)
     }
 
     /// Live tempo/phase of a streaming deck on the engine clock. The tracker's frame clock and the

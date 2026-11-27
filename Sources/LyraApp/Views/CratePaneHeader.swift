@@ -302,6 +302,7 @@ struct CratePaneHeader: View {
         .fixedSize()
         .help("\(slot.service.displayName) (\(signedIn ? "signed in" : "not signed in")): choose what this pane shows, add a service, or manage the account")
         .accessibilityLabel("Pane service, \(slot.service.displayName)")
+        .tutorialAnchor(.crateServiceMenu)
     }
 
     // MARK: Library | Search
@@ -318,6 +319,7 @@ struct CratePaneHeader: View {
             }
         }
         .help("Show \(slot.service.displayName)'s library or its search")
+        .tutorialAnchor(.crateSearch)
     }
 
     // MARK: More

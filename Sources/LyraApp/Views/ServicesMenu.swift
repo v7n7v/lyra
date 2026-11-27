@@ -49,6 +49,7 @@ struct LibraryTabBar: View {
                 }
             }
         }
+        .tutorialAnchor(.crateTabs)
     }
 }
 

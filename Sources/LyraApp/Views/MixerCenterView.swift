@@ -92,6 +92,7 @@ public struct MixerCenterView: View {
                         viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.trimDB = newValue }
                     }
                 )
+                .tutorialAnchor(.mixerTrim(deck))
                 HardwareKnob(
                     title: "FILTER",
                     value: binding(deck, get: { $0.filter }, set: { $0.filter = $1 }),
@@ -101,6 +102,7 @@ public struct MixerCenterView: View {
                         viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.filter = newValue }
                     }
                 )
+                .tutorialAnchor(.mixerFilter(deck))
             }
 
             // Row 2: 3-Band Isolator EQ (HI Red, MID Blue, LOW Green) + Red Kill LEDs
@@ -118,6 +120,7 @@ public struct MixerCenterView: View {
                     viewModel.updateDeckParams(deck) { $0.killLow.toggle() }
                 }
             }
+            .tutorialAnchor(.mixerEQ(deck))
 
             // Headphone CUE: only with a headphone output chosen in Routing. On a computer with one output
             // (most setups) it would do nothing, so the channel fader takes its room instead.
@@ -132,6 +135,7 @@ public struct MixerCenterView: View {
                 }
                 .buttonStyle(Hardware3DButtonStyle())
                 .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: p.cueEnabled, cornerRadius: 10)
+                .tutorialAnchor(.headphoneCue(deck))
             }
 
             // Native 120Hz CALayer Hardware Channel Fader (138pt tall, 0.0 ms drag latency)
@@ -148,6 +152,7 @@ public struct MixerCenterView: View {
                 }
             }
             .frame(width: 44, height: hasHeadphoneOutput ? 138 : 138 + 38 + 10)
+            .tutorialAnchor(.channelFader(deck))
             .help("Channel Fader \(deck.rawValue) (double-click resets)")
         }
         .frame(maxWidth: .infinity)
@@ -200,6 +205,7 @@ public struct MixerCenterView: View {
                     height: 24
                 )
                 .frame(width: 186)
+                .tutorialAnchor(.crossfaderCurve)
                 .help("Crossfader curve")
 
                 MixerStatusWindow(
@@ -217,8 +223,10 @@ public struct MixerCenterView: View {
             crossfader
 
             autopilotRow
+                .tutorialAnchor(.autopilotRow)
 
             performanceBar
+                .tutorialAnchor(.performanceBar)
         }
     }
 
@@ -316,6 +324,7 @@ public struct MixerCenterView: View {
             .fixedSize()
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: true, cornerRadius: 7)
             .help("Transition length in bars: 2, 4, 8 or 16 (the planner may shorten it)")
+            .tutorialAnchor(.transitionBars)
 
             // Tempo handling in a transition (M7, djay's tempo modes).
             Menu {
@@ -342,6 +351,7 @@ public struct MixerCenterView: View {
             .fixedSize()
             .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: settings.tempoMode != .syncThenGlide, cornerRadius: 7)
             .help("Tempo mode: Hold = never change a track's tempo (only tracks already at the same tempo are beat-matched) · Sync = match the next track and stay at that tempo · Glide = match, then glide the new track back to its own tempo after the transition")
+            .tutorialAnchor(.tempoMode)
 
             Menu {
                 Picker("Energy arc", selection: Binding(
@@ -440,6 +450,7 @@ public struct MixerCenterView: View {
         }
         .frame(height: 44)
         .help("Crossfader (double-click centers)")
+        .tutorialAnchor(.crossfader)
     }
 
     private var performanceBar: some View {
@@ -514,6 +525,7 @@ public struct MixerCenterView: View {
             .help(autopilotOn
                   ? "Mix now: start the next transition at the next phrase"
                   : "Mix now: blend from the playing deck into the track loaded on the other deck, using the selected style")
+            .tutorialAnchor(.mixNow)
         }
         .frame(maxWidth: .infinity)
     }

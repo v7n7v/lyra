@@ -76,6 +76,7 @@ public struct DeckView: View {
         }
         .background(deckWholeCardArtworkAtmosphere)
         .hardwarePanel(tint: nil, cornerRadius: 26)
+        .tutorialAnchor(.deckCard(deck))
         .overlay {
             if isDropTargeted {
                 dropTargetOverlay
@@ -468,6 +469,7 @@ public struct DeckView: View {
                 .disabled(state.track == nil)
                 .popover(isPresented: $showBPMPopover, arrowEdge: .bottom) { bpmNudgePopover }
                 .help("Click to nudge or round this track's tempo reading (\(bpmReadoutHelp))")
+                .tutorialAnchor(.deckBPM(deck))
 
                 tempoFixKeys
 
@@ -491,6 +493,7 @@ public struct DeckView: View {
                     .pickerStyle(.inline)
                 }
                 .help("Match tempo to the opposite deck. Mode: \(StudioViewModel.syncModeSummary(viewModel.settings.syncMode)). Right-click to change the mode.")
+                .tutorialAnchor(.deckSync(deck))
 
                 Spacer(minLength: 0)
             }
@@ -509,6 +512,7 @@ public struct DeckView: View {
                 .frame(minWidth: 44, maxWidth: .infinity)
                 .frame(height: 18)
                 .help("Tempo (double-click resets to 1.000×)")
+                .tutorialAnchor(.deckPitch(deck))
 
                 Text(String(format: "%.3f×", state.playbackRate))
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
@@ -548,6 +552,7 @@ public struct DeckView: View {
         }
         .opacity(hasTrack ? 1 : 0.45)
         .disabled(!hasTrack)
+        .tutorialAnchor(.deckTempoFix(deck))
     }
 
     private func tempoFixKey(title: String, doubling: Bool, isOn: Bool, width: CGFloat, help: String) -> some View {
@@ -735,6 +740,7 @@ public struct DeckView: View {
         .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: isSet, cornerRadius: 7)
         .disabled(state.track == nil)
         .help("Mix points: where this track should come in (mix-in) and where its mix out should start (mix-out). The Autopilot uses them. Hot cue keys can set them too (right-click).")
+        .tutorialAnchor(.deckMixPoints(deck))
     }
 
     private var machinedGlassPlatter: some View {
@@ -760,6 +766,7 @@ public struct DeckView: View {
             }
         )
         .frame(width: platterSize, height: platterSize)
+        .tutorialAnchor(.deckPlatter(deck))
         .contextMenu {
             Toggle("Show Album Art on Platter", isOn: Binding(
                 get: { viewModel.settings.platterShowsAlbumArt },
@@ -785,10 +792,16 @@ public struct DeckView: View {
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: state.isPlaying, cornerRadius: 14)
             .help(state.isPlaying ? "Pause" : "Play")
+            .tutorialAnchor(.deckPlay(deck))
 
-            ForEach(0..<4, id: \.self) { slot in
-                hotCuePad(slot)
+            // One stack around the four pads so the tutorial can spotlight them together; the pads share the
+            // width exactly as when they sat directly in the transport row.
+            HStack(spacing: isCompact ? 8 : 10) {
+                ForEach(0..<4, id: \.self) { slot in
+                    hotCuePad(slot)
+                }
             }
+            .tutorialAnchor(.deckHotCues(deck))
         }
     }
 
@@ -902,6 +915,7 @@ public struct DeckView: View {
                 switch lowerMode {
                 case .fxRack:
                     fxRackStrip
+                        .tutorialAnchor(.deckFX(deck))
                 case .xyPrismPad:
                     PrismXYPadTelemetryHost(
                         telemetry: viewModel.telemetry,
@@ -931,6 +945,8 @@ public struct DeckView: View {
                 }
             }
             .frame(height: 112)
+            // The XY pad has no deck of its own in the anchor list: Deck A's lower strip stands for it.
+            .tutorialAnchorIf(deck == .a, .xyPad)
         }
     }
 
@@ -1781,5 +1797,14 @@ private final class HardwarePitchSliderNSView: NSView {
                 self.onLiveChange?(self.value, true)
             }
         }
+    }
+}
+
+// MARK: - Learn Lyra anchors
+
+private extension View {
+    /// `.tutorialAnchor(_:)` for one of several identical views (e.g. only Deck A's): publishes nothing otherwise.
+    func tutorialAnchorIf(_ condition: Bool, _ anchor: TutorialAnchor) -> some View {
+        anchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { condition ? [anchor: $0] : [:] }
     }
 }

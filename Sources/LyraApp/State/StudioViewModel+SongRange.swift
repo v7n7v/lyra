@@ -33,6 +33,7 @@ extension StudioViewModel {
                 : " (the mix-in was after it, so it was cleared)"
         }
         statusMessage = message
+        reportTutorial(.mixPointSet, deck: deck)
     }
 
     /// Sets one mix point at the deck's current position.
