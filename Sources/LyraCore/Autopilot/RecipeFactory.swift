@@ -79,8 +79,13 @@ public enum RecipeFactory {
             return RecipeLayout(kind: kind, lengthBeats: drop + tail, audibleEntryBeat: drop, outgoingSourceTailBeats: 0)
         }
         switch kind {
-        case .eqBlend, .filterSweep, .crossfade:   // SCAFFOLD: M4 gives .crossfade its own layout
+        case .eqBlend, .filterSweep:
             let length = max(8, bars(requested))
+            return RecipeLayout(kind: kind, lengthBeats: length, audibleEntryBeat: 0, outgoingSourceTailBeats: length)
+        case .crossfade:
+            // A plain fade: whole bars, 8...32 beats. The whole length overlaps, so the outgoing source is
+            // needed for all of it (tail = length), and the incoming is audible from the first beat.
+            let length = min(32, max(8, bars(requested)))
             return RecipeLayout(kind: kind, lengthBeats: length, audibleEntryBeat: 0, outgoingSourceTailBeats: length)
         case .tempoRampBlend:
             let length = max(16, bars(requested))
@@ -105,7 +110,8 @@ public enum RecipeFactory {
         let isBlend = drop == 0 && layout.outgoingSourceTailBeats > 0
 
         // Inaudible pre-roll: bar aligned, never more than the incoming audio before its phrase start.
-        let preCap = isBlend ? request.preRollBeats : min(request.preRollBeats, 4)
+        // A crossfade never beat-matches, so there is no phase lock to settle: no inaudible pre-roll either.
+        let preCap = request.kind == .crossfade ? 0 : (isBlend ? request.preRollBeats : min(request.preRollBeats, 4))
         let pre = max(0, (min(preCap, Double(phrase)) / beatsPerBar).rounded(.down) * beatsPerBar)
         let startBeat = drop - pre   // when the incoming deck starts playing (muted)
 
@@ -117,7 +123,13 @@ public enum RecipeFactory {
         let length = layout.lengthBeats
 
         switch request.kind {
-        case .eqBlend, .crossfade:   // SCAFFOLD: M4 gives .crossfade its own recipe
+        case .crossfade:
+            addCrossfade(&lanes, length: length)
+            requiresBeatMatch = false
+            tempo = TempoPlan(incomingRate: 1.0)   // native rate, no sync, no glide back
+            summary = "\(beats(length))-beat crossfade"
+
+        case .eqBlend:
             addBlend(&lanes, length: length, start: startBeat, midsCut: request.midsCut)
             requiresBeatMatch = true
             tempo = syncTempo(rate: request.incomingRate)
@@ -202,6 +214,18 @@ public enum RecipeFactory {
     }
 
     // MARK: Blend templates
+
+    /// Plain equal-power volume crossfade (M4): the two channel faders cross on the sin/cos law while the
+    /// crossfader sits in the middle, EQ/filter neutral, no FX, no bass swap, no tempo change. It overlaps
+    /// the two tracks for the whole length, so it is the honest fallback when they cannot be beat-matched.
+    private static func addCrossfade(_ lanes: inout LaneBuilder, length: Double) {
+        lanes.add(.crossfaderToIncoming, 0, 0.5, .step)
+        lanes.add(.crossfaderToIncoming, length, 1.0, .step)
+        lanes.add(.channelFader(.outgoing), 0, 1.0, .linear)
+        lanes.add(.channelFader(.outgoing), length, 0, .equalPower)
+        lanes.add(.channelFader(.incoming), 0, 0, .linear)
+        lanes.add(.channelFader(.incoming), length, 1.0, .equalPower)
+    }
 
     /// EQ blend core (also the skeleton of the tempo-ramp blend). Scaled from the 32-beat reference by `length / 32`:
     /// incoming fader 0-8, incoming highs 8-12, outgoing mid dip 12-16, bass swap at 16, outgoing fader 16-28.

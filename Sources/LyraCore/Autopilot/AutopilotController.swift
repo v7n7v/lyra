@@ -18,6 +18,10 @@ import Combine
 // - The transition beat axis is the audio clock at the outgoing deck's start tempo
 //   (`framesPerBeat = sampleRate * 60 / (gridBPM * outgoingRate)`), constant for the transition.
 // - `startFrame = engineFrame + (outgoingStartSeconds - currentTrackSeconds) / rate * sampleRate`.
+//
+// Mix now (M3): `mixLoadedNow` runs ONE planned transition from the playing deck into the track loaded on the
+// idle deck with the same planner / arm / scheduler path, but without the queue and without ever turning the
+// autopilot on (`phase` stays `.off`; progress is published as `mixNowPhase`). When it ends, state is clean again.
 
 // MARK: - Queue access seam
 
@@ -33,6 +37,18 @@ extension QueueModel: AutopilotQueueAccess {
     func nextUnplayed() -> QueueItem? { nextItem(after: nil) }
 }
 
+// MARK: - Mix now
+
+/// How a one-shot "Mix now" ended.
+public enum MixNowOutcome: Sendable, Equatable {
+    /// The incoming track is playing and the outgoing deck is parked.
+    case completed
+    /// Nothing (or only part) happened; the reason is human-readable.
+    case failed(reason: String)
+    /// Stopped from outside (`cancelMixNow`, Autopilot started, shutdown).
+    case cancelled
+}
+
 // MARK: - Controller
 
 /// Plays the queue unattended: prepares the next track, plans and arms beat-matched,
@@ -46,6 +62,8 @@ public final class AutopilotController: ObservableObject {
     @Published public private(set) var planSummary: String?
     /// The item the autopilot will play next.
     @Published public private(set) var nextItem: QueueItem?
+    /// Progress of a running one-shot Mix now (`mixLoadedNow`); nil when none runs. `phase` stays `.off`.
+    @Published public private(set) var mixNowPhase: AutopilotPhase?
 
     public weak var host: AutopilotDeckHost?
     public weak var analysis: AutopilotAnalysisProviding?
@@ -79,6 +97,10 @@ public final class AutopilotController: ObservableObject {
     public var beatMatchStreamingIncoming = false
     /// Shortest interval between rate commands to a streaming incoming deck (seconds).
     public var streamRateUpdateInterval: Double = 0.5
+    /// Mix now: how long to wait for a local track's analysis before planning without it.
+    public var mixNowAnalysisWaitSeconds: Double = 2
+    /// Mix now: gives up (nothing armed) after this long.
+    public var mixNowGiveUpSeconds: Double = 90
 
     // MARK: Internal state
 
@@ -121,6 +143,8 @@ public final class AutopilotController: ObservableObject {
     private var failedAttempts: [UUID: Int] = [:]
     private var recovering: (text: String, until: Double)?
     private var tail: (deck: DeckID, until: Double)?
+    /// A running one-shot Mix now.
+    private var oneShot: OneShot?
 
     public init(queue: QueueModel, settings: AutopilotSettings = AutopilotSettings()) {
         self.queue = queue
@@ -138,12 +162,15 @@ public final class AutopilotController: ObservableObject {
     deinit { timer?.invalidate() }
 
     public var isEnabled: Bool { phase != .off }
+    /// True while a one-shot Mix now runs (the autopilot itself is off).
+    public var isMixingOnce: Bool { oneShot != nil }
 
     // MARK: - Public API
 
     /// Turns autopilot on (starts playing the queue if nothing is playing).
     public func start() {
         guard !isEnabled else { return }
+        if oneShot != nil { cancelMixNow() }
         resetRuntimeState()
         phase = .waitingForTracks
         startTimer()
@@ -161,9 +188,18 @@ public final class AutopilotController: ObservableObject {
 
     /// Turns autopilot off; a running transition is cancelled cleanly (values held, no jump).
     public func stop() {
+        if oneShot != nil { cancelMixNow() }
         guard isEnabled else { return }
         timer?.invalidate()
         timer = nil
+        tearDownRunningWork()
+        phase = .off
+        planSummary = nil
+        nextItem = nil
+    }
+
+    /// Clears all runtime state; a running transition is cancelled cleanly (values held, no jump).
+    private func tearDownRunningWork() {
         let running = active
         let hadPreparedCurve = curvePrepared
         resetRuntimeState()
@@ -182,9 +218,145 @@ public final class AutopilotController: ObservableObject {
                 host.restoreAfterTransition()
             }
         }
-        phase = .off
-        planSummary = nil
-        nextItem = nil
+    }
+
+    // MARK: Mix now (one-shot)
+
+    /// Whether `mixLoadedNow` can start: the autopilot is off, nothing is mixing, exactly one deck is playing
+    /// and the other holds a loaded track.
+    public var canMixLoadedNow: Bool {
+        guard let host else { return false }
+        return mixNowSetup(host) != nil
+    }
+
+    /// Runs ONE planned transition from the playing deck into the track loaded on the idle deck, with the
+    /// selected style, beat-matching when possible, the no-overlap rule for exclusive services and the
+    /// loudness trim. The queue is not touched and the autopilot stays off; when it ends everything is back to
+    /// off, the outgoing deck parked and the user's crossfader curve restored.
+    /// - Returns: false (and never calls `completion`) when it could not start.
+    @discardableResult
+    public func mixLoadedNow(completion: @escaping @MainActor (MixNowOutcome) -> Void = { _ in }) -> Bool {
+        guard let host, let setup = mixNowSetup(host) else { return false }
+        let now = Double(host.engineFrame) / max(1, host.sampleRate)
+        let incoming = other(setup.outgoing)
+        oneShot = OneShot(outgoing: setup.outgoing, incoming: incoming,
+                          outgoingItem: setup.outgoingItem, incomingItem: setup.incomingItem,
+                          startedAt: now, analysisDeadline: now + max(0, mixNowAnalysisWaitSeconds),
+                          completion: completion)
+        mixNowPhase = .playing(secondsToMix: nil)
+        currentDeck = setup.outgoing
+        currentItem = setup.outgoingItem
+        wasPlaying = true
+        skipRequested = true   // "now": the next phrase, shortened to 16 beats (same as a skip)
+        prep = nil
+        // The incoming deck is already loaded: the preroll step only seeks it to the planned start.
+        loaded = LoadedIncoming(itemID: setup.incomingItem.id, deck: incoming, startAt: host.position(incoming).current)
+        if timer == nil { startTimer() }
+        tick()
+        return true
+    }
+
+    /// Stops a running Mix now cleanly (values held, no jump) and reports `.cancelled`.
+    public func cancelMixNow() {
+        guard oneShot != nil else { return }
+        timer?.invalidate()
+        timer = nil
+        tearDownRunningWork()
+        finishOneShot(.cancelled)
+    }
+
+    private func mixNowSetup(_ host: AutopilotDeckHost) -> (outgoing: DeckID, outgoingItem: QueueItem, incomingItem: QueueItem)? {
+        guard !isEnabled, oneShot == nil else { return nil }
+        let aPlaying = host.isPlaying(.a)
+        let bPlaying = host.isPlaying(.b)
+        guard aPlaying != bPlaying else { return nil }
+        let outgoing: DeckID = aPlaying ? .a : .b
+        let incoming = other(outgoing)
+        guard host.isLoaded(outgoing), host.isLoaded(incoming),
+              let outItem = host.loadedItem(outgoing), let inItem = host.loadedItem(incoming),
+              !host.transitionSnapshot().isActive else { return nil }
+        return (outgoing, outItem, inItem)
+    }
+
+    /// Ends the one-shot: back to a clean idle controller, then reports. Idempotent.
+    private func finishOneShot(_ outcome: MixNowOutcome) {
+        guard let shot = oneShot else { return }
+        oneShot = nil
+        mixNowPhase = nil
+        active = nil
+        prep = nil
+        loaded = nil
+        skipRequested = false
+        currentDeck = nil
+        currentItem = nil
+        wasPlaying = false
+        recovering = nil
+        holdOffUntil = 0
+        loading = false
+        firstLoading = false
+        loadToken = nil
+        loadingItem = nil
+        appliedTrim.removeAll()
+        setSummary(nil)
+        if !isEnabled, tail == nil {
+            timer?.invalidate()
+            timer = nil
+        }
+        shot.completion(outcome)
+    }
+
+    private func failOneShot(_ reason: String) {
+        finishOneShot(.failed(reason: reason))
+    }
+
+    /// One tick of a one-shot: the same planner / preroll / arm path as the autopilot, on the two loaded decks.
+    private func tickOneShot(_ host: AutopilotDeckHost) {
+        guard let shot = oneShot else { return }
+        let now = Double(host.engineFrame) / max(1, host.sampleRate)
+        forwardTailRate(host, now: now)
+        if active != nil {
+            tickActive(host, now: now)
+            return
+        }
+        // Nothing is armed yet: the user may have changed their mind.
+        if host.loadedItem(shot.outgoing)?.trackID != shot.outgoingItem.trackID
+            || host.loadedItem(shot.incoming)?.trackID != shot.incomingItem.trackID {
+            failOneShot("a deck changed track")
+            return
+        }
+        if host.isPlaying(shot.incoming) {
+            failOneShot("both decks playing (manual mix)")
+            return
+        }
+        if !host.isPlaying(shot.outgoing) {
+            let pos = host.position(shot.outgoing)
+            if pos.duration > 0, pos.current >= pos.duration - 0.5 {
+                // The outgoing track ended first: never leave dead air, the incoming simply starts.
+                host.setRate(shot.incoming, 1.0)
+                host.prepareForTransition(outgoing: shot.incoming)
+                host.restoreAfterTransition()
+                host.setPlaying(shot.incoming, true)
+                finishOneShot(.completed)
+            } else {
+                failOneShot("the outgoing deck was paused")
+            }
+            return
+        }
+        if now - shot.startedAt > mixNowGiveUpSeconds {
+            failOneShot("could not arm the transition in time")
+            return
+        }
+        currentDeck = shot.outgoing
+        currentItem = shot.outgoingItem
+        wasPlaying = true
+        // Loudness: the outgoing deck is already on air, so its trim is never touched (that would jump the
+        // master level). Only the incoming deck is matched, by the normal load path (like the Autopilot).
+        tickPlaying(host, deck: shot.outgoing, now: now)
+    }
+
+    private func markPlayed(_ id: UUID) {
+        guard oneShot == nil else { return }   // Mix now never touches the queue
+        queueAccess.markPlayed(id)
     }
 
     /// Starts the next transition as soon as musically possible (next phrase, shortened to 16 beats).
@@ -193,7 +365,7 @@ public final class AutopilotController: ObservableObject {
     /// kept playing in real time), so cancel any armed or running transition and plan again from the
     /// decks' current positions.
     public func audioClockInterrupted() {
-        guard isEnabled, let host else { return }
+        guard isEnabled || oneShot != nil, let host else { return }
         let now = Double(host.engineFrame) / max(1, host.sampleRate)
         let reason = "audio device reset"
         if let a = active {
@@ -226,7 +398,15 @@ public final class AutopilotController: ObservableObject {
     /// Advances the state machine. Driven by the controller's own ~10 Hz timer while
     /// enabled; exposed so tests can step it deterministically.
     public func tick() {
-        guard isEnabled, !startupBusy, let host else { return }
+        guard let host else { return }
+        if oneShot != nil {
+            tickOneShot(host)
+            return
+        }
+        guard isEnabled, !startupBusy else {
+            if !isEnabled { windDownAfterMixNow(host) }
+            return
+        }
         let now = Double(host.engineFrame) / max(1, host.sampleRate)
 
         forwardTailRate(host, now: now)
@@ -250,6 +430,18 @@ public final class AutopilotController: ObservableObject {
             tickPlaying(host, deck: deck, now: now)
         } else {
             tickNothingPlaying(host, now: now)
+        }
+    }
+
+    /// After a Mix now: keep forwarding the new deck's return-to-native glide to a streaming player, then stop
+    /// the timer. A no-op when no timer runs.
+    private func windDownAfterMixNow(_ host: AutopilotDeckHost) {
+        guard timer != nil else { return }
+        let now = Double(host.engineFrame) / max(1, host.sampleRate)
+        forwardTailRate(host, now: now)
+        if tail == nil {
+            timer?.invalidate()
+            timer = nil
         }
     }
 
@@ -309,6 +501,16 @@ public final class AutopilotController: ObservableObject {
         /// Track seconds per transition beat on the outgoing deck at 1.0x.
         var trackSecondsPerBeat: Double
         var settingsKey: SettingsKey
+    }
+
+    private struct OneShot {
+        var outgoing: DeckID
+        var incoming: DeckID
+        var outgoingItem: QueueItem
+        var incomingItem: QueueItem
+        var startedAt: Double
+        var analysisDeadline: Double
+        var completion: @MainActor (MixNowOutcome) -> Void
     }
 
     private struct LoadedIncoming {
@@ -400,6 +602,10 @@ public final class AutopilotController: ObservableObject {
     private func other(_ deck: DeckID) -> DeckID { deck == .a ? .b : .a }
 
     private func publish(_ new: AutopilotPhase, now: Double, sticky: Bool = true) {
+        if oneShot != nil {   // a Mix now never moves `phase` (the autopilot stays off)
+            if mixNowPhase != new { mixNowPhase = new }
+            return
+        }
         var value = new
         if sticky, let r = recovering {
             if now < r.until {
@@ -415,6 +621,10 @@ public final class AutopilotController: ObservableObject {
     }
 
     private func recover(_ reason: String, now: Double, hold: Double = 2.5) {
+        if oneShot != nil {
+            mixNowPhase = .recovering(reason: reason)
+            return
+        }
         recovering = (reason, now + hold)
         if phase != .recovering(reason: reason) { phase = .recovering(reason: reason) }
     }
@@ -445,7 +655,7 @@ public final class AutopilotController: ObservableObject {
                 prep = nil
                 loaded = nil
             }
-            if let it = item { queueAccess.markPlayed(it.id) }
+            if let it = item { markPlayed(it.id) }
         }
     }
 
@@ -503,7 +713,7 @@ public final class AutopilotController: ObservableObject {
         setSummary(nil)
         if let item {
             failedAttempts[item.id, default: 0] += 1
-            queueAccess.markPlayed(item.id)
+            markPlayed(item.id)
             recover("loading \(item.title) timed out: skipping", now: now)
         }
     }
@@ -513,7 +723,7 @@ public final class AutopilotController: ObservableObject {
         host.prepareForTransition(outgoing: l.deck)
         host.restoreAfterTransition()
         host.setPlaying(l.deck, true)
-        queueAccess.markPlayed(p.incomingItem.id)
+        markPlayed(p.incomingItem.id)
         currentDeck = l.deck
         currentItem = p.incomingItem
         wasPlaying = true
@@ -548,7 +758,7 @@ public final class AutopilotController: ObservableObject {
             let t = Double(host.engineFrame) / max(1, host.sampleRate)
             guard ok else {
                 me.failedAttempts[item.id, default: 0] += 1
-                me.queueAccess.markPlayed(item.id)
+                me.markPlayed(item.id)
                 me.recover("could not load \(item.title): skipping", now: t)
                 return
             }
@@ -559,7 +769,7 @@ public final class AutopilotController: ObservableObject {
             host.prepareForTransition(outgoing: deck)
             host.restoreAfterTransition()
             host.setPlaying(deck, true)
-            me.queueAccess.markPlayed(item.id)
+            me.markPlayed(item.id)
             me.currentDeck = deck
             me.currentItem = item
             me.wasPlaying = true
@@ -613,18 +823,26 @@ public final class AutopilotController: ObservableObject {
         let sr = max(1, host.sampleRate)
         let remaining = pos.duration > 0 ? max(0, (pos.duration - pos.current) / rate) : .infinity
 
-        guard let next = queueAccess.nextUnplayed() else {
-            setNext(nil)
-            discardPrep()
-            publish(.playing(secondsToMix: nil), now: now)
-            return
+        let next: QueueItem
+        if let shot = oneShot {
+            next = shot.incomingItem   // Mix now: the track on the idle deck, not the queue's next
+        } else {
+            guard let queued = queueAccess.nextUnplayed() else {
+                setNext(nil)
+                discardPrep()
+                publish(.playing(secondsToMix: nil), now: now)
+                return
+            }
+            next = queued
+            setNext(next)
         }
-        setNext(next)
         requestAnalysis(item)
         requestAnalysis(next)
 
         let emergencyWindow = remaining <= emergencyWindowSeconds
-        let ready = skipRequested || emergencyWindow || (analysisKnown(item) && analysisKnown(next))
+        // Mix now plans at once when both analyses are known, else after a short wait for the local ones.
+        let ready = (skipRequested && oneShot == nil) || emergencyWindow || (analysisKnown(item) && analysisKnown(next))
+            || (oneShot.map { now >= $0.analysisDeadline } ?? false)
         guard ready else {
             publish(.playing(secondsToMix: nil), now: now)
             return
@@ -975,7 +1193,25 @@ public final class AutopilotController: ObservableObject {
         q.outgoingEntrySeconds = q.outgoingStartSeconds + drop * secondsPerBeat
         if duration > 0, q.outgoingEntrySeconds > duration - 0.25, q.choice.kind != .quickCut {
             q = quickCut(basedOn: q, earliestTrackSeconds: earliestTrackSeconds, secondsPerBeat: secondsPerBeat)
+        } else if duration > 0, q.choice.kind == .crossfade {
+            // A crossfade needs the outgoing source for its whole length: shorten it to what is left, else cut.
+            let beatsLeft = ((duration - 0.25 - q.outgoingStartSeconds) / max(0.01, secondsPerBeat) / 4).rounded(.down) * 4
+            if beatsLeft < q.layout.lengthBeats {
+                q = beatsLeft >= 8
+                    ? shortenedCrossfade(q, lengthBeats: beatsLeft)
+                    : quickCut(basedOn: q, earliestTrackSeconds: earliestTrackSeconds, secondsPerBeat: secondsPerBeat)
+            }
         }
+        return q
+    }
+
+    private static func shortenedCrossfade(_ plan: TransitionPlan, lengthBeats: Double) -> TransitionPlan {
+        var q = plan
+        q.layout = RecipeFactory.layout(kind: .crossfade, lengthBeats: lengthBeats)
+        q.recipe = RecipeFactory.make(RecipeRequest(kind: .crossfade, lengthBeats: lengthBeats))
+        q.choice.lengthBeats = q.layout.lengthBeats
+        q.issues = RecipeValidator.validate(q.recipe, outgoingBPM: nil, incomingBPM: nil)
+        q.warnings.append("Shortened the crossfade to \(Int(q.layout.lengthBeats)) beats: the outgoing track is ending")
         return q
     }
 
@@ -1023,11 +1259,12 @@ public final class AutopilotController: ObservableObject {
             } else {
                 // Skip this item, try the next one (R10).
                 me.failedAttempts[item.id, default: 0] += 1
-                me.queueAccess.markPlayed(item.id)
+                me.markPlayed(item.id)
                 me.prep = nil
                 me.setSummary(nil)
                 me.skipRequested = me.skipRequested && me.queueAccess.nextUnplayed() != nil
                 me.recover("could not load \(item.title): skipping", now: t)
+                if me.oneShot != nil { me.failOneShot("could not load \(item.title)") }
             }
         }
     }
@@ -1253,7 +1490,7 @@ public final class AutopilotController: ObservableObject {
         // and never restart it.
         if !a.outgoingPausedByUs { host.setPlaying(a.outgoing, false) }
         host.setRate(a.outgoing, 1.0)
-        queueAccess.markPlayed(a.incomingItem.id)
+        markPlayed(a.incomingItem.id)
         history.append(a.plan.choice.signature)
         if history.count > 6 { history.removeFirst(history.count - 6) }
         if a.plan.recipe.tempo.returnToNativeBeats > 0 {
@@ -1269,6 +1506,10 @@ public final class AutopilotController: ObservableObject {
         loaded = nil
         skipRequested = false
         setSummary(nil)
+        if oneShot != nil {
+            finishOneShot(.completed)
+            return
+        }
         setNext(queueAccess.nextUnplayed())
         publish(.playing(secondsToMix: nil), now: now)
     }
@@ -1303,6 +1544,10 @@ public final class AutopilotController: ObservableObject {
 
     private func abortArmed(_ a: Active, host: AutopilotDeckHost, reason: String, now: Double) {
         cancelArmed(a, host: host)
+        if oneShot != nil {
+            failOneShot(reason)
+            return
+        }
         recover(reason, now: now, hold: 0.5)
         publish(.recovering(reason: reason), now: now, sticky: false)
     }
@@ -1317,6 +1562,7 @@ public final class AutopilotController: ObservableObject {
         holdOffUntil = now + 1.0
         setSummary(nil)
         recover(reason, now: now)
+        if oneShot != nil { failOneShot(reason) }
     }
 
     /// R10: a stalled stream. Keep the outgoing deck playing at unity, drop the stream, retry once then skip.
@@ -1331,7 +1577,7 @@ public final class AutopilotController: ObservableObject {
         failedAttempts[a.incomingItem.id] = attempts
         var reason = "stream stalled: retrying \(a.incomingItem.title)"
         if attempts >= 2 {
-            queueAccess.markPlayed(a.incomingItem.id)
+            markPlayed(a.incomingItem.id)
             reason = "stream stalled: skipping \(a.incomingItem.title)"
         }
         active = nil
@@ -1341,6 +1587,7 @@ public final class AutopilotController: ObservableObject {
         holdOffUntil = now + 1.5
         setSummary(nil)
         recover(reason, now: now)
+        if oneShot != nil { failOneShot("the incoming stream stalled") }
     }
 
     /// A no-overlap transition paused the outgoing deck when the incoming started. When the transition is torn

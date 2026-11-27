@@ -824,16 +824,16 @@ final class AutopilotPlannerTests: XCTestCase {
         // Gap beyond the sync range (3% for local decks) but within 12% -> tempo ramp.
         let ramp = choose(analysis(bpm: 120, key: "8A"), analysis(bpm: 126, key: "8A"))   // 5%
         XCTAssertEqual(ramp.kind, .tempoRampBlend)
-        // Gap > 12% -> cut or spinback.
+        // Gap > 12% -> the honest fallback: a plain crossfade (it used to be a cut or spinback).
         let wide = choose(analysis(bpm: 120, key: "8A"), analysis(bpm: 140, key: "8A"))
-        XCTAssertTrue([.quickCut, .spinback].contains(wide.kind), "\(wide.kind)")
+        XCTAssertEqual(wide.kind, .crossfade, "\(wide.kind)")
         // Half-time pair can't be beat-matched 1:1 -> echo out.
         XCTAssertEqual(choose(analysis(bpm: 128, key: "8A"), analysis(bpm: 64, key: "8A")).kind, .echoOut)
-        // Low-confidence grid or no analysis -> echo out or quick cut.
+        // Low-confidence grid or no analysis -> a plain crossfade (it used to be an echo out or quick cut).
         let lowConf = choose(analysis(bpm: 126, key: "8A"), analysis(bpm: 126, key: "8A", gridConfidence: 0.3))
-        XCTAssertTrue([.echoOut, .quickCut].contains(lowConf.kind))
+        XCTAssertEqual(lowConf.kind, .crossfade)
         let none = TransitionSelector.choose(from: track("x", nil), to: track("y", nil), style: .smart)
-        XCTAssertTrue([.echoOut, .quickCut].contains(none.kind))
+        XCTAssertEqual(none.kind, .crossfade)
         // YouTube (live) grids need more confidence before beat-matching.
         let live = choose(analysis(bpm: 126, key: "8A", gridConfidence: 0.7, source: .live), analysis(bpm: 126, key: "8A"))
         XCTAssertFalse(live.features.beatMatchable)
@@ -973,7 +973,7 @@ final class AutopilotPlannerTests: XCTestCase {
                             XCTAssertLessThanOrEqual(gap, 0.12 + 1e-9, label)
                             XCTAssertLessThanOrEqual(abs(p.recipe.tempo.incomingRate - 1), 0.12 + 0.005, label)
                         default:
-                            if gap > 0.12 { XCTAssertTrue([.quickCut, .spinback, .echoOut].contains(kind), label) }
+                            if gap > 0.12 { XCTAssertTrue([.quickCut, .spinback, .echoOut, .crossfade].contains(kind), label) }
                             XCTAssertEqual(p.recipe.tempo.incomingRate, 1.0, label)
                         }
                         history.append(p.choice.signature)
@@ -1049,7 +1049,7 @@ final class AutopilotPlannerTests: XCTestCase {
         // No analysis at all: echo out or cut with a time in seconds, inside the track.
         let blind = TransitionSelector.plan(from: track("x", duration: 200, nil), to: track("y", duration: 200, nil), style: .smart)
         XCTAssertFalse(blind.mixPoint.isBeatMatched)
-        XCTAssertTrue([.echoOut, .quickCut].contains(blind.recipe.kind))
+        XCTAssertEqual(blind.recipe.kind, .crossfade, "no grid on either side: the honest crossfade")
         XCTAssertTrue(blind.issues.isEmpty)
         XCTAssertLessThan(blind.outgoingEntrySeconds, 200)
         XCTAssertGreaterThanOrEqual(blind.outgoingStartSeconds, 0)

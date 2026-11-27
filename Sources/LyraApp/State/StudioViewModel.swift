@@ -114,9 +114,8 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isLibraryExpanded: Bool = true
     @Published public var selectedLibraryTab: LibraryTab = .youtubeMusic
     @Published public var isCompactMode: Bool = false
+    /// True while a one-shot "Mix now" (Autopilot off) is planning or running its transition.
     @Published public var isAutoTransitioning: Bool = false
-    @Published public var autoTransitionProgress: Double = 0
-    @Published public var autoTransitionDuration: Double = 6.0
     @Published public var history: [MixHistoryEntry] = []
     @Published public var localLibraryFiles: [URL] = []
     @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
@@ -189,7 +188,6 @@ public final class StudioViewModel: ObservableObject {
     var agentPIDs: [DeckID: Int32] = [:]
 
     private var telemetryTask: Task<Void, Never>?
-    private var autoTransitionTask: Task<Void, Never>?
     private var stuntTask: Task<Void, Never>?
     private var stuntRestoreAction: (() -> Void)?
     private var handshakeTask: Task<Void, Never>?
@@ -225,7 +223,6 @@ public final class StudioViewModel: ObservableObject {
 
     deinit {
         telemetryTask?.cancel()
-        autoTransitionTask?.cancel()
         stuntTask?.cancel()
         handshakeTask?.cancel()
     }
@@ -406,8 +403,6 @@ public final class StudioViewModel: ObservableObject {
         persistLearnedWaveformIfNeeded(for: .b)
         castManager.stopCasting()
         castManager.stopDiscovery()
-        autoTransitionTask?.cancel()
-        autoTransitionTask = nil
         isAutoTransitioning = false
         stuntTask?.cancel()
         stuntTask = nil
@@ -1491,190 +1486,6 @@ public final class StudioViewModel: ObservableObject {
         }
     }
 
-    // MARK: 3-Phase Plateau Auto Transition
-
-    public func triggerSmartAutoTransition() {
-        guard !isAutoTransitioning else { return }
-        guard !autopilotIsEnabled else {
-            statusMessage = "Autopilot is mixing: turn it off for a manual Auto-Mix"
-            return
-        }
-        let outgoing: DeckID = liveMasterParams.crossfader <= 0 ? .a : .b
-        let incoming: DeckID = outgoing == .a ? .b : .a
-        let startCrossfader = liveMasterParams.crossfader
-        let targetCrossfader: Float = outgoing == .a ? 1.0 : -1.0
-        let originalOutgoing = liveDeckChannelParams(outgoing)
-        let originalIncoming = liveDeckChannelParams(incoming)
-
-        let fadeIn = max(0.5, settings.autoMixFadeInSeconds)
-        let hold = max(0.0, settings.autoMixCenterHoldSeconds)
-        let fadeOut = max(0.5, settings.autoMixFadeOutSeconds)
-        let totalMix = fadeIn + hold + fadeOut
-        let restoreDuration = 0.8
-        let bassSwap = settings.autoMixBassSwap
-        let echoTail = settings.autoMixEchoTail
-        let autoPauseOutgoing = settings.autoMixAutoPauseOutgoing
-
-        isAutoTransitioning = true
-        autoTransitionProgress = 0
-        activeStuntLabel = "AUTO-MIX • BLENDING"
-        statusMessage = "Auto-Mix blending into center..."
-
-        // Start the incoming deck if it is loaded but paused.
-        if let incomingTrack = deckState(incoming).track, incomingTrack.source != .empty,
-           !deckState(incoming).isPlaying {
-            if deckState(incoming).isLocalMode {
-                engine.localPlayer(for: incoming).isPlaying = true
-                modifyDeck(incoming) { $0.isPlaying = true }
-            } else {
-                transportGraceUntil[incoming] = Date().addingTimeInterval(0.6)
-                server(for: incoming)?.send(.play)
-                modifyDeck(incoming) { $0.isPlaying = true }
-            }
-            updateCastMetadataIfActive(for: incoming)
-        }
-
-        autoTransitionTask?.cancel()
-        autoTransitionTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let start = Date()
-            var didPauseOutgoing = false
-            var tick = 0
-
-            while !Task.isCancelled {
-                let elapsed = Date().timeIntervalSince(start)
-                if elapsed >= totalMix + restoreDuration { break }
-                let syncUI = (tick % 4 == 0)
-                tick &+= 1
-
-                if elapsed <= fadeIn {
-                    // Phase 1: Fade smoothly into dead center (0.0).
-                    let raw = min(1, elapsed / fadeIn)
-                    let eased = Float(raw * raw * (3 - 2 * raw))
-                    if syncUI {
-                        self.autoTransitionProgress = elapsed / totalMix
-                    }
-                    if self.activeStuntLabel != "AUTO-MIX • BLENDING" {
-                        self.activeStuntLabel = "AUTO-MIX • BLENDING"
-                    }
-                    self.updateMasterParamsLive(isFinal: syncUI) { params in
-                        params.crossfader = startCrossfader + (0.0 - startCrossfader) * eased
-                    }
-                    if bassSwap {
-                        self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
-                            params.eqLow = originalOutgoing.eqLow * (1.0 - 0.20 * eased)
-                        }
-                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
-                            params.eqLow = originalIncoming.eqLow * (0.45 * eased)
-                        }
-                    }
-                } else if elapsed <= fadeIn + hold {
-                    // Phase 2: Hold steady at 0.0 center 50/50 blend while crossing bass over.
-                    let raw = hold > 0 ? min(1, (elapsed - fadeIn) / hold) : 1.0
-                    let eased = Float(raw * raw * (3 - 2 * raw))
-                    if syncUI {
-                        self.autoTransitionProgress = elapsed / totalMix
-                    }
-                    if self.activeStuntLabel != "AUTO-MIX • CENTER HOLD" {
-                        self.activeStuntLabel = "AUTO-MIX • CENTER HOLD"
-                        self.statusMessage = "Auto-Mix holding 50/50 blend in center..."
-                    }
-                    self.updateMasterParamsLive(isFinal: syncUI) { $0.crossfader = 0.0 }
-                    if bassSwap {
-                        self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
-                            params.eqLow = originalOutgoing.eqLow * (0.80 - 0.55 * eased)
-                        }
-                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
-                            params.eqLow = originalIncoming.eqLow * (0.45 + 0.50 * eased)
-                        }
-                    }
-                } else if elapsed <= totalMix {
-                    // Phase 3: Smooth glide from center 0.0 to incoming deck.
-                    let raw = min(1, (elapsed - fadeIn - hold) / fadeOut)
-                    let eased = Float(raw * raw * (3 - 2 * raw))
-                    if syncUI {
-                        self.autoTransitionProgress = elapsed / totalMix
-                    }
-                    if self.activeStuntLabel != "AUTO-MIX • COMPLETING" {
-                        self.activeStuntLabel = "AUTO-MIX • COMPLETING"
-                        self.statusMessage = "Auto-Mix gliding to Deck \(incoming.rawValue)..."
-                    }
-                    self.updateMasterParamsLive(isFinal: syncUI) { params in
-                        params.crossfader = 0.0 + targetCrossfader * eased
-                    }
-                    self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
-                        if bassSwap {
-                            params.eqLow = originalOutgoing.eqLow * (0.25 * (1.0 - eased))
-                        }
-                        if echoTail && raw > 0.35 {
-                            let tailT = Float((raw - 0.35) / 0.65)
-                            params.fxMode = .echoOut
-                            params.fxEnabled = true
-                            params.fxWet = min(1.0, originalOutgoing.fxWet + tailT * 0.45)
-                        }
-                    }
-                    if bassSwap {
-                        self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
-                            params.eqLow = originalIncoming.eqLow * (0.95 + 0.05 * eased)
-                        }
-                    }
-                } else {
-                    // Restore phase: pause outgoing deck if enabled, and restore EQ/FX cleanly.
-                    if autoPauseOutgoing && !didPauseOutgoing {
-                        didPauseOutgoing = true
-                        if self.deckState(outgoing).isPlaying {
-                            if self.deckState(outgoing).isLocalMode {
-                                self.engine.localPlayer(for: outgoing).isPlaying = false
-                                self.modifyDeck(outgoing) { $0.isPlaying = false }
-                            } else {
-                                self.transportGraceUntil[outgoing] = Date().addingTimeInterval(0.6)
-                                self.server(for: outgoing)?.send(.pause)
-                                self.modifyDeck(outgoing) { $0.isPlaying = false }
-                            }
-                        }
-                    }
-                    let raw = min(1, (elapsed - totalMix) / restoreDuration)
-                    let eased = Float(raw * raw * (3 - 2 * raw))
-                    let peakTailWet = min(1.0, originalOutgoing.fxWet + (echoTail ? 0.45 : 0))
-                    self.updateDeckParamsLive(outgoing, isFinal: syncUI) { params in
-                        params.eqLow = originalOutgoing.eqLow * eased
-                        if echoTail {
-                            params.fxWet = peakTailWet * (1 - eased) + originalOutgoing.fxWet * eased
-                            if raw >= 1 {
-                                params.fxMode = originalOutgoing.fxMode
-                                params.fxEnabled = originalOutgoing.fxEnabled
-                            }
-                        }
-                    }
-                    self.updateDeckParamsLive(incoming, isFinal: syncUI) { params in
-                        params.eqLow = originalIncoming.eqLow
-                    }
-                }
-
-                do {
-                    try await Task.sleep(nanoseconds: 16_666_667)
-                } catch {
-                    break
-                }
-            }
-
-            guard !Task.isCancelled else { return }
-            self.updateMasterParamsLive(isFinal: true) { $0.crossfader = targetCrossfader }
-            self.updateDeckParamsLive(outgoing, isFinal: true) { params in
-                params.eqLow = originalOutgoing.eqLow
-                params.fxMode = originalOutgoing.fxMode
-                params.fxWet = originalOutgoing.fxWet
-                params.fxEnabled = originalOutgoing.fxEnabled
-            }
-            self.updateDeckParamsLive(incoming, isFinal: true) { $0.eqLow = originalIncoming.eqLow }
-            self.autoTransitionProgress = 1
-            self.isAutoTransitioning = false
-            self.activeStuntLabel = nil
-            self.autoTransitionTask = nil
-            self.statusMessage = "Auto-Mix complete — Deck \(incoming.rawValue) on air"
-        }
-    }
-
     // MARK: Club Performance Stunts & Themes
 
     public func cycleColorTheme() {
@@ -1898,15 +1709,9 @@ public final class StudioViewModel: ObservableObject {
         stuntRestoreAction = nil
     }
 
-    /// Stops a running manual Auto-Mix and any performance stunt (restoring the values they changed),
-    /// so the autopilot scheduler starts from the state the planner assumes.
+    /// Stops any running performance stunt (restoring the values it changed), so the autopilot scheduler
+    /// (also used by Mix now) starts from the state the planner assumes.
     func cancelManualPerformances() {
-        if isAutoTransitioning {
-            autoTransitionTask?.cancel()
-            autoTransitionTask = nil
-            isAutoTransitioning = false
-            autoTransitionProgress = 0
-        }
         prepareNewStunt()
         activeStuntLabel = nil
     }
