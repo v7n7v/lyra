@@ -417,4 +417,67 @@ final class TimeStretchTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.currentTime, player.duration, accuracy: 1e-9)
     }
+
+    /// RecipeFactory.addSpinback dives the playbackRate exponentially from 1.0 to 0.12. With key lock on, the deck
+    /// must hand over to varispeed at the start of the dive and glide down, with no octave step and no click.
+    func testKeyLockSpinbackDiveHasNoStepsAndKeepsPlayheadMath() throws {
+        let (player, url) = try makePlayer(freq: 440, seconds: 8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        player.keyLockEnabled = true
+        player.playbackRate = 1.0
+        player.isPlaying = true
+        let block = 256
+        var left = [Float](repeating: 0, count: block)
+        var right = [Float](repeating: 0, count: block)
+        var out: [Float] = []
+        var expectedFrames = 0.0
+
+        func run(rate: Double) {
+            player.playbackRate = rate
+            player.render(left: &left, right: &right, frameCount: block)
+            out.append(contentsOf: left)
+            expectedFrames += rate * Double(block)
+        }
+        for _ in 0..<40 { run(rate: 1.0) }               // key-locked steady play (stretcher)
+        let warm = out.count
+        let diveBlocks = Int((0.9 * sr / Double(block)).rounded())
+        for b in 0..<diveBlocks {
+            let t = Double(b) / Double(diveBlocks - 1)
+            run(rate: pow(0.12, t))                       // 1.0 -> 0.12 exponentially
+        }
+        for _ in 0..<20 { run(rate: 0.12) }
+
+        XCTAssertTrue(out.allSatisfy { $0.isFinite })
+        XCTAssertEqual(player.currentTime, expectedFrames / sr, accuracy: 1e-6,
+                       "the playhead advances by exactly the sum of the per-frame rates")
+
+        let ownStep = Double(0.5) * 2 * Double.pi * 440 / sr
+        var largest: Float = 0
+        for i in (warm - 2000)..<(out.count - 1) { largest = max(largest, abs(out[i + 1] - out[i])) }
+        XCTAssertLessThan(Double(largest), 3 * ownStep, "no click at the stretcher/varispeed handover")
+
+        // The pitch follows the dive from about 1.0: well below 440 Hz once the rate has fallen to ~0.5.
+        let halfway = warm + Int((0.9 * sr) * 0.25)   // the rate is ~0.6 here, still above the stretcher floor
+        let slow = Array(out[halfway..<(halfway + 4096)])
+        var crossings = 0
+        for i in 1..<slow.count where slow[i - 1] < 0 && slow[i] >= 0 { crossings += 1 }
+        XCTAssertLessThan(Double(crossings) / (Double(slow.count) / sr), 440 * 0.8, "pitch has already fallen, not held at 440 Hz")
+    }
+
+    /// Key lock turned off in the middle of playback cross-fades instead of stepping.
+    func testKeyLockOffMidPlayHasNoStep() throws {
+        let (player, url) = try makePlayer(freq: 440, seconds: 6)
+        defer { try? FileManager.default.removeItem(at: url) }
+        player.keyLockEnabled = true
+        player.playbackRate = 0.8
+        player.isPlaying = true
+        var out = renderBlocks(player, blocks: 60, block: 256)
+        player.keyLockEnabled = false
+        out += renderBlocks(player, blocks: 30, block: 256)
+        let ownStep = Double(0.5) * 2 * Double.pi * 440 / sr
+        var largest: Float = 0
+        let from = 60 * 256 - 1000
+        for i in from..<(out.count - 1) { largest = max(largest, abs(out[i + 1] - out[i])) }
+        XCTAssertLessThan(Double(largest), 3 * ownStep)
+    }
 }
