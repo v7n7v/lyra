@@ -92,9 +92,25 @@ struct LyraStudioApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MainConsoleView(viewModel: viewModel)
-                .frame(minWidth: 1320, minHeight: 820)
-                .preferredColorScheme(.dark)
+            ZStack {
+                // One engine, two consoles: the mode changes only what is on screen.
+                switch viewModel.settings.interfaceMode {
+                case .lite:
+                    LiteConsoleView(viewModel: viewModel)
+                case .advanced:
+                    MainConsoleView(viewModel: viewModel)
+                }
+
+                // Fresh install only: choose a console before anything else (no dismiss without choosing).
+                if viewModel.needsInterfaceModeChoice {
+                    InterfaceModeChoiceView(viewModel: viewModel)
+                        .transition(.opacity)
+                        .zIndex(100)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: viewModel.needsInterfaceModeChoice)
+            .frame(minWidth: 1320, minHeight: 820)
+            .preferredColorScheme(.dark)
                 .onAppear {
                     appDelegate.viewModel = viewModel
                     viewModel.start()
@@ -109,17 +125,37 @@ struct LyraStudioApp: App {
                 }
                 .keyboardShortcut(",", modifiers: [.command])
             }
+            // View menu: Lite | Advanced (⌘1 / ⌘2 are unused by every other command). Switching never stops the music.
+            CommandGroup(after: .toolbar) {
+                Divider()
+                Toggle("Lite Mode", isOn: Binding(
+                    get: { viewModel.settings.interfaceMode == .lite },
+                    set: { if $0 { viewModel.setInterfaceMode(.lite) } }
+                ))
+                .keyboardShortcut("1", modifiers: [.command])
+                .disabled(viewModel.needsInterfaceModeChoice)
+                Toggle("Advanced Mode", isOn: Binding(
+                    get: { viewModel.settings.interfaceMode == .advanced },
+                    set: { if $0 { viewModel.setInterfaceMode(.advanced) } }
+                ))
+                .keyboardShortcut("2", modifiers: [.command])
+                .disabled(viewModel.needsInterfaceModeChoice)
+            }
             CommandMenu("Deck A") {
                 Button("Play / Pause Deck A") { viewModel.togglePlayPause(.a) }
                 Button("Cue Return Deck A") { viewModel.cueReturn(.a) }
+                    .disabled(!viewModel.isActionAllowed(.cueReturn))
                 Button("Tap BPM Deck A") { viewModel.tapBPM(.a) }
+                    .disabled(!viewModel.isActionAllowed(.tapBPM))
                 Divider()
                 Button("Show / Hide Deck A Agent") { viewModel.toggleAgentWindow(.a) }
             }
             CommandMenu("Deck B") {
                 Button("Play / Pause Deck B") { viewModel.togglePlayPause(.b) }
                 Button("Cue Return Deck B") { viewModel.cueReturn(.b) }
+                    .disabled(!viewModel.isActionAllowed(.cueReturn))
                 Button("Tap BPM Deck B") { viewModel.tapBPM(.b) }
+                    .disabled(!viewModel.isActionAllowed(.tapBPM))
                 Divider()
                 Button("Show / Hide Deck B Agent") { viewModel.toggleAgentWindow(.b) }
             }
@@ -139,6 +175,8 @@ struct LyraStudioApp: App {
                     Text("Classic").tag(TransitionStyle.classic)
                     Text("Variety").tag(TransitionStyle.variety)
                     Text("Smart").tag(TransitionStyle.smart)
+                    Text("Crossfade").tag(TransitionStyle.crossfade)
+                    Text("Cut").tag(TransitionStyle.cut)
                 }
                 Picker("Blend Length", selection: Binding(
                     get: { viewModel.settings.autopilot.preferredLengthBeats <= 24 ? 16.0 : 32.0 },
@@ -169,7 +207,8 @@ struct LyraStudioApp: App {
             CommandMenu("Mixer") {
                 Button("Nudge Crossfader Left") { viewModel.nudgeCrossfader(delta: -0.08) }
                 Button("Nudge Crossfader Right") { viewModel.nudgeCrossfader(delta: 0.08) }
-                Button("Smart Auto-Mix") { viewModel.triggerSmartAutoTransition() }
+                Button("Mix Now") { viewModel.mixNow() }
+                    .disabled(!viewModel.mixNowAvailable)
                 Divider()
                 Button(viewModel.isRecording ? "Stop Recording" : "Record Mix") {
                     viewModel.toggleRecording()
@@ -186,8 +225,11 @@ struct LyraStudioApp: App {
                 }
                 Divider()
                 Button("Bass Drop (Deck A)") { viewModel.triggerBassDrop(.a) }
+                    .disabled(!viewModel.isActionAllowed(.stunt))
                 Button("Echo Freeze (Deck A)") { viewModel.triggerEchoFreeze(.a) }
+                    .disabled(!viewModel.isActionAllowed(.stunt))
                 Button("Vinyl Brake (Deck A)") { viewModel.triggerVinylBrake(.a) }
+                    .disabled(!viewModel.isActionAllowed(.stunt))
             }
         }
     }
