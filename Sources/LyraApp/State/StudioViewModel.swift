@@ -304,6 +304,7 @@ public final class StudioViewModel: ObservableObject {
         spawnAgent(for: .b)
 
         refreshAudioDevices()
+        purgeSampleSongsFromHistory()
         history = cueStore.recentHistory(limit: 100)
         startTelemetryLoop()
 

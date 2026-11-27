@@ -319,6 +319,15 @@ extension StudioViewModel {
             queue.append(backup.items)
             for id in backup.played { queue.markPlayed(id) }
         }
+        purgeSampleSongsFromHistory()
+    }
+
+    /// Takes the Learn Lyra sample songs out of Mix History. They show there while a lesson runs (the History
+    /// lesson needs something to point at), then go when it ends and at launch, so practice plays never crowd
+    /// out the learner's own history or feed Autopilot's refill.
+    func purgeSampleSongsFromHistory() {
+        let removed = cueStore.removeHistory { TutorialSampleLibrary.isSample(title: $0.track.title, artist: $0.track.artist) }
+        if removed > 0 { history = cueStore.recentHistory(limit: 100) }
     }
 }
 

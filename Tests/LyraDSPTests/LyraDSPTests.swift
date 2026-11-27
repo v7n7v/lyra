@@ -561,6 +561,28 @@ final class LyraDSPTests: XCTestCase {
         XCTAssertEqual(loaded.favoriteFXSlots, [.tapeDelay, .phaser, .spiral, .overdrive])
     }
 
+    func testRemoveHistoryDropsOnlyMatchingEntriesAndPersists() throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lyra-cuestore-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let store = CueStore(storageURL: tempURL)
+        let mine = TrackMetadata(id: "local-mine", title: "My Song", artist: "Me", source: .localFile(path: "/x/mine.mp3"))
+        let sample = TrackMetadata(id: "local-sample", title: "Ascend", artist: "Tricks & Traps",
+                                   source: .localFile(path: "/x/Samples/ascend.m4a"))
+        store.recordHistory(deck: .a, track: mine)
+        store.recordHistory(deck: .b, track: sample)
+        store.recordHistory(deck: .a, track: sample)
+
+        let removed = store.removeHistory { TutorialSampleLibrary.isSample(title: $0.track.title, artist: $0.track.artist) }
+        XCTAssertEqual(removed, 2)
+        XCTAssertEqual(store.removeHistory { _ in false }, 0)
+
+        let reloaded = CueStore(storageURL: tempURL)
+        XCTAssertEqual(reloaded.recentHistory().map(\.track.id), ["local-mine"])
+        XCTAssertNotNil(reloaded.memory(for: "local-sample"), "track memory (tempo, cues) stays")
+    }
+
     // MARK: - Learned Waveform & Cast Backlog Capping
 
     func testLearnedWaveformPersistenceInCueStore() throws {

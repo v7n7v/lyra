@@ -238,6 +238,19 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// Removes every history entry matching `shouldRemove` and returns how many went. Track memories (cues,
+    /// tempo, analysis) stay. Writes to disk only when something was removed.
+    @discardableResult
+    public func removeHistory(where shouldRemove: (MixHistoryEntry) -> Bool) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let before = file.history.count
+        file.history.removeAll(where: shouldRemove)
+        let removed = before - file.history.count
+        if removed > 0 { saveLocked() }
+        return removed
+    }
+
     /// The most recent history entries, newest first.
     public func recentHistory(limit: Int = 50) -> [MixHistoryEntry] {
         lock.lock()

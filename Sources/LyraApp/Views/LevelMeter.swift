@@ -86,6 +86,12 @@ private final class HardwareVUMeterNSView: NSView {
     private var litCount: [Int] = [-1, -1]
     private var peakIndex: [Int] = [-1, -1]
     private var displayLink: CADisplayLink?
+    /// Frames in a row with nothing to show; past `idleFramesBeforeSlowing` the link drops to `idleFrameRate`.
+    private var silentFrames = 0
+    private var isIdleRate = false
+    private static let idleFramesBeforeSlowing = 90
+    private static let activeFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    private static let idleFrameRate = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
 
     private let troughLayer = CALayer()
     private let troughShadeLayer = CAGradientLayer()
@@ -161,7 +167,9 @@ private final class HardwareVUMeterNSView: NSView {
     private func ensureDisplayLink() {
         guard window != nil, displayLink == nil else { return }
         let link = self.displayLink(target: self, selector: #selector(onDisplayLink(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.preferredFrameRateRange = Self.activeFrameRate
+        isIdleRate = false
+        silentFrames = 0
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -243,6 +251,7 @@ private final class HardwareVUMeterNSView: NSView {
             let p = Double(min(max(peakLevel[ch], 0), 1))
             newPeak[ch] = p > 0.03 ? min(segmentCount - 1, max(0, Int(p * Double(segmentCount)) - 1)) : -1
         }
+        updateIdleRate(link, silent: raw[0] <= 0 && raw[1] <= 0 && displayLevel == [0, 0] && peakLevel == [0, 0])
         guard newLit != litCount || newPeak != peakIndex else { return }
 
         CATransaction.begin()
@@ -257,6 +266,24 @@ private final class HardwareVUMeterNSView: NSView {
         CATransaction.commit()
         litCount = newLit
         peakIndex = newPeak
+    }
+
+    /// While nothing plays the meter only needs to notice the next sound, so the link slows to 15 fps after
+    /// ~1.5 s of silence and returns to 60 fps on the first non-zero level (at most ~67 ms late).
+    private func updateIdleRate(_ link: CADisplayLink, silent: Bool) {
+        if silent {
+            silentFrames += 1
+            if !isIdleRate, silentFrames >= Self.idleFramesBeforeSlowing {
+                isIdleRate = true
+                link.preferredFrameRateRange = Self.idleFrameRate
+            }
+        } else {
+            silentFrames = 0
+            if isIdleRate {
+                isIdleRate = false
+                link.preferredFrameRateRange = Self.activeFrameRate
+            }
+        }
     }
 
     private func apply(_ ch: Int, _ idx: Int, active: Bool, peak: Bool) {
