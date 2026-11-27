@@ -120,21 +120,6 @@ public struct LiteConsoleView: View {
 
             MasterVolumeSection(viewModel: viewModel)
 
-            Button {
-                viewModel.selectedLibraryTab = .youtubeMusic
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                    viewModel.showFullLibrarySheet = true
-                }
-            } label: {
-                Label("YouTube Music", systemImage: "music.note.tv")
-                    .lineLimit(1)
-                    .fixedSize()
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showFullLibrarySheet, cornerRadius: 11)
 
             TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
 
@@ -529,14 +514,17 @@ private struct LiteCrossfaderCard: View {
                 .foregroundStyle(StudioPalette.ledBlue)
                 .frame(width: 14)
 
-            HardwareLinearFader(
-                orientation: .horizontal,
-                value: viewModel.masterParams.crossfader,
-                range: -1...1,
-                defaultValue: 0,
-                enableCenterDetent: true
-            ) { newPosition, isFinal in
-                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
+            TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+                HardwareLinearFader(
+                    orientation: .horizontal,
+                    value: visual?.crossfader ?? viewModel.masterParams.crossfader,
+                    range: -1...1,
+                    defaultValue: 0,
+                    enableCenterDetent: true,
+                    glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
+                ) { newPosition, isFinal in
+                    viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
 
@@ -610,8 +598,12 @@ private struct LiteAutopilotPanel: View {
                     HStack(spacing: 7) {
                         Image(systemName: "forward.end.fill")
                             .font(.system(size: 13, weight: .bold))
-                        Text("Mix now")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                        TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+                            Text(visual.map { "Mixing \(Int(($0.progress * 100).rounded()))%" } ?? "Mix now")
+                                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
                     }
                     .ledLegend(StudioPalette.ledBlue, isOn: viewModel.isAutoTransitioning, offColor: Color.white.opacity(canMix ? 0.92 : 0.4))
                     .offset(y: -3)

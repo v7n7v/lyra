@@ -1,116 +1,58 @@
 import SwiftUI
 import LyraCore
 
-// Phase D / S3: the Library tab bar with one tab per enabled streaming service, and the "+" menu that
-// adds a service and manages the ones already added (sign in, sign in on the decks, remove).
+// The Library tab bar (Streaming, Local Files, History, Queue) and the shared service menus. Services are
+// added, chosen and managed from each crate pane's service menu (CratePaneHeader).
 
 // MARK: - Tab model
 
 struct LibraryTabItem: Identifiable {
     let tab: LibraryTab
     let title: String
-    let symbol: String
-    var id: String { tab.id }
+    var id: String { tab.streamingService != nil ? "streaming" : tab.id }
 }
 
 extension StudioViewModel {
-    /// Tabs in display order: one per enabled service (YouTube Music first), then Local Files,
-    /// Mix History and Queue.
+    /// Tabs in display order: Streaming (every service, chosen per pane), Local Files, History, Queue.
+    /// The streaming services share one crate, so they no longer need a tab each.
     func libraryTabItems(queueLabel: String) -> [LibraryTabItem] {
-        let services = StreamingService.allCases.filter { settings.enabledServices.contains($0) }
-        var items = services.map {
-            LibraryTabItem(tab: .streaming($0), title: $0.displayName, symbol: $0.symbolName)
-        }
-        items.append(LibraryTabItem(tab: .localFiles, title: "Local Files", symbol: "folder"))
-        items.append(LibraryTabItem(tab: .history, title: "Mix History", symbol: "clock.arrow.circlepath"))
-        items.append(LibraryTabItem(tab: .queue, title: queueLabel, symbol: "list.number"))
-        return items
+        let streaming = selectedLibraryTab.streamingService != nil ? selectedLibraryTab : .youtubeMusic
+        return [
+            LibraryTabItem(tab: streaming, title: "Streaming"),
+            LibraryTabItem(tab: .localFiles, title: "Local Files"),
+            LibraryTabItem(tab: .history, title: "History"),
+            LibraryTabItem(tab: .queue, title: queueLabel),
+        ]
+    }
+
+    /// Whether `tab` is the selected Library tab (any streaming tab counts as "Streaming").
+    func isLibraryTabSelected(_ tab: LibraryTab) -> Bool {
+        if tab.streamingService != nil { return selectedLibraryTab.streamingService != nil }
+        return selectedLibraryTab == tab
     }
 }
 
-// MARK: - Expanded header tab bar
+// MARK: - Tab bar
 
-/// Keycap tab row for the expanded Library header. Service tabs show icon + name; when the row would not
-/// fit (narrow window, three services) they shrink to icons only, so the header never wraps or jumps.
+/// The Library's flat tab row (expanded header and collapsed dock).
 struct LibraryTabBar: View {
     @ObservedObject var viewModel: StudioViewModel
     let queueLabel: String
+    var onSelect: (LibraryTab) -> Void = { _ in }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(compact: false)
-            row(compact: true)
-        }
-    }
-
-    private func row(compact: Bool) -> some View {
-        HStack(spacing: 5) {
+        FlatTabGroup {
             ForEach(viewModel.libraryTabItems(queueLabel: queueLabel)) { item in
-                tabButton(item, compact: compact)
-            }
-            ServicesAddMenu(viewModel: viewModel)
-        }
-        .padding(.horizontal, 2.5)
-    }
-
-    private func tabButton(_ item: LibraryTabItem, compact: Bool) -> some View {
-        let isOn = viewModel.selectedLibraryTab == item.tab
-        let isService = item.tab.streamingService != nil
-        let showIcon = isService
-        let showTitle = !(isService && compact)
-        return Button {
-            viewModel.selectedLibraryTab = item.tab
-        } label: {
-            HStack(spacing: 4) {
-                if showIcon {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                if showTitle {
-                    Text(item.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
+                FlatTab(title: item.title, isOn: viewModel.isLibraryTabSelected(item.tab)) {
+                    viewModel.selectedLibraryTab = item.tab
+                    onSelect(item.tab)
                 }
             }
-            .ledLegend(StudioPalette.ledBlue, isOn: isOn, offColor: Color.white.opacity(0.72))
-            .padding(.horizontal, 10)
-            .offset(y: -1.5)
-            .frame(minWidth: 30)
-            .frame(height: 26)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: isOn, cornerRadius: 7)
-        .help(item.title)
-        .accessibilityLabel(item.title)
     }
 }
 
 // MARK: - "+" menu
-
-/// The "+" keycap: adds a service that is not enabled yet, and manages the enabled non-YouTube ones.
-struct ServicesAddMenu: View {
-    @ObservedObject var viewModel: StudioViewModel
-
-    var body: some View {
-        Menu {
-            ServicesMenuContent(viewModel: viewModel)
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Color.white.opacity(0.85))
-                .frame(width: 30, height: 26)
-                .hardware3DKeycap(cornerRadius: 7)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help("Add a streaming service")
-        .accessibilityLabel("Add a streaming service")
-    }
-}
 
 /// Menu items shared by the "+" menu: services to add, then per-service account actions.
 struct ServicesMenuContent: View {

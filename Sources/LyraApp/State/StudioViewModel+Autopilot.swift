@@ -541,7 +541,10 @@ extension StudioViewModel: AutopilotDeckHost {
 
     public func startTransition(_ recipe: TransitionRecipe, outgoing: DeckID, startFrame: UInt64, framesPerBeat: Double) -> Bool {
         let started = engine.startTransition(recipe, outgoing: outgoing, startFrame: startFrame, framesPerBeat: framesPerBeat)
-        if started { autopilotOutgoingDeck = outgoing }
+        if started {
+            autopilotOutgoingDeck = outgoing
+            beginTransitionVisual(recipe, outgoing: outgoing)
+        }
         return started
     }
 
@@ -577,6 +580,7 @@ extension StudioViewModel: AutopilotDeckHost {
         var published = masterParams
         published.crossfader = final.crossfader
         masterParams = published
+        endTransitionVisual()
     }
 
     /// Live tempo/phase of a streaming deck on the engine clock. The tracker's frame clock and the

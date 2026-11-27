@@ -26,7 +26,6 @@ public struct DeckView: View {
     private var isCompact: Bool { deckWidth < 560 }
     private var platterSize: CGFloat { isCompact ? 160 : 206 }
     @State private var popoverTargetSlot: Int = 0
-    @State private var pitchBendDirection: Int = 0
     @State private var showBPMPopover: Bool = false
 
     private enum LowerStripMode: String, CaseIterable, Identifiable {
@@ -181,15 +180,6 @@ public struct DeckView: View {
                     .hardware3DKeycap(cornerRadius: 16)
             }
             .help("Load Local Audio File")
-
-            Button { viewModel.toggleAgentWindow(deck) } label: {
-                Image(systemName: "macwindow")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .hardware3DKeycap(cornerRadius: 16)
-            }
-            .help("Show/Hide Streaming Helper Window")
         }
         .buttonStyle(.plain)
         .frame(height: 38)
@@ -445,7 +435,9 @@ public struct DeckView: View {
 
     private var bpmAndTempoStrip: some View {
         VStack(alignment: .leading, spacing: 5) {
-            // Row 1: Tightly grouped BPM + TAP + SYNC + momentary Pitch-Bend nudge buttons
+            // Row 1: BPM readout (opens the tempo popover, with Tap tempo) + /2 x2 + SYNC. Desktop
+            // simplification: TAP moved into the popover, and the hold-to-bend arrows went (the platter
+            // drag nudges; the app menu keeps Tap BPM).
             // Width budget (3-digit BPM "171.4"): compact column is 220 pt (426 pt deck at the 1320 pt
             // minimum window), regular is 298 pt. Compact ~210 pt: pill 52 (no "BPM" suffix) + fix 41 +
             // TAP 30 + SYNC 36 + nudges 36 + 5 x 3 gaps. Regular ~291 pt.
@@ -479,16 +471,6 @@ public struct DeckView: View {
 
                 tempoFixKeys
 
-                Button { viewModel.tapBPM(deck) } label: {
-                    Text("TAP")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(width: isCompact ? 30 : 40, height: 30)
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: false, cornerRadius: 9)
-                .help("Tap BPM")
-
                 Button { viewModel.syncTempo(deck) } label: {
                     Text("SYNC")
                         .font(.system(size: isCompact ? 10 : 10.5, weight: .black, design: .rounded))
@@ -509,9 +491,6 @@ public struct DeckView: View {
                     .pickerStyle(.inline)
                 }
                 .help("Match tempo to the opposite deck. Mode: \(StudioViewModel.syncModeSummary(viewModel.settings.syncMode)). Right-click to change the mode.")
-
-                pitchBendButton(symbol: "chevron.left", direction: -1, deltaRate: -0.025, helpText: "Hold to pitch-bend slower")
-                pitchBendButton(symbol: "chevron.right", direction: 1, deltaRate: 0.025, helpText: "Hold to pitch-bend faster")
 
                 Spacer(minLength: 0)
             }
@@ -643,6 +622,10 @@ public struct DeckView: View {
                 }
             }
 
+            bpmActionKey("Tap tempo (click on each beat)", symbol: "hand.tap", enabled: state.track != nil) {
+                viewModel.tapBPM(deck)
+            }
+
             Text("Corrects what Lyra reads as this track's tempo (kept for the track, used by SYNC and Autopilot). Playback speed is unchanged.")
                 .font(.system(size: 10))
                 .foregroundStyle(Color.white.opacity(0.5))
@@ -752,32 +735,6 @@ public struct DeckView: View {
         .help("Mix points: where this track should come in (mix-in) and where its mix out should start (mix-out). The Autopilot uses them. Hot cue keys can set them too (right-click).")
     }
 
-    private func pitchBendButton(symbol: String, direction: Int, deltaRate: Double, helpText: String) -> some View {
-        let isHeld = pitchBendDirection == direction
-        return Image(systemName: symbol)
-            .font(.system(size: 10.5, weight: .black))
-            .foregroundStyle(isHeld ? StudioPalette.ledAmber : Color.white.opacity(0.86))
-            .frame(width: isCompact ? 18 : 24, height: 30)
-            .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: isHeld, cornerRadius: 8)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if pitchBendDirection != direction {
-                            pitchBendDirection = direction
-                            viewModel.setPitchBend(deck, deltaRate: deltaRate)
-                        }
-                    }
-                    .onEnded { _ in
-                        if pitchBendDirection == direction {
-                            pitchBendDirection = 0
-                            viewModel.setPitchBend(deck, deltaRate: 0)
-                        }
-                    }
-            )
-            .help(helpText)
-    }
-
     private var machinedGlassPlatter: some View {
         let platterAccent = accent
 
@@ -826,17 +783,6 @@ public struct DeckView: View {
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: state.isPlaying, cornerRadius: 14)
             .help(state.isPlaying ? "Pause" : "Play")
-
-            Button { viewModel.cueReturn(deck) } label: {
-                Text("CUE")
-                    .font(.system(size: 13.5, weight: .black, design: .rounded))
-                    .ledLegend(StudioPalette.ledAmber, isOn: state.hotCues[0] != nil)
-                    .offset(y: -3)
-                    .frame(width: isCompact ? 52 : 62, height: 58)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: state.hotCues[0] != nil, cornerRadius: 14)
-            .help("Return to Cue Point")
 
             ForEach(0..<4, id: \.self) { slot in
                 hotCuePad(slot)

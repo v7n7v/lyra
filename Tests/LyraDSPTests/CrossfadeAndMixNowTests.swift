@@ -100,7 +100,7 @@ final class CrossfadeStyleTests: XCTestCase {
 
     // MARK: Styles
 
-    func testCrossfadeStyleIsAlwaysACrossfadeOfHalfThePreferredLength() {
+    func testCrossfadeStyleIsAlwaysACrossfadeOfThePreferredLength() {
         let pairs: [(TrackAnalysis, TrackAnalysis)] = [
             (good(126), good(127, key: "9A")),                // a perfect blend pair
             (good(126), good(126, key: "3B")),                // key clash
@@ -110,12 +110,12 @@ final class CrossfadeStyleTests: XCTestCase {
         for (i, pair) in pairs.enumerated() {
             let choice = TransitionSelector.choose(from: track("o", pair.0), to: track("i", pair.1), style: .crossfade)
             XCTAssertEqual(choice.kind, .crossfade, "pair \(i)")
-            XCTAssertEqual(choice.lengthBeats, 16, "preferred 32 beats -> 16")
+            XCTAssertEqual(choice.lengthBeats, 32, "preferred 32 beats -> 32")
             XCTAssertFalse(choice.midsCut)
             XCTAssertFalse(choice.reason.isEmpty)
             var c16 = TransitionConstraints()
             c16.maxLengthBeats = 16
-            XCTAssertEqual(TransitionSelector.choose(from: track("o", pair.0), to: track("i", pair.1), style: .crossfade, constraints: c16).lengthBeats, 8)
+            XCTAssertEqual(TransitionSelector.choose(from: track("o", pair.0), to: track("i", pair.1), style: .crossfade, constraints: c16).lengthBeats, 16)
             var c8 = TransitionConstraints()
             c8.maxLengthBeats = 8
             XCTAssertEqual(TransitionSelector.choose(from: track("o", pair.0), to: track("i", pair.1), style: .crossfade, constraints: c8).lengthBeats, 8, "clamped to 8")
@@ -169,7 +169,7 @@ final class CrossfadeStyleTests: XCTestCase {
             for style in [TransitionStyle.smart, .classic] {
                 let choice = TransitionSelector.choose(from: from, to: to, style: style)
                 XCTAssertEqual(choice.kind, .crossfade, "\(label) \(style)")
-                XCTAssertEqual(choice.lengthBeats, 16)
+                XCTAssertEqual(choice.lengthBeats, 32)
                 XCTAssertTrue(choice.reason.contains("crossfade"), choice.reason)
             }
             // ...but never when the pair may not overlap.
@@ -393,7 +393,7 @@ final class MixNowControllerTests: XCTestCase {
         let arm = try XCTUnwrap(rig.host.armRecords.first)
         XCTAssertEqual(arm.recipe.kind, .eqBlend)
         XCTAssertTrue(arm.recipe.requiresBeatMatch)
-        XCTAssertLessThanOrEqual(arm.recipe.lengthBeats, 16, "shortened like a skip")
+        XCTAssertLessThanOrEqual(arm.recipe.lengthBeats, rig.controller.settings.preferredLengthBeats, "Mix now uses the chosen length")
         XCTAssertEqual(rig.host.beat0Records.count, 1)
 
         // Back to off: outgoing parked at native rate, incoming playing, queue untouched, controller idle.
@@ -447,7 +447,7 @@ final class MixNowControllerTests: XCTestCase {
             if style == .crossfade {
                 XCTAssertFalse(arm.recipe.requiresBeatMatch)
                 XCTAssertEqual(arm.recipe.tempo.incomingRate, 1.0)
-                XCTAssertEqual(arm.recipe.lengthBeats, 8, "a skip-limited 16 beats halves to 8")
+                XCTAssertEqual(arm.recipe.lengthBeats, min(32, rig.controller.settings.preferredLengthBeats), "the chosen length (crossfades are 8...32 beats)")
                 // Native rate: the incoming deck is never re-pitched.
                 XCTAssertEqual(rig.host.playbackRate(.b), 1.0, accuracy: 1e-9)
             }

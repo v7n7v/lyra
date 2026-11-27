@@ -743,7 +743,6 @@ public struct LibraryDrawerView: View {
     public var isFullOverlay: Bool = false
     @ObservedObject private var queue: QueueModel
 
-    @State private var pasteText = ""
     @State private var localSearchText = ""
     /// Free crates: the per-tab pane layouts, shared by the inline drawer and the full-height sheet.
     @ObservedObject private var crates = CrateLayoutStore.shared
@@ -821,93 +820,95 @@ public struct LibraryDrawerView: View {
             } label: {
                 Label("Open Crate", systemImage: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: false, cornerRadius: 9)
+            .buttonStyle(FlatButtonStyle(prominent: true))
         }
         .padding(.horizontal, 4)
         .frame(height: 40)
     }
 
-    // MARK: - Slim Floating Bottom Dock (Collapsed State)
+    // MARK: - Top bar (expanded header and collapsed dock share it)
 
-    private var collapsedDock: some View {
+    /// Collapsed: the same one-row bar as the expanded header, plus a short summary.
+    private var collapsedDock: some View { topBar(collapsed: true) }
+
+    private var expandedHeader: some View { topBar(collapsed: false) }
+
+    /// One row: [⌄/⌃] [Streaming · Local Files · History · Queue] … [one / two panes] [⤢ or Done].
+    private func topBar(collapsed: Bool) -> some View {
         HStack(spacing: 10) {
-            Button {
+            if isFullOverlay {
+                Text("Crate")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .padding(.leading, 4)
+            } else {
+                FlatIconButton(symbol: collapsed ? "chevron.up" : "chevron.down",
+                               help: collapsed ? "Show the Library" : "Hide the Library") {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        viewModel.isLibraryExpanded = collapsed
+                    }
+                }
+            }
+
+            LibraryTabBar(viewModel: viewModel, queueLabel: queueTabLabel) { _ in
+                guard collapsed else { return }
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     viewModel.isLibraryExpanded = true
                 }
-            } label: {
-                Label("Library", systemImage: "chevron.up")
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-            }
-            .buttonStyle(.plain)
-            .hardwarePill(tint: nil, interactive: true)
-
-            ViewThatFits(in: .horizontal) {
-                dockTabs(compact: false)
-                dockTabs(compact: true)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Text(crateSummary)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if collapsed {
+                Text(crateSummary)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if let tab = viewModel.selectedLibraryTab.streamingService,
+                      !(viewModel.showFullLibrarySheet && !isFullOverlay) {
+                paneCountToggle(tab)
+            }
 
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                    viewModel.showFullLibrarySheet = true
+            if isFullOverlay {
+                Button {
+                    // Copies the session of every service the crate shows (cookies + storage) to both decks.
+                    syncShownLogins()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                        viewModel.showFullLibrarySheet = false
+                    }
+                } label: {
+                    Text("Done")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 24)
                 }
-            } label: {
-                Label("Open Full Crate", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 34)
-            }
-            .buttonStyle(.plain)
-            .hardwarePill(tint: theme.deckA.opacity(0.16), interactive: true)
-        }
-    }
-
-    /// The dock's tab buttons. `compact` shows service tabs as icons only so three services still fit.
-    private func dockTabs(compact: Bool) -> some View {
-        HStack(spacing: 6) {
-            ForEach(viewModel.libraryTabItems(queueLabel: queueTabLabel)) { item in
-                dockTabButton(item, iconOnly: compact && item.tab.streamingService != nil)
-            }
-            ServicesAddMenu(viewModel: viewModel)
-        }
-    }
-
-    private func dockTabButton(_ item: LibraryTabItem, iconOnly: Bool) -> some View {
-        let isSelected = viewModel.selectedLibraryTab == item.tab
-        return Button {
-            viewModel.selectedLibraryTab = item.tab
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                viewModel.isLibraryExpanded = true
-            }
-        } label: {
-            Group {
-                if iconOnly {
-                    Image(systemName: item.symbol)
-                } else {
-                    Label(item.title, systemImage: item.symbol)
+                .buttonStyle(FlatButtonStyle(prominent: true))
+                .help("Close the full crate and copy the logins to both decks")
+            } else {
+                FlatIconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open the full-height crate") {
+                    if viewModel.selectedLibraryTab.streamingService == nil {
+                        viewModel.selectedLibraryTab = .youtubeMusic
+                    }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                        viewModel.showFullLibrarySheet = true
+                    }
                 }
             }
-            .font(.system(size: 12, weight: .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, iconOnly ? 10 : 12)
-            .frame(height: 34)
         }
-        .buttonStyle(.plain)
-        .hardwarePill(tint: isSelected ? Color.white.opacity(0.14) : nil, interactive: true)
-        .help(item.title)
+        .frame(height: 28)
+    }
+
+    /// One pane or two side by side (one pane keeps the left pane; its service menu picks anything).
+    private func paneCountToggle(_ tab: StreamingService) -> some View {
+        let layout = crateLayout(tab)
+        let isSplit = layout.mode == .split
+        return FlatIconButton(symbol: isSplit ? "rectangle" : "rectangle.split.2x1",
+                              help: isSplit ? "Show one pane" : "Show two panes side by side") {
+            crates.update(tab: tab, enabled: enabledServices) { $0.settingMode(isSplit ? .leftOnly : .split) }
+        }
     }
 
     private var crateSummary: String {
@@ -921,80 +922,6 @@ public struct LibraryDrawerView: View {
         return queued > 0 ? "Queue \(queued)" : "Queue"
     }
 
-    // MARK: - Expanded / Full Overlay Header
-
-    private var expandedHeader: some View {
-        HStack(spacing: 12) {
-            if isFullOverlay {
-                Label(
-                    crateShowsYouTubeSignIn ? "Music Crate & YouTube Sign-In" : "Music Crate",
-                    systemImage: "music.note.list"
-                )
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .hardwarePill(tint: nil, interactive: false)
-            } else {
-                Button {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        viewModel.isLibraryExpanded = false
-                    }
-                } label: {
-                    Label("Collapse", systemImage: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
-            }
-
-            LibraryTabBar(viewModel: viewModel, queueLabel: queueTabLabel)
-
-            Spacer()
-
-            if isFullOverlay {
-                Button {
-                    // Copies the session of every service the crate shows (cookies + storage) to both decks.
-                    syncShownLogins()
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                        viewModel.showFullLibrarySheet = false
-                    }
-                } label: {
-                    Label(
-                        crateShowsYouTubeSignIn ? "Done & Sync Login to Decks" : "Done",
-                        systemImage: "checkmark.circle.fill"
-                    )
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: StudioPalette.emerald.opacity(0.28), interactive: true)
-            } else {
-                Button {
-                    // Stay on the current service tab; other tabs open the YouTube Music crate as before.
-                    if viewModel.selectedLibraryTab.streamingService == nil {
-                        viewModel.selectedLibraryTab = .youtubeMusic
-                    }
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                        viewModel.showFullLibrarySheet = true
-                    }
-                } label: {
-                    Label(
-                        crateShowsYouTubeSignIn ? "Sign In / Expand" : "Expand Crate",
-                        systemImage: "arrow.up.left.and.arrow.down.right"
-                    )
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 34)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: theme.deckA.opacity(0.16), interactive: true)
-            }
-        }
-    }
-
     // MARK: - Free crates (YouTube Music, Apple Music, Spotify)
 
     private var enabledServices: [StreamingService] { viewModel.settings.enabledServices }
@@ -1002,14 +929,6 @@ public struct LibraryDrawerView: View {
     /// The layout of a crate tab: each of its two panes shows any enabled service's Browse or Search page.
     private func crateLayout(_ tab: StreamingService) -> CrateLayout {
         crates.layout(for: tab, enabled: enabledServices)
-    }
-
-    /// True while the selected tab's crate shows YouTube Music and it is not signed in (header wording).
-    private var crateShowsYouTubeSignIn: Bool {
-        if let tab = viewModel.selectedLibraryTab.streamingService {
-            return crateLayout(tab).visibleServices.contains(.youtubeMusic) && !viewModel.isYouTubeSignedIn
-        }
-        return !viewModel.isYouTubeSignedIn
     }
 
     /// "Done" in the full-height sheet: copies the session of every service the crate shows to both decks.
@@ -1039,8 +958,6 @@ public struct LibraryDrawerView: View {
         } else {
             let layout = crateLayout(tab)
             VStack(spacing: 8) {
-                crateToolbar(tab, layout)
-
                 if isFullOverlay || viewModel.isDraggingYouTubeTrack {
                     dropZoneStrip
                 }
@@ -1108,58 +1025,6 @@ public struct LibraryDrawerView: View {
         }
     }
 
-    /// The crate toolbar: layout mode, the account controls of every service on screen (named when there
-    /// are several), and the YouTube link paste field while a pane shows YouTube Music. Navigation and
-    /// Queue Playlist live in each pane's own header.
-    private func crateToolbar(_ tab: StreamingService, _ layout: CrateLayout) -> some View {
-        let labels = layout.modeLabels()
-        let services = layout.visibleServices
-        let modeBinding = Binding<CrateLayoutMode>(
-            get: { layout.mode },
-            set: { mode in
-                crates.update(tab: tab, enabled: enabledServices) { $0.settingMode(mode) }
-            }
-        )
-        return HStack(spacing: 8) {
-            HardwareSegmented(
-                selection: modeBinding,
-                options: [
-                    (value: CrateLayoutMode.split, label: labels.split),
-                    (value: CrateLayoutMode.leftOnly, label: labels.left),
-                    (value: CrateLayoutMode.rightOnly, label: labels.right)
-                ],
-                height: 22
-            )
-            .frame(width: 220)
-
-            ForEach(services) { service in
-                if let side = layout.visibleSide(showing: service) {
-                    CrateAccountChip(
-                        viewModel: viewModel, service: service, slot: layout.slot(side),
-                        named: services.count > 1, theme: theme
-                    )
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            if services.contains(.youtubeMusic) {
-                TextField("Paste YT link…", text: $pasteText)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 140, maxWidth: 210)
-                    .onSubmit { loadPasted(.a) }
-
-                loadButton("→ 1", deck: .a)
-                loadButton("→ 2", deck: .b)
-            } else if services.count == 1, !viewModel.serviceSignedIn.contains(services[0]) {
-                Text("Sign in to browse your library and play on the decks")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
     private var dropZoneStrip: some View {
         let expandedHeight: CGFloat = viewModel.isDraggingYouTubeTrack ? 46 : 34
         return HStack(spacing: 10) {
@@ -1206,29 +1071,6 @@ public struct LibraryDrawerView: View {
         .onDrop(of: [.url, .plainText], isTargeted: isTargeted) { providers in
             handleYouTubeDrop(providers, deck: deck)
         }
-    }
-
-    private func loadButton(_ title: String, deck: DeckID) -> some View {
-        let accent = theme.accent(for: deck)
-        return Button(title) { loadPasted(deck) }
-            .font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .hardwarePill(tint: accent.opacity(0.18), interactive: true)
-            .buttonStyle(.plain)
-            .disabled(Self.videoID(from: pasteText) == nil)
-    }
-
-    private func loadPasted(_ deck: DeckID) {
-        guard let videoID = Self.videoID(from: pasteText) else { return }
-        viewModel.loadYouTubeTrack(
-            deck: deck, videoID: videoID, title: "YouTube Track", artist: "",
-            artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg", autoPlay: nil
-        )
-    }
-
-    static func videoID(from text: String) -> String? {
-        StudioViewModel.extractYouTubeVideoID(from: text)
     }
 
     private func handleYouTubeDrop(_ providers: [NSItemProvider], deck: DeckID) -> Bool {

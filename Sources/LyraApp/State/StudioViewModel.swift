@@ -176,6 +176,10 @@ public final class StudioViewModel: ObservableObject {
     // Autopilot host bookkeeping (used by StudioViewModel+Autopilot.swift).
     var autopilotOutgoingDeck: DeckID = .a
     var autopilotSavedCurve: CrossfaderCurve?
+    /// What the on-screen crossfader and channel faders show while a transition runs (see +TransitionVisual).
+    public let transitionVisual = TransitionVisualModel()
+    var transitionVisualRecipe: (recipe: TransitionRecipe, outgoing: DeckID)?
+    var transitionVisualTimer: Timer?
     var autopilotHostItems: [DeckID: QueueItem] = [:]
     var deckLoadGeneration: [DeckID: Int] = [.a: 0, .b: 0]
     /// Last agent playhead report per YouTube deck, to extrapolate between reports.
@@ -402,6 +406,17 @@ public final class StudioViewModel: ObservableObject {
                 guard let self else { return }
                 if let service = StreamingService(rawValue: qaTab) { self.selectedLibraryTab = .streaming(service) }
                 self.isLibraryExpanded = true
+            }
+        }
+        //   LYRA_QA_MIX_NOW=1   after the autoloads play: pause deck B, crossfader on A, then press Mix now
+        if env["LYRA_QA_MIX_NOW"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self else { return }
+                if self.deckB.isPlaying { self.togglePlayPause(.b) }
+                self.updateMasterParams { $0.crossfader = -1 }
+                try? await Task.sleep(for: .seconds(1.5))
+                self.mixNow()
             }
         }
         if env["LYRA_AUTOPLAY"] != nil {

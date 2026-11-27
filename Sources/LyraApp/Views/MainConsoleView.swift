@@ -118,21 +118,6 @@ public struct MainConsoleView: View {
 
             MasterVolumeSection(viewModel: viewModel)
 
-            Button {
-                viewModel.selectedLibraryTab = .youtubeMusic
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                    viewModel.showFullLibrarySheet = true
-                }
-            } label: {
-                Label("YouTube Music", systemImage: "music.note.tv")
-                    .lineLimit(1)
-                    .fixedSize()
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showFullLibrarySheet, cornerRadius: 11)
 
             TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
 

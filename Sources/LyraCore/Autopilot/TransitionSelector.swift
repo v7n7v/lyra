@@ -145,7 +145,7 @@ public enum TransitionSelector {
         case .variety:
             picked = varietyPick(candidates, history: history, seed: from.id + "|" + to.id)
         case .crossfade:
-            // Always a crossfade of half the preferred length (8...16 beats). Under noOverlap the pair can
+            // Always a crossfade of the preferred length (8...32 beats). Under noOverlap the pair can
             // never play together, so the existing no-overlap choice stands.
             if constraints.noOverlap {
                 picked = best(of: candidates)
@@ -248,9 +248,10 @@ public enum TransitionSelector {
         kind == .eqBlend || kind == .filterSweep || kind == .tempoRampBlend
     }
 
-    /// Length of a plain crossfade: half the longest blend the caller allows (its preferred length), 8...16 beats.
+    /// Length of a plain crossfade: the longest blend the caller allows (its preferred length), 8...32 beats.
+    /// (It used to be half of that, at most 16: an 8-beat fade of two streams sounded like a cut.)
     static func crossfadeLength(_ constraints: TransitionConstraints) -> Double {
-        RecipeFactory.layout(kind: .crossfade, lengthBeats: min(16, max(8, constraints.maxLengthBeats / 2))).lengthBeats
+        RecipeFactory.layout(kind: .crossfade, lengthBeats: min(32, max(8, constraints.maxLengthBeats))).lengthBeats
     }
 
     private static func assemble(choice: TransitionChoice, layout: RecipeLayout, mix: MixPoint,

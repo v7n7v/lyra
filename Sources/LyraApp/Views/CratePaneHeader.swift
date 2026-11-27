@@ -10,8 +10,8 @@ import LyraCore
 //    web views stay owned by their stores (SharedYTMusicWebStore, ServiceLibraryStore), so switching a
 //    pane's service never reloads a page; browsers are created only when a pane first shows them.
 //  - CratePaneWebView: hosts a slot's web view (re-attaching it, never two hosts at once).
-//  - CratePaneHeader: the slim per-pane header (service picker, Browse | Search, back / forward /
-//    reload / home, Queue Playlist, and the YouTube Music extras).
+//  - CratePaneHeader: the slim per-pane header (service menu, Library | Search, back / forward,
+//    add-playlist-to-queue, and a ⋯ menu for the rest).
 
 // MARK: - Shared layout store
 
@@ -27,17 +27,21 @@ final class CrateLayoutStore: ObservableObject {
         self.layouts = LibraryCrateLayouts.load(from: defaults)
     }
 
-    /// The valid layout of a crate tab.
+    /// All streaming services share ONE crate (the single Streaming tab); its layout is kept under the
+    /// YouTube Music key, the one service that is always enabled. `tab` is accepted for older callers.
+    static let sharedKey: StreamingService = .youtubeMusic
+
+    /// The valid layout of the Streaming crate.
     func layout(for tab: StreamingService, enabled: [StreamingService]) -> CrateLayout {
-        layouts.layout(for: tab, enabled: enabled)
+        layouts.layout(for: Self.sharedKey, enabled: enabled)
     }
 
-    /// Applies an edit to a tab's layout and persists it.
+    /// Applies an edit to the Streaming crate's layout and persists it.
     func update(tab: StreamingService, enabled: [StreamingService], _ edit: (CrateLayout) -> CrateLayout) {
         let current = layout(for: tab, enabled: enabled)
-        let next = edit(current).normalized(tab: tab, enabled: enabled)
+        let next = edit(current).normalized(tab: Self.sharedKey, enabled: enabled)
         guard next != current else { return }
-        layouts = layouts.with(next, for: tab)
+        layouts = layouts.with(next, for: Self.sharedKey)
         layouts.save(to: defaults)
     }
 
@@ -167,10 +171,13 @@ struct CratePaneWebView: NSViewRepresentable {
 
 // MARK: - Pane header
 
+/// One slim row per pane: [service ▾] [Library | Search] … [Sign in] [‹] [›] [+≡] [⋯].
+/// The service menu also adds services and holds the account actions; ⋯ holds reload, home, the YouTube
+/// Music sections and "load a copied YouTube link". Flat controls (see FlatControls.swift).
 struct CratePaneHeader: View {
     @ObservedObject var viewModel: StudioViewModel
     let slot: CratePaneSlot
-    /// Pane width: below `compactBreakpoint` the header shows icons only.
+    /// Pane width: below `compactBreakpoint` the service and page controls show icons only.
     let width: CGFloat
     let enabled: [StreamingService]
     let onService: (StreamingService) -> Void
@@ -178,183 +185,171 @@ struct CratePaneHeader: View {
 
     @State private var searchText = ""
 
-    /// Width tiers: icons only below `compactBreakpoint`; the service name above it; page names from
-    /// `pageTextBreakpoint`; Queue Playlist / Sections wording from `roomyBreakpoint`. Every tier fits its
-    /// range without clipping, so the header never jumps or wraps.
     static let compactBreakpoint: CGFloat = 460
-    private static let pageTextBreakpoint: CGFloat = 540
-    private static let roomyBreakpoint: CGFloat = 720
-
     private var compact: Bool { width < Self.compactBreakpoint }
-    private var pageText: Bool { width >= Self.pageTextBreakpoint }
-    private var roomy: Bool { width >= Self.roomyBreakpoint }
     private var isYouTube: Bool { slot.service == .youtubeMusic }
 
+    private var signedIn: Bool {
+        isYouTube ? viewModel.isYouTubeSignedIn : viewModel.serviceSignedIn.contains(slot.service)
+    }
+
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             servicePicker
-            pageKeys
-            navKey("chevron.left", "Back") { CratePaneBridge.goBack(slot, viewModel) }
-            navKey("chevron.right", "Forward") { CratePaneBridge.goForward(slot, viewModel) }
-            navKey("arrow.clockwise", "Reload") { CratePaneBridge.reload(slot, viewModel) }
-            navKey("house", "Home") { CratePaneBridge.goHome(slot, viewModel) }
-            queueKey
-            if isYouTube && slot.page == .browse { sectionsMenu }
+            pageTabs
             if isYouTube && slot.page == .search && !compact {
-                TextField("Search any song, artist, or remix…", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 90)
+                TextField("Search songs, artists, remixes…", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 80, maxWidth: 260)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
                     .onSubmit { submitSearch() }
                     .onChange(of: slot) { _, _ in searchText = "" }
-            } else {
-                Spacer(minLength: 0)
+                    .padding(.leading, 4)
             }
+            Spacer(minLength: 4)
+            if !signedIn {
+                Button { CratePaneBridge.beginSignIn(slot, viewModel) } label: {
+                    Text("Sign in")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                }
+                .buttonStyle(FlatButtonStyle(prominent: true))
+                .help("Sign in to \(slot.service.displayName)")
+            }
+            FlatIconButton(symbol: "chevron.left", help: "Back") { CratePaneBridge.goBack(slot, viewModel) }
+            FlatIconButton(symbol: "chevron.right", help: "Forward") { CratePaneBridge.goForward(slot, viewModel) }
+            FlatIconButton(symbol: "text.badge.plus",
+                           help: "Add the open \(slot.service.displayName) playlist or album to the queue") {
+                CratePaneBridge.queuePlaylist(slot, viewModel)
+            }
+            moreMenu
         }
-        .frame(height: 30)
+        .frame(height: 28)
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()
     }
 
-    // MARK: Service picker
+    // MARK: Service menu
+
+    private var addable: [StreamingService] {
+        StreamingService.allCases.filter { !enabled.contains($0) }
+    }
 
     private var servicePicker: some View {
         Menu {
-            ForEach(enabled) { service in
-                Button {
-                    onService(service)
-                } label: {
-                    Label(service.displayName, systemImage: service == slot.service ? "checkmark" : service.symbolName)
+            Section("Show in this pane") {
+                ForEach(enabled) { service in
+                    Button {
+                        onService(service)
+                    } label: {
+                        Label(service.displayName, systemImage: service == slot.service ? "checkmark" : service.symbolName)
+                    }
+                }
+            }
+            if !addable.isEmpty {
+                Section("Add a service") {
+                    ForEach(addable) { service in
+                        Button {
+                            viewModel.addService(service)
+                            onService(service)
+                        } label: {
+                            Label(service.displayName, systemImage: "plus")
+                        }
+                    }
+                }
+            }
+            Section(slot.service.displayName) {
+                Button(signedIn ? "Switch Account…" : "Sign In…") { CratePaneBridge.beginSignIn(slot, viewModel) }
+                Button("Sync Login to Decks") {
+                    CratePaneBridge.syncLogin(slot, viewModel)
+                    viewModel.statusMessage = "Syncing the \(slot.service.displayName) login to Deck A & Deck B"
+                }
+                if !isYouTube {
+                    Button("Sign In on Decks") { viewModel.signInOnDecks(slot.service) }
+                    Button("Remove \(slot.service.displayName)", role: .destructive) {
+                        viewModel.removeService(slot.service)
+                    }
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(signedIn ? StudioPalette.ledGreen : Color.white.opacity(0.25))
+                    .frame(width: 5, height: 5)
                 Image(systemName: slot.service.symbolName)
                     .font(.system(size: 11, weight: .semibold))
                 if !compact {
                     Text(slot.service.displayName)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.secondary)
                 }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(0.6)
             }
-            .padding(.horizontal, compact ? 8 : 10)
-            .frame(height: 26)
-            .hardwarePill(tint: nil, interactive: true)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .flatChrome()
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Service shown in this pane: \(slot.service.displayName)")
+        .help("\(slot.service.displayName) (\(signedIn ? "signed in" : "not signed in")): choose what this pane shows, add a service, or manage the account")
         .accessibilityLabel("Pane service, \(slot.service.displayName)")
     }
 
-    // MARK: Browse | Search
+    // MARK: Library | Search
 
-    private var pageKeys: some View {
-        HStack(spacing: 4) {
+    private var pageTabs: some View {
+        FlatTabGroup {
             ForEach(CratePage.allCases, id: \.self) { page in
-                pageKey(page)
-            }
-        }
-    }
-
-    private func pageKey(_ page: CratePage) -> some View {
-        let isOn = slot.page == page
-        return Button {
-            onPage(page)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: page == .browse ? "books.vertical" : "magnifyingglass")
-                    .font(.system(size: 10, weight: .semibold))
-                if pageText {
-                    Text(page == .browse ? "Browse" : "Search")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
+                if compact {
+                    FlatIconButton(symbol: page == .browse ? "books.vertical" : "magnifyingglass",
+                                   help: page.displayName, isOn: slot.page == page) { onPage(page) }
+                } else {
+                    FlatTab(title: page.displayName, isOn: slot.page == page) { onPage(page) }
                 }
             }
-            .ledLegend(StudioPalette.ledBlue, isOn: isOn, offColor: Color.white.opacity(0.72))
-            .padding(.horizontal, pageText ? 10 : 8)
-            .offset(y: -1.5)
-            .frame(height: 26)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: isOn, cornerRadius: 7)
-        .help(page == .browse ? "Show \(slot.service.displayName) library / home" : "Show \(slot.service.displayName) search")
-        .accessibilityLabel(page == .browse ? "Browse" : "Search")
+        .help("Show \(slot.service.displayName)'s library or its search")
     }
 
-    // MARK: Navigation
+    // MARK: More
 
-    private func navKey(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .frame(width: 26, height: 26)
-        }
-        .buttonStyle(.plain)
-        .hardwarePill(tint: nil, interactive: true)
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
-    private var queueKey: some View {
-        Button {
-            CratePaneBridge.queuePlaylist(slot, viewModel)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "text.badge.plus")
-                    .font(.system(size: 10.5, weight: .semibold))
-                if roomy {
-                    Text("Queue Playlist")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, roomy ? 10 : 7)
-            .frame(height: 26)
-        }
-        .buttonStyle(.plain)
-        .hardwarePill(tint: nil, interactive: true)
-        .help("Queue Playlist: add every track of the open \(slot.service.displayName) playlist or album in this pane to the queue")
-        .accessibilityLabel("Queue Playlist from this pane")
-    }
-
-    // MARK: YouTube Music extras
-
-    /// The old toolbar's quick sections, now on the pane showing the YouTube Music library.
-    private var sectionsMenu: some View {
+    private var moreMenu: some View {
         Menu {
-            sectionButton("Playlists", "https://music.youtube.com/library/playlists")
-            sectionButton("Liked", "https://music.youtube.com/playlist?list=LM")
-            sectionButton("Albums", "https://music.youtube.com/library/albums")
-            sectionButton("Home", "https://music.youtube.com")
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 10.5, weight: .semibold))
-                if roomy {
-                    Text("Sections")
-                        .font(.system(size: 11, weight: .semibold))
-                        .fixedSize()
+            Button("Reload") { CratePaneBridge.reload(slot, viewModel) }
+            Button("Home") { CratePaneBridge.goHome(slot, viewModel) }
+            if isYouTube {
+                Menu("Sections") {
+                    sectionButton("Playlists", "https://music.youtube.com/library/playlists")
+                    sectionButton("Liked", "https://music.youtube.com/playlist?list=LM")
+                    sectionButton("Albums", "https://music.youtube.com/library/albums")
+                    sectionButton("Home", "https://music.youtube.com")
                 }
+                Divider()
+                let copied = Self.copiedYouTubeVideoID()
+                Button("Load Copied YouTube Link to Deck A") { loadCopied(.a) }.disabled(copied == nil)
+                Button("Load Copied YouTube Link to Deck B") { loadCopied(.b) }.disabled(copied == nil)
             }
-            .padding(.horizontal, roomy ? 10 : 7)
-            .frame(height: 26)
-            .hardwarePill(tint: nil, interactive: true)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .bold))
+                .frame(width: 26, height: 24)
+                .flatChrome()
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("YouTube Music sections")
-        .accessibilityLabel("YouTube Music sections")
+        .help("More")
+        .accessibilityLabel("More pane actions")
     }
 
     private func sectionButton(_ title: String, _ urlString: String) -> some View {
@@ -363,103 +358,27 @@ struct CratePaneHeader: View {
         }
     }
 
+    /// A YouTube video ID on the clipboard (read only when the user opens the menu or picks the item).
+    private static func copiedYouTubeVideoID() -> String? {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return nil }
+        return StudioViewModel.extractYouTubeVideoID(from: text)
+    }
+
+    private func loadCopied(_ deck: DeckID) {
+        guard let videoID = Self.copiedYouTubeVideoID() else { return }
+        viewModel.loadYouTubeTrack(
+            deck: deck, videoID: videoID, title: "YouTube Track", artist: "",
+            artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg", autoPlay: nil
+        )
+    }
+
     private func submitSearch() {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = "https://music.youtube.com/search"
-        if trimmed.isEmpty {
-            if let url = URL(string: base) { CratePaneBridge.load(url, in: slot, viewModel) }
-            return
-        }
-        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "\(base)?q=\(encoded)") else { return }
+        var components = URLComponents(string: "https://music.youtube.com/search")!
+        if !trimmed.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: trimmed)] }
+        // URLComponents leaves "+" as is, which a query reads as a space ("C++" would search "C  ").
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { return }
         CratePaneBridge.load(url, in: slot, viewModel)
-    }
-}
-
-// MARK: - Account chip (crate toolbar)
-
-/// Sign-in state and actions for one service shown in the crate. With two or more services on screen the
-/// chip names its service, so each account control is unambiguous.
-struct CrateAccountChip: View {
-    @ObservedObject var viewModel: StudioViewModel
-    let service: StreamingService
-    /// The visible pane that shows this service (sign-in and Sync Login act through it).
-    let slot: CratePaneSlot
-    let named: Bool
-    let theme: StudioColorTheme
-
-    private var signedIn: Bool {
-        service == .youtubeMusic ? viewModel.isYouTubeSignedIn : viewModel.serviceSignedIn.contains(service)
-    }
-
-    private var shortName: String {
-        switch service {
-        case .youtubeMusic: return "YouTube"
-        case .appleMusic: return "Apple"
-        case .spotify: return "Spotify"
-        }
-    }
-
-    private func title(_ text: String) -> String { named ? "\(shortName): \(text)" : text }
-
-    var body: some View {
-        if service == .youtubeMusic && !signedIn {
-            // Signed out: the direct Sign In and Sync Login buttons of the original YouTube Music crate.
-            HStack(spacing: 8) {
-                Button {
-                    CratePaneBridge.beginSignIn(slot, viewModel)
-                } label: {
-                    Label(title("Sign In"), systemImage: "person.crop.circle")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: theme.deckA.opacity(0.16), interactive: true)
-
-                Button {
-                    CratePaneBridge.syncLogin(slot, viewModel)
-                    viewModel.statusMessage = "Synced YouTube Music login cookies to decks"
-                } label: {
-                    Label(named ? "Sync YouTube Login" : "Sync Login to Decks", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: nil, interactive: true)
-            }
-        } else {
-            Menu {
-                Button(signedIn ? "Switch Account…" : "Sign in…") {
-                    CratePaneBridge.beginSignIn(slot, viewModel)
-                }
-                Button(service == .youtubeMusic ? "Sync Cookies to Decks" : "Sync Login to Decks") {
-                    CratePaneBridge.syncLogin(slot, viewModel)
-                    viewModel.statusMessage = service == .youtubeMusic
-                        ? "Synced YouTube Music cookies to decks"
-                        : "\(service.displayName) crate updated; syncing login to Deck A & Deck B"
-                }
-                if service != .youtubeMusic {
-                    Button("Sign in on decks") { viewModel.signInOnDecks(service) }
-                    Divider()
-                    Button("Remove \(service.displayName) Tab", role: .destructive) {
-                        viewModel.removeService(service)
-                    }
-                }
-            } label: {
-                Label(title(signedIn ? "Signed In" : "Sign In"),
-                      systemImage: signedIn ? "checkmark.circle" : "person.crop.circle")
-                    .font(.system(size: 11.5, weight: signedIn ? .medium : .semibold))
-                    .foregroundStyle(signedIn ? Color.secondary : Color.primary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .hardwarePill(tint: signedIn ? nil : theme.deckA.opacity(0.16), interactive: true)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .fixedSize()
-            .help("\(service.displayName) account")
-        }
     }
 }

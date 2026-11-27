@@ -1044,9 +1044,10 @@ public final class AutopilotController: ObservableObject {
                           outDuration: Double, incDuration: Double, rate: Double, bothLocal: Bool) -> TransitionPlan {
         var constraints = TransitionConstraints()
         constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
-        // M7: the preference is 8...64 beats; a skip / Mix now ("the next phrase") never exceeds 16.
+        // M7: the preference is 8...64 beats. An Autopilot skip ("move on, next phrase") never exceeds 16;
+        // Mix now uses the chosen length (it starts now, but the user picked how long the blend lasts).
         let preferred = max(8, min(64, settings.preferredLengthBeats.isFinite ? settings.preferredLengthBeats : 32))
-        constraints.maxLengthBeats = skipRequested ? min(16, preferred) : preferred
+        constraints.maxLengthBeats = (skipRequested && oneShot == nil) ? min(16, preferred) : preferred
         constraints.tempoMode = settings.tempoMode
         // Plan §4: one stream per account (Spotify, Apple Music): the pair must never overlap. The selector then
         // allows only a quick cut or an echo out, with no pre-roll and no beat-matching into the stream.

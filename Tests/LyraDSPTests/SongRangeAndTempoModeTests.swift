@@ -587,8 +587,8 @@ final class BlendLengthTests: XCTestCase {
         }
     }
 
-    func testCrossfadeIsHalfThePreferenceClampedToEightToSixteen() {
-        for (preferred, expected) in [(8.0, 8.0), (16, 8), (24, 12), (32, 16), (64, 16)] {
+    func testCrossfadeIsThePreferenceClampedToEightToThirtyTwo() {
+        for (preferred, expected) in [(8.0, 8.0), (12, 12), (16, 16), (24, 24), (32, 32), (64, 32)] {
             var c = TransitionConstraints()
             c.maxLengthBeats = preferred
             XCTAssertEqual(TransitionSelector.crossfadeLength(c), expected, "preferred \(preferred)")
@@ -755,9 +755,10 @@ final class TempoModeControllerTests: XCTestCase {
         return try XCTUnwrap(rig.host.armRecords.first).recipe.lengthBeats
     }
 
-    func testMixNowNeverExceedsSixteenBeatsAndHonoursAnEightBeatPreference() async throws {
+    func testMixNowUsesTheChosenLengthAndHonoursAnEightBeatPreference() async throws {
         let sixtyFour = try await mixNowLength(preferred: 64)
-        XCTAssertLessThanOrEqual(sixtyFour, 16, "Mix now is the next phrase: capped at 16 beats")
+        XCTAssertGreaterThan(sixtyFour, 16, "Mix now starts now but lasts as long as the user chose (planner may shorten)")
+        XCTAssertLessThanOrEqual(sixtyFour, 64)
         let eight = try await mixNowLength(preferred: 8)
         XCTAssertEqual(eight, 8)
     }

@@ -15,6 +15,8 @@ public struct MixerCenterView: View {
 
     private var master: MasterMixerParams { viewModel.masterParams }
     private var theme: StudioColorTheme { viewModel.colorTheme }
+    /// A separate headphone (cue) output is selected in Routing.
+    private var hasHeadphoneOutput: Bool { viewModel.selectedCueDeviceID != nil }
 
     private var effectiveStuntDeck: DeckID {
         selectedStuntDeck ?? (master.crossfader <= 0 ? .a : .b)
@@ -117,29 +119,35 @@ public struct MixerCenterView: View {
                 }
             }
 
-            // 3D Headphone CUE Keycap
-            Button {
-                viewModel.updateDeckParams(deck) { $0.cueEnabled.toggle() }
-            } label: {
-                Label("CUE", systemImage: "headphones")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(p.cueEnabled ? StudioPalette.ledAmber : .primary)
-                    .frame(width: 128, height: 38)
+            // Headphone CUE: only with a headphone output chosen in Routing. On a computer with one output
+            // (most setups) it would do nothing, so the channel fader takes its room instead.
+            if hasHeadphoneOutput {
+                Button {
+                    viewModel.updateDeckParams(deck) { $0.cueEnabled.toggle() }
+                } label: {
+                    Label("CUE", systemImage: "headphones")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(p.cueEnabled ? StudioPalette.ledAmber : .primary)
+                        .frame(width: 128, height: 38)
+                }
+                .buttonStyle(Hardware3DButtonStyle())
+                .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: p.cueEnabled, cornerRadius: 10)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: p.cueEnabled, cornerRadius: 10)
 
             // Native 120Hz CALayer Hardware Channel Fader (138pt tall, 0.0 ms drag latency)
-            HardwareLinearFader(
-                orientation: .vertical,
-                value: p.channelFader,
-                range: 0...1,
-                defaultValue: 0.85,
-                enableCenterDetent: false
-            ) { newValue, isFinal in
-                viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.channelFader = newValue }
+            TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+                HardwareLinearFader(
+                    orientation: .vertical,
+                    value: visual?.fader(deck) ?? p.channelFader,
+                    range: 0...1,
+                    defaultValue: 0.85,
+                    enableCenterDetent: false,
+                    glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
+                ) { newValue, isFinal in
+                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.channelFader = newValue }
+                }
             }
-            .frame(width: 44, height: 138)
+            .frame(width: 44, height: hasHeadphoneOutput ? 138 : 138 + 38 + 10)
             .help("Channel Fader \(deck.rawValue) (double-click resets)")
         }
         .frame(maxWidth: .infinity)
@@ -411,14 +419,17 @@ public struct MixerCenterView: View {
                 .foregroundStyle(StudioPalette.ledBlue)
                 .frame(width: 14)
 
-            HardwareLinearFader(
-                orientation: .horizontal,
-                value: master.crossfader,
-                range: -1...1,
-                defaultValue: 0,
-                enableCenterDetent: true
-            ) { newPosition, isFinal in
-                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
+            TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+                HardwareLinearFader(
+                    orientation: .horizontal,
+                    value: visual?.crossfader ?? master.crossfader,
+                    range: -1...1,
+                    defaultValue: 0,
+                    enableCenterDetent: true,
+                    glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
+                ) { newPosition, isFinal in
+                    viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
 
@@ -483,10 +494,12 @@ public struct MixerCenterView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 11, weight: .semibold))
-                    Text("Mix now")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                    TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+                        Text(visual.map { "Mixing \(Int(($0.progress * 100).rounded()))%" } ?? "Mix now")
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
                 }
                 .foregroundStyle(viewModel.isAutoTransitioning ? StudioPalette.ledGreen : .primary)
                 .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
@@ -658,6 +671,9 @@ public struct HardwareLinearFader: NSViewRepresentable {
     public var range: ClosedRange<Float>
     public var defaultValue: Float
     public var enableCenterDetent: Bool
+    /// > 0: external value changes glide over this long on the render server (used while a transition
+    /// drives the fader at 15 Hz, so the cap moves smoothly without per-frame CPU work).
+    public var glideSeconds: Double
     public var onLiveChange: (Float, Bool) -> Void
 
     public init(
@@ -666,6 +682,7 @@ public struct HardwareLinearFader: NSViewRepresentable {
         range: ClosedRange<Float>,
         defaultValue: Float,
         enableCenterDetent: Bool,
+        glideSeconds: Double = 0,
         onLiveChange: @escaping (Float, Bool) -> Void
     ) {
         self.orientation = orientation
@@ -673,6 +690,7 @@ public struct HardwareLinearFader: NSViewRepresentable {
         self.range = range
         self.defaultValue = defaultValue
         self.enableCenterDetent = enableCenterDetent
+        self.glideSeconds = glideSeconds
         self.onLiveChange = onLiveChange
     }
 
@@ -695,7 +713,7 @@ public struct HardwareLinearFader: NSViewRepresentable {
         nsView.enableCenterDetent = enableCenterDetent
         nsView.onLiveChange = onLiveChange
         if !nsView.isDragging && !nsView.isScrolling {
-            nsView.syncExternalValue(value)
+            nsView.syncExternalValue(value, glideSeconds: glideSeconds)
         }
     }
 }
@@ -823,13 +841,18 @@ public final class HardwareLinearFaderNSView: NSView {
         CATransaction.commit()
     }
 
-    func syncExternalValue(_ newValue: Float) {
+    func syncExternalValue(_ newValue: Float, glideSeconds: Double = 0) {
         let clamped = clamp(newValue)
         guard abs(clamped - currentValue) > 0.0001 else { return }
         currentValue = clamped
         updateDetentSide(for: clamped)
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        if glideSeconds > 0 {
+            CATransaction.setAnimationDuration(glideSeconds)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
         layoutDynamicPosition()
         CATransaction.commit()
     }
