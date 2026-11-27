@@ -193,6 +193,8 @@ public final class StudioViewModel: ObservableObject {
     public let transitionVisual = TransitionVisualModel()
     /// Learn Lyra: lessons, "Show me" demos and progress. The view model performs its actions.
     public let tutorial = TutorialSession()
+    /// What the tutorial performer remembers between actions (glide generation, settings snapshot, hooks).
+    let tutorialRuntime = TutorialRuntime()
     var transitionVisualRecipe: (recipe: TransitionRecipe, outgoing: DeckID)?
     var transitionVisualTimer: Timer?
     var autopilotHostItems: [DeckID: QueueItem] = [:]
@@ -248,6 +250,7 @@ public final class StudioViewModel: ObservableObject {
         }
         #endif
         tutorial.performer = self
+        installTutorialObservers()
         midiController.onControlChange = { [weak self] target, value in
             Task { @MainActor [weak self] in
                 self?.handleMIDIControl(target, value: value)
@@ -768,6 +771,7 @@ public final class StudioViewModel: ObservableObject {
         mutate(&updated)
         liveDeckParams[deck] = updated
         engine.updateDeckParams(deck, updated)
+        tutorialNoteDeckParams(deck, from: old, to: updated, isFinal: isFinal)
 
         let discreteChanged = old.killHigh != updated.killHigh
             || old.killMid != updated.killMid
@@ -793,6 +797,7 @@ public final class StudioViewModel: ObservableObject {
         mutate(&updated)
         liveMasterParams = updated
         engine.updateMasterParams(updated)
+        tutorialNoteMasterParams(from: old, to: updated, isFinal: isFinal)
 
         let oldOnAirA = old.crossfader < 0.95
         let newOnAirA = updated.crossfader < 0.95
@@ -832,6 +837,7 @@ public final class StudioViewModel: ObservableObject {
                 persistLearnedWaveformIfNeeded(for: deck)
             }
         }
+        reportTutorial(deckState(deck).isPlaying ? .played : .paused, deck: deck)
     }
 
     public func seek(_ deck: DeckID, to seconds: Double) {
@@ -889,6 +895,7 @@ public final class StudioViewModel: ObservableObject {
         setPlaybackRate(deck, rate: newRate)
         let synced = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
         statusMessage = synced + alignBeatsAfterTempoSync(deck)
+        reportTutorial(.synced, deck: deck)
     }
 
     /// Momentary pitch-bend nudge (`±deltaRate` while held, `0` on release).
@@ -930,6 +937,7 @@ public final class StudioViewModel: ObservableObject {
             } else {
                 server(for: deck)?.send(.play)
             }
+            reportTutorial(.hotCueTriggered, deck: deck)
         } else {
             guard let track = state.track else { return }
             let liveTime = telemetry.playhead(for: deck).currentTime
@@ -937,6 +945,7 @@ public final class StudioViewModel: ObservableObject {
             let cue = HotCue(slot: slot, positionSeconds: cuePosition)
             modifyDeck(deck) { $0.hotCues[slot] = cue }
             cueStore.setHotCue(trackID: track.id, title: track.title, artist: track.artist, cue: cue)
+            reportTutorial(.hotCueSet, deck: deck)
         }
     }
 
@@ -948,6 +957,7 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func tapBPM(_ deck: DeckID) {
+        reportTutorial(.tapped, deck: deck)
         let now = Date()
         var taps = tapTimes[deck] ?? []
         if let last = taps.last, now.timeIntervalSince(last) > 2.0 {
@@ -1089,6 +1099,7 @@ public final class StudioViewModel: ObservableObject {
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
+        reportTutorial(.loaded, deck: deck)
     }
 
     public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
@@ -1158,6 +1169,7 @@ public final class StudioViewModel: ObservableObject {
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
+        reportTutorial(.loaded, deck: deck)
     }
 
     /// Parses dropped `lyra://load?...` payloads or YouTube / YouTube Music URLs and loads them onto `deck`.
@@ -1366,6 +1378,7 @@ public final class StudioViewModel: ObservableObject {
         modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
         refreshDeckAnalysis(deck)
         startBackgroundAnalysis(deck: deck, track: track)
+        reportTutorial(.loaded, deck: deck)
     }
 
     static func formatSeconds(_ seconds: Double) -> String {
@@ -1573,6 +1586,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerBassDrop(_ deck: DeckID) {
         prepareNewStunt()
+        reportTutorial(.stuntTriggered, deck: deck)
         let original = liveDeckChannelParams(deck)
         let buildDuration = 1.6
 
@@ -1632,6 +1646,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerEchoFreeze(_ deck: DeckID) {
         prepareNewStunt()
+        reportTutorial(.stuntTriggered, deck: deck)
         let original = liveDeckChannelParams(deck)
         let fadeOutDuration = 0.65
         let floatDuration = 1.15
@@ -1724,6 +1739,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerVinylBrake(_ deck: DeckID) {
         prepareNewStunt()
+        reportTutorial(.stuntTriggered, deck: deck)
         let startRate = telemetry.playbackRate(for: deck)
         let brakeDuration = 1.2
 

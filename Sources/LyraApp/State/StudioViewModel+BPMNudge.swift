@@ -55,5 +55,6 @@ extension StudioViewModel {
         } else {
             statusMessage = "Deck \(deck.rawValue) tempo back to the analysed value"
         }
+        reportTutorial(.bpmNudged, deck: deck)
     }
 }

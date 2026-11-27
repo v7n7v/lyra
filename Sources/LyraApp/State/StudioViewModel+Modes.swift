@@ -22,6 +22,7 @@ extension StudioViewModel {
     public func setInterfaceMode(_ mode: InterfaceMode) {
         guard settings.interfaceMode != mode || !settings.interfaceModeChosen else { return }
         updateSettings { InterfaceModePresentation.applyModeSwitch(mode, to: &$0) }
+        tutorialNoteModeChanged()
     }
 
     /// The first-launch choice. Picking Lite also applies the Lite Autopilot defaults (style Auto,

@@ -32,6 +32,7 @@ extension StudioViewModel {
             modifyDeck(other) { $0.tempoMultiplier = m }
             refreshDeckAnalysis(other)
         }
+        reportTutorial(.tempoFixChanged, deck: deck)
     }
 
     /// The deck keycaps: `x2` (`doubling == true`) or `/2`. A correction, so pressing the lit key again, or
