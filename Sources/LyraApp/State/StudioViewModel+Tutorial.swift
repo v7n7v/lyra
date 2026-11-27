@@ -488,8 +488,24 @@ extension StudioViewModel: TutorialActionPerformer {
             updateAutopilotSettings { $0.continueWhenQueueEnds = on }
         case .smartOrder:
             let arc = autopilot.settings.arc
-            await queue.smartOrder(using: analysisService, arc: arc)
-            statusMessage = "Smart Order applied (\(QueuePanelView.arcName(arc)))"
+            // Runs as its own task so an exit can cancel it. QueueModel.smartOrder returns without writing
+            // once cancelled, so a lesson that already ended never reorders the learner's restored queue.
+            let queue = self.queue, analysis = analysisService
+            let work = Task { @MainActor in await queue.smartOrder(using: analysis, arc: arc) }
+            let finished = TutorialDoneFlag()
+            Task { @MainActor in
+                _ = await work.value
+                finished.done = true
+            }
+            while !finished.done {
+                if !(await tutorialSleep(0.05, gen: gen)) {
+                    work.cancel()
+                    return
+                }
+            }
+            if !tutorialCancelled(gen) {
+                statusMessage = "Smart Order applied (\(QueuePanelView.arcName(arc)))"
+            }
 
         // Console and crate
         case .setInterfaceMode(let mode):
@@ -610,4 +626,9 @@ extension StudioViewModel: TutorialActionPerformer {
             tapBPM(deck)
         }
     }
+}
+
+/// Main-actor completion flag shared between the smart-order task and its generation-aware waiter.
+@MainActor private final class TutorialDoneFlag {
+    var done = false
 }
