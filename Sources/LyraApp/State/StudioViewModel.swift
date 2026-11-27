@@ -67,9 +67,21 @@ public struct DeckUIState: Equatable {
     public var bpmOverride: Double? = nil
     /// The user's mix-in / mix-out points for the loaded track (M7), nil when none.
     public var songRange: SongRange? = nil
+    /// The beat tracker's raw tempo for the loaded track (stored or live grid), refreshed with the badges
+    /// every 2 s. Used when the track has no `detectedBPM` (streams). nil until a tempo is found.
+    public var trackedBPM: Double? = nil
 
+    /// The raw tempo the readout starts from: the file analysis, else the beat tracker. nil when unknown.
+    var rawBPM: Double? {
+        if let d = track?.detectedBPM, d > 0 { return d }
+        if let t = trackedBPM, t > 0 { return t }
+        return nil
+    }
+
+    /// The tempo shown on the deck: a tap, else the user's exact tempo, else the corrected detection.
+    /// 0 when nothing is known yet (the readout shows "—"; it used to show a made-up 124).
     public var displayBPM: Double {
-        manualBPM ?? bpmOverride ?? ((track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0)) * tempoMultiplier)
+        manualBPM ?? bpmOverride ?? ((rawBPM ?? 0) * tempoMultiplier)
     }
     public var isLocalMode: Bool { if case .localFile = track?.source { return true }; return false }
 
@@ -96,6 +108,7 @@ public struct DeckUIState: Equatable {
             && lhs.tempoMultiplier == rhs.tempoMultiplier
             && lhs.bpmOverride == rhs.bpmOverride
             && lhs.songRange == rhs.songRange
+            && lhs.trackedBPM == rhs.trackedBPM
             && lhs.hotCues == rhs.hotCues
             && lhs.manualBPM == rhs.manualBPM
             && lhs.isAgentConnected == rhs.isAgentConnected
@@ -859,6 +872,11 @@ public final class StudioViewModel: ObservableObject {
     /// (or Auto on two local files) it also moves the deck so its beats land on the other deck's (M7).
     public func syncTempo(_ deck: DeckID) {
         let otherDeck: DeckID = deck == .a ? .b : .a
+        guard deckState(otherDeck).displayBPM > 0, deckState(deck).displayBPM > 0 else {
+            let unknown = deckState(otherDeck).displayBPM > 0 ? deck : otherDeck
+            statusMessage = "Deck \(unknown.rawValue)'s tempo isn't known yet: let it play a few seconds or tap it"
+            return
+        }
         let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
         let ownBaseBPM = max(40.0, deckState(deck).displayBPM)
         let newRate = min(1.25, max(0.75, targetEffectiveBPM / ownBaseBPM))
@@ -1030,6 +1048,7 @@ public final class StudioViewModel: ObservableObject {
         agentPlayheadStamp[deck] = nil
         deckLoadGeneration[deck, default: 0] += 1
         if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
         if shouldAutoPlay {
             transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
         }
@@ -1098,6 +1117,7 @@ public final class StudioViewModel: ObservableObject {
         agentPlayheadStamp[deck] = nil
         deckLoadGeneration[deck, default: 0] += 1
         if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
         if shouldAutoPlay {
             transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
         }
@@ -1339,6 +1359,7 @@ public final class StudioViewModel: ObservableObject {
         }
         // Autopilot needs the beat grid, key and loudness: analyze in the background (cached per track).
         if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
         refreshDeckAnalysis(deck)
         startBackgroundAnalysis(deck: deck, track: track)
     }

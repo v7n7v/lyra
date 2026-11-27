@@ -282,6 +282,19 @@ extension StudioViewModel {
                 ? analysisService.cachedAnalysis(for: item)
                 : analysisService.liveAnalysis(for: item, on: deck)
         }
+        // The deck readout's tempo when the track has no file analysis (streams): published only when it
+        // moves by more than 0.05 BPM, so the refresh still never redraws on its own.
+        // Analyses come back corrected (x2 / /2, or the exact override); the readout corrects for itself, so
+        // the raw tempo is stored. With an override the raw tempo can't be recovered: keep the last one.
+        let state = deckState(deck)
+        if state.bpmOverride == nil {
+            let corrected = found?.grid.flatMap { $0.bpm > 0 ? $0.bpm : nil }
+            let tracked = corrected.map { $0 / max(0.25, state.tempoMultiplier) }
+            let shown = state.trackedBPM
+            if (tracked == nil) != (shown == nil) || abs((tracked ?? 0) - (shown ?? 0)) > 0.05 {
+                modifyDeck(deck) { $0.trackedBPM = tracked }
+            }
+        }
         guard Self.badgeSignature(found) != Self.badgeSignature(deckAnalysis[deck]) else { return }
         deckAnalysis[deck] = found
     }

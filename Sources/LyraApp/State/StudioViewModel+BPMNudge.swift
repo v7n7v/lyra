@@ -9,21 +9,24 @@ import LyraCore
 extension DeckUIState {
     /// The detected tempo with the x2 / /2 correction applied, ignoring a tap and an override. What
     /// "Reset to analysed" returns to.
+    /// 0 when nothing has been detected yet.
     public var analysedBPM: Double {
-        (track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0)) * tempoMultiplier
+        (rawBPM ?? 0) * tempoMultiplier
     }
 }
 
 extension StudioViewModel {
     /// Steps the loaded track's tempo reading by `delta` BPM from what the deck shows now.
     public func nudgeBPM(_ deck: DeckID, by delta: Double) {
-        guard let bpm = DeckControlMath.nudgedBPM(deckState(deck).displayBPM, by: delta) else { return }
+        let current = deckState(deck).displayBPM
+        guard current > 0, let bpm = DeckControlMath.nudgedBPM(current, by: delta) else { return }
         setBPMOverride(deck, bpm)
     }
 
     /// Rounds the tempo reading to the nearest whole BPM.
     public func roundBPMToWholeNumber(_ deck: DeckID) {
-        guard let bpm = DeckControlMath.wholeNumberBPM(deckState(deck).displayBPM) else { return }
+        let current = deckState(deck).displayBPM
+        guard current > 0, let bpm = DeckControlMath.wholeNumberBPM(current) else { return }
         setBPMOverride(deck, bpm)
     }
 

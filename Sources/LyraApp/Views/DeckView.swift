@@ -568,7 +568,9 @@ public struct DeckView: View {
 
     private var bpmReadoutHelp: String {
         if state.manualBPM != nil { return "tapped tempo" }
-        if state.bpmOverride != nil { return String(format: "set by you, analysed %.2f", state.analysedBPM) }
+        if state.bpmOverride != nil {
+            return state.analysedBPM > 0 ? String(format: "set by you, analysed %.2f", state.analysedBPM) : "set by you"
+        }
         return "analysed"
     }
 
@@ -584,7 +586,7 @@ public struct DeckView: View {
                     .tracking(0.8)
                     .foregroundStyle(Color.white.opacity(0.5))
                 Spacer(minLength: 8)
-                Text(String(format: "%.2f", current))
+                Text(current > 0 ? String(format: "%.2f", current) : "—")
                     .font(.system(size: 22, weight: .bold, design: .monospaced))
                     .ledLegend(StudioPalette.ledAmber, isOn: hasOverride, offColor: .white)
                 Text("BPM")
@@ -593,7 +595,7 @@ public struct DeckView: View {
             }
 
             HStack(spacing: 14) {
-                bpmReadoutCell(title: "ANALYSED", value: String(format: "%.2f", analysed), lit: false)
+                bpmReadoutCell(title: "ANALYSED", value: analysed > 0 ? String(format: "%.2f", analysed) : "—", lit: false)
                 if let tapped = state.manualBPM {
                     bpmReadoutCell(title: "TAPPED", value: String(format: "%.2f", tapped), lit: true)
                 } else if let override = state.bpmOverride {

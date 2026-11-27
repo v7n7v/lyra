@@ -45,7 +45,7 @@ extension StudioViewModel {
     /// The tempo shown on deck readouts (the same as `deckState(deck).displayBPM`), nil when nothing is loaded.
     public func effectiveBPM(_ deck: DeckID) -> Double? {
         let state = deckState(deck)
-        return state.track == nil ? nil : state.displayBPM
+        return state.track == nil || state.displayBPM <= 0 ? nil : state.displayBPM
     }
 
     /// Called on every track load (from `applyStoredMemory`): restores the stored correction (1 when none).
