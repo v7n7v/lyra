@@ -1,6 +1,17 @@
 import Foundation
+import Combine
 
-// B5 owns this file. SCAFFOLD PLACEHOLDER: B5 implements the session loop, co-pilot proposals, notes and feedback.
+// B5: the AI DJ session loop.
+//
+// The AI is the brain (which songs, in which order, with which transition style); the Autopilot is the hands
+// (beat-matching, timing, EQ and FX on the audio clock). This controller finds songs, ranks them, asks the
+// planner for the next picks, keeps the queue topped up (hands-free) or proposes songs for approval (co-pilot),
+// attaches the transition advisor to the Autopilot and reacts to feedback.
+//
+// Rules it keeps:
+// - The model only ever chooses from menus (candidate IDs); every pick is validated against the ranked pool.
+// - Anything that goes wrong after the first song leaves the Autopilot playing what is queued, with a note.
+// - Everything runs on the main actor; in-flight tasks are cancelled by `stop()`; the host is held weakly.
 
 public enum AIDJPhase: Sendable, Equatable {
     case off
@@ -16,14 +27,969 @@ public final class AIDJSessionController: ObservableObject {
     public private(set) weak var host: (any AIDJHost)?
     public let dependencies: AIDJDependencies
 
+    // MARK: Configuration (set by the app before `start`; tests inject the seams)
+
+    /// Token cap for this session (input + output). 0 = no cap.
+    public var tokenCap: Int = 400_000
+    /// What co-pilot does when nobody answers for `coPilotCountdownSeconds`.
+    public var coPilotTimeout: AIDJSettings.CoPilotTimeout = .playAIPick
+    public var coPilotCountdownSeconds: Double = 60
+    /// AI-picked songs kept upcoming in hands-free mode, and proposals shown in co-pilot mode.
+    public var lookahead: Int = 3
+    /// Songs the pool is built to before the first pick, and the most songs the ranker narrows to for the model.
+    public var poolTarget: Int = 40
+    /// Builds the planner and the advisor for a session around its token budget. nil = use `dependencies`.
+    public var makeBudgetedBrains: ((AITokenBudget) -> (planner: any SetPlanning, advisor: any AIDJTransitionAdvising))?
+    /// Called once when the session ends, for any reason (stop or failure).
+    public var onSessionEnded: (() -> Void)?
+    /// Wall clock (tests inject one).
+    public var now: () -> Date = { Date() }
+    /// Run the 1 Hz timer that updates elapsed time and the co-pilot countdown (tests turn it off and call `tick()`).
+    public var automaticTicks = true
+    /// Whether music is on air. nil = ask the Autopilot's phase.
+    public var isMusicPlaying: (() -> Bool)?
+    /// What Skip does. nil = `host.autopilot.skipToNext()`.
+    public var skipAction: (() -> Void)?
+    /// Picks an index in `0..<count` (used by Surprise me; tests make it deterministic).
+    public var randomIndex: (Int) -> Int = { Int.random(in: 0..<max(1, $0)) }
+
+    // MARK: Published state (the UI binds to these)
+
+    @Published public private(set) var request: AIDJSessionRequest?
+    /// Co-pilot proposals waiting for Approve / Swap / Remove (up to 3).
+    @Published public private(set) var proposals: [AIDJProposal] = []
+    /// Alternatives offered for the proposal being swapped (3 from the ranking).
+    @Published public private(set) var swapOptions: [AIDJProposal] = []
+    @Published public private(set) var swappingVideoID: String?
+    /// DJ notes, newest first, at most 50.
+    @Published public private(set) var notes: [AIDJNote] = []
+    @Published public private(set) var arc: [SetArcSegment] = []
+    /// 0...1 through the set (cycles every 60 minutes for endless sets). Updated at most once per second.
+    @Published public private(set) var elapsedFraction: Double = 0
+    @Published public private(set) var currentTargetEnergy: Double = 5
+    /// The session's token budget (nil before the first start).
+    @Published public private(set) var budget: AITokenBudget?
+    /// Seconds left before the co-pilot timeout policy applies; nil when no countdown runs.
+    @Published public private(set) var coPilotCountdown: Int?
+    @Published public private(set) var nowPlaying: AIDJNowPlaying?
+    /// More energy / Chill shift of the target (decays back over about three songs).
+    @Published public private(set) var energyShift: Double = 0
+    /// Surprise me was pressed and the next pick has not been made yet.
+    @Published public private(set) var surpriseArmed = false
+
+    public var isActive: Bool { phase != .off }
+    public var isCoPilot: Bool { request?.mode == .coPilot }
+    /// True while a set is warming up or playing: the app's never-dry queue refill stays out of the way.
+    public var pausesQueueRefill: Bool {
+        switch phase {
+        case .warmingUp, .playing: return true
+        case .off, .failed: return false
+        }
+    }
+
+    /// The curve behind the energy strip.
+    public var curvePoints: [ArcPoint] { AIDJArcMath.curve(arc: arc, profile: profile) }
+
+    /// One line for the panel header.
+    public var statusLine: String {
+        switch phase {
+        case .off: return "AI DJ is off"
+        case .warmingUp(let text): return text
+        case .failed(let text): return text
+        case .playing:
+            if let nowPlaying { return "Now playing: \(nowPlaying.title)" + (nowPlaying.artist.isEmpty ? "" : " · \(nowPlaying.artist)") }
+            return isCoPilot ? "Waiting for you to approve the first song" : "Starting the first song"
+        }
+    }
+
+    // MARK: Internal state
+
+    private(set) var profile: GenreProfile?
+    private var planner: (any SetPlanning)?
+    private var advisor: (any AIDJTransitionAdvising)?
+
+    /// Every resolved song with merged popularity, by videoID.
+    private(set) var pool: [String: TrackCandidate] = [:]
+    private(set) var featuresByVideoID: [String: RankerFeatures] = [:]
+    private var scoreByVideoID: [String: Double] = [:]
+    private var lastRanked: [RankedCandidate] = []
+    private var pendingQueries: [SongQuery] = []
+    private var queriedKeys: Set<String> = []
+
+    /// Queue item -> the song the AI DJ picked for it.
+    private(set) var itemToVideo: [UUID: String] = [:]
+    private var handledPlayed: Set<UUID> = []
+    private(set) var playedCandidates: [TrackCandidate] = []
+    private var playedVideoIDs: Set<String> = []
+    private var rejectedVideoIDs: Set<String> = []
+    private var currentItem: QueueItem?
+    private(set) var feedbackLog: [AIDJFeedbackEvent] = []
+
+    private var lastSongStart: Date?
+    private var elapsedBase: TimeInterval = 0
+    private var momentTimes: [Date] = []
+    private var preparedPairs: Set<String> = []
+
+    private var surpriseVideoID: String?
+    private var lastWasFallback = false
+    private var setFullNoted = false
+    private var countdownDeadline: Date?
+    private var countdownSuppressed = false
+    private var advisorAttached = false
+
+    private var startTask: Task<Void, Never>?
+    private var planTask: Task<Void, Never>?
+    private var replanPending = false
+    private var adviceTasks: [Task<Void, Never>] = []
+    private var playedObserver: AnyCancellable?
+    nonisolated(unsafe) private var timer: Timer?
+
+    static let maxNotes = 50
+    static let maxQueries = 90
+    static let averageSongSeconds: Double = 210
+    static let energyShiftStep: Double = 1.5
+    static let energyShiftLimit: Double = 3
+
     public init(host: any AIDJHost, dependencies: AIDJDependencies) {
         self.host = host
         self.dependencies = dependencies
     }
 
-    public var isActive: Bool { phase != .off }
+    deinit { timer?.invalidate() }
 
-    public func start(_ request: AIDJSessionRequest) {}
-    public func stop() { phase = .off }
-    public func send(_ feedback: AIDJFeedback, videoID: String? = nil) {}
+    // MARK: - Lifecycle
+
+    public func start(_ request: AIDJSessionRequest) {
+        switch phase {
+        case .off, .failed: break
+        case .warmingUp, .playing: return
+        }
+        resetSessionState()
+        self.request = request
+        let budget = AITokenBudget(cap: tokenCap)
+        self.budget = budget
+        if let make = makeBudgetedBrains {
+            let brains = make(budget)
+            planner = brains.planner
+            advisor = brains.advisor
+        } else {
+            planner = dependencies.planner
+            advisor = dependencies.advisor
+        }
+        let profile = dependencies.profile(request.genre)
+        self.profile = profile
+        currentTargetEnergy = AIDJArcMath.targetEnergy(arc: arc, profile: profile, position: 0)
+        phase = .warmingUp("Finding songs")
+
+        if let sessionLog = dependencies.log as? any AIDJSessionLogging {
+            sessionLog.beginSession(request)
+        }
+        log(.sessionStart, detail: ["genre": request.genre.rawValue, "mode": request.mode.rawValue,
+                                    "lengthMinutes": String(request.lengthMinutes), "vibe": request.vibe,
+                                    "tokenCap": String(tokenCap)])
+        if dependencies.provider() == nil {
+            addNote(.fallback, "Runs on the ranking only. Add an AI key in Settings ▸ AI DJ for smarter sets.")
+        }
+
+        attachAdvisor()
+        observePlayedItems()
+        startTicking()
+        startTask = Task { [weak self] in await self?.warmUp() }
+    }
+
+    /// Ends the set. Autopilot keeps playing whatever is still queued.
+    public func stop() {
+        guard phase != .off else { return }
+        let wasFailed: Bool
+        if case .failed = phase { wasFailed = true } else { wasFailed = false }
+        teardown()
+        phase = .off
+        if !wasFailed {
+            endLog()
+            onSessionEnded?()
+        }
+    }
+
+    private func fail(_ message: String) {
+        teardown()
+        phase = .failed(message)
+        addNote(.info, message)
+        log(.error, detail: ["message": message])
+        endLog()
+        onSessionEnded?()
+    }
+
+    private func endLog() {
+        log(.sessionEnd, detail: ["songsPlayed": String(playedCandidates.count),
+                                  "tokens": String(budget?.used.total ?? 0),
+                                  "elapsedSeconds": String(Int(elapsedSeconds()))])
+        if let sessionLog = dependencies.log as? any AIDJSessionLogging { sessionLog.endSession() }
+    }
+
+    /// Cancels work, detaches the advisor (only if it is ours) and clears the live UI state.
+    private func teardown() {
+        startTask?.cancel(); startTask = nil
+        planTask?.cancel(); planTask = nil
+        replanPending = false
+        for task in adviceTasks { task.cancel() }
+        adviceTasks = []
+        timer?.invalidate(); timer = nil
+        playedObserver = nil
+        if advisorAttached, let host, let advisor, let current = host.autopilot.transitionAdvisor,
+           (current as AnyObject) === (advisor as AnyObject) {
+            host.autopilot.transitionAdvisor = nil
+        }
+        advisorAttached = false
+        advisor?.reset()
+        proposals = []
+        swapOptions = []
+        swappingVideoID = nil
+        coPilotCountdown = nil
+        countdownDeadline = nil
+        surpriseArmed = false
+        surpriseVideoID = nil
+        energyShift = 0
+    }
+
+    private func resetSessionState() {
+        notes = []
+        arc = []
+        elapsedFraction = 0
+        currentTargetEnergy = 5
+        energyShift = 0
+        proposals = []
+        swapOptions = []
+        swappingVideoID = nil
+        nowPlaying = nil
+        coPilotCountdown = nil
+        countdownDeadline = nil
+        countdownSuppressed = false
+        pool = [:]
+        featuresByVideoID = [:]
+        scoreByVideoID = [:]
+        lastRanked = []
+        pendingQueries = []
+        queriedKeys = []
+        itemToVideo = [:]
+        handledPlayed = Set(host?.queue.playedIDs ?? [])
+        playedCandidates = []
+        playedVideoIDs = []
+        rejectedVideoIDs = []
+        currentItem = nil
+        feedbackLog = []
+        lastSongStart = nil
+        elapsedBase = 0
+        momentTimes = []
+        preparedPairs = []
+        surpriseVideoID = nil
+        surpriseArmed = false
+        lastWasFallback = false
+        setFullNoted = false
+        replanPending = false
+    }
+
+    private func attachAdvisor() {
+        guard let host, let advisor else { return }
+        host.autopilot.transitionAdvisor = advisor
+        advisorAttached = true
+    }
+
+    // MARK: - Warm-up: pool, ranking, first picks
+
+    private func warmUp() async {
+        guard let request, let profile, let planner else { return }
+        var queries: [SongQuery] = []
+
+        // The AI's own seed list (initial plan with an empty ranking) and the arc.
+        var initial = SetPlan(isFallback: true)
+        do {
+            initial = try await planner.initialPlan(PlanningContext(request: request, profile: profile, ranked: [],
+                                                                    picksWanted: lookahead))
+        } catch is CancellationError {
+            return
+        } catch {
+            initial = SetPlan(isFallback: true)
+        }
+        if Task.isCancelled { return }
+        if !initial.arc.isEmpty { arc = initial.arc }
+        queries.append(contentsOf: initial.discover)
+        log(.planReceived, detail: ["stage": "initial", "arcSegments": String(initial.arc.count),
+                                    "discover": String(initial.discover.count),
+                                    "fallback": String(initial.isFallback)])
+
+        // Last.fm top tracks for the genre's tags.
+        var lastFMCount = 0
+        for tag in profile.seedTags.prefix(3) {
+            if Task.isCancelled { return }
+            let top = await dependencies.popularity.topTracks(tag: tag, limit: 50)
+            lastFMCount += top.count
+            queries.append(contentsOf: top)
+        }
+        queries = Self.uniqueQueries(queries, seen: &queriedKeys)
+
+        phase = .warmingUp("Finding songs")
+        let (found, consumed) = await resolve(queries, wanted: poolTarget, progress: true)
+        if Task.isCancelled { return }
+        pendingQueries = Array(queries.dropFirst(consumed))
+
+        guard !found.isEmpty else {
+            if dependencies.provider() == nil, lastFMCount == 0 {
+                fail("Add an AI key in Settings ▸ AI DJ, or a Last.fm key, so the AI DJ can find songs")
+            } else {
+                fail("Lyra could not find songs on YouTube Music right now. Try again in a moment.")
+            }
+            return
+        }
+        phase = .warmingUp("Ranking \(found.count) songs")
+        await addToPool(found)
+        if Task.isCancelled { return }
+
+        do {
+            let picks = try await selectNextPicks(count: lookahead)
+            if Task.isCancelled { return }
+            guard !picks.isEmpty else {
+                fail("Lyra could not pick a first song. Try again in a moment.")
+                return
+            }
+            phase = .playing
+            deliver(picks)
+            updateTiming()
+            prepareAdvice()
+        } catch {
+            // Cancelled.
+        }
+    }
+
+    /// Resolves queries one at a time, skipping failures, until `wanted` songs are found or the list ends.
+    private func resolve(_ queries: [SongQuery], wanted: Int, progress: Bool = false) async -> ([TrackCandidate], Int) {
+        var found: [TrackCandidate] = []
+        var seen = Set(pool.keys)
+        var index = 0
+        while index < queries.count, found.count < wanted, index < Self.maxQueries {
+            if Task.isCancelled { break }
+            let query = queries[index]
+            index += 1
+            do {
+                if let candidate = try await dependencies.resolver.resolve(query),
+                   let clean = Self.sanitized(candidate), seen.insert(clean.videoID).inserted {
+                    found.append(clean)
+                    if progress { phase = .warmingUp("Finding songs (\(found.count) found)") }
+                }
+            } catch is CancellationError {
+                break
+            } catch {
+                continue
+            }
+        }
+        return (found, index)
+    }
+
+    /// Fetches popularity for `found` and adds the songs to the pool.
+    private func addToPool(_ found: [TrackCandidate]) async {
+        let signals = await dependencies.popularity.signals(for: found)
+        for var candidate in found {
+            if let extra = signals[candidate.videoID] {
+                candidate.popularity = candidate.popularity.merged(with: extra)
+            }
+            pool[candidate.videoID] = candidate
+        }
+    }
+
+    /// Page data and model output are untrusted: a candidate needs a well-formed 11-character video ID.
+    static func sanitized(_ candidate: TrackCandidate) -> TrackCandidate? {
+        guard isValidVideoID(candidate.videoID) else { return nil }
+        var c = candidate
+        c.title = String(c.title.prefix(200))
+        c.artist = String(c.artist.prefix(200))
+        return c
+    }
+
+    static func isValidVideoID(_ id: String) -> Bool {
+        id.utf8.count == 11 && id.utf8.allSatisfy {
+            ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95
+        }
+    }
+
+    private static func uniqueQueries(_ queries: [SongQuery], seen: inout Set<String>) -> [SongQuery] {
+        var out: [SongQuery] = []
+        for q in queries {
+            let key = (q.artist + "|" + q.title).lowercased()
+            if seen.insert(key).inserted { out.append(q) }
+        }
+        return out
+    }
+
+    // MARK: - Picking
+
+    private var upcomingAIItems: [QueueItem] {
+        (host?.queue.upcoming ?? []).filter { itemToVideo[$0.id] != nil }
+    }
+
+    private var proposedVideoIDs: Set<String> { Set(proposals.map(\.id)) }
+
+    /// Songs the pool still has to offer: not played, not queued, not proposed, not turned down.
+    private func availableCandidates() -> [TrackCandidate] {
+        let queued = Set(upcomingAIItems.compactMap { itemToVideo[$0.id] })
+        let taken = playedVideoIDs.union(queued).union(proposedVideoIDs).union(rejectedVideoIDs)
+        return pool.values.filter { !taken.contains($0.videoID) }.sorted { $0.videoID < $1.videoID }
+    }
+
+    private func rankingContext(queuedAhead: Int) -> RankingContext? {
+        guard let request, let profile else { return nil }
+        let queuedIDs = upcomingAIItems.compactMap { itemToVideo[$0.id] }
+        let sequence = playedCandidates + queuedIDs.compactMap { pool[$0] }
+        let previous = sequence.last
+        let position = position(atOffset: Double(queuedAhead) * Self.averageSongSeconds)
+        let target = targetEnergy(at: position)
+        return RankingContext(profile: profile, request: request, targetEnergy: target,
+                              previous: previous,
+                              previousAnalysis: previous.flatMap { host?.analysis(forTrackID: $0.videoID) },
+                              playedVideoIDs: playedVideoIDs.union(queuedIDs),
+                              recentArtists: sequence.suffix(6).map(\.artist),
+                              feedback: Array(feedbackLog.suffix(30)))
+    }
+
+    /// Asks the ranker and the planner for up to `count` songs the set does not have yet. Every pick is
+    /// validated against the ranked pool; anything else falls back to the ranker's order.
+    private func selectNextPicks(count: Int) async throws -> [AIDJProposal] {
+        guard let request, let profile, let planner, count > 0 else { return [] }
+        await replenishPool(minimum: 12)
+        try Task.checkCancellation()
+        let candidates = availableCandidates()
+        guard !candidates.isEmpty else { return [] }
+
+        let queuedAhead = isCoPilot ? proposals.count + upcomingAIItems.count : upcomingAIItems.count
+        guard let context = rankingContext(queuedAhead: queuedAhead) else { return [] }
+        let ranked = dependencies.ranker.rank(candidates, context: context)
+        guard !ranked.isEmpty else { return [] }
+        for r in ranked {
+            featuresByVideoID[r.candidate.videoID] = r.features
+            scoreByVideoID[r.candidate.videoID] = r.score
+        }
+        lastRanked = ranked
+        var top = Array(ranked.prefix(max(poolTarget, count)))
+        log(.candidatesRanked, videoID: top.first?.candidate.videoID,
+            detail: ["candidates": String(candidates.count), "targetEnergy": String(format: "%.1f", context.targetEnergy)],
+            features: top.first?.features, score: top.first?.score)
+
+        // Surprise me: one candidate from outside the top few leads the list for this pick only.
+        var surprise: RankedCandidate?
+        if surpriseArmed, top.count > 3 {
+            let upper = min(12, top.count)
+            let index = 3 + min(max(0, randomIndex(upper - 3)), upper - 4)
+            let chosenOne = top.remove(at: index)
+            top.insert(chosenOne, at: 0)
+            surprise = chosenOne
+        }
+
+        let planning = PlanningContext(request: request, profile: profile, ranked: top, played: playedCandidates,
+                                       recentFeedback: Array(feedbackLog.suffix(10)),
+                                       elapsedFraction: elapsedFraction, picksWanted: count, arc: arc)
+        var plan: SetPlan
+        do {
+            plan = try await planner.nextPicks(planning)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            plan = SetPlan(isFallback: true)
+        }
+        try Task.checkCancellation()
+
+        let allowed = Set(top.map(\.candidate.videoID))
+        var chosen: [SetPick] = []
+        var used = Set<String>()
+        if let surprise {
+            let id = surprise.candidate.videoID
+            used.insert(id)
+            chosen.append(SetPick(videoID: id, reason: "Surprise pick: outside the usual top choices."))
+            surpriseVideoID = id
+        }
+        var validFromPlan = 0
+        for pick in plan.picks where chosen.count < count {
+            guard allowed.contains(pick.videoID), used.insert(pick.videoID).inserted else { continue }
+            chosen.append(pick)
+            validFromPlan += 1
+        }
+        if chosen.count < count {
+            for r in top where chosen.count < count {
+                guard used.insert(r.candidate.videoID).inserted else { continue }
+                chosen.append(SetPick(videoID: r.candidate.videoID, reason: "Next on the ranking."))
+            }
+        }
+        if surprise != nil { surpriseArmed = false }
+
+        noteFallbackState(usedFallback: plan.isFallback || validFromPlan == 0)
+        log(.planReceived, detail: ["stage": "next", "picks": String(chosen.count), "fallback": String(plan.isFallback),
+                                    "tokens": String(budget?.used.total ?? 0)])
+
+        // Songs the model wants looked up are resolved for later picks.
+        let fresh = Self.uniqueQueries(plan.discover, seen: &queriedKeys)
+        pendingQueries.insert(contentsOf: fresh, at: 0)
+
+        return chosen.compactMap { pick -> AIDJProposal? in
+            guard let candidate = pool[pick.videoID] else { return nil }
+            return AIDJProposal(candidate: candidate, reason: pick.reason, transitionNote: pick.transitionNote,
+                                features: featuresByVideoID[pick.videoID] ?? RankerFeatures(),
+                                score: scoreByVideoID[pick.videoID] ?? 0)
+        }
+    }
+
+    private func noteFallbackState(usedFallback: Bool) {
+        if usedFallback {
+            let overBudget = budget.map { !$0.canSpend } ?? false
+            log(.fallback, detail: ["reason": overBudget ? "budget" : "planner", "provider": dependencies.provider() == nil ? "none" : "set"])
+            if !lastWasFallback {
+                if dependencies.provider() == nil {
+                    // Already explained at the start.
+                } else if overBudget {
+                    addNote(.fallback, "AI budget used up: using the ranking for the rest of the set.")
+                } else {
+                    addNote(.fallback, "AI unavailable: using the ranking.")
+                }
+            }
+            lastWasFallback = true
+        } else {
+            if lastWasFallback { addNote(.info, "The AI is back: picks follow its plan again.") }
+            lastWasFallback = false
+        }
+    }
+
+    /// Resolves a few more songs when the pool is running low.
+    private func replenishPool(minimum: Int) async {
+        guard availableCandidates().count < minimum, !pendingQueries.isEmpty else { return }
+        let batch = Array(pendingQueries.prefix(12))
+        pendingQueries.removeFirst(min(batch.count, pendingQueries.count))
+        let (found, _) = await resolve(batch, wanted: 10)
+        if !found.isEmpty { await addToPool(found) }
+    }
+
+    // MARK: - Delivering picks
+
+    private func deliver(_ picks: [AIDJProposal]) {
+        guard let host else { return }
+        if isCoPilot {
+            proposals.append(contentsOf: picks)
+            for p in picks { addPickNotes(p) }
+            return
+        }
+        var items: [QueueItem] = []
+        for p in picks {
+            let item = p.candidate.queueItem()
+            itemToVideo[item.id] = p.candidate.videoID
+            items.append(item)
+        }
+        let added = host.queue.appendAutoAdded(items)
+        let addedIDs = Set(added.map(\.id))
+        for (item, p) in zip(items, picks) {
+            if !addedIDs.contains(item.id) { itemToVideo[item.id] = nil; continue }
+            log(.pickQueued, videoID: p.candidate.videoID,
+                detail: ["reason": p.reason, "mode": "handsFree", "title": p.candidate.title, "artist": p.candidate.artist],
+                features: p.features, score: p.score)
+            addPickNotes(p)
+        }
+        if !host.autopilot.isEnabled { host.setAutopilotEnabled(true) }
+    }
+
+    private func addPickNotes(_ p: AIDJProposal) {
+        addNote(.song, "\(p.candidate.title) · \(p.candidate.artist): \(p.reason)")
+        if let t = p.transitionNote, !t.isEmpty { addNote(.transition, t) }
+    }
+
+    // MARK: - Topping up
+
+    /// Hands-free: keep `lookahead` AI songs upcoming. Co-pilot: keep `lookahead` proposals showing.
+    func requestTopUp() {
+        guard phase == .playing else { return }
+        if planTask != nil { replanPending = true; return }
+        planTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.replanPending = false
+                await self.topUp()
+            } while self.replanPending && !Task.isCancelled
+            if !Task.isCancelled { self.planTask = nil }
+        }
+    }
+
+    private func topUp() async {
+        guard phase == .playing, !isSetFull else { return }
+        let have = isCoPilot ? proposals.count : upcomingAIItems.count
+        let need = lookahead - have
+        guard need > 0 else { return }
+        do {
+            let picks = try await selectNextPicks(count: need)
+            if Task.isCancelled || phase != .playing { return }
+            if picks.isEmpty {
+                if !isCoPilot, upcomingAIItems.isEmpty { addNote(.info, "No new songs left to pick; the queue plays out.") }
+                return
+            }
+            deliver(picks)
+            prepareAdvice()
+        } catch {
+            // Cancelled: nothing to do.
+        }
+    }
+
+    /// Finite sets stop adding songs once the queued ones fill the length.
+    private var isSetFull: Bool {
+        guard let request, request.lengthMinutes > 0 else { return false }
+        let queued = upcomingAIItems.reduce(0.0) { $0 + ($1.durationSeconds ?? Self.averageSongSeconds) }
+        let full = elapsedSeconds() + queued >= Double(request.lengthMinutes) * 60
+        if full, !setFullNoted {
+            setFullNoted = true
+            addNote(.info, "Set length reached: the songs already queued are the last ones.")
+        }
+        return full
+    }
+
+    // MARK: - Played items
+
+    private func observePlayedItems() {
+        guard let queue = host?.queue else { return }
+        playedObserver = queue.$playedIDs.dropFirst().sink { [weak self] ids in
+            // `@Published` calls this before the property changes: use the value it hands over.
+            MainActor.assumeIsolated { self?.handlePlayed(ids) }
+        }
+    }
+
+    private func handlePlayed(_ ids: [UUID]) {
+        guard pausesQueueRefill, let host else { return }
+        let fresh = ids.filter { handledPlayed.insert($0).inserted }
+        guard !fresh.isEmpty else { return }
+        for id in fresh {
+            guard let item = host.queue.item(withID: id) else { continue }
+            let t = now()
+            if let started = lastSongStart { elapsedBase += max(0, t.timeIntervalSince(started)) }
+            lastSongStart = t
+            let previousItem = currentItem
+            currentItem = item
+            countdownSuppressed = false
+
+            guard let videoID = itemToVideo[id], let candidate = pool[videoID] else {
+                nowPlaying = AIDJNowPlaying(videoID: nil, title: item.title, artist: item.artist, isAIPick: false)
+                continue
+            }
+            playedCandidates.append(candidate)
+            playedVideoIDs.insert(videoID)
+            nowPlaying = AIDJNowPlaying(videoID: videoID, title: candidate.title, artist: candidate.artist, isAIPick: true)
+            decayEnergyShift()
+
+            var detail = ["title": candidate.title, "artist": candidate.artist]
+            if let previousItem, let advice = advisor?.advice(outgoing: previousItem, incoming: item) {
+                detail["kinds"] = advice.preferredKinds.map(\.rawValue).joined(separator: ",")
+                detail["intensity"] = String(format: "%.2f", advice.intensity)
+                if let moment = advice.moment {
+                    detail["moment"] = moment.rawValue
+                    momentTimes.append(t)
+                }
+                if !advice.reason.isEmpty {
+                    detail["reason"] = advice.reason
+                    addNote(.transition, "Into \(candidate.title): \(advice.reason)")
+                }
+            }
+            log(.transitionPlayed, videoID: videoID, detail: detail,
+                features: featuresByVideoID[videoID], score: scoreByVideoID[videoID])
+        }
+        updateTiming()
+        guard phase == .playing else { return }
+        requestTopUp()
+        prepareAdvice()
+    }
+
+    // MARK: - Advice for the Autopilot
+
+    /// Precomputes advice for (current, next) and (next, next + 1); `makePlan` reads it synchronously.
+    func prepareAdvice() {
+        guard phase == .playing, let advisor, let host, let profile else { return }
+        var sequence: [QueueItem] = []
+        if let currentItem { sequence.append(currentItem) }
+        sequence.append(contentsOf: host.queue.upcoming)
+        for (index, pair) in zip(sequence, sequence.dropFirst()).prefix(2).enumerated() {
+            let (outgoing, incoming) = pair
+            guard preparedPairs.insert(outgoing.id.uuidString + incoming.id.uuidString).inserted else { continue }
+            let position = position(atOffset: Double(index + 1) * Self.averageSongSeconds)
+            let context = AdviceContext(
+                profile: profile,
+                outgoing: pool[outgoing.trackID], incoming: pool[incoming.trackID],
+                outgoingAnalysis: host.analysis(forTrackID: outgoing.trackID),
+                incomingAnalysis: host.analysis(forTrackID: incoming.trackID),
+                arcPosition: position, targetEnergy: targetEnergy(at: position),
+                momentWanted: AIDJArcMath.segment(at: position, in: arc)?.moment,
+                momentsInLast10Minutes: momentsInLast10Minutes())
+            if adviceTasks.count > 24 { adviceTasks.removeFirst(12) }
+            adviceTasks.append(Task { await advisor.prepare(outgoing: outgoing, incoming: incoming, context: context) })
+        }
+    }
+
+    private func momentsInLast10Minutes() -> Int {
+        let cutoff = now().addingTimeInterval(-600)
+        return momentTimes.filter { $0 >= cutoff }.count
+    }
+
+    // MARK: - Time, arc and target energy
+
+    private func elapsedSeconds() -> TimeInterval {
+        guard let started = lastSongStart else { return elapsedBase }
+        return elapsedBase + max(0, now().timeIntervalSince(started))
+    }
+
+    /// Position through the set (0...1) `offset` seconds from now.
+    private func position(atOffset offset: Double) -> Double {
+        AIDJArcMath.fraction(elapsedSeconds: elapsedSeconds() + offset, lengthMinutes: request?.lengthMinutes ?? 60)
+    }
+
+    private func targetEnergy(at position: Double) -> Double {
+        guard let profile else { return 5 }
+        let base = AIDJArcMath.targetEnergy(arc: arc, profile: profile, position: position)
+        return AIDJArcMath.clamp(base + energyShift)
+    }
+
+    private func updateTiming() {
+        let fraction = position(atOffset: 0)
+        if abs(fraction - elapsedFraction) > 0.0005 { elapsedFraction = fraction }
+        let target = targetEnergy(at: fraction)
+        if abs(target - currentTargetEnergy) > 0.001 { currentTargetEnergy = target }
+    }
+
+    private func decayEnergyShift() {
+        guard energyShift != 0 else { return }
+        let step = Self.energyShiftStep / 3
+        energyShift = abs(energyShift) <= step ? 0 : energyShift - (energyShift > 0 ? step : -step)
+    }
+
+    // MARK: - Timer
+
+    private func startTicking() {
+        timer?.invalidate()
+        timer = nil
+        guard automaticTicks else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /// One step of the 1 Hz bookkeeping: elapsed time, target energy and the co-pilot countdown.
+    public func tick() {
+        guard phase == .playing else { return }
+        updateTiming()
+        _ = isSetFull
+        updateCountdown()
+    }
+
+    // MARK: - Feedback
+
+    /// Feedback from the keycaps and the co-pilot card. `videoID` names the song it is about (nil = the song on air).
+    public func send(_ feedback: AIDJFeedback, videoID: String? = nil) {
+        guard phase == .playing else { return }
+        switch feedback {
+        case .moreEnergy:
+            shiftEnergy(+Self.energyShiftStep)
+            addNote(.info, "More energy: aiming higher for the next songs.")
+            logFeedback(feedback, videoID: nil)
+        case .chill:
+            shiftEnergy(-Self.energyShiftStep)
+            addNote(.info, "Chill: easing the energy down for the next songs.")
+            logFeedback(feedback, videoID: nil)
+        case .surpriseMe:
+            surpriseArmed = true
+            addNote(.info, "Surprise me: the next pick comes from outside the usual top choices.")
+            logFeedback(feedback, videoID: nil)
+            refreshUpcoming()
+        case .skip:
+            let target = videoID ?? nowPlaying?.videoID
+            if let skipAction { skipAction() } else { host?.autopilot.skipToNext() }
+            learn(feedback, videoID: target)
+            logFeedback(feedback, videoID: target)
+        case .love:
+            let target = videoID ?? nowPlaying?.videoID
+            learn(feedback, videoID: target)
+            logFeedback(feedback, videoID: target)
+        case .approve:
+            guard let id = videoID ?? proposals.first?.id else { return }
+            approve(id, byUser: true)
+        case .swap:
+            guard let id = videoID ?? proposals.first?.id else { return }
+            requestSwap(id)
+        case .remove:
+            guard let id = videoID ?? proposals.first?.id else { return }
+            remove(id)
+        }
+    }
+
+    private func shiftEnergy(_ delta: Double) {
+        energyShift = min(max(energyShift + delta, -Self.energyShiftLimit), Self.energyShiftLimit)
+        updateTiming()
+        refreshUpcoming()
+    }
+
+    /// After a set-wide change: hands-free keeps the song that is next (it may be loading already) and re-picks the
+    /// rest; co-pilot re-proposes. Songs the user approved are never touched.
+    private func refreshUpcoming() {
+        guard let host else { return }
+        if isCoPilot {
+            proposals = []
+            swapOptions = []
+            swappingVideoID = nil
+        } else {
+            let drop = upcomingAIItems.dropFirst(1).map(\.id)
+            if !drop.isEmpty {
+                host.queue.remove(ids: Set(drop))
+                for id in drop { itemToVideo[id] = nil }
+            }
+        }
+        requestTopUp()
+    }
+
+    private func learn(_ feedback: AIDJFeedback, videoID: String?) {
+        guard let videoID, let request else { return }
+        let event = AIDJFeedbackEvent(feedback: feedback, videoID: videoID, at: now())
+        dependencies.ranker.learn(from: event, features: featuresByVideoID[videoID] ?? RankerFeatures(), genre: request.genre)
+    }
+
+    private func logFeedback(_ feedback: AIDJFeedback, videoID: String?) {
+        feedbackLog.append(AIDJFeedbackEvent(feedback: feedback, videoID: videoID, at: now()))
+        if feedbackLog.count > 100 { feedbackLog.removeFirst(feedbackLog.count - 100) }
+        log(.feedback, videoID: videoID, detail: ["feedback": feedback.rawValue],
+            features: videoID.flatMap { featuresByVideoID[$0] })
+    }
+
+    // MARK: - Co-pilot
+
+    /// Queues the proposal. `byUser` false means the countdown approved it: nothing is learned from that.
+    public func approve(_ videoID: String, byUser: Bool = true) {
+        guard isCoPilot, let host, let index = proposals.firstIndex(where: { $0.id == videoID }) else { return }
+        let proposal = proposals.remove(at: index)
+        swapOptions = []
+        swappingVideoID = nil
+        let item = proposal.candidate.queueItem()
+        host.queue.append([item])
+        guard host.queue.item(withID: item.id) != nil else { return }
+        itemToVideo[item.id] = videoID
+        countdownDeadline = nil
+        countdownSuppressed = false
+        coPilotCountdown = nil
+        if byUser {
+            learn(.approve, videoID: videoID)
+            logFeedback(.approve, videoID: videoID)
+        }
+        log(.pickQueued, videoID: videoID,
+            detail: ["reason": proposal.reason, "mode": "coPilot", "approvedBy": byUser ? "user" : "timeout",
+                     "title": proposal.candidate.title, "artist": proposal.candidate.artist],
+            features: proposal.features, score: proposal.score)
+        if !host.autopilot.isEnabled { host.setAutopilotEnabled(true) }
+        prepareAdvice()
+        requestTopUp()
+    }
+
+    /// Offers three alternatives from the ranking for the proposal.
+    public func requestSwap(_ videoID: String) {
+        guard isCoPilot, proposals.contains(where: { $0.id == videoID }) else { return }
+        let taken = playedVideoIDs.union(proposedVideoIDs).union(rejectedVideoIDs)
+            .union(upcomingAIItems.compactMap { itemToVideo[$0.id] })
+        let options = lastRanked.filter { !taken.contains($0.candidate.videoID) }.prefix(3).map {
+            AIDJProposal(candidate: $0.candidate, reason: "Another good fit from the ranking.",
+                         features: $0.features, score: $0.score)
+        }
+        guard !options.isEmpty else {
+            addNote(.info, "No other songs to offer yet.")
+            return
+        }
+        swapOptions = Array(options)
+        swappingVideoID = videoID
+    }
+
+    /// The alternative replaces the proposal; the ranker learns from the swapped-out song.
+    public func chooseSwap(_ newVideoID: String) {
+        guard isCoPilot, let oldID = swappingVideoID,
+              let option = swapOptions.first(where: { $0.id == newVideoID }),
+              let index = proposals.firstIndex(where: { $0.id == oldID }) else { return }
+        proposals[index] = option
+        rejectedVideoIDs.insert(oldID)
+        swapOptions = []
+        swappingVideoID = nil
+        learn(.swap, videoID: oldID)
+        logFeedback(.swap, videoID: oldID)
+        addPickNotes(option)
+    }
+
+    public func cancelSwap() {
+        swapOptions = []
+        swappingVideoID = nil
+    }
+
+    /// Drops the proposal and teaches the ranker; the next one takes its place.
+    public func remove(_ videoID: String) {
+        guard isCoPilot, let index = proposals.firstIndex(where: { $0.id == videoID }) else { return }
+        proposals.remove(at: index)
+        rejectedVideoIDs.insert(videoID)
+        if swappingVideoID == videoID { cancelSwap() }
+        learn(.remove, videoID: videoID)
+        logFeedback(.remove, videoID: videoID)
+        requestTopUp()
+    }
+
+    private var hasApprovedUpcoming: Bool { !upcomingAIItems.isEmpty }
+
+    private var musicIsPlaying: Bool {
+        if let isMusicPlaying { return isMusicPlaying() }
+        switch host?.autopilot.phase {
+        case .playing?, .preparing?, .armed?, .transitioning?: return true
+        default: return false
+        }
+    }
+
+    /// With a song on air and nothing approved to follow it, a visible countdown runs; at zero the
+    /// co-pilot timeout setting decides.
+    private func updateCountdown() {
+        guard isCoPilot else { return }
+        let needsDecision = !proposals.isEmpty && !hasApprovedUpcoming && musicIsPlaying && !countdownSuppressed
+        guard needsDecision else {
+            countdownDeadline = nil
+            if coPilotCountdown != nil { coPilotCountdown = nil }
+            return
+        }
+        let t = now()
+        let deadline = countdownDeadline ?? t.addingTimeInterval(coPilotCountdownSeconds)
+        countdownDeadline = deadline
+        let remaining = Int(deadline.timeIntervalSince(t).rounded(.up))
+        if remaining > 0 {
+            if coPilotCountdown != remaining { coPilotCountdown = remaining }
+            return
+        }
+        countdownDeadline = nil
+        coPilotCountdown = nil
+        switch coPilotTimeout {
+        case .playAIPick:
+            guard let top = proposals.first else { return }
+            addNote(.info, "No answer in \(Int(coPilotCountdownSeconds)) s: playing the AI's pick.")
+            approve(top.id, byUser: false)
+        case .playMyQueue:
+            countdownSuppressed = true
+            addNote(.info, "No answer in \(Int(coPilotCountdownSeconds)) s: playing your queue.")
+        }
+    }
+
+    // MARK: - Notes and log
+
+    private func addNote(_ kind: AIDJNote.Kind, _ text: String) {
+        notes.insert(AIDJNote(at: now(), kind: kind, text: text), at: 0)
+        if notes.count > Self.maxNotes { notes.removeLast(notes.count - Self.maxNotes) }
+    }
+
+    private func log(_ kind: AIDJDecisionKind, videoID: String? = nil, detail: [String: String] = [:],
+                     features: RankerFeatures? = nil, score: Double? = nil) {
+        dependencies.log.log(AIDJDecision(at: now(), kind: kind, videoID: videoID, detail: detail,
+                                          features: features, score: score))
+    }
+
+    // MARK: - Test support
+
+    /// Waits for the start task, the planning loop and advice preparation to finish.
+    func settle() async {
+        await startTask?.value
+        while let task = planTask { await task.value }
+        for task in adviceTasks { await task.value }
+    }
 }

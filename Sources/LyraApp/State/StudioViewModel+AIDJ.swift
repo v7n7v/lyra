@@ -1,10 +1,34 @@
 import Foundation
+import ObjectiveC
 import LyraCore
 
-// B5 owns this file. SCAFFOLD: AIDJHost conformance and session wiring. B5 completes the wiring
-// (budget per session, advisor attached to the Autopilot while a set runs, UI state).
+// B5: AIDJHost conformance and the session wiring. The session itself lives in LyraCore
+// (`AIDJSessionController`); this file connects it to the queue, the Autopilot, the settings and key lock.
+
+/// In-memory bookkeeping for AI DJ sets. Hangs off the view model (an extension cannot add stored
+/// properties); never persisted.
+@MainActor
+final class AIDJAppState {
+    /// True from `startAIDJ` until the set ends. The never-dry queue refill checks it every 2 Hz tick, so it is a
+    /// plain flag: asking `aiDJSession` would build the whole session lazily.
+    var setIsRunning = false
+    /// Key lock as it was before the set turned it on (nil = the set did not touch it).
+    var keyLockBeforeSet: Bool?
+}
+
+private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
 
 extension StudioViewModel: AIDJHost {
+    var aiDJState: AIDJAppState {
+        if let existing = objc_getAssociatedObject(self, &aiDJAppStateKey) as? AIDJAppState { return existing }
+        let created = AIDJAppState()
+        objc_setAssociatedObject(self, &aiDJAppStateKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return created
+    }
+
+    /// True while an AI DJ set warms up or plays: the never-dry queue refill pauses (the set tops itself up).
+    var aiDJSetIsRunning: Bool { aiDJState.setIsRunning }
+
     public func setAutopilotEnabled(_ on: Bool) {
         if autopilotIsEnabled != on { toggleAutopilot() }
     }
@@ -13,9 +37,12 @@ extension StudioViewModel: AIDJHost {
         cueStore.analysis(for: trackID)
     }
 
+    /// Stays off by default (the AI DJ does not turn it on; stream beat-matching is reported by the analysis package).
     public func setBeatMatchStreams(_ on: Bool) {
         autopilot.beatMatchStreamingIncoming = on
     }
+
+    // MARK: Session wiring
 
     func makeAIDJSession() -> AIDJSessionController {
         let secrets = aiSecrets
@@ -35,6 +62,65 @@ extension StudioViewModel: AIDJHost {
             advisor: AIDJTransitionAdvisor(provider: providerFactory, budget: nil, log: log),
             log: log,
             profile: { GenreProfileCatalog.profile(for: $0) })
-        return AIDJSessionController(host: self, dependencies: dependencies)
+        let session = AIDJSessionController(host: self, dependencies: dependencies)
+        // Each set gets a planner and an advisor built around its own token budget.
+        session.makeBudgetedBrains = { budget in
+            (planner: AIDJSetPlanner(provider: providerFactory, budget: budget, log: log),
+             advisor: AIDJTransitionAdvisor(provider: providerFactory, budget: budget, log: log))
+        }
+        session.onSessionEnded = { [weak self] in self?.aiDJSessionDidEnd() }
+        return session
+    }
+
+    /// Whether an AI provider is ready (a key in the Keychain, or a local server that needs none).
+    /// Reads the Keychain: call it when a view appears, not on every redraw.
+    var aiDJProviderConfigured: Bool {
+        let config = settings.aiDJ.provider
+        return !config.kind.requiresKey || aiSecrets.secret(for: .aiProvider(config.kind)) != nil
+    }
+
+    /// Starts a set: remembers the request, applies the settings to the session, turns key lock on (when the
+    /// setting says so) and lets the session find songs. Autopilot is switched on once the first songs are queued.
+    public func startAIDJ(_ request: AIDJSessionRequest) {
+        let session = aiDJSession
+        switch session.phase {
+        case .off, .failed: break
+        case .warmingUp, .playing: return
+        }
+        let ai = settings.aiDJ
+        session.tokenCap = ai.sessionTokenCap
+        session.coPilotTimeout = ai.coPilotTimeout
+        updateSettings { $0.aiDJ.lastRequest = request }
+
+        let state = aiDJState
+        state.setIsRunning = true
+        if ai.keyLockDuringSets {
+            if state.keyLockBeforeSet == nil { state.keyLockBeforeSet = keyLockEnabled }
+            setKeyLock(true)
+        }
+        statusMessage = "AI DJ: finding songs"
+        session.start(request)
+    }
+
+    /// Ends the set. Autopilot keeps playing what is still queued.
+    public func stopAIDJ() {
+        // `stop()` calls `aiDJSessionDidEnd` itself (a set that already failed handled it when it failed).
+        guard aiDJSession.isActive else { return }
+        aiDJSession.stop()
+    }
+
+    /// The set ended (stopped, or failed before it began): the queue refill resumes and key lock goes back.
+    func aiDJSessionDidEnd() {
+        let state = aiDJState
+        state.setIsRunning = false
+        if let before = state.keyLockBeforeSet {
+            state.keyLockBeforeSet = nil
+            setKeyLock(before)
+        }
+        if case .failed(let message) = aiDJSession.phase {
+            statusMessage = message
+        } else {
+            statusMessage = "AI DJ stopped: Autopilot keeps playing the queue"
+        }
     }
 }
