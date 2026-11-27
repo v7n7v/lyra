@@ -349,8 +349,8 @@ public final class AutopilotController: ObservableObject {
         currentDeck = shot.outgoing
         currentItem = shot.outgoingItem
         wasPlaying = true
-        // Loudness: bring the outgoing track to the same target as the incoming one (once its analysis is known).
-        applyTrim(host, deck: shot.outgoing, analysis: currentAnalysis(for: shot.outgoingItem, on: shot.outgoing, host: host))
+        // Loudness: the outgoing deck is already on air, so its trim is never touched (that would jump the
+        // master level). Only the incoming deck is matched, by the normal load path (like the Autopilot).
         tickPlaying(host, deck: shot.outgoing, now: now)
     }
 

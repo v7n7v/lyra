@@ -415,8 +415,8 @@ final class MixNowControllerTests: XCTestCase {
         let restore = try XCTUnwrap(log.lastIndex(of: "restore"))
         XCTAssertLessThan(prepare, startIndex)
         XCTAssertGreaterThan(restore, adopt)
-        // Loudness trim to -10 LUFS on both decks.
-        XCTAssertEqual(try XCTUnwrap(rig.host.decks[.a]?.trim), -2, accuracy: 1e-4)
+        // Loudness trim: the on-air outgoing deck is never touched; only the incoming deck is matched.
+        XCTAssertEqual(try XCTUnwrap(rig.host.decks[.a]?.trim), 0, accuracy: 1e-6, "Mix now must not change the trim of the deck that is already playing")
         XCTAssertEqual(try XCTUnwrap(rig.host.decks[.b]?.trim), 3, accuracy: 1e-4)
 
         // It can run again (B -> A) after reloading the idle deck.
