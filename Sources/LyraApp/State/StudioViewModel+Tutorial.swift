@@ -129,7 +129,10 @@ extension StudioViewModel {
     /// and FX moves once the value is final (or a switch flipped), never on every drag frame.
     func tutorialNoteDeckParams(_ deck: DeckID, from old: DeckChannelParams, to new: DeckChannelParams, isFinal: Bool) {
         let runtime = tutorialRuntime
-        guard runtime.listening, runtime.performing == 0, !autopilotIsEnabled, !isAutoTransitioning else { return }
+        // Ignore Autopilot / Mix now recipe moves (a transition in flight) and a stunt's own animation, but
+        // not the learner's hand moves while Autopilot is merely switched on.
+        guard runtime.listening, runtime.performing == 0, !isAutoTransitioning, autopilotSavedCurve == nil,
+              activeStuntLabel == nil else { return }
         let index = deck == .a ? 0 : 1
         var dirty = runtime.dirtyDeck[index]
         let epsilon: Float = 0.0005
@@ -163,7 +166,7 @@ extension StudioViewModel {
     /// The master mixer changed (called from `updateMasterParamsLive`): reports a crossfader move once final.
     func tutorialNoteMasterParams(from old: MasterMixerParams, to new: MasterMixerParams, isFinal: Bool) {
         let runtime = tutorialRuntime
-        guard runtime.listening, runtime.performing == 0, !autopilotIsEnabled, !isAutoTransitioning else { return }
+        guard runtime.listening, runtime.performing == 0, !isAutoTransitioning, autopilotSavedCurve == nil else { return }
         if abs(old.crossfader - new.crossfader) > 0.0005 { runtime.dirtyCrossfader = true }
         guard isFinal, runtime.dirtyCrossfader else { return }
         runtime.dirtyCrossfader = false
@@ -300,11 +303,12 @@ extension StudioViewModel: TutorialActionPerformer {
             return tutorialDeckLoaded(deck) && isActionAllowed(.eqFilter)
 
         case .setTempoMultiplier(let deck, _), .nudgeBPM(let deck, _), .roundBPM(let deck), .resetBPM(let deck):
-            return tutorialDeckLoaded(deck)
+            // These write per-track tempo memory (CueStore), so they only ever touch the sample tracks.
+            return tutorialDeckLoaded(deck) && tutorialSample(onDeck: deck) != nil
         case .sync(let deck):
             return tutorialDeckLoaded(deck) && tutorialDeckLoaded(deck == .a ? .b : .a)
         case .tapTempo(let deck, _):
-            return tutorialDeckLoaded(deck) && isActionAllowed(.tapBPM)
+            return tutorialDeckLoaded(deck) && tutorialSample(onDeck: deck) != nil && isActionAllowed(.tapBPM)
 
         case .setHotCue(let deck, let slot), .clearHotCue(let deck, let slot):
             return Self.tutorialHotCueSlots.contains(slot) && tutorialSample(onDeck: deck) != nil
