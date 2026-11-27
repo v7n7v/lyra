@@ -37,9 +37,45 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     private let playingFlag = Atomic<Bool>(false)
     private let playheadFrames = Atomic<Double>(0) // in target-rate frames
     private let rateValue = Atomic<Double>(1)
+    /// Key lock (B6): when set, tempo changes keep the pitch (time-stretch) instead of varispeed.
+    private let keyLockFlag = Atomic<Bool>(false)
+    /// Bumped by every discontinuity the control side causes (seek, load, unload), so the render thread
+    /// re-primes the time-stretcher instead of blending across the jump.
+    private let discontinuityEpoch = Atomic<UInt64>(0)
+    /// Render thread only. Preallocated in init.
+    private let stretcher = TimeStretcher()
+
+    /// Key lock handover (render thread only). A key-locked deck renders either with the stretcher or with
+    /// varispeed; every change between them is cross-faded over `fadeFrames` so there is never a step in the
+    /// waveform. Preallocated in init.
+    private static let fadeFrames = 256
+    private let fadeL = UnsafeMutablePointer<Float>.allocate(capacity: LocalDeckPlayer.fadeFrames)
+    private let fadeR = UnsafeMutablePointer<Float>.allocate(capacity: LocalDeckPlayer.fadeFrames)
+    private var modeEpoch: UInt64 = 0
+    private var modeValid = false
+    private var activeStretch = false
+    private var fadeRemaining = 0
+    private var fadeFromStretch = false
+    private var rateValid = false
+    private var lastRate = 1.0
+    /// Latched when the rate dives (spinback, brake): varispeed so the pitch follows the dive, like a brake does.
+    private var varispeedLatch = false
+    private var steadySeconds = 0.0
+
+    /// Rate falling faster than this (per second) is a brake, not a tempo ramp (blends move ~0.01/s, a spinback ~1/s).
+    private static let diveSlope = 0.2
+    /// Rate change below this (per second) counts as steady.
+    private static let steadySlope = 0.05
 
     public init(targetSampleRate: Double = 48000) {
         self.targetSampleRate = targetSampleRate
+        fadeL.initialize(repeating: 0, count: LocalDeckPlayer.fadeFrames)
+        fadeR.initialize(repeating: 0, count: LocalDeckPlayer.fadeFrames)
+    }
+
+    deinit {
+        fadeL.deallocate()
+        fadeR.deallocate()
     }
 
     // MARK: - Loading
@@ -153,6 +189,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         boxLock.unlock()
         durationValue.store(durationSeconds, ordering: .relaxed)
         playheadFrames.store(0, ordering: .relaxed)
+        markDiscontinuity()
         loadedFlag.store(true, ordering: .relaxed)
 
         return LocalTrackOverview(
@@ -172,6 +209,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         boxLock.unlock()
         durationValue.store(0, ordering: .relaxed)
         playheadFrames.store(0, ordering: .relaxed)
+        markDiscontinuity()
         loadedFlag.store(false, ordering: .relaxed)
     }
 
@@ -197,9 +235,25 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         set { rateValue.store(min(1.5, max(0.1, newValue)), ordering: .relaxed) }
     }
 
+    /// Key lock: keep the pitch when `playbackRate` is not 1 (time-stretch, `TimeStretcher`) instead of varispeed.
+    /// Off by default, so a deck sounds exactly as it always did until it is turned on. Applies to rates from
+    /// `TimeStretcher.minimumRate` up; below that, or while the rate is diving (spinbacks, brakes), the deck
+    /// stays varispeed on purpose so the pitch follows the dive. Every switch between the two is cross-faded.
+    /// Safe from any thread; takes effect on the next render block and is seamless (the stretcher is primed on
+    /// the playhead).
+    public var keyLockEnabled: Bool {
+        get { keyLockFlag.load(ordering: .relaxed) }
+        set { keyLockFlag.store(newValue, ordering: .relaxed) }
+    }
+
     public func seek(to seconds: Double) {
         let clamped = min(max(0, seconds), duration)
         playheadFrames.store(clamped * targetSampleRate, ordering: .relaxed)
+        markDiscontinuity()
+    }
+
+    private func markDiscontinuity() {
+        _ = discontinuityEpoch.add(1, ordering: .relaxed)
     }
 
     // MARK: - Rendering (real-time safe)
@@ -221,6 +275,9 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         boxLock.unlock()
 
         guard let box, box.frameCount > 0, playingFlag.load(ordering: .relaxed) else {
+            modeValid = false
+            rateValid = false
+            fadeRemaining = 0
             fillZero(left, frameCount: frameCount)
             fillZero(right, frameCount: frameCount)
             return
@@ -234,15 +291,122 @@ public final class LocalDeckPlayer: @unchecked Sendable {
 
         let totalFrames = box.frameCount
         let rate = rateValue.load(ordering: .relaxed)
-        var position = playheadFrames.load(ordering: .relaxed)
+        let startPosition = playheadFrames.load(ordering: .relaxed)
+        var position = startPosition
+        let keyLock = keyLockFlag.load(ordering: .relaxed)
+        let epoch = discontinuityEpoch.load(ordering: .relaxed)
 
-        var frame = 0
-        while frame < frameCount {
+        // A seek, load or unload is a real discontinuity: forget rate history and any pending fade.
+        if modeEpoch != epoch {
+            modeEpoch = epoch
+            modeValid = false
+            rateValid = false
+            varispeedLatch = false
+            steadySeconds = 0
+            fadeRemaining = 0
+        }
+
+        // Dive detection: a key-locked deck whose rate falls like a brake hands over to varispeed at the start of
+        // the dive, so the pitch glides down from where it was instead of jumping an octave at the stretcher floor.
+        if !keyLock {
+            varispeedLatch = false
+            steadySeconds = 0
+        } else if rateValid {
+            let blockSeconds = Double(frameCount) / targetSampleRate
+            let change = rate - lastRate
+            if -change / blockSeconds > Self.diveSlope || rate < TimeStretcher.minimumRate {
+                varispeedLatch = true
+                steadySeconds = 0
+            } else if abs(change) / blockSeconds < Self.steadySlope {
+                steadySeconds += blockSeconds
+            } else {
+                steadySeconds = 0
+            }
+            if varispeedLatch && rate >= TimeStretcher.minimumRate
+                && (steadySeconds >= 0.25 || (rate >= 0.9 && steadySeconds >= 0.05)) {
+                varispeedLatch = false
+            }
+        }
+        lastRate = rate
+        rateValid = true
+
+        let wantStretch = keyLock && !varispeedLatch && rate >= TimeStretcher.minimumRate
+        if !modeValid {
+            activeStretch = wantStretch
+            modeValid = true
+        } else if fadeRemaining == 0 && wantStretch != activeStretch {
+            fadeFromStretch = activeStretch
+            fadeRemaining = Self.fadeFrames
+            activeStretch = wantStretch
+        }
+
+        // Main path (the mode we are switching to, or staying in).
+        let produced: Int
+        if activeStretch {
+            if !stretcher.isPrimed || stretcher.seenEpoch != epoch {
+                stretcher.reset()
+                stretcher.seenEpoch = epoch
+            }
+            produced = stretcher.render(source: samples, sourceFrames: totalFrames, position: &position,
+                                        rate: rate, left: left, right: right, frameCount: frameCount)
+        } else {
+            produced = renderVarispeed(samples: samples, totalFrames: totalFrames, position: &position,
+                                       rate: rate, left: left, right: right, frameCount: frameCount)
+        }
+        if produced < frameCount {
             if position >= Double(totalFrames) {
                 playingFlag.store(false, ordering: .relaxed)
                 position = Double(totalFrames)
-                break
             }
+            fillZero(left + produced, frameCount: frameCount - produced)
+            fillZero(right + produced, frameCount: frameCount - produced)
+        }
+
+        // Handover: render the path we are leaving from the same playhead and cross-fade into the new one.
+        if fadeRemaining > 0 {
+            let count = min(fadeRemaining, frameCount)
+            var fadePosition = startPosition
+            let fadeProduced: Int
+            if fadeFromStretch {
+                fadeProduced = stretcher.render(source: samples, sourceFrames: totalFrames, position: &fadePosition,
+                                                rate: rate, left: fadeL, right: fadeR, frameCount: count)
+            } else {
+                fadeProduced = renderVarispeed(samples: samples, totalFrames: totalFrames, position: &fadePosition,
+                                               rate: rate, left: fadeL, right: fadeR, frameCount: count)
+            }
+            if fadeProduced < count {
+                fillZero(fadeL + fadeProduced, frameCount: count - fadeProduced)
+                fillZero(fadeR + fadeProduced, frameCount: count - fadeProduced)
+            }
+            let done = Self.fadeFrames - fadeRemaining
+            let step = 1 / Float(Self.fadeFrames)
+            var weight = Float(done + 1) * step
+            for index in 0..<count {
+                left[index] = left[index] * weight + fadeL[index] * (1 - weight)
+                right[index] = right[index] * weight + fadeR[index] * (1 - weight)
+                weight += step
+            }
+            fadeRemaining -= count
+        }
+        // Varispeed with no fade pending: drop the stretcher so key lock re-primes on the playhead next time.
+        if !activeStretch && fadeRemaining == 0 && stretcher.isPrimed { stretcher.reset() }
+
+        playheadFrames.store(position, ordering: .relaxed)
+    }
+
+    /// Linear-interpolation varispeed read. Returns frames produced; fewer than `frameCount` only at the end.
+    private func renderVarispeed(
+        samples: UnsafeMutablePointer<Float>,
+        totalFrames: Int,
+        position: inout Double,
+        rate: Double,
+        left: UnsafeMutablePointer<Float>,
+        right: UnsafeMutablePointer<Float>,
+        frameCount: Int
+    ) -> Int {
+        var frame = 0
+        while frame < frameCount {
+            if position >= Double(totalFrames) { break }
             let index = Int(position)
             let fraction = Float(position - Double(index))
             let next = min(index + 1, totalFrames - 1)
@@ -252,11 +416,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
             position += rate
             frame += 1
         }
-        if frame < frameCount {
-            fillZero(left + frame, frameCount: frameCount - frame)
-            fillZero(right + frame, frameCount: frameCount - frame)
-        }
-        playheadFrames.store(position, ordering: .relaxed)
+        return frame
     }
 
     private func fillZero(_ pointer: UnsafeMutablePointer<Float>, frameCount: Int) {

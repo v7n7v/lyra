@@ -38,6 +38,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private var hasAppliedInitialSeek = false
     /// The rate the app asked for; re-applied when the page resets it (nil = leave the page alone).
     private var desiredPlaybackRate: Double?
+    /// Key lock the app asked for (nil until it does: the element keeps WebKit's default, pitch preserved).
+    /// Survives track loads: the page swaps the media element, so it is re-applied by `reapplyKeyLockIfNeeded`.
+    private var desiredKeyLock: Bool?
+    private var lastKeyLockApply: Date = .distantPast
     private var lastPlaybackSignature = ""
     private var activityToken: NSObjectProtocol?
 
@@ -397,6 +401,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 if let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
                     self.handle(.setPlaybackRate(want))
                 }
+                self.reapplyKeyLockIfNeeded()
                 let title = (info["title"] as? String) ?? ""
                 let artist = (info["artist"] as? String) ?? ""
                 let artworkURL = info["artworkURL"] as? String
@@ -492,6 +497,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                     if let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
                         self.handle(.setPlaybackRate(want))
                     }
+                    self.reapplyKeyLockIfNeeded()
                     // Keep the page's own volume where Lyra wants it (1.0: the mixer sets the level).
                     if abs(volume - self.streamVolume) > 0.01, Date().timeIntervalSince(self.lastVolumeEnforce) > 0.5 {
                         self.lastVolumeEnforce = Date()
@@ -697,11 +703,16 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 v.addEventListener('ratechange', () => {
                   const want = window.__lyraRate;
                   if (want && Math.abs(v.playbackRate - want) > 1e-4) { v.playbackRate = want; }
+                  \(Self.keyLockAssertJS)
                 });
               }
               if (Math.abs(v.playbackRate - \(rate)) > 1e-4) { v.playbackRate = \(rate); }
             })();
             """)
+
+        case .setKeyLock(let on):
+            desiredKeyLock = on
+            applyKeyLock(on)
 
         case .setVolume(let volume):
             guard volume.isFinite else { return }
@@ -1099,6 +1110,49 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
     private func evaluate(_ script: String) {
         webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    // MARK: Key lock
+
+    /// Statement run inside a media-element event handler (where `v` is the element): re-asserts the wanted key
+    /// lock. A no-op until the app has set one (`window.__lyraKeyLock` is then not a boolean).
+    static let keyLockAssertJS = "if (typeof window.__lyraKeyLock === 'boolean') { const kl = window.__lyraKeyLock; "
+        + "if (v.preservesPitch !== kl) { v.preservesPitch = kl; } "
+        + "if ('webkitPreservesPitch' in v && v.webkitPreservesPitch !== kl) { v.webkitPreservesPitch = kl; } }"
+
+    /// Sets `preservesPitch` (and the prefixed `webkitPreservesPitch`) on the media element now, and hooks the
+    /// element's `loadstart`, `loadedmetadata`, `playing` and `ratechange` events so the wanted state survives
+    /// a new load or the page's own rate changes. Idempotent.
+    func keyLockScript(_ on: Bool) -> String {
+        """
+        (() => {
+          window.__lyraKeyLock = \(on ? "true" : "false");
+          const v = \(mediaLookupJS);
+          if (!v) return false;
+          if (!v.__lyraKeyLockHook) {
+            v.__lyraKeyLockHook = true;
+            ['loadstart', 'loadedmetadata', 'playing', 'ratechange'].forEach((name) => {
+              v.addEventListener(name, () => {
+                \(Self.keyLockAssertJS)
+              });
+            });
+          }
+          \(Self.keyLockAssertJS)
+          return true;
+        })();
+        """
+    }
+
+    private func applyKeyLock(_ on: Bool) {
+        lastKeyLockApply = Date()
+        evaluate(keyLockScript(on))
+    }
+
+    /// Called from the playback polls: the page replaces its media element on a track change, so the wanted key
+    /// lock is pushed again (at most once a second) whenever the app has asked for one.
+    private func reapplyKeyLockIfNeeded() {
+        guard let want = desiredKeyLock, Date().timeIntervalSince(lastKeyLockApply) >= 1.0 else { return }
+        applyKeyLock(want)
     }
 
     /// Copies cookies into this helper's store. Callers pass only cookies already scoped to a service
