@@ -260,7 +260,8 @@ final class AIDJSessionTests: XCTestCase {
 
         XCTAssertEqual(rig.session.phase, .playing)
         XCTAssertEqual(rig.resolver.queries.first?.title, rig.candidates[44].title)
-        XCTAssertEqual(rig.resolver.queries.count, 40, "resolving stops at about 40 found")
+        XCTAssertGreaterThanOrEqual(rig.session.poolCount, 40, "the pool keeps growing in the background to about 40")
+        XCTAssertLessThanOrEqual(rig.resolver.queries.count, 45)
         XCTAssertEqual(rig.upcomingIDs, [rig.id(1), rig.id(2), rig.id(3)], "the three best by the ranking")
         XCTAssertTrue(rig.upcoming.allSatisfy { rig.host.queue.isAutoAdded($0.id) }, "tagged as added automatically")
         XCTAssertTrue(rig.host.autopilot.isEnabled)
@@ -275,9 +276,9 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertEqual(queued.first?.features, FakeRanker.features(for: rig.candidates[0]), "features and score are logged")
         XCTAssertNotNil(queued.first?.score)
         XCTAssertEqual(rig.log.begun.count, 1)
-        // The ranker was given the planner's list of about 40, best first.
+        // The first pick comes after about a dozen songs are found (no two-minute warm-up), best first.
         let planning = try XCTUnwrap(rig.planner.nextContexts.first)
-        XCTAssertEqual(planning.ranked.count, 40)
+        XCTAssertEqual(planning.ranked.count, 12)
         XCTAssertEqual(planning.ranked.first?.candidate.videoID, rig.id(1))
         // Notes explain the picks, newest first.
         XCTAssertTrue(rig.session.notes.contains { $0.kind == .song && $0.text.contains("fits the moment") })
@@ -1169,5 +1170,93 @@ final class AIDJSessionTests: XCTestCase {
         }
         XCTAssertNil(weakHost, "the session holds its host weakly")
         XCTAssertNotNil(session)
+    }
+}
+
+
+// MARK: - Integration fixes (orchestrator)
+
+@MainActor
+final class AIDJSessionIntegrationTests: XCTestCase {
+    func testRemovedUpcomingAISongsAreReplacedOnTheNextTick() async {
+        let rig = SessionRig(count: 30)
+        defer { rig.tearDown() }
+        await rig.start()
+        XCTAssertEqual(rig.upcoming.count, 3)
+        rig.host.queue.remove(ids: Set(rig.upcoming.map(\.id)))
+        XCTAssertEqual(rig.upcoming.count, 0)
+
+        rig.clock = rig.clock.addingTimeInterval(rig.session.topUpRetrySeconds + 1)
+        rig.session.tick()
+        await rig.session.settle()
+        XCTAssertEqual(rig.upcoming.count, 3, "the hands-free lookahead is restored without a played event")
+        XCTAssertEqual(Set(rig.upcomingIDs).count, 3)
+    }
+
+    func testTopUpRetriesAreSpacedOut() async {
+        let rig = SessionRig(count: 30)
+        defer { rig.tearDown() }
+        await rig.start()
+        rig.host.queue.remove(ids: Set(rig.upcoming.map(\.id)))
+        rig.clock = rig.clock.addingTimeInterval(rig.session.topUpRetrySeconds + 1)
+        rig.session.tick()
+        await rig.session.settle()
+        let calls = rig.planner.nextContexts.count
+        rig.host.queue.remove(ids: Set(rig.upcoming.map(\.id)))
+        rig.session.tick()   // same second: inside the backoff
+        await rig.session.settle()
+        XCTAssertEqual(rig.planner.nextContexts.count, calls, "no second attempt inside the backoff")
+    }
+
+    func testAPlanThatLandsAfterASwapNeverDuplicatesAProposal() async {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        let gated = GatedPlanner()
+        rig.session.makeBudgetedBrains = { _ in (planner: gated, advisor: rig.advisor) }
+        await rig.start(.coPilot)
+        XCTAssertEqual(rig.session.proposals.count, 3)
+
+        // Remove triggers a top-up whose planner call is held while the user swaps another proposal.
+        gated.gate.arm()
+        rig.session.send(.remove, videoID: rig.id(3))
+        while !gated.gate.hasEntered { await Task.yield() }
+        rig.session.requestSwap(rig.id(2))
+        let option = rig.session.swapOptions.first
+        XCTAssertNotNil(option)
+        if let option { rig.session.chooseSwap(option.id) }
+        gated.gate.release()
+        await rig.session.settle()
+
+        let ids = rig.session.proposals.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count, "proposal IDs stay unique")
+        XCTAssertEqual(ids.count, 3)
+    }
+
+    func testStreamBeatMatchingFollowsTheIncomingGridConfidence() async {
+        let rig = SessionRig(count: 20)
+        defer { rig.tearDown() }
+        await rig.start()
+        XCTAssertEqual(rig.host.beatMatchCalls.last, false, "no known grid: no beat-matching into the stream")
+
+        let next = rig.upcoming[1]
+        var analysis = TrackAnalysis(source: .live, durationSeconds: 200)
+        analysis.grid = BeatGrid(bpm: 120, firstBeatSeconds: 0.1, downbeatPhase: 0, confidence: 0.9)
+        rig.host.analyses[next.trackID] = analysis
+        await rig.playNext()
+        XCTAssertEqual(rig.host.beatMatchCalls.last, true, "a remembered confident grid allows beat-matching")
+
+        rig.session.stop()
+        XCTAssertEqual(rig.host.beatMatchCalls.last, false, "stopping the set turns it back off")
+    }
+}
+
+/// Plans the top of the ranked list, holding at `gate` when armed (to interleave user actions with a slow model).
+@MainActor
+final class GatedPlanner: SetPlanning {
+    let gate = TestGate()
+    func initialPlan(_ context: PlanningContext) async throws -> SetPlan { SetPlan() }
+    func nextPicks(_ context: PlanningContext) async throws -> SetPlan {
+        await gate.pass()
+        return SetPlan(picks: context.ranked.prefix(context.picksWanted).map { SetPick(videoID: $0.candidate.videoID, reason: "AI") })
     }
 }

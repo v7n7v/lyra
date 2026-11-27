@@ -347,7 +347,7 @@ enum TutorialShowcase {
         private func writeSnapshot(_ key: String) {
             guard !written.contains(key) else { return }
             guard let snapshotDir else { written.insert(key); return }
-            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 && $0.contentView != nil }),
                   let view = window.contentView?.superview ?? window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                 TutorialShowcase.log("no window to capture for \(key)")

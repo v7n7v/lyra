@@ -38,6 +38,11 @@ public final class AIDJSessionController: ObservableObject {
     public var lookahead: Int = 3
     /// Songs the pool is built to before the first pick, and the most songs the ranker narrows to for the model.
     public var poolTarget: Int = 40
+    /// Songs found before the first pick; the rest of the pool keeps growing in the background, so the
+    /// first song starts after about a dozen searches instead of forty.
+    public var firstPickPool: Int = 12
+    /// Seconds between automatic top-up retries when the upcoming AI songs run short (queue edited, empty result).
+    public var topUpRetrySeconds: Double = 8
     /// Builds the planner and the advisor for a session around its token budget. nil = use `dependencies`.
     public var makeBudgetedBrains: ((AITokenBudget) -> (planner: any SetPlanning, advisor: any AIDJTransitionAdvising))?
     /// Called once when the session ends, for any reason (stop or failure).
@@ -166,12 +171,16 @@ public final class AIDJSessionController: ObservableObject {
     private var generation = 0
     private var startTask: Task<Void, Never>?
     private var planTask: Task<Void, Never>?
+    private var growTask: Task<Void, Never>?
+    private var lastTopUpAttempt: Date?
     private var replanPending = false
     private var adviceTasks: [Task<Void, Never>] = []
     private var playedObserver: AnyCancellable?
     nonisolated(unsafe) private var timer: Timer?
 
     static let maxNotes = 50
+    /// Grid confidence a streaming incoming needs before the set beat-matches into it (Autopilot's live-grid bar).
+    static let streamBeatMatchConfidence: Double = 0.75
     static let maxQueries = 90
     static let averageSongSeconds: Double = 210
     static let energyShiftStep: Double = 1.5
@@ -265,11 +274,13 @@ public final class AIDJSessionController: ObservableObject {
         generation += 1
         startTask?.cancel(); startTask = nil
         planTask?.cancel(); planTask = nil
+        growTask?.cancel(); growTask = nil
         replanPending = false
         for task in adviceTasks { task.cancel() }
         adviceTasks = []
         timer?.invalidate(); timer = nil
         playedObserver = nil
+        if isRunning || advisorAttached { host?.setBeatMatchStreams(false) }
         if advisorAttached, let host, let advisor, let current = host.autopilot.transitionAdvisor,
            (current as AnyObject) === (advisor as AnyObject) {
             host.autopilot.transitionAdvisor = nil
@@ -322,6 +333,7 @@ public final class AIDJSessionController: ObservableObject {
         setFullNoted = false
         outOfSongs = false
         replanPending = false
+        lastTopUpAttempt = nil
     }
 
     private func attachAdvisor() {
@@ -374,7 +386,8 @@ public final class AIDJSessionController: ObservableObject {
         queries = Self.uniqueQueries(queries, seen: &queriedKeys)
 
         phase = .warmingUp("Finding songs")
-        let (found, consumed) = await resolve(queries, wanted: poolTarget, progress: true, gen: gen)
+        let (found, consumed) = await resolve(queries, wanted: min(poolTarget, max(lookahead, firstPickPool)),
+                                              progress: true, gen: gen)
         if !isLive(gen) { return }
         pendingQueries = Array(queries.dropFirst(consumed))
 
@@ -401,8 +414,26 @@ public final class AIDJSessionController: ObservableObject {
             deliver(picks)
             updateTiming()
             prepareAdvice()
+            growPoolInBackground(gen: gen)
         } catch {
             // Cancelled.
+        }
+    }
+
+    /// Keeps resolving the remaining queries until the pool reaches `poolTarget` (or the list ends).
+    private func growPoolInBackground(gen: Int) {
+        growTask?.cancel()
+        growTask = Task { [weak self] in
+            while let self, self.isLive(gen), self.pool.count < self.poolTarget, !self.pendingQueries.isEmpty {
+                let need = self.poolTarget - self.pool.count
+                let batch = Array(self.pendingQueries.prefix(6))
+                self.pendingQueries.removeFirst(min(batch.count, self.pendingQueries.count))
+                let (found, consumed) = await self.resolve(batch, wanted: need, gen: gen)
+                guard self.isLive(gen) else { return }
+                // Queries the batch did not get to go back to the front for later picks.
+                if consumed < batch.count { self.pendingQueries.insert(contentsOf: batch.dropFirst(consumed), at: 0) }
+                if !found.isEmpty { await self.addToPool(found, gen: gen) }
+            }
         }
     }
 
@@ -544,6 +575,13 @@ public final class AIDJSessionController: ObservableObject {
         }
         try checkLive(gen)
 
+        // State may have changed while the planner was thinking (an approval, a swap, a removal, a played song):
+        // never hand back a song that is already proposed, queued, played or turned down.
+        let queuedNow = Set(upcomingAIItems.compactMap { itemToVideo[$0.id] })
+        let takenNow = playedVideoIDs.union(queuedNow).union(proposedVideoIDs).union(rejectedVideoIDs)
+        top.removeAll { takenNow.contains($0.candidate.videoID) }
+        if let s = surprise, takenNow.contains(s.candidate.videoID) { surprise = nil }
+
         let allowed = Set(top.map(\.candidate.videoID))
         var chosen: [SetPick] = []
         var used = Set<String>()
@@ -662,6 +700,7 @@ public final class AIDJSessionController: ObservableObject {
 
     private func topUp() async {
         let gen = generation
+        lastTopUpAttempt = now()
         guard phase == .playing, !isSetFull else { return }
         let have = isCoPilot ? proposals.count : upcomingAIItems.count
         let need = lookahead - have
@@ -764,6 +803,13 @@ public final class AIDJSessionController: ObservableObject {
         var sequence: [QueueItem] = []
         if let currentItem { sequence.append(currentItem) }
         sequence.append(contentsOf: host.queue.upcoming)
+        // Beat-match into a streaming song only when Lyra already knows its grid with confidence (remembered live
+        // analysis from an earlier play): its muted early start can then lock reliably. Otherwise the advisor's
+        // beatless kinds (echo out, cut, filter wash) carry the transition.
+        if let incoming = sequence.dropFirst().first, !incoming.source.isLocal {
+            let confidence = host.analysis(forTrackID: incoming.trackID)?.grid?.confidence ?? 0
+            host.setBeatMatchStreams(confidence >= Self.streamBeatMatchConfidence)
+        }
         for (index, pair) in zip(sequence, sequence.dropFirst()).prefix(2).enumerated() {
             let (outgoing, incoming) = pair
             guard preparedPairs.insert(outgoing.id.uuidString + incoming.id.uuidString).inserted else { continue }
@@ -834,8 +880,16 @@ public final class AIDJSessionController: ObservableObject {
     public func tick() {
         guard phase == .playing else { return }
         updateTiming()
-        _ = isSetFull
+        let full = isSetFull
         updateCountdown()
+        // Restore the lookahead when it fell short without a played event (songs removed from the queue,
+        // or a top-up that found nothing while queries remain), with a backoff so a failing resolver
+        // is not asked every second.
+        let have = isCoPilot ? proposals.count : upcomingAIItems.count
+        if planTask == nil, !full, !outOfSongs, have < lookahead,
+           now().timeIntervalSince(lastTopUpAttempt ?? .distantPast) >= topUpRetrySeconds {
+            requestTopUp()
+        }
     }
 
     // MARK: - Feedback
@@ -1055,7 +1109,11 @@ public final class AIDJSessionController: ObservableObject {
     /// Waits for the start task, the planning loop and advice preparation to finish.
     func settle() async {
         await startTask?.value
+        await growTask?.value
         while let task = planTask { await task.value }
         for task in adviceTasks { await task.value }
     }
+
+    /// Test hook: songs currently in the pool.
+    var poolCount: Int { pool.count }
 }

@@ -601,6 +601,8 @@ public final class StudioViewModel: ObservableObject {
             for (service, session) in sessionCache {
                 server(for: deck)?.send(.syncSession(service: service, cookies: session.cookies, storage: session.storage))
             }
+            // A fresh helper knows nothing about key lock (does nothing until key lock has been set).
+            reapplyKeyLockToDecks()
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
                             let playbackRate, let title, let artist, let artworkURL, let videoID, let reportedService):

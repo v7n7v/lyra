@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            size.count == 2 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 MainActor.assumeIsolated {
-                    if let window = NSApp.windows.first(where: { $0.isVisible }) {
+                    if let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 }) {
                         var frame = window.frame
                         frame.size = NSSize(width: size[0], height: size[1])
                         window.setFrame(frame, display: true)
@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var index = 0
         snapshotTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
             MainActor.assumeIsolated {
-                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 && $0.contentView != nil }),
                       let view = window.contentView?.superview ?? window.contentView,
                       let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                 view.cacheDisplay(in: view.bounds, to: rep)

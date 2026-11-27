@@ -46,6 +46,21 @@ extension StudioViewModel {
         applyKeyLock(keyLockEnabled)
     }
 
+    /// True once key lock has been set explicitly (before that, decks run on their defaults).
+    var keyLockWasSet: Bool { keyLockState.touched }
+
+    /// Back to the never-touched defaults: local decks varispeed, stream decks pitch-preserving (WebKit's
+    /// default, re-asserted explicitly because the set changed it). Used when an AI DJ set ends for someone
+    /// who never chose key lock themselves.
+    func resetKeyLockToDefaults() {
+        keyLockEnabled = false
+        for deck in DeckID.allCases {
+            engine.localPlayer(for: deck).keyLockEnabled = false
+            server(for: deck)?.send(.setKeyLock(true))
+        }
+        keyLockState.touched = false
+    }
+
     private func applyKeyLock(_ on: Bool) {
         for deck in DeckID.allCases {
             engine.localPlayer(for: deck).keyLockEnabled = on

@@ -14,18 +14,16 @@ final class AIDJAppState {
     var setIsRunning = false
     /// Key lock as it was before the set turned it on (nil = the set did not touch it).
     var keyLockBeforeSet: Bool?
+    /// Whether key lock had ever been set before the set: if not, the decks go back to their defaults
+    /// (local varispeed, streams on WebKit's pitch-preserving default) rather than to an explicit "off".
+    var keyLockWasSetBeforeSet = true
     /// The session behind the flag, so the refill pause can follow the co-pilot's "nothing queued, nothing
     /// proposed" state (the music must never go dry).
     weak var session: AIDJSessionController?
 }
 
-// INTEGRATION (required when this branch is merged with the log package, swarm/ai-b1-providers):
-// `AIDJDecisionLog` there has `beginSession(_:)` / `endSession()` with the signatures of `AIDJSessionLogging`
-// but does not adopt the protocol, and the session only frames its JSONL file through that protocol. Without
-// the conformance below no ai_sessions/*.jsonl is ever written. The placeholder log on this branch has no
-// such methods, so the line cannot compile here; add it at merge:
-//
-//     extension AIDJDecisionLog: AIDJSessionLogging {}
+// The session frames each set's JSONL file (ai_sessions/*.jsonl) through `AIDJSessionLogging`.
+extension AIDJDecisionLog: AIDJSessionLogging {}
 
 private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
 
@@ -111,9 +109,14 @@ extension StudioViewModel: AIDJHost {
         state.setIsRunning = true
         state.session = session
         if ai.keyLockDuringSets {
-            if state.keyLockBeforeSet == nil { state.keyLockBeforeSet = keyLockEnabled }
+            if state.keyLockBeforeSet == nil {
+                state.keyLockBeforeSet = keyLockEnabled
+                state.keyLockWasSetBeforeSet = keyLockWasSet
+            }
             setKeyLock(true)
         }
+        // Ge'ez titles and transliterations match better when the resolver knows the set is Ethiopian.
+        (session.dependencies.resolver as? YouTubeMusicResolver)?.isEthiopianContext = request.genre == .ethiopian
         statusMessage = "AI DJ: finding songs"
         session.start(request)
     }
@@ -131,7 +134,7 @@ extension StudioViewModel: AIDJHost {
         state.setIsRunning = false
         if let before = state.keyLockBeforeSet {
             state.keyLockBeforeSet = nil
-            setKeyLock(before)
+            if state.keyLockWasSetBeforeSet { setKeyLock(before) } else { resetKeyLockToDefaults() }
         }
         if case .failed(let message) = aiDJSession.phase {
             statusMessage = message
