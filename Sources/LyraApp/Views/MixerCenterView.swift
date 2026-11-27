@@ -273,7 +273,7 @@ public struct MixerCenterView: View {
                         .ledLegend(StudioPalette.ledBlue, isOn: true)
                 }
                 .offset(y: -1.5)
-                .frame(width: 172, height: 24)
+                .frame(width: 118, height: 24)
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -282,17 +282,58 @@ public struct MixerCenterView: View {
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: true, cornerRadius: 7)
             .help("Transition style (Autopilot and Mix now): Smart = by key, tempo and energy · Classic = smooth EQ blends · Variety = rotates techniques · Crossfade = plain fade, no beat-matching · Cut = hard cut on the one. Smart and Classic fall back to a crossfade when the tempos are too far apart or a track has no confident beat.")
 
-            HardwareSegmented(
-                selection: Binding(
-                    get: { settings.preferredLengthBeats <= 24 ? 16.0 : 32.0 },
+            // Transition length in bars (M7: 2 / 4 / 8 / 16). A keycap menu: four options do not fit the row.
+            Menu {
+                Picker("Transition length", selection: Binding(
+                    get: { DeckControlMath.snappedBlendLength(settings.preferredLengthBeats) },
                     set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
-                ),
-                options: [(value: 16.0, label: "16"), (value: 32.0, label: "32")],
-                ledColor: StudioPalette.ledBlue,
-                height: 24
-            )
-            .frame(width: 68)
-            .help("Blend length in beats (the planner may shorten it)")
+                )) {
+                    Text("2 bars (8 beats)").tag(8.0)
+                    Text("4 bars (16 beats)").tag(16.0)
+                    Text("8 bars (32 beats)").tag(32.0)
+                    Text("16 bars (64 beats)").tag(64.0)
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(DeckControlMath.blendLengthLegend(beats: settings.preferredLengthBeats))
+                    .font(.system(size: 9.5, weight: .black, design: .rounded))
+                    .tracking(0.3)
+                    .ledLegend(StudioPalette.ledBlue, isOn: true)
+                    .offset(y: -1.5)
+                    .frame(width: 56, height: 24)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: true, cornerRadius: 7)
+            .help("Transition length in bars: 2, 4, 8 or 16 (the planner may shorten it)")
+
+            // Tempo handling in a transition (M7, djay's tempo modes).
+            Menu {
+                Picker("Tempo mode", selection: Binding(
+                    get: { settings.tempoMode },
+                    set: { mode in viewModel.updateAutopilotSettings { $0.tempoMode = mode } }
+                )) {
+                    Text("Hold tempo: never change a track's tempo").tag(AutopilotTempoMode.holdNative)
+                    Text("Sync: match the next track and stay there").tag(AutopilotTempoMode.sync)
+                    Text("Sync, then glide back to its own tempo").tag(AutopilotTempoMode.syncThenGlide)
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(Self.tempoModeLegend(settings.tempoMode))
+                    .font(.system(size: 9.5, weight: .black, design: .rounded))
+                    .tracking(0.3)
+                    .ledLegend(StudioPalette.ledGreen, isOn: settings.tempoMode != .syncThenGlide, offColor: Color.white.opacity(0.88))
+                    .offset(y: -1.5)
+                    .frame(width: 52, height: 24)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: settings.tempoMode != .syncThenGlide, cornerRadius: 7)
+            .help("Tempo mode: Hold = never change a track's tempo (only tracks already at the same tempo are beat-matched) · Sync = match the next track and stay at that tempo · Glide = match, then glide the new track back to its own tempo after the transition")
 
             Menu {
                 Picker("Energy arc", selection: Binding(
@@ -344,6 +385,14 @@ public struct MixerCenterView: View {
         case .smart: return "SMART"
         case .crossfade: return "FADE"
         case .cut: return "CUT"
+        }
+    }
+
+    private static func tempoModeLegend(_ mode: AutopilotTempoMode) -> String {
+        switch mode {
+        case .holdNative: return "HOLD"
+        case .sync: return "SYNC"
+        case .syncThenGlide: return "GLIDE"
         }
     }
 

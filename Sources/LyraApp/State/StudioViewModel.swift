@@ -65,6 +65,8 @@ public struct DeckUIState: Equatable {
     /// The user's exact tempo for the loaded track (M7 BPM nudge / whole number); wins over the
     /// corrected analysis but not over a tapped tempo.
     public var bpmOverride: Double? = nil
+    /// The user's mix-in / mix-out points for the loaded track (M7), nil when none.
+    public var songRange: SongRange? = nil
 
     public var displayBPM: Double {
         manualBPM ?? bpmOverride ?? ((track?.detectedBPM ?? (meter.estimatedBPM > 0 ? meter.estimatedBPM : 124.0)) * tempoMultiplier)
@@ -93,6 +95,7 @@ public struct DeckUIState: Equatable {
             && lhs.learnedWaveform == rhs.learnedWaveform
             && lhs.tempoMultiplier == rhs.tempoMultiplier
             && lhs.bpmOverride == rhs.bpmOverride
+            && lhs.songRange == rhs.songRange
             && lhs.hotCues == rhs.hotCues
             && lhs.manualBPM == rhs.manualBPM
             && lhs.isAgentConnected == rhs.isAgentConnected
@@ -683,6 +686,8 @@ public final class StudioViewModel: ObservableObject {
         applyTempoMultiplierMemory(deck: deck, trackID: trackID)
         let override = cueStore.bpmOverride(for: trackID)
         modifyDeck(deck) { $0.bpmOverride = override }   // M7: reset or restore on every load
+        let range = cueStore.songRange(for: trackID)
+        modifyDeck(deck) { $0.songRange = range }        // M7 mix points: the same
         guard let memory = cueStore.memory(for: trackID) else { return }
         modifyDeck(deck) { state in
             state.hotCues = memory.hotCues
@@ -826,7 +831,8 @@ public final class StudioViewModel: ObservableObject {
         }
     }
 
-    /// 1-click tempo sync matching `deck` effective BPM to the opposite deck.
+    /// 1-click tempo sync matching `deck` effective BPM to the opposite deck. With the Tempo + beat sync mode
+    /// (or Auto on two local files) it also moves the deck so its beats land on the other deck's (M7).
     public func syncTempo(_ deck: DeckID) {
         let otherDeck: DeckID = deck == .a ? .b : .a
         let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
@@ -835,7 +841,8 @@ public final class StudioViewModel: ObservableObject {
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = newRate
         setPlaybackRate(deck, rate: newRate)
-        statusMessage = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
+        let synced = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
+        statusMessage = synced + alignBeatsAfterTempoSync(deck)
     }
 
     /// Momentary pitch-bend nudge (`±deltaRate` while held, `0` on release).

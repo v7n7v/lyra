@@ -30,6 +30,9 @@ public struct WaveformStageView: View {
     public var telemetry: TelemetryStore?
     public var learnedOverviewA: [WaveformSlice]?
     public var learnedOverviewB: [WaveformSlice]?
+    /// The user's mix points per deck (M7), drawn as static IN / OUT ticks on the overview.
+    public var songRangeA: SongRange?
+    public var songRangeB: SongRange?
 
     public init(
         deckAName: String, deckBName: String,
@@ -43,7 +46,9 @@ public struct WaveformStageView: View {
         expandedMode: Bool = false,
         telemetry: TelemetryStore? = nil,
         learnedOverviewA: [WaveformSlice]? = nil,
-        learnedOverviewB: [WaveformSlice]? = nil
+        learnedOverviewB: [WaveformSlice]? = nil,
+        songRangeA: SongRange? = nil,
+        songRangeB: SongRange? = nil
     ) {
         self.deckAName = deckAName
         self.deckBName = deckBName
@@ -69,6 +74,8 @@ public struct WaveformStageView: View {
         self.telemetry = telemetry
         self.learnedOverviewA = learnedOverviewA
         self.learnedOverviewB = learnedOverviewB
+        self.songRangeA = songRangeA
+        self.songRangeB = songRangeB
     }
 
     public var body: some View {
@@ -84,6 +91,7 @@ public struct WaveformStageView: View {
                 duration: durationA,
                 isPlaying: isPlayingA,
                 hotCues: hotCuesA,
+                songRange: songRangeA,
                 isTapActive: isTapActiveA,
                 lowColor: theme.deckASecondary,
                 midColor: theme.deckA,
@@ -106,6 +114,7 @@ public struct WaveformStageView: View {
                 duration: durationB,
                 isPlaying: isPlayingB,
                 hotCues: hotCuesB,
+                songRange: songRangeB,
                 isTapActive: isTapActiveB,
                 lowColor: theme.deckBSecondary,
                 midColor: theme.deckB,
@@ -134,6 +143,7 @@ private struct DeckWaveformLane: View {
     var duration: Double
     var isPlaying: Bool
     var hotCues: [Int: HotCue]
+    var songRange: SongRange? = nil
     var isTapActive: Bool
     var lowColor: Color
     var midColor: Color
@@ -254,6 +264,14 @@ private struct DeckWaveformLane: View {
                         HotCuePin(cue: cue)
                             .position(x: width * CGFloat(min(max(cue.positionSeconds / effectiveDuration, 0), 1)), y: 5.5)
                     }
+                }
+                if let mixIn = songRange?.mixInSeconds,
+                   let f = DeckControlMath.fraction(ofSeconds: mixIn, duration: effectiveDuration) {
+                    MixPointTick(label: "IN", color: midColor, x: width * CGFloat(f), height: proxy.size.height, labelOnRight: true)
+                }
+                if let mixOut = songRange?.mixOutSeconds,
+                   let f = DeckControlMath.fraction(ofSeconds: mixOut, duration: effectiveDuration) {
+                    MixPointTick(label: "OUT", color: midColor, x: width * CGFloat(f), height: proxy.size.height, labelOnRight: false)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -1023,6 +1041,35 @@ private final class SmoothScrubberNSView: NSView {
         playedLayer.frame = CGRect(x: 0, y: 0, width: playedW, height: h)
         playheadLayer.position = CGPoint(x: max(0, min(w - 2, playedW)), y: 0)
         CATransaction.commit()
+    }
+}
+
+/// A static mix-in / mix-out tick on the overview scrubber (M7): a thin line in the deck colour with a tiny
+/// legend at the bottom edge. It never redraws per frame: it only moves when the points are edited.
+private struct MixPointTick: View {
+    var label: String
+    var color: Color
+    var x: CGFloat
+    var height: CGFloat
+    var labelOnRight: Bool
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(color)
+                .frame(width: 1.5, height: height)
+                .shadow(color: color.opacity(0.7), radius: 1.5)
+                .position(x: x, y: height / 2)
+            Text(label)
+                .font(.system(size: 5, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .fixedSize()
+                .padding(.horizontal, 2)
+                .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 1.5, style: .continuous))
+                .position(x: labelOnRight ? x + 7 : x - 9, y: height - 4)
+        }
+        .allowsHitTesting(false)
+        .accessibilityLabel(label == "IN" ? "Mix-in point" : "Mix-out point")
     }
 }
 
