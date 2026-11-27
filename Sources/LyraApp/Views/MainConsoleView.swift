@@ -191,6 +191,9 @@ public struct MainConsoleView: View {
             .help("Studio Settings (Cmd+,)")
             .tutorialAnchor(.settingsButton)
 
+            // AI DJ (M8): flat, icon-only; its popover hangs off the button, so the layout never changes.
+            AIDJTopBarButton(viewModel: viewModel)
+
             // Learn Lyra: flat, icon-only, so it costs 26 pt and fits at every width.
             FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
                 TutorialEntry.openPicker(viewModel)

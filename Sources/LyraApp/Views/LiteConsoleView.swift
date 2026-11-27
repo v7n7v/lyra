@@ -140,6 +140,8 @@ public struct LiteConsoleView: View {
             .help("Studio Settings (Cmd+,)")
             .tutorialAnchor(.settingsButton)
 
+            AIDJTopBarButton(viewModel: viewModel)
+
             FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
                 TutorialEntry.openPicker(viewModel)
             }

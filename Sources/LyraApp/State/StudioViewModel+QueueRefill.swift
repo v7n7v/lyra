@@ -53,6 +53,7 @@ extension StudioViewModel {
     /// running set going, it does not start music by itself.
     func refillQueueIfNeeded() {
         guard autopilotIsEnabled else { return }
+        guard !aiDJSetIsRunning else { return }   // an AI DJ set tops up its own queue (M8)
         let state = queueAutomation
         let playedCount = queue.playedIDs.count
         let upcomingCount = queue.upcoming.count
