@@ -63,12 +63,24 @@ public final class AnalysisService: AutopilotAnalysisProviding {
 
     // MARK: - AutopilotAnalysisProviding
 
+    /// Every read below returns the analysis with the user's half/double-time correction applied
+    /// (M1, `CueStore.tempoMultiplier`). The STORED analysis and everything compared with it (live
+    /// confidence, contradiction, hysteresis) stays raw; only the value handed out is scaled.
+    private func corrected(_ analysis: TrackAnalysis?, for item: QueueItem) -> TrackAnalysis? {
+        analysis?.applyingTempoMultiplier(cueStore.tempoMultiplier(for: item.trackID))
+    }
+
     public func cachedAnalysis(for item: QueueItem) -> TrackAnalysis? {
-        storedAnalysis(trackID: item.trackID)
+        corrected(storedAnalysis(trackID: item.trackID), for: item)
     }
 
     public func analyze(_ item: QueueItem) async -> TrackAnalysis? {
-        if let cached = cachedAnalysis(for: item) { return cached }
+        corrected(await analyzeRaw(item), for: item)
+    }
+
+    /// Raw (uncorrected) analysis: the stored one, or a fresh decode shared by concurrent callers.
+    private func analyzeRaw(_ item: QueueItem) async -> TrackAnalysis? {
+        if let cached = storedAnalysis(trackID: item.trackID) { return cached }
         guard case .local(let path) = item.source else { return nil }
         let trackID = item.trackID
         if let running = inFlight[trackID] { return await running.value }
@@ -102,7 +114,13 @@ public final class AnalysisService: AutopilotAnalysisProviding {
     }
 
     public func liveAnalysis(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? {
-        let cached = cachedAnalysis(for: item)
+        corrected(rawLiveAnalysis(for: item, on: deck), for: item)
+    }
+
+    /// Live merge on RAW values: the tracker measures the audible tempo (never scaled), and the stored
+    /// grid it is compared with is raw too. The result is stored raw.
+    private func rawLiveAnalysis(for item: QueueItem, on deck: DeckID) -> TrackAnalysis? {
+        let cached = storedAnalysis(trackID: item.trackID)
         guard let estimate = liveEstimateSource(deck),
               let position = trackPositionProvider?(deck),
               let grid = liveGrid(from: estimate, deck: deck, trackSeconds: position) else { return cached }

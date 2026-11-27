@@ -445,7 +445,7 @@ public struct DeckView: View {
     private var bpmAndTempoStrip: some View {
         VStack(alignment: .leading, spacing: 5) {
             // Row 1: Tightly grouped BPM + TAP + SYNC + momentary Pitch-Bend nudge buttons
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
                         .font(.system(size: isCompact ? 14 : 16, weight: .bold, design: .monospaced))
@@ -460,6 +460,8 @@ public struct DeckView: View {
                 .padding(.vertical, 4)
                 .frame(height: 30)
                 .hardwarePill(tint: nil, interactive: false)
+
+                tempoFixKeys
 
                 Button { viewModel.tapBPM(deck) } label: {
                     Text("TAP")
@@ -523,6 +525,35 @@ public struct DeckView: View {
             )
             .frame(height: 10)
         }
+    }
+
+    /// M1: half/double-time fix. A correction, so the lit key means "the detected tempo is being scaled";
+    /// pressing it again (or the other key) returns to the detected tempo. Remembered per track.
+    private var tempoFixKeys: some View {
+        let keyWidth: CGFloat = isCompact ? 22 : 24
+        let hasTrack = state.track != nil
+        return HStack(spacing: 2) {
+            tempoFixKey(title: "÷2", doubling: false, isOn: state.tempoMultiplier == 0.5, width: keyWidth,
+                        help: "Tempo detected at double speed: halve it (remembered for this track)")
+            tempoFixKey(title: "×2", doubling: true, isOn: state.tempoMultiplier == 2, width: keyWidth,
+                        help: "Tempo detected at half speed: double it (remembered for this track)")
+        }
+        .opacity(hasTrack ? 1 : 0.45)
+        .disabled(!hasTrack)
+    }
+
+    private func tempoFixKey(title: String, doubling: Bool, isOn: Bool, width: CGFloat, help: String) -> some View {
+        Button { viewModel.toggleTempoCorrection(deck, doubling: doubling) } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: .black, design: .rounded))
+                .ledLegend(StudioPalette.ledAmber, isOn: isOn, offColor: Color.white.opacity(0.88))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(width: width, height: 30)
+        }
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: isOn, cornerRadius: 8)
+        .help(isOn ? "Back to the detected tempo" : help)
     }
 
     private func pitchBendButton(symbol: String, direction: Int, deltaRate: Double, helpText: String) -> some View {
