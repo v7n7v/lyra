@@ -94,7 +94,7 @@ Lyra already has some of what the research recommends:
 | M5 | Never-dry queue (continue from source playlist or library) | M | – |
 | M6 | Silence trim and live loudness for streams | M | – |
 | M7 | Advanced controls: sync mode, tempo mode, song range, BPM nudge | M | M1 |
-| M8 | Phase C: key lock (WP7), then AI DJ set builder (WP8, prep-style, no voice) | L | M4, M5 |
+| M8 | Phase C: key lock (WP7), then AI DJ set builder (WP8, no voice). Expanded into docs/plans/ai-dj-plan.md | L | M4, M5 |
 | M9 | Guest requests by QR code, with a security review | M | M5 |
 
 M1–M6 touch separate files and suit one Sonnet swarm round, with me reviewing as before. M7–M9 follow.
