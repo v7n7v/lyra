@@ -26,7 +26,7 @@ public struct MainConsoleView: View {
                 )
 
                 VStack(spacing: 10) {
-                    topBar
+                    topBar(isNarrow: proxy.size.width < 1480)
                         .layoutPriority(2)
 
                     // Short windows drop the waveform strip (like Compact mode) so the
@@ -65,43 +65,20 @@ public struct MainConsoleView: View {
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
 
                 if viewModel.showFullLibrarySheet {
-                    fullLibraryOverlay(in: proxy.size)
+                    FullLibraryOverlay(viewModel: viewModel, size: proxy.size)
                 }
             }
         }
         .frame(minWidth: 1320, minHeight: 840)
-        .background(shortcutButtons)
+        .background(ConsoleShortcutButtons(viewModel: viewModel))
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
     }
 
-    // MARK: - Full-Height YT Music Sign-In & Crate Sheet
-
-    private func fullLibraryOverlay(in size: CGSize) -> some View {
-        let sheetWidth = max(960, size.width * 0.92)
-        let sheetHeight = min(size.height - 28, max(640, size.height * 0.88))
-
-        return ZStack {
-            Color.black.opacity(0.55)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                        viewModel.showFullLibrarySheet = false
-                    }
-                }
-
-            LibraryDrawerView(viewModel: viewModel, isFullOverlay: true)
-                .frame(width: sheetWidth, height: sheetHeight)
-                .shadow(color: .black.opacity(0.45), radius: 28, y: 8)
-                .transition(.scale(scale: 0.97).combined(with: .opacity))
-        }
-        .zIndex(50)
-    }
-
     // MARK: - Top Bar (50pt tall)
 
-    private var topBar: some View {
+    private func topBar(isNarrow: Bool) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 9) {
                 LyraMark(size: 26)
@@ -121,6 +98,7 @@ public struct MainConsoleView: View {
                     .padding(.horizontal, 12)
                     .frame(height: 28)
                     .hardwarePill(tint: theme.fxAccent.opacity(0.24), interactive: false)
+                    .layoutPriority(-1)
             } else {
                 Text(viewModel.statusMessage)
                     .font(.system(size: 12, weight: .medium))
@@ -129,11 +107,16 @@ public struct MainConsoleView: View {
                     .padding(.horizontal, 11)
                     .frame(height: 28)
                     .hardwarePill(tint: nil, interactive: false)
+                    .layoutPriority(-1)
             }
 
             Spacer(minLength: 10)
 
-            masterSection
+            // Mode switch (M2). Switching never touches playback.
+            InterfaceModeSwitch(viewModel: viewModel)
+                .frame(width: isNarrow ? 132 : 150)
+
+            MasterVolumeSection(viewModel: viewModel)
 
             Button {
                 viewModel.selectedLibraryTab = .youtubeMusic
@@ -154,15 +137,23 @@ public struct MainConsoleView: View {
             TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
 
             Button { showRouting.toggle() } label: {
-                Label("Routing", systemImage: "slider.horizontal.3")
-                    .lineLimit(1)
-                    .fixedSize()
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
+                Group {
+                    if isNarrow {
+                        Image(systemName: "slider.horizontal.3")
+                            .frame(width: 24)
+                    } else {
+                        Label("Routing", systemImage: "slider.horizontal.3")
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 12)
+                .frame(height: 36)
             }
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: showRouting, cornerRadius: 11)
+            .help("Audio routing: master and headphone outputs")
             .popover(isPresented: $showRouting, arrowEdge: .top) {
                 AudioRoutingPopover(viewModel: viewModel)
             }
@@ -178,18 +169,26 @@ public struct MainConsoleView: View {
                     viewModel.isCompactMode.toggle()
                 }
             } label: {
-                Label(
-                    viewModel.isCompactMode ? "Full" : "Compact",
-                    systemImage: viewModel.isCompactMode ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
-                )
-                .lineLimit(1)
-                .fixedSize()
+                Group {
+                    if isNarrow {
+                        Image(systemName: viewModel.isCompactMode ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                            .frame(width: 24)
+                    } else {
+                        Label(
+                            viewModel.isCompactMode ? "Full" : "Compact",
+                            systemImage: viewModel.isCompactMode ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
+                        )
+                        .lineLimit(1)
+                        .fixedSize()
+                    }
+                }
                 .font(.system(size: 13, weight: .semibold))
                 .padding(.horizontal, 12)
                 .frame(height: 36)
             }
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: viewModel.isCompactMode, cornerRadius: 11)
+            .help(viewModel.isCompactMode ? "Full layout" : "Compact layout for small screens")
 
             Button {
                 viewModel.showSettings = true
@@ -207,101 +206,6 @@ public struct MainConsoleView: View {
         .hardwarePanel(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
     }
 
-    // MARK: - Master section (meter + master volume)
-
-    private var masterSection: some View {
-        let volume = viewModel.masterParams.masterVolume
-        return HStack(spacing: 10) {
-            TopBarVUMeterHost(telemetry: viewModel.telemetry, accentColor: theme.deckA)
-            Text("MASTER")
-                .font(.system(size: 9.5, weight: .bold))
-                .tracking(0.9)
-                .foregroundStyle(.white.opacity(0.6))
-                .lineLimit(1)
-                .fixedSize()
-            HardwareLinearFader(
-                orientation: .horizontal,
-                value: volume,
-                range: 0...1.25,
-                defaultValue: 0.9,
-                enableCenterDetent: false
-            ) { newValue, isFinal in
-                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.masterVolume = newValue }
-            }
-            .frame(width: 132, height: 30)
-            .help("Master volume (double-click resets to 90%)")
-            Text("\(Int((volume * 100).rounded()))%")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(volume > 1.0 ? StudioPalette.ledAmber : Color.white.opacity(0.85))
-                .frame(width: 38, alignment: .trailing)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 12)
-        .frame(height: 38)
-        .hardwarePill(tint: nil, interactive: false)
-    }
-
-    // MARK: - Keyboard shortcuts (hidden buttons; text fields / WebView keep their keys)
-
-    private static var isTypingInTextInput: Bool {
-        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-        if responder is NSTextView { return true }
-        let className = NSStringFromClass(type(of: responder))
-        return className.contains("WKWebView") || className.contains("WKContentView")
-    }
-
-    private var shortcutButtons: some View {
-        Group {
-            if !viewModel.showFullLibrarySheet {
-                Button("") {
-                    guard !Self.isTypingInTextInput else { return }
-                    viewModel.togglePlayPause(.a)
-                }
-                .keyboardShortcut(" ", modifiers: [])
-                Button("") {
-                    guard !Self.isTypingInTextInput else { return }
-                    viewModel.togglePlayPause(.b)
-                }
-                .keyboardShortcut(" ", modifiers: [.shift])
-                Button("") {
-                    guard !Self.isTypingInTextInput else { return }
-                    viewModel.nudgeCrossfader(delta: -0.08)
-                }
-                .keyboardShortcut("[", modifiers: [])
-                Button("") {
-                    guard !Self.isTypingInTextInput else { return }
-                    viewModel.nudgeCrossfader(delta: 0.08)
-                }
-                .keyboardShortcut("]", modifiers: [])
-            }
-            Button("") { viewModel.toggleRecording() }
-                .keyboardShortcut("r", modifiers: [.command])
-            Button("") {
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                    viewModel.isLibraryExpanded.toggle()
-                }
-            }
-            .keyboardShortcut("l", modifiers: [.command])
-            Button("") { viewModel.triggerSmartAutoTransition() }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
-            Button("") {
-                if viewModel.showFullLibrarySheet {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                        viewModel.showFullLibrarySheet = false
-                    }
-                }
-            }
-            .keyboardShortcut(.escape, modifiers: [])
-            Button("") {
-                viewModel.showSettings.toggle()
-            }
-            .keyboardShortcut(",", modifiers: [.command])
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
-    }
-
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "00:00" }
         return String(format: "%02d:%02d", Int(seconds) / 60, Int(seconds) % 60)
@@ -309,7 +213,7 @@ public struct MainConsoleView: View {
 }
 
 @MainActor
-private struct AmbientBackdropHost: View {
+struct AmbientBackdropHost: View {
     let telemetry: TelemetryStore
     var crossfader: Float
     var isPlayingA: Bool
@@ -329,7 +233,7 @@ private struct AmbientBackdropHost: View {
 }
 
 @MainActor
-private struct TopBarVUMeterHost: View {
+struct TopBarVUMeterHost: View {
     let telemetry: TelemetryStore
     var accentColor: Color
 
@@ -347,7 +251,7 @@ private struct TopBarVUMeterHost: View {
 }
 
 @MainActor
-private struct TopBarCastButtonHost: View {
+struct TopBarCastButtonHost: View {
     @ObservedObject var viewModel: StudioViewModel
     @ObservedObject var castManager: GoogleCastManager
     @State private var showCast = false
@@ -438,5 +342,150 @@ private struct WaveformStageHost: View {
             learnedOverviewA: viewModel.deckA.learnedWaveform,
             learnedOverviewB: viewModel.deckB.learnedWaveform
         )
+    }
+}
+
+// MARK: - Shared console pieces (used by the Advanced and Lite consoles)
+
+/// Master meter + master volume pill for the top bar.
+@MainActor
+struct MasterVolumeSection: View {
+    @ObservedObject var viewModel: StudioViewModel
+
+    var body: some View {
+        let volume = viewModel.masterParams.masterVolume
+        HStack(spacing: 10) {
+            TopBarVUMeterHost(telemetry: viewModel.telemetry, accentColor: viewModel.colorTheme.deckA)
+            Text("MASTER")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.9)
+                .foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
+                .fixedSize()
+            HardwareLinearFader(
+                orientation: .horizontal,
+                value: volume,
+                range: 0...1.25,
+                defaultValue: 0.9,
+                enableCenterDetent: false
+            ) { newValue, isFinal in
+                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.masterVolume = newValue }
+            }
+            .frame(width: 132, height: 30)
+            .help("Master volume (double-click resets to 90%)")
+            Text("\(Int((volume * 100).rounded()))%")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(volume > 1.0 ? StudioPalette.ledAmber : Color.white.opacity(0.85))
+                .frame(width: 38, alignment: .trailing)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(height: 38)
+        .hardwarePill(tint: nil, interactive: false)
+    }
+}
+
+/// The full-height library crate sheet (dimmed scrim + the drawer), shared by both consoles.
+@MainActor
+struct FullLibraryOverlay: View {
+    @ObservedObject var viewModel: StudioViewModel
+    var size: CGSize
+
+    var body: some View {
+        let sheetWidth = max(960, size.width * 0.92)
+        let sheetHeight = min(size.height - 28, max(640, size.height * 0.88))
+
+        ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                        viewModel.showFullLibrarySheet = false
+                    }
+                }
+
+            LibraryDrawerView(viewModel: viewModel, isFullOverlay: true)
+                .frame(width: sheetWidth, height: sheetHeight)
+                .shadow(color: .black.opacity(0.45), radius: 28, y: 8)
+                .transition(.scale(scale: 0.97).combined(with: .opacity))
+        }
+        .zIndex(50)
+    }
+}
+
+/// Hidden keyboard-shortcut buttons shared by both consoles (text fields / web views keep their keys).
+/// Every action goes through `isActionAllowed`, so in Lite an action with no visible control stays disabled.
+@MainActor
+struct ConsoleShortcutButtons: View {
+    @ObservedObject var viewModel: StudioViewModel
+
+    static var isTypingInTextInput: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        if responder is NSTextView { return true }
+        let className = NSStringFromClass(type(of: responder))
+        return className.contains("WKWebView") || className.contains("WKContentView")
+    }
+
+    var body: some View {
+        // The first-launch choice owns the keyboard until the user picks a mode.
+        let locked = viewModel.needsInterfaceModeChoice
+        Group {
+            if !viewModel.showFullLibrarySheet && !locked {
+                Button("") {
+                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.playPause) else { return }
+                    viewModel.togglePlayPause(.a)
+                }
+                .keyboardShortcut(" ", modifiers: [])
+                Button("") {
+                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.playPause) else { return }
+                    viewModel.togglePlayPause(.b)
+                }
+                .keyboardShortcut(" ", modifiers: [.shift])
+                Button("") {
+                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.crossfaderNudge) else { return }
+                    viewModel.nudgeCrossfader(delta: -0.08)
+                }
+                .keyboardShortcut("[", modifiers: [])
+                Button("") {
+                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.crossfaderNudge) else { return }
+                    viewModel.nudgeCrossfader(delta: 0.08)
+                }
+                .keyboardShortcut("]", modifiers: [])
+            }
+            if !locked {
+                Button("") {
+                    guard viewModel.isActionAllowed(.recording) else { return }
+                    viewModel.toggleRecording()
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                Button("") {
+                    guard viewModel.isActionAllowed(.library) else { return }
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        viewModel.isLibraryExpanded.toggle()
+                    }
+                }
+                .keyboardShortcut("l", modifiers: [.command])
+                Button("") {
+                    guard viewModel.isActionAllowed(.mixNow) else { return }
+                    viewModel.mixNow()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                Button("") {
+                    if viewModel.showFullLibrarySheet {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                            viewModel.showFullLibrarySheet = false
+                        }
+                    }
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+                Button("") {
+                    viewModel.showSettings.toggle()
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+            }
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
     }
 }

@@ -3,8 +3,8 @@ import LyraCore
 import LyraDSP
 
 private enum StudioSettingsTab: String, CaseIterable, Identifiable {
-    case playback = "Playback & Cue"
-    case autoMix = "Auto-Mix Curve"
+    case general = "General"
+    case autopilot = "Autopilot"
     case fxBank = "20-FX Studio Bank"
 
     var id: String { rawValue }
@@ -16,7 +16,7 @@ public struct StudioSettingsView: View {
     @ObservedObject public var viewModel: StudioViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedTab: StudioSettingsTab = .playback
+    @State private var selectedTab: StudioSettingsTab = .general
     @State private var selectedSlotIndex: Int = 0
 
     public init(viewModel: StudioViewModel) {
@@ -40,8 +40,8 @@ public struct StudioSettingsView: View {
 
             Group {
                 switch selectedTab {
-                case .playback: playbackTab
-                case .autoMix: autoMixTab
+                case .general: generalTab
+                case .autopilot: autopilotTab
                 case .fxBank: fxBankTab
                 }
             }
@@ -80,10 +80,34 @@ public struct StudioSettingsView: View {
         }
     }
 
-    // MARK: - Tab 1: Playback & Cue
+    // MARK: - Tab 1: General (interface mode, playback and cue)
 
-    private var playbackTab: some View {
+    private var generalTab: some View {
+        ScrollView {
+            generalContent
+                .padding(.trailing, 4)
+        }
+        .scrollIndicators(.automatic)
+    }
+
+    private var generalContent: some View {
         VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Interface")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Lite: put on music and Lyra mixes it. Advanced: the full console with decks, EQ, FX and cues. Switching never stops the music.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                InterfaceModeSwitch(viewModel: viewModel, height: 30)
+                    .frame(width: 176)
+            }
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -162,101 +186,53 @@ public struct StudioSettingsView: View {
             .toggleStyle(.switch)
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+        }
+    }
+
+    // MARK: - Tab 2: Autopilot
+
+    private var autopilotTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle(isOn: Binding(
+                get: { settings.autopilot.continueWhenQueueEnds },
+                set: { on in viewModel.updateAutopilotSettings { $0.continueWhenQueueEnds = on } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep playing when the queue ends")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("When the queue runs out, Autopilot carries on from what you played and your library instead of stopping.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            Toggle(isOn: Binding(
+                get: { settings.autopilot.skipSilence },
+                set: { on in viewModel.updateAutopilotSettings { $0.skipSilence = on } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Skip silence and mix out of dead air")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Autopilot ignores silent starts and ends of tracks when it picks where to mix.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            Text("Transition style, blend length and energy arc are on the mixer (Advanced) and in the Lite Autopilot panel.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
 
             Spacer()
-        }
-    }
-
-    // MARK: - Tab 2: Auto-Mix Curve
-
-    private var autoMixTab: some View {
-        VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("3-Phase Crossfader Trajectory")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Spacer()
-                    Text(String(format: "%.1fs total", settings.totalAutoMixSeconds))
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .hardwarePill(tint: theme.fxAccent.opacity(0.22), interactive: false)
-                }
-
-                AutoMixCurveCanvas(
-                    fadeIn: settings.autoMixFadeInSeconds,
-                    hold: settings.autoMixCenterHoldSeconds,
-                    fadeOut: settings.autoMixFadeOutSeconds,
-                    deckAColor: theme.deckA,
-                    deckBColor: theme.deckB
-                )
-                .frame(height: 112)
-            }
-            .padding(12)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            VStack(spacing: 10) {
-                curveSlider(
-                    title: "Fade Into Center",
-                    value: Binding(
-                        get: { settings.autoMixFadeInSeconds },
-                        set: { val in viewModel.updateSettings { $0.autoMixFadeInSeconds = val } }
-                    ),
-                    range: 1.0...12.0
-                )
-                curveSlider(
-                    title: "Hold in Middle",
-                    value: Binding(
-                        get: { settings.autoMixCenterHoldSeconds },
-                        set: { val in viewModel.updateSettings { $0.autoMixCenterHoldSeconds = val } }
-                    ),
-                    range: 0.0...6.0
-                )
-                curveSlider(
-                    title: "Fade to Next Deck",
-                    value: Binding(
-                        get: { settings.autoMixFadeOutSeconds },
-                        set: { val in viewModel.updateSettings { $0.autoMixFadeOutSeconds = val } }
-                    ),
-                    range: 1.0...12.0
-                )
-            }
-            .padding(12)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            HStack(spacing: 14) {
-                Toggle("Progressive Bass Swap", isOn: Binding(
-                    get: { settings.autoMixBassSwap },
-                    set: { val in viewModel.updateSettings { $0.autoMixBassSwap = val } }
-                ))
-                Toggle("Echo-Out Tail on Exit", isOn: Binding(
-                    get: { settings.autoMixEchoTail },
-                    set: { val in viewModel.updateSettings { $0.autoMixEchoTail = val } }
-                ))
-                Toggle("Auto-Pause Outgoing Deck", isOn: Binding(
-                    get: { settings.autoMixAutoPauseOutgoing },
-                    set: { val in viewModel.updateSettings { $0.autoMixAutoPauseOutgoing = val } }
-                ))
-            }
-            .toggleStyle(.checkbox)
-            .font(.system(size: 11.5, weight: .medium))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity)
-            .hardwarePanel(tint: nil, cornerRadius: 14, glowIntensity: 0.04)
-        }
-    }
-
-    private func curveSlider(title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 12) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 132, alignment: .leading)
-            Slider(value: value, in: range, step: 0.5)
-                .tint(theme.fxAccent)
-            Text(String(format: "%.1fs", value.wrappedValue))
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .frame(width: 48, alignment: .trailing)
         }
     }
 
@@ -361,89 +337,5 @@ public struct StudioSettingsView: View {
     private static func formatMMSS(_ seconds: Double) -> String {
         let total = max(0, Int(seconds.rounded()))
         return String(format: "%02d:%02d", total / 60, total % 60)
-    }
-}
-
-/// Live 3-phase Auto-Mix crossfader trajectory visualizer (`Fade In → Center Hold → Fade Out`).
-@MainActor
-private struct AutoMixCurveCanvas: View {
-    var fadeIn: Double
-    var hold: Double
-    var fadeOut: Double
-    var deckAColor: Color
-    var deckBColor: Color
-
-    var body: some View {
-        Canvas { context, size in
-            let total = max(0.1, fadeIn + hold + fadeOut)
-            let padX: CGFloat = 14
-            let padY: CGFloat = 14
-            let w = max(1, size.width - padX * 2)
-            let h = max(1, size.height - padY * 2)
-
-            let x1 = padX + w * CGFloat(fadeIn / total)
-            let x2 = padX + w * CGFloat((fadeIn + hold) / total)
-            let x3 = padX + w
-            let topY = padY
-            let midY = padY + h * 0.5
-            let botY = padY + h
-
-            // Center hold plateau shaded region
-            let holdRect = CGRect(x: x1, y: topY, width: max(2, x2 - x1), height: h)
-            context.fill(Path(roundedRect: holdRect, cornerRadius: 4), with: .color(Color.white.opacity(0.08)))
-
-            // Center 50/50 dashed reference line
-            var centerLine = Path()
-            centerLine.move(to: CGPoint(x: padX, y: midY))
-            centerLine.addLine(to: CGPoint(x: x3, y: midY))
-            context.stroke(centerLine, with: .color(.white.opacity(0.18)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-
-            // Outgoing Deck A curve (1.0 -> 0.5 -> hold -> 0.0)
-            var pathA = Path()
-            pathA.move(to: CGPoint(x: padX, y: topY))
-            pathA.addCurve(
-                to: CGPoint(x: x1, y: midY),
-                control1: CGPoint(x: padX + (x1 - padX) * 0.45, y: topY),
-                control2: CGPoint(x: padX + (x1 - padX) * 0.55, y: midY)
-            )
-            pathA.addLine(to: CGPoint(x: x2, y: midY))
-            pathA.addCurve(
-                to: CGPoint(x: x3, y: botY),
-                control1: CGPoint(x: x2 + (x3 - x2) * 0.45, y: midY),
-                control2: CGPoint(x: x2 + (x3 - x2) * 0.55, y: botY)
-            )
-            context.stroke(pathA, with: .color(deckAColor), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-
-            // Incoming Deck B curve (0.0 -> 0.5 -> hold -> 1.0)
-            var pathB = Path()
-            pathB.move(to: CGPoint(x: padX, y: botY))
-            pathB.addCurve(
-                to: CGPoint(x: x1, y: midY),
-                control1: CGPoint(x: padX + (x1 - padX) * 0.45, y: botY),
-                control2: CGPoint(x: padX + (x1 - padX) * 0.55, y: midY)
-            )
-            pathB.addLine(to: CGPoint(x: x2, y: midY))
-            pathB.addCurve(
-                to: CGPoint(x: x3, y: topY),
-                control1: CGPoint(x: x2 + (x3 - x2) * 0.45, y: midY),
-                control2: CGPoint(x: x2 + (x3 - x2) * 0.55, y: topY)
-            )
-            context.stroke(pathB, with: .color(deckBColor), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-        }
-        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .bottom) {
-            HStack {
-                Text(String(format: "In %.1fs", fadeIn))
-                Spacer()
-                Text(String(format: "Hold %.1fs", hold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text(String(format: "Out %.1fs", fadeOut))
-            }
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 5)
-        }
     }
 }
