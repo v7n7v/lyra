@@ -2,15 +2,17 @@ import Foundation
 
 /// How adventurous the autopilot is with transitions.
 public enum TransitionStyle: String, Codable, Sendable {
-    /// Always an EQ blend (falls back to the smart choice only when a beat-matched blend is impossible).
+    /// "Smooth blend": an EQ blend (or the tempo-ramp blend when the tempos differ), else a plain crossfade when
+    /// no beat-matched blend is possible.
     case classic
     /// Musical choice, rotated so kinds and lengths don't repeat (R9).
     case variety
     /// The single best musical choice for the pair.
     case smart
-    /// Always a plain volume crossfade, no beat-matching (M4; Apple-style "Crossfade").
+    /// Always a plain volume crossfade, no beat-matching (Apple-style "Crossfade"); a no-overlap pair
+    /// (one stream per account) falls back to the same choice Smart would make there.
     case crossfade
-    /// Always a hard cut on the incoming's start beat (M4).
+    /// Always a hard cut on the incoming's start beat.
     case cut
 }
 
@@ -120,12 +122,34 @@ public enum TransitionSelector {
         case .smart:
             picked = best(of: candidates)
         case .classic:
-            let blends = candidates.filter { $0.kind == .eqBlend }
-            picked = blends.isEmpty ? best(of: candidates) : best(of: blends)
+            // Smooth blend: an EQ blend when one is possible, else the tempo-ramp blend, else an honest crossfade.
+            if let blend = best(of: candidates, kinds: [.eqBlend]) {
+                picked = blend
+            } else if let ramp = best(of: candidates, kinds: [.tempoRampBlend]) {
+                picked = ramp
+            } else if let fade = crossfadeCandidate(candidates, constraints: constraints,
+                                                    reason: "no beat-matched blend is possible: plain crossfade") {
+                picked = fade
+            } else {
+                picked = best(of: candidates)
+            }
         case .variety:
             picked = varietyPick(candidates, history: history, seed: from.id + "|" + to.id)
-        case .crossfade, .cut:
-            picked = best(of: candidates)   // SCAFFOLD placeholder: M4 implements these styles
+        case .crossfade:
+            // Always a crossfade of half the preferred length (8...16 beats). Under noOverlap the pair can
+            // never play together, so the existing no-overlap choice stands.
+            if constraints.noOverlap {
+                picked = best(of: candidates)
+            } else {
+                let length = crossfadeLength(constraints)
+                picked = Candidate(kind: .crossfade, length: length, weight: 1,
+                                   reason: "Crossfade style: plain \(Int(length))-beat volume crossfade, no beat-matching")
+            }
+        case .cut:
+            // The candidate list always holds a quick cut (the safety alternate), and noOverlap allows it.
+            var cut = best(of: candidates, kinds: [.quickCut]) ?? best(of: candidates)
+            cut.reason = "Cut style: hard cut on the one"
+            picked = cut
         }
         return TransitionChoice(kind: picked.kind, lengthBeats: picked.length, midsCut: picked.midsCut,
                                 reason: picked.reason, features: features)
@@ -177,10 +201,15 @@ public enum TransitionSelector {
                 }
             }
             if !resolved {
-                warnings.append("No beat-matched \(choice.kind.rawValue) fits; falling back to an echo out")
-                choice = TransitionChoice(kind: .echoOut, lengthBeats: 16, midsCut: false,
+                // A plain crossfade needs no beat-matched mix point; a no-overlap pair can't overlap at all.
+                let fallbackKind: TransitionKind = constraints.noOverlap ? .echoOut : .crossfade
+                let fallbackLength = fallbackKind == .crossfade ? crossfadeLength(constraints) : 16
+                let what = fallbackKind == .crossfade ? "a crossfade" : "an echo out"
+                warnings.append("No beat-matched \(choice.kind.rawValue) fits; falling back to \(what)")
+                choice = TransitionChoice(kind: fallbackKind, lengthBeats: fallbackLength, midsCut: false,
                                           reason: "fallback: the blend did not fit the tracks", features: choice.features)
-                layout = RecipeFactory.layout(kind: .echoOut, lengthBeats: 16)
+                layout = RecipeFactory.layout(kind: fallbackKind, lengthBeats: fallbackLength)
+                choice.lengthBeats = layout.lengthBeats
                 mix = MixPointFinder.find(outgoing: outAnalysis, incoming: inAnalysis, layout: layout,
                                           minimumConfidence: constraints.minimumGridConfidence,
                                       minimumIncomingEntrySeconds: constraints.minimumIncomingEntrySeconds)
@@ -205,8 +234,14 @@ public enum TransitionSelector {
         return plan
     }
 
+    /// Blends need a beat-matched mix point and tempo sync. A plain `.crossfade` is deliberately not one.
     static func isBlend(_ kind: TransitionKind) -> Bool {
         kind == .eqBlend || kind == .filterSweep || kind == .tempoRampBlend
+    }
+
+    /// Length of a plain crossfade: half the longest blend the caller allows (its preferred length), 8...16 beats.
+    static func crossfadeLength(_ constraints: TransitionConstraints) -> Double {
+        RecipeFactory.layout(kind: .crossfade, lengthBeats: min(16, max(8, constraints.maxLengthBeats / 2))).lengthBeats
     }
 
     private static func assemble(choice: TransitionChoice, layout: RecipeLayout, mix: MixPoint,
@@ -325,7 +360,10 @@ public enum TransitionSelector {
         let gap = f.tempoGap ?? 1
         let blendLength: Double = (good && f.roomForLongBlend) ? 32 : 16
 
+        let fade = crossfadeLength(c)
         if !f.beatMatchable {
+            // Honest fallback: with no confident grid on one side the safest thing is a plain crossfade.
+            add(.crossfade, fade, 1.1, "no confident beat grid on one of the tracks: plain crossfade instead of beat-matching")
             add(.echoOut, 16, 1.0, "no confident beat grid on one of the tracks: echo out instead of beat-matching")
             add(.quickCut, 4, delta >= 2 ? 1.05 : 0.7, "no confident beat grid: clean cut on the one")
         } else if f.tempoFold != 1, (f.foldedGap ?? 1) <= c.maxRampRange, gap > c.maxRampRange {
@@ -334,6 +372,7 @@ public enum TransitionSelector {
             add(.quickCut, 4, 0.6, "half/double-time tempo: cut on the one")
             if up { add(.riserBuild, 10, 0.9, "half/double-time tempo, energy rising: riser into the drop") }
         } else if gap > c.maxRampRange {
+            add(.crossfade, fade, 1.1, "tempo gap \(pct(gap)) is too wide to blend: plain crossfade")
             add(.quickCut, 4, down ? 0.9 : 1.0, "tempo gap \(pct(gap)) is too wide to blend: cut on the one")
             add(.spinback, 8, down ? 1.0 : 0.9, "tempo gap \(pct(gap)) is too wide to blend: spinback")
             add(.echoOut, 16, 0.8, "tempo gap \(pct(gap)) is too wide to blend: echo out")
@@ -406,6 +445,21 @@ public enum TransitionSelector {
         var top = candidates[0]
         for c in candidates.dropFirst() where c.weight > top.weight { top = c }
         return top
+    }
+
+    /// The heaviest candidate of one of `kinds`, nil when there is none.
+    private static func best(of candidates: [Candidate], kinds: Set<TransitionKind>) -> Candidate? {
+        let matching = candidates.filter { kinds.contains($0.kind) }
+        return matching.isEmpty ? nil : best(of: matching)
+    }
+
+    /// The crossfade among `candidates`, or a fresh one when the branch did not list it (nil under noOverlap,
+    /// where nothing may overlap).
+    private static func crossfadeCandidate(_ candidates: [Candidate], constraints: TransitionConstraints,
+                                           reason: String) -> Candidate? {
+        if let existing = best(of: candidates, kinds: [.crossfade]) { return existing }
+        guard !constraints.noOverlap else { return nil }
+        return Candidate(kind: .crossfade, length: crossfadeLength(constraints), weight: 0.9, reason: reason)
     }
 
     /// Variety: stay musical (within 60% of the best weight), never repeat the same kind+length three

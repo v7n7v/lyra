@@ -799,7 +799,7 @@ final class AutopilotControllerTests: XCTestCase {
         let armed = await rig.run(timeout: 30) { !rig.host.armRecords.isEmpty }
         XCTAssertTrue(armed, "R10: arm a grid-less fallback instead of letting the track run out")
         let arm = try XCTUnwrap(rig.host.armRecords.first)
-        XCTAssertTrue(arm.recipe.kind == .echoOut || arm.recipe.kind == .quickCut, "\(arm.recipe.kind)")
+        XCTAssertTrue([.crossfade, .echoOut, .quickCut].contains(arm.recipe.kind), "\(arm.recipe.kind)")
         XCTAssertFalse(arm.recipe.requiresBeatMatch)
 
         // Dead air check: the outgoing is still audible until the incoming plays.
@@ -1053,7 +1053,8 @@ final class AutopilotControllerTests: XCTestCase {
     }
 
     func testStreamingOutgoingNeverGetsASpinback() async throws {
-        // A big tempo gap with falling energy makes the selector pick a spinback.
+        // A big tempo gap with falling energy: Smart now falls back to a plain crossfade (M4) instead of a
+        // spinback, for local and streaming outgoing decks alike. Decision 4 still holds: never a spinback.
         func armKind(outgoingLocal: Bool) async throws -> TransitionKind {
             let rig = Rig()
             rig.add("Alpha", local: outgoingLocal, duration: 200, analysis: makeAnalysis(bpm: 128, key: "8A", energy: 9))
@@ -1065,10 +1066,10 @@ final class AutopilotControllerTests: XCTestCase {
             return try XCTUnwrap(rig.host.armRecords.first).recipe.kind
         }
         let localKind = try await armKind(outgoingLocal: true)
-        XCTAssertEqual(localKind, .spinback, "control: a local outgoing deck does get the spinback")
+        XCTAssertEqual(localKind, .crossfade, "control: a wide tempo gap is the honest crossfade")
         let streamKind = try await armKind(outgoingLocal: false)
         XCTAssertNotEqual(streamKind, .spinback, "decision 4: a stream can't be spun back")
-        XCTAssertTrue(streamKind == .echoOut || streamKind == .quickCut, "\(streamKind)")
+        XCTAssertEqual(streamKind, .crossfade, "\(streamKind)")
     }
 
     // MARK: Tempo glide after a transition

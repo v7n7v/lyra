@@ -169,6 +169,9 @@ public enum RecipeValidator {
             return issues
         }
         if recipe.lanes.isEmpty { add(.structure, nil, "recipe has no automation lanes") }
+        if recipe.kind == .crossfade, !(4...32).contains(recipe.lengthBeats) {
+            add(.structure, nil, "a crossfade of \(recipe.lengthBeats) beats is not in 4...32")
+        }
         guard recipe.incomingStartBeat.isFinite, recipe.incomingStartBeat >= -64, recipe.incomingStartBeat <= recipe.lengthBeats else {
             add(.structure, nil, "incomingStartBeat \(recipe.incomingStartBeat) is out of range")
             return issues
@@ -260,14 +263,15 @@ public enum RecipeValidator {
             }
         }
 
-        // R4: basslines
+        // R4: basslines. A plain crossfade (M4) overlaps the whole tracks by design (the honest fallback when
+        // they cannot be beat-matched), so R4 and the unsynced-overlap rule below do not apply to it.
         let bass = bassOverlapBeats(recipe)
-        if bass > 1.0 + 1e-9 {
+        if bass > 1.0 + 1e-9, recipe.kind != .crossfade {
             add(.bassOverlap, nil, "both basslines are up for \(fmt(bass)) beats (limit 1)")
         }
 
         // Non-beatmatched recipes must not run two un-synced sources together.
-        if !recipe.requiresBeatMatch {
+        if !recipe.requiresBeatMatch, recipe.kind != .crossfade {
             let overlap = overlapBeats(recipe)
             if overlap > 1.0 + 1e-9 {
                 add(.unsyncedOverlap, nil, "two sources overlap for \(fmt(overlap)) beats without beat-matching")
