@@ -50,10 +50,12 @@ public struct LiteConsoleView: View {
                     HStack(alignment: .top, spacing: 14) {
                         LiteDeckCard(deck: .a, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
+                            .tutorialAnchor(.liteDeck(.a))
                         LiteCenterColumn(viewModel: viewModel)
                             .frame(width: 412)
                         LiteDeckCard(deck: .b, viewModel: viewModel)
                             .frame(maxWidth: .infinity)
+                            .tutorialAnchor(.liteDeck(.b))
                     }
                     .frame(
                         minHeight: Self.rowHeight,
@@ -64,6 +66,7 @@ public struct LiteConsoleView: View {
                     LiteUpNextStrip(viewModel: viewModel)
                         .frame(height: Self.stripHeight)
                         .layoutPriority(1)
+                        .tutorialAnchor(.liteUpNext)
 
                     if !viewModel.isLibraryExpanded {
                         Spacer(minLength: 8)
@@ -88,6 +91,7 @@ public struct LiteConsoleView: View {
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
+        .tutorialOverlay(viewModel: viewModel)
     }
 
     // MARK: - Top bar (50 pt)
@@ -117,6 +121,7 @@ public struct LiteConsoleView: View {
 
             InterfaceModeSwitch(viewModel: viewModel)
                 .frame(width: isNarrow ? 132 : 150)
+                .tutorialAnchor(.modeSwitch)
 
             MasterVolumeSection(viewModel: viewModel)
 
@@ -133,6 +138,12 @@ public struct LiteConsoleView: View {
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
             .help("Studio Settings (Cmd+,)")
+            .tutorialAnchor(.settingsButton)
+
+            FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
+                TutorialEntry.openPicker(viewModel)
+            }
+            .tutorialAnchor(.learnButton)
         }
         .padding(.horizontal, 14)
         .frame(height: 50)
@@ -333,6 +344,7 @@ private struct LiteDeckCard: View {
             tempoKey("×2", .double, current: multiplier)
                 .disabled(!hasTrack)
         }
+        .tutorialAnchor(.liteTempoFix(deck))
     }
 
     private func tempoKey(_ label: String, _ key: TempoFixKey, current: Double) -> some View {
@@ -499,6 +511,7 @@ private struct LiteCenterColumn: View {
             LiteAutopilotPanel(viewModel: viewModel)
                 .frame(maxHeight: .infinity)
             LiteCrossfaderCard(viewModel: viewModel)
+                .tutorialAnchor(.liteCrossfader)
         }
     }
 }
@@ -590,6 +603,7 @@ private struct LiteAutopilotPanel: View {
                 .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: isOn, cornerRadius: 14)
                 .frame(maxWidth: .infinity)
                 .layoutPriority(1)
+                .tutorialAnchor(.liteAutopilot)
                 .help(isOn ? "Stop Autopilot (the current song keeps playing)" : "Start Autopilot: Lyra plays and mixes your queue (⇧⌘A)")
                 .accessibilityLabel(isOn ? "Stop Autopilot" : "Start Autopilot")
 
@@ -613,6 +627,7 @@ private struct LiteAutopilotPanel: View {
                 .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.isAutoTransitioning, cornerRadius: 14)
                 .disabled(!canMix)
                 .frame(width: 148)
+                .tutorialAnchor(.liteMixNow)
                 .help("Start the next transition now (⇧⌘M)")
                 .accessibilityLabel("Mix now")
             }
@@ -644,6 +659,7 @@ private struct LiteAutopilotPanel: View {
                     .lineLimit(1)
                     .padding(.leading, 3)
             }
+            .tutorialAnchor(.liteStyle)
         }
         .padding(18)
         .frame(maxHeight: .infinity)

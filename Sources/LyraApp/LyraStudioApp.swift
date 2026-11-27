@@ -107,7 +107,13 @@ struct LyraStudioApp: App {
                         .transition(.opacity)
                         .zIndex(100)
                 }
+
+                // Learn Lyra: the one-time tour offer after the first-launch choice.
+                TutorialTourOfferHost(viewModel: viewModel)
+                    .zIndex(101)
             }
+            // The Learn Lyra lesson list (a sheet) lives here, above both consoles.
+            .tutorialPicker(viewModel: viewModel)
             .animation(.easeOut(duration: 0.2), value: viewModel.needsInterfaceModeChoice)
             .frame(minWidth: 1320, minHeight: 820)
             .preferredColorScheme(.dark)
@@ -124,6 +130,13 @@ struct LyraStudioApp: App {
                     viewModel.showSettings = true
                 }
                 .keyboardShortcut(",", modifiers: [.command])
+            }
+            // Help menu: Learn Lyra. Lyra has no help book, so these replace the empty default item.
+            CommandGroup(replacing: .help) {
+                Button("Learn Lyra…") { TutorialEntry.openPicker(viewModel) }
+                    .disabled(viewModel.needsInterfaceModeChoice)
+                Button("Watch the Tour") { TutorialEntry.startTour(viewModel) }
+                    .disabled(viewModel.needsInterfaceModeChoice)
             }
             // View menu: Lite | Advanced (⌘1 / ⌘2 are unused by every other command). Switching never stops the music.
             CommandGroup(after: .toolbar) {

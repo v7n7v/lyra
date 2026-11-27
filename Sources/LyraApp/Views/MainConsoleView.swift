@@ -74,6 +74,7 @@ public struct MainConsoleView: View {
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
+        .tutorialOverlay(viewModel: viewModel)
     }
 
     // MARK: - Top Bar (50pt tall)
@@ -115,6 +116,7 @@ public struct MainConsoleView: View {
             // Mode switch (M2). Switching never touches playback.
             InterfaceModeSwitch(viewModel: viewModel)
                 .frame(width: isNarrow ? 132 : 150)
+                .tutorialAnchor(.modeSwitch)
 
             MasterVolumeSection(viewModel: viewModel)
 
@@ -139,6 +141,7 @@ public struct MainConsoleView: View {
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: showRouting, cornerRadius: 11)
             .help("Audio routing: master and headphone outputs")
+            .tutorialAnchor(.routingButton)
             .popover(isPresented: $showRouting, arrowEdge: .top) {
                 AudioRoutingPopover(viewModel: viewModel)
             }
@@ -148,6 +151,7 @@ public struct MainConsoleView: View {
                 isRecording: viewModel.isRecording,
                 action: { viewModel.toggleRecording() }
             )
+            .tutorialAnchor(.recordButton)
 
             Button {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
@@ -185,6 +189,13 @@ public struct MainConsoleView: View {
             .buttonStyle(Hardware3DButtonStyle())
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
             .help("Studio Settings (Cmd+,)")
+            .tutorialAnchor(.settingsButton)
+
+            // Learn Lyra: flat, icon-only, so it costs 26 pt and fits at every width.
+            FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
+                TutorialEntry.openPicker(viewModel)
+            }
+            .tutorialAnchor(.learnButton)
         }
         .padding(.horizontal, 14)
         .frame(height: 50)
@@ -369,6 +380,7 @@ struct MasterVolumeSection: View {
         .padding(.trailing, 12)
         .frame(height: 38)
         .hardwarePill(tint: nil, interactive: false)
+        .tutorialAnchor(.masterVolume)
     }
 }
 
@@ -458,6 +470,19 @@ struct ConsoleShortcutButtons: View {
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 Button("") {
+                    // Esc always gets the learner out of Learn Lyra first (stopping a demo on the way).
+                    if TutorialTourOffer.shared.isVisible {
+                        TutorialTourOffer.shared.decline()
+                        return
+                    }
+                    switch viewModel.tutorial.state {
+                    case .running, .finished:
+                        viewModel.tutorial.stopDemo()
+                        viewModel.tutorial.exit()
+                        return
+                    case .idle, .picker:
+                        break
+                    }
                     if viewModel.showFullLibrarySheet {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                             viewModel.showFullLibrarySheet = false
