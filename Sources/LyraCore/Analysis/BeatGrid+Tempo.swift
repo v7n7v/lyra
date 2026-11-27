@@ -129,12 +129,21 @@ extension BeatGrid {
 }
 
 extension TrackAnalysis {
-    /// This analysis with the beat grid at exactly `bpm` (M7 override). Phrases, key, energy and loudness are
-    /// untouched; an analysis without a grid is returned as is (an override needs a phase to anchor to).
+    /// This analysis with the beat grid at exactly `bpm` (M7 override). Key, energy and loudness are untouched;
+    /// an analysis without a grid is returned as is (an override needs a phase to anchor to).
+    ///
+    /// The override lives in the user's corrected tempo space, so it may sit an octave away from the raw grid
+    /// (a track marked x2 and then nudged stores about 2x raw). Phrase indices are beat indices of the raw grid,
+    /// so when the override is nearer to half or double of the raw tempo (in log2 space) the analysis is first
+    /// read at that multiplier, which scales the grid, the downbeat phase and the phrase / intro / outro
+    /// indices together; only then is the tempo set exactly. In the same octave the indices stay as they are.
     public func applyingBPMOverride(_ bpm: Double?) -> TrackAnalysis {
-        guard let bpm, let grid else { return self }
-        var out = self
-        out.grid = grid.withTempo(bpm)
+        guard let bpm, let grid, bpm.isFinite, BeatGrid.overrideBPMRange.contains(bpm), grid.bpm > 0 else { return self }
+        let ratio = log2(bpm / grid.bpm)
+        let fold = BeatGrid.supportedTempoMultipliers.min { abs(log2($0) - ratio) < abs(log2($1) - ratio) } ?? 1
+        var out = fold == 1 ? self : applyingTempoMultiplier(fold)
+        guard let scaled = out.grid else { return self }
+        out.grid = scaled.withTempo(bpm)
         return out
     }
 

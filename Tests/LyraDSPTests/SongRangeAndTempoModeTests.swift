@@ -56,10 +56,21 @@ final class BeatGridOverrideTests: XCTestCase {
     }
 
     func testAnalysisOverrideKeepsEverythingButTheGrid() {
+        // Same octave as the raw grid: the phrase indices stay as they are.
+        let same = gridAnalysis(bpm: 100, beats: 16)
+        let s = same.applyingBPMOverride(101)
+        XCTAssertEqual(s.grid?.bpm ?? 0, 101, accuracy: 1e-12)
+        XCTAssertEqual(s.phrases, same.phrases, "same-octave override keeps the phrase indices")
+        XCTAssertEqual(s.grid?.firstBeatSeconds, same.grid?.firstBeatSeconds)
+
+        // Other octave (a x2-corrected track nudged): the phrase map is read at x2 first.
         let a = gridAnalysis(bpm: 64, beats: 16)
         let o = a.applyingBPMOverride(128.4)
         XCTAssertEqual(o.grid?.bpm ?? 0, 128.4, accuracy: 1e-12)
-        XCTAssertEqual(o.phrases, a.phrases, "phrase indices kept")
+        XCTAssertEqual(o.phrases, a.applyingTempoMultiplier(2).phrases, "phrase indices follow the octave")
+        XCTAssertNotEqual(o.phrases, a.phrases)
+        let h = gridAnalysis(bpm: 130, beats: 16).applyingBPMOverride(65.2)
+        XCTAssertEqual(h.phrases, gridAnalysis(bpm: 130, beats: 16).applyingTempoMultiplier(0.5).phrases)
         XCTAssertEqual(o.key, a.key)
         XCTAssertEqual(o.loudness, a.loudness)
         XCTAssertEqual(o.grid?.confidence, a.grid?.confidence)
@@ -106,9 +117,10 @@ final class AnalysisServiceM7Tests: XCTestCase {
         store.setBPMOverride(trackID: item.trackID, title: "T", artist: "A", bpm: 127.5)
         let read = service.cachedAnalysis(for: item)
         XCTAssertEqual(read?.grid?.bpm ?? 0, 127.5, accuracy: 1e-12)
-        XCTAssertEqual(read?.grid?.firstBeatSeconds ?? 0, 1.0, accuracy: 1e-12)
+        XCTAssertEqual(read?.grid?.firstBeatSeconds ?? 0, raw.applyingTempoMultiplier(2).grid?.firstBeatSeconds ?? -1,
+                       accuracy: 1e-12, "anchored on the x2 grid's first beat")
         XCTAssertNil(read?.grid?.beatTimes)
-        XCTAssertEqual(read?.phrases, raw.phrases)
+        XCTAssertEqual(read?.phrases, raw.applyingTempoMultiplier(2).phrases, "phrase indices follow the octave")
         XCTAssertEqual(read?.grid?.confidence, raw.grid?.confidence)
 
         // The x2 correction is not applied on top of the override.
@@ -264,6 +276,17 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         let r = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 152.0)),
                                                               incoming: incoming(nil), layout: layout)))
         XCTAssertEqual(r.outBeat, 324)
+    }
+
+    func testAnOverrideInAnotherOctaveStillMixesOutNearTheRealOutro() throws {
+        // Raw grid 64 BPM (half-time detection), outro marker at raw beat 97 = 1.0 + 96 * 0.9375 = 91 s.
+        let raw = gridAnalysis(bpm: 64, first: 1.0, phase: 1, duration: 160)
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        let override = raw.applyingBPMOverride(128.4)
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: override, incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(p.outSeconds, 91, accuracy: 6, "the mix-out stays at the real outro, not at half of it: \(p.outSeconds)")
+        // The old mistake (raw indices on the doubled grid) would have put it near 46 s.
+        XCTAssertGreaterThan(p.outSeconds, 70)
     }
 
     func testMixOutForASlamKindStartsTheRunUpThere() throws {
@@ -425,6 +448,17 @@ final class TempoModeTests: XCTestCase {
                                                      incomingRate: 0.97, tempoMode: .sync))
         XCTAssertEqual(sweep.tempo.returnToNativeBeats, 0)
         XCTAssertEqual(sweep.tempo.incomingRate, 0.97, accuracy: 1e-12)
+    }
+
+    func testSyncNeverRampsTheTempo() {
+        for (out, inc) in [(120.0, 126.0), (126, 120), (120, 130), (100, 108)] {
+            for style in [TransitionStyle.smart, .classic, .variety] {
+                let p = plan(out, inc, .sync, style: style)
+                XCTAssertNotEqual(p.choice.kind, .tempoRampBlend, "\(out) -> \(inc) \(style)")
+                XCTAssertNil(p.recipe.tempo.rampOutgoingToRate, "\(out) -> \(inc) \(style)")
+                XCTAssertEqual(p.recipe.tempo.returnToNativeBeats, 0)
+            }
+        }
     }
 
     func testHoldNativeBlendsOnlyPairsWithinHalfAPercentAtRateOne() {

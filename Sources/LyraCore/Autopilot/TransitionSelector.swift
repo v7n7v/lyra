@@ -463,8 +463,8 @@ public enum TransitionSelector {
         // transitions where the outgoing source stops at the incoming start survive. The scoring among
         // them is untouched (the safety alternates above guarantee the list is never empty).
         if c.noOverlap { out = out.filter { allowsNoOverlap($0.kind) } }
-        // Hold native: nothing may ramp a tempo (the safety alternates above keep the list non-empty).
-        if holdNative { out = out.filter { $0.kind != .tempoRampBlend } }
+        // Hold native / sync: nothing may ramp a tempo (a ramp ends at the incoming native tempo; the safety alternates above keep the list non-empty).
+        if c.tempoMode != .syncThenGlide { out = out.filter { $0.kind != .tempoRampBlend } }
         return out
     }
 
