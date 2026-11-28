@@ -2,15 +2,16 @@ import SwiftUI
 import LyraCore
 
 // U1: the AI DJ Live Strip. The live panel lives in a popover that any click on the console dismisses, which hid
-// the co-pilot's 60 s approval countdown mid-mix. This strip stays on screen while a set runs: the latest DJ note,
-// the co-pilot's top proposal with Approve / Swap / Remove and its countdown, the steering buttons, and Panel / Stop.
+// the co-pilot's 60 s approval countdown mid-mix. This strip stays on screen for every AI DJ run, My queue included:
+// the latest DJ note, the co-pilot's top proposal with Approve / Swap / Remove and its countdown, the steering
+// buttons (no Surprise me while the AI DJ only mixes your queue), and Panel / Stop.
 //
 // Flat controls only (this is not the instrument); the only light is the status LED. It observes the session and
 // nothing else, and takes the countdown from the session's own 1 Hz published value, so there is no timer here and
 // no per-frame redraw.
 
 extension Notification.Name {
-    /// Posted by the strip's "Panel" button; the top-bar AI DJ keycap opens its popover (the full panel).
+    /// Posted by the strip's "Panel" button; the top-bar AI DJ key opens its popover on the Live tab.
     static let lyraOpenAIDJPanel = Notification.Name("lyra.aidj.openPanel")
 }
 
@@ -32,7 +33,7 @@ struct AIDJLiveStrip: View {
         AIDJStripModel(phase: session.phase, statusLine: session.statusLine, notes: session.notes,
                        proposals: session.proposals, swappingVideoID: session.swappingVideoID,
                        swapOptions: session.swapOptions, coPilotCountdown: session.coPilotCountdown,
-                       isCoPilot: session.isCoPilot)
+                       isCoPilot: session.isCoPilot, isQueueDriven: session.isQueueDriven)
     }
 
     var body: some View {
@@ -92,7 +93,7 @@ struct AIDJLiveStrip: View {
 
     private func statusHelp(_ led: AIDJStripModel.LED) -> String {
         switch led {
-        case .playing: return "The AI DJ is playing a set"
+        case .playing: return session.isQueueDriven ? "The AI DJ is mixing your queue" : "The AI DJ is playing a set"
         case .warmingUp: return "The AI DJ is finding songs"
         case .failed: return "The AI DJ could not start"
         case .off: return "The AI DJ is off"
@@ -208,8 +209,10 @@ struct AIDJLiveStrip: View {
                       help: "Aim for higher energy over the next songs") { session.send(.moreEnergy) }
                 steer("Chill", "snowflake", on: session.energyShift < 0, layout,
                       help: "Ease the energy down over the next songs") { session.send(.chill) }
-                steer("Surprise me", "dice", on: session.surpriseArmed, layout,
-                      help: "The next pick comes from outside the usual top choices") { session.send(.surpriseMe) }
+                if model.showsSurprise {
+                    steer("Surprise me", "dice", on: session.surpriseArmed, layout,
+                          help: "The next pick comes from outside the usual top choices") { session.send(.surpriseMe) }
+                }
                 steer("Love", "heart", on: false, layout, help: "More songs like this one") { session.send(.love) }
                 steer("Skip", "forward.fill", on: false, layout, help: "Move on to the next song now") { session.send(.skip) }
             }
@@ -233,13 +236,12 @@ struct AIDJLiveStrip: View {
         HStack(spacing: 2) {
             if !model.isFailed {
                 FlatTextButton(title: "Panel", symbol: "list.bullet.rectangle",
-                               help: "Open the full AI DJ panel: energy curve, notes and tokens") {
+                               help: "Open the AI DJ panel: live notes and energy, and the setup") {
                     NotificationCenter.default.post(name: .lyraOpenAIDJPanel, object: nil)
                 }
             }
-            FlatTextButton(title: model.isFailed ? "Close" : "Stop", symbol: model.isFailed ? "xmark" : "stop.fill",
-                           help: model.isFailed ? "Close the AI DJ"
-                                                : "End the AI DJ set. Autopilot keeps playing the queue.") {
+            FlatTextButton(title: model.isFailed ? "Close" : (model.isQueueDriven ? "Turn off" : "Stop"),
+                           symbol: model.isFailed ? "xmark" : "stop.fill", help: model.stopHelp) {
                 session.stop()
             }
         }

@@ -149,4 +149,24 @@ final class AIDJLiveStripTests: XCTestCase {
         XCTAssertFalse(AIDJStripModel.showsStripAboveCrate(regionHeight: 600, setActive: false, crateOpen: true))
         XCTAssertFalse(AIDJStripModel.showsStripAboveCrate(regionHeight: 600, setActive: true, crateOpen: false))
     }
+
+    // MARK: U1: the strip for a queue-only run
+
+    private func queueDrivenModel(phase: AIDJPhase = .playing) -> AIDJStripModel {
+        AIDJStripModel(phase: phase, statusLine: "Mixing your queue", notes: [], proposals: [], swappingVideoID: nil,
+                       swapOptions: [], coPilotCountdown: nil, isCoPilot: false, isQueueDriven: true)
+    }
+
+    func testAQueueRunHasNoSurpriseButAPlainSetKeepsIt() {
+        XCTAssertFalse(queueDrivenModel().showsSurprise)
+        XCTAssertTrue(model().showsSurprise, "the default (a set) is unchanged")
+        // The other steering buttons still work for a queue run (energy steers the continuation; Skip is the mix).
+        XCTAssertTrue(queueDrivenModel().steeringEnabled)
+    }
+
+    func testStopSaysWhatItDoesForEachKindOfRun() {
+        XCTAssertTrue(queueDrivenModel().stopHelp.contains("off"))
+        XCTAssertTrue(model().stopHelp.contains("keeps mixing your queue"))
+        XCTAssertEqual(queueDrivenModel(phase: .failed("No key")).stopHelp, "Close the AI DJ")
+    }
 }
