@@ -23,7 +23,7 @@ public enum AIDJPhase: Sendable, Equatable {
 
 @MainActor
 public final class AIDJSessionController: ObservableObject {
-    @Published public private(set) var phase: AIDJPhase = .off
+    @Published public internal(set) var phase: AIDJPhase = .off
     public private(set) weak var host: (any AIDJHost)?
     public let dependencies: AIDJDependencies
 
@@ -60,15 +60,27 @@ public final class AIDJSessionController: ObservableObject {
     public var skipAction: (() -> Void)?
     /// Picks an index in `0..<count` (used by Surprise me; tests make it deterministic).
     public var randomIndex: (Int) -> Int = { Int.random(in: 0..<max(1, $0)) }
+    /// "When the queue ends" (the merged AI DJ's setting; the app keeps it in step with the stored settings):
+    /// `.keepGoing` continues with songs similar to what was playing, `.stop` ends the session after the last song.
+    public var whenQueueEnds: AIDJQueueEndBehavior = .keepGoing
+    /// Picks the songs when the queue runs dry. nil = the session builds the default engine (library and history,
+    /// genre inference with the session's AI provider, the set's gate, ranker and streaming sources).
+    public var continuationProvider: (any AIDJContinuationProviding)?
+    /// Songs one continuation adds at most.
+    public var continuationBatchSize = 5
+    /// Seconds before a continuation that found nothing is tried again for the same song.
+    public var continuationRetrySeconds: Double = 30
+    /// Tries per song (each costs a genre guess and, with a key, a gate call).
+    public var continuationMaxAttempts = 3
 
     // MARK: Published state (the UI binds to these)
 
-    @Published public private(set) var request: AIDJSessionRequest?
+    @Published public internal(set) var request: AIDJSessionRequest?
     /// Co-pilot proposals waiting for Approve / Swap / Remove (up to 3).
-    @Published public private(set) var proposals: [AIDJProposal] = []
+    @Published public internal(set) var proposals: [AIDJProposal] = []
     /// Alternatives offered for the proposal being swapped (3 from the ranking).
-    @Published public private(set) var swapOptions: [AIDJProposal] = []
-    @Published public private(set) var swappingVideoID: String?
+    @Published public internal(set) var swapOptions: [AIDJProposal] = []
+    @Published public internal(set) var swappingVideoID: String?
     /// DJ notes, newest first, at most 50.
     @Published public private(set) var notes: [AIDJNote] = []
     @Published public private(set) var arc: [SetArcSegment] = []
@@ -76,25 +88,37 @@ public final class AIDJSessionController: ObservableObject {
     @Published public private(set) var elapsedFraction: Double = 0
     @Published public private(set) var currentTargetEnergy: Double = 5
     /// The session's token budget (nil before the first start).
-    @Published public private(set) var budget: AITokenBudget?
+    @Published public internal(set) var budget: AITokenBudget?
     /// Seconds left before the co-pilot timeout policy applies; nil when no countdown runs.
-    @Published public private(set) var coPilotCountdown: Int?
-    @Published public private(set) var nowPlaying: AIDJNowPlaying?
+    @Published public internal(set) var coPilotCountdown: Int?
+    @Published public internal(set) var nowPlaying: AIDJNowPlaying?
     /// More energy / Chill shift of the target (decays back over about three songs).
     @Published public private(set) var energyShift: Double = 0
     /// Surprise me was pressed and the next pick has not been made yet.
-    @Published public private(set) var surpriseArmed = false
+    @Published public internal(set) var surpriseArmed = false
+    /// What this session plays from: `.yourQueue` mixes what you load and queue (and continues when it ends),
+    /// `.pickForMe` runs a set. nil while off. A set that ran its course and keeps going reads `.yourQueue`.
+    @Published public internal(set) var activeSource: AIDJSource?
+    /// The genre the continuation last inferred or was told (the notes and the key's status line show it).
+    @Published public internal(set) var continuationGenre: AIDJGenreGuess = .unknown
+    /// A set ran its course and the continuation took over ("When the queue ends: keep going").
+    @Published public internal(set) var isContinuing = false
+    /// The session ended because the queue ended and "When the queue ends" says stop.
+    public internal(set) var endedWithTheQueue = false
 
     public var isActive: Bool { phase != .off }
     public var isCoPilot: Bool { request?.mode == .coPilot }
-    /// True while a set is warming up or playing: the app's never-dry queue refill stays out of the way.
-    /// In co-pilot the pause lifts while nothing approved is upcoming and no proposal is waiting, so the music
-    /// never goes dry (the refill keeps playing until the AI offers songs again).
+    /// The session mixes the queue and continues it (no set of its own): "My queue", or a set that finished.
+    public var isQueueDriven: Bool { activeSource?.kind == .yourQueue }
+    /// True while a set is warming up or playing: nothing but the AI DJ feeds the queue (the old never-dry refill
+    /// the app used to pause here is gone; the continuation is part of the session). A queue-driven session
+    /// feeds the queue only when it runs dry, so it never pauses anything.
     public var pausesQueueRefill: Bool {
+        guard !isQueueDriven else { return false }
         switch phase {
         case .warmingUp: return true
         case .playing:
-            // Strict: while a set runs, nothing but the AI DJ feeds the queue (Keep playing waits until it ends).
+            // Strict: while a set runs, nothing but the AI DJ feeds the queue.
             return true
         case .off, .failed: return false
         }
@@ -109,7 +133,7 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// A set is warming up or playing (independent of the refill pause).
-    private var isRunning: Bool {
+    var isRunning: Bool {
         switch phase {
         case .warmingUp, .playing: return true
         case .off, .failed: return false
@@ -127,15 +151,16 @@ public final class AIDJSessionController: ObservableObject {
         case .failed(let text): return text
         case .playing:
             if let nowPlaying { return "Now playing: \(nowPlaying.title)" + (nowPlaying.artist.isEmpty ? "" : " · \(nowPlaying.artist)") }
+            if isQueueDriven { return "Mixing your queue" }
             return isCoPilot ? "Waiting for you to approve the first song" : "Starting the first song"
         }
     }
 
     // MARK: Internal state
 
-    private(set) var profile: GenreProfile?
-    private var planner: (any SetPlanning)?
-    private var advisor: (any AIDJTransitionAdvising)?
+    var profile: GenreProfile?
+    var planner: (any SetPlanning)?
+    var advisor: (any AIDJTransitionAdvising)?
 
     /// Every resolved song with merged popularity, by videoID.
     private(set) var pool: [String: TrackCandidate] = [:]
@@ -147,16 +172,16 @@ public final class AIDJSessionController: ObservableObject {
 
     /// Queue item -> the song the AI DJ picked for it.
     private(set) var itemToVideo: [UUID: String] = [:]
-    private var handledPlayed: Set<UUID> = []
+    var handledPlayed: Set<UUID> = []
     private(set) var playedCandidates: [TrackCandidate] = []
     private var playedVideoIDs: Set<String> = []
     private var rejectedVideoIDs: Set<String> = []
-    private var currentItem: QueueItem?
+    var currentItem: QueueItem?
     private(set) var feedbackLog: [AIDJFeedbackEvent] = []
 
     private var lastSongStart: Date?
     private var elapsedBase: TimeInterval = 0
-    private var momentTimes: [Date] = []
+    var momentTimes: [Date] = []
     private var preparedPairs: Set<String> = []
 
     private var surpriseVideoID: String?
@@ -164,22 +189,35 @@ public final class AIDJSessionController: ObservableObject {
     private var setFullNoted = false
     /// The last pick found nothing to offer and no queries are left to resolve.
     private var outOfSongs = false
-    private var countdownDeadline: Date?
+    var countdownDeadline: Date?
     private var countdownSuppressed = false
-    private var advisorAttached = false
+    var advisorAttached = false
+    /// The songs that played this session, newest last (capped): what the continuation reads the genre from.
+    var recentPlays: [AIDJRecentPlay] = []
+    /// Queue items the continuation added (so "now playing" can say they are AI picks).
+    var continuationItemIDs: Set<UUID> = []
+    var continuationTask: Task<Void, Never>?
+    /// Continuation tries per song (the song's track ID): how many, and when the last one started.
+    var continuationAttempts: [String: (count: Int, last: Date)] = [:]
+    /// A genre the user chose in the notes; overrides inference until cleared.
+    var userGenreChoice: AIDJGenre?
+    /// Something has played in this session (a queue-driven session with `.stop` ends only after music).
+    var sawMusic = false
+    var continuationEngineCache: AIDJContinuationEngine?
+    var noQueueSongsNoted: Set<String> = []
 
     /// Bumped by every start and every teardown. A task captures it and must not touch state after an
     /// await unless it still matches (a stale task from a stopped set can never write into a new one).
-    private var generation = 0
-    private var startTask: Task<Void, Never>?
-    private var planTask: Task<Void, Never>?
-    private var growTask: Task<Void, Never>?
+    var generation = 0
+    var startTask: Task<Void, Never>?
+    var planTask: Task<Void, Never>?
+    var growTask: Task<Void, Never>?
     /// The genre harness for this set (built in `start` around the set's budget).
-    private var genreGate: AIDJGenreGate?
+    var genreGate: AIDJGenreGate?
     /// When the AI was last asked for more songs (more discovery is rate-limited).
     private var lastDiscoveryRequest: Date?
     private var lastTopUpAttempt: Date?
-    private var replanPending = false
+    var replanPending = false
     private var adviceTasks: [Task<Void, Never>] = []
     private var playedObserver: AnyCancellable?
     nonisolated(unsafe) private var timer: Timer?
@@ -209,6 +247,7 @@ public final class AIDJSessionController: ObservableObject {
         generation += 1
         resetSessionState()
         self.request = request
+        activeSource = .pickForMe(request)
         let budget = AITokenBudget(cap: tokenCap)
         self.budget = budget
         if let make = makeBudgetedBrains {
@@ -249,6 +288,8 @@ public final class AIDJSessionController: ObservableObject {
         if case .failed = phase { wasFailed = true } else { wasFailed = false }
         teardown()
         phase = .off
+        activeSource = nil
+        isContinuing = false
         if !wasFailed {
             endLog()
             onSessionEnded?()
@@ -256,7 +297,12 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// The set ran its course (length reached or no songs left): the normal end path, Autopilot keeps playing.
-    private func completeSet() {
+    func completeSet() {
+        // "When the queue ends: keep going": the set hands over to the continuation instead of ending.
+        if whenQueueEnds == .keepGoing, request != nil, phase == .playing {
+            beginContinuing()
+            return
+        }
         addNote(.info, "Set complete.")
         stop()
     }
@@ -270,7 +316,7 @@ public final class AIDJSessionController: ObservableObject {
         onSessionEnded?()
     }
 
-    private func endLog() {
+    func endLog() {
         log(.sessionEnd, detail: ["songsPlayed": String(playedCandidates.count),
                                   "tokens": String(budget?.used.total ?? 0),
                                   "elapsedSeconds": String(Int(elapsedSeconds()))])
@@ -278,11 +324,12 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// Cancels work, detaches the advisor (only if it is ours) and clears the live UI state.
-    private func teardown() {
+    func teardown() {
         generation += 1
         startTask?.cancel(); startTask = nil
         planTask?.cancel(); planTask = nil
         growTask?.cancel(); growTask = nil
+        continuationTask?.cancel(); continuationTask = nil
         replanPending = false
         for task in adviceTasks { task.cancel() }
         adviceTasks = []
@@ -305,7 +352,7 @@ public final class AIDJSessionController: ObservableObject {
         energyShift = 0
     }
 
-    private func resetSessionState() {
+    func resetSessionState() {
         notes = []
         arc = []
         elapsedFraction = 0
@@ -342,9 +389,21 @@ public final class AIDJSessionController: ObservableObject {
         outOfSongs = false
         replanPending = false
         lastTopUpAttempt = nil
+        recentPlays = []
+        continuationItemIDs = []
+        continuationTask = nil
+        continuationAttempts = [:]
+        userGenreChoice = nil
+        sawMusic = false
+        continuationEngineCache = nil
+        noQueueSongsNoted = []
+        continuationGenre = .unknown
+        isContinuing = false
+        endedWithTheQueue = false
+        request = nil
     }
 
-    private func attachAdvisor() {
+    func attachAdvisor() {
         guard let host, let advisor else { return }
         host.autopilot.transitionAdvisor = advisor
         advisorAttached = true
@@ -353,7 +412,7 @@ public final class AIDJSessionController: ObservableObject {
     // MARK: - Warm-up: pool, ranking, first picks
 
     /// The task is still wanted: not cancelled and no stop or restart happened since `gen` was captured.
-    private func isLive(_ gen: Int) -> Bool { gen == generation && !Task.isCancelled }
+    func isLive(_ gen: Int) -> Bool { gen == generation && !Task.isCancelled }
 
     private func checkLive(_ gen: Int) throws {
         if !isLive(gen) { throw CancellationError() }
@@ -780,7 +839,7 @@ public final class AIDJSessionController: ObservableObject {
 
     /// Hands-free: keep `lookahead` AI songs upcoming. Co-pilot: keep `lookahead` proposals showing.
     func requestTopUp() {
-        guard phase == .playing else { return }
+        guard phase == .playing, !isQueueDriven else { return }
         if planTask != nil { replanPending = true; return }
         planTask = Task { [weak self] in
             guard let self else { return }
@@ -832,7 +891,7 @@ public final class AIDJSessionController: ObservableObject {
 
     // MARK: - Played items
 
-    private func observePlayedItems() {
+    func observePlayedItems() {
         guard let queue = host?.queue else { return }
         playedObserver = queue.$playedIDs.dropFirst().sink { [weak self] ids in
             // `@Published` calls this before the property changes: use the value it hands over.
@@ -854,9 +913,14 @@ public final class AIDJSessionController: ObservableObject {
             countdownSuppressed = false
 
             guard let videoID = itemToVideo[id], let candidate = pool[videoID] else {
-                nowPlaying = AIDJNowPlaying(videoID: nil, title: item.title, artist: item.artist, isAIPick: false)
+                recordRecent(item, candidate: nil)
+                if isQueueDriven { decayEnergyShift() }
+                nowPlaying = AIDJNowPlaying(videoID: nil, title: item.title, artist: item.artist,
+                                            isAIPick: continuationItemIDs.contains(id))
+                noteQueueTransition(from: previousItem, to: item, at: t)
                 continue
             }
+            recordRecent(item, candidate: candidate)
             playedCandidates.append(candidate)
             playedVideoIDs.insert(videoID)
             nowPlaying = AIDJNowPlaying(videoID: videoID, title: candidate.title, artist: candidate.artist, isAIPick: true)
@@ -880,20 +944,27 @@ public final class AIDJSessionController: ObservableObject {
         }
         updateTiming()
         guard phase == .playing else { return }
+        if isWindingDown, whenQueueEnds == .keepGoing {
+            beginContinuing()
+            return
+        }
         // The item after the last AI song has started and nothing more can be added: the set is over.
         if isWindingDown, let last = fresh.last, itemToVideo[last] == nil {
             completeSet()
             return
         }
+        refreshAdvisorAttachment()
+        refreshOfflineGenre()
         requestTopUp()
         prepareAdvice()
+        requestContinuationIfNeeded()
     }
 
     // MARK: - Advice for the Autopilot
 
     /// Precomputes advice for (current, next) and (next, next + 1); `makePlan` reads it synchronously.
     func prepareAdvice() {
-        guard phase == .playing, let advisor, let host, let profile else { return }
+        guard phase == .playing, advisorAttached, let advisor, let host, let profile = adviceProfile else { return }
         var sequence: [QueueItem] = []
         if let currentItem { sequence.append(currentItem) }
         sequence.append(contentsOf: host.queue.upcoming)
@@ -910,7 +981,7 @@ public final class AIDJSessionController: ObservableObject {
             let position = position(atOffset: Double(index + 1) * Self.averageSongSeconds)
             let context = AdviceContext(
                 profile: profile,
-                outgoing: pool[outgoing.trackID], incoming: pool[incoming.trackID],
+                outgoing: adviceCandidate(for: outgoing), incoming: adviceCandidate(for: incoming),
                 outgoingAnalysis: host.analysis(forTrackID: outgoing.trackID),
                 incomingAnalysis: host.analysis(forTrackID: incoming.trackID),
                 arcPosition: position, targetEnergy: targetEnergy(at: position),
@@ -951,7 +1022,7 @@ public final class AIDJSessionController: ObservableObject {
         if abs(target - currentTargetEnergy) > 0.001 { currentTargetEnergy = target }
     }
 
-    private func decayEnergyShift() {
+    func decayEnergyShift() {
         guard energyShift != 0 else { return }
         let step = Self.energyShiftStep / 3
         energyShift = abs(energyShift) <= step ? 0 : energyShift - (energyShift > 0 ? step : -step)
@@ -959,7 +1030,7 @@ public final class AIDJSessionController: ObservableObject {
 
     // MARK: - Timer
 
-    private func startTicking() {
+    func startTicking() {
         timer?.invalidate()
         timer = nil
         guard automaticTicks else { return }
@@ -976,7 +1047,16 @@ public final class AIDJSessionController: ObservableObject {
         updateTiming()
         let full = isSetFull
         updateCountdown()
-        // A set with nothing left to add ends when its last song has finished playing.
+        if isQueueDriven {
+            tickQueueDriven()
+            return
+        }
+        // "Keep going": a set with nothing left to add hands over to the continuation while its last song is still
+        // on air, so the next songs are found in time. Otherwise it ends when its last song has finished playing.
+        if isWindingDown, whenQueueEnds == .keepGoing {
+            beginContinuing()
+            return
+        }
         if isWindingDown, !musicIsPlaying {
             completeSet()
             return
@@ -1006,6 +1086,11 @@ public final class AIDJSessionController: ObservableObject {
             addNote(.info, "Chill: easing the energy down for the next songs.")
             logFeedback(feedback, videoID: nil)
         case .surpriseMe:
+            // Surprise me re-picks from outside the top choices of a set; a queue-driven session has no ranked list.
+            guard !isQueueDriven else {
+                addNote(.info, "Surprise me picks from outside the usual choices: it works with Pick for me.")
+                return
+            }
             surpriseArmed = true
             addNote(.info, "Surprise me: the next pick comes from outside the usual top choices.")
             logFeedback(feedback, videoID: nil)
@@ -1041,6 +1126,11 @@ public final class AIDJSessionController: ObservableObject {
     /// rest; co-pilot re-proposes. Songs the user approved are never touched.
     private func refreshUpcoming() {
         guard let host else { return }
+        if isQueueDriven {
+            // Your own queue is never touched: only what the continuation added is picked again.
+            dropContinuationItems()
+            return
+        }
         if isCoPilot {
             proposals = []
             swapOptions = []
@@ -1145,7 +1235,7 @@ public final class AIDJSessionController: ObservableObject {
 
     private var hasApprovedUpcoming: Bool { !upcomingAIItems.isEmpty }
 
-    private var musicIsPlaying: Bool {
+    var musicIsPlaying: Bool {
         if let isMusicPlaying { return isMusicPlaying() }
         switch host?.autopilot.phase {
         case .playing?, .preparing?, .armed?, .transitioning?: return true
@@ -1192,12 +1282,12 @@ public final class AIDJSessionController: ObservableObject {
 
     // MARK: - Notes and log
 
-    private func addNote(_ kind: AIDJNote.Kind, _ text: String) {
+    func addNote(_ kind: AIDJNote.Kind, _ text: String) {
         notes.insert(AIDJNote(at: now(), kind: kind, text: text), at: 0)
         if notes.count > Self.maxNotes { notes.removeLast(notes.count - Self.maxNotes) }
     }
 
-    private func log(_ kind: AIDJDecisionKind, videoID: String? = nil, detail: [String: String] = [:],
+    func log(_ kind: AIDJDecisionKind, videoID: String? = nil, detail: [String: String] = [:],
                      features: RankerFeatures? = nil, score: Double? = nil) {
         dependencies.log.log(AIDJDecision(at: now(), kind: kind, videoID: videoID, detail: detail,
                                           features: features, score: score))
@@ -1210,6 +1300,7 @@ public final class AIDJSessionController: ObservableObject {
         await startTask?.value
         await growTask?.value
         while let task = planTask { await task.value }
+        await continuationTask?.value
         for task in adviceTasks { await task.value }
     }
 

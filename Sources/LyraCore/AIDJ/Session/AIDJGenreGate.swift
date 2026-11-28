@@ -44,8 +44,10 @@ final class AIDJGenreGate {
         return kept
     }
 
-    /// The model's verdicts, or nil when there is no provider, no budget, or the call failed.
-    private func checkWithModel(_ batch: [TrackCandidate], profile: GenreProfile) async -> [String: Bool]? {
+    /// The model's verdicts, or nil when there is no provider, no budget, or the call failed. The continuation uses
+    /// it directly for songs a rule cannot judge (a local file with no tags): nil there means "could not check",
+    /// never "not in the genre".
+    func checkWithModel(_ batch: [TrackCandidate], profile: GenreProfile) async -> [String: Bool]? {
         guard let provider = provider(), budget?.canSpend ?? true, !batch.isEmpty else { return nil }
         let songs = batch.map { ["id": $0.videoID, "title": String($0.title.prefix(120)), "artist": String($0.artist.prefix(80))] }
         let data: [String: Any] = ["genre": profile.genre.displayName, "genreNotes": String(profile.seedHints.prefix(600)),

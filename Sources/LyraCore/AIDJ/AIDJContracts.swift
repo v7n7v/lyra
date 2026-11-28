@@ -739,10 +739,31 @@ public protocol AIDJHost: AnyObject {
     /// YouTube Music songs the listener has played (Mix History), most played first, with play counts in
     /// `tags` as "plays:N". The AI DJ checks them against the genre and plays the ones that fit first.
     func libraryTracks() -> [TrackCandidate]
+
+    // MARK: Continuation (the merged AI DJ keeps going when the queue ends)
+
+    /// The local library as queueable items (never the Learn Lyra samples). Empty by default.
+    func continuationLibrary() -> [QueueItem]
+    /// Mix history plays that can be queued again (any order). Empty by default.
+    func continuationHistory() -> [AIDJRecentPlay]
+    /// The song on air right now, even when it was loaded by hand and is not in the queue. nil by default.
+    func continuationCurrentItem() -> QueueItem?
+    /// A song waits to play next that is not in the queue (one you loaded on a deck): the continuation adds nothing.
+    func continuationLoadedSongWaiting() -> Bool
+    /// Last-moment check for a continuation pick: the file still exists, the streaming ID is well formed.
+    func continuationIsPlayable(_ item: QueueItem) -> Bool
+    /// How many more songs the queue can take.
+    func continuationQueueRoom() -> Int
 }
 
 public extension AIDJHost {
     func libraryTracks() -> [TrackCandidate] { [] }
+    func continuationLibrary() -> [QueueItem] { [] }
+    func continuationHistory() -> [AIDJRecentPlay] { [] }
+    func continuationCurrentItem() -> QueueItem? { nil }
+    func continuationLoadedSongWaiting() -> Bool { autopilot.nextItem != nil }
+    func continuationIsPlayable(_ item: QueueItem) -> Bool { true }
+    func continuationQueueRoom() -> Int { max(0, 2000 - queue.items.count) }
 }
 
 /// Settings persisted in settings.json (keys live in the Keychain, never here).
@@ -758,15 +779,24 @@ public struct AIDJSettings: Codable, Sendable, Equatable {
     public var sessionTokenCap: Int
     public var coPilotTimeout: CoPilotTimeout
     public var keyLockDuringSets: Bool
+    /// "What to play" in the merged AI DJ setup (My queue / Pick for me). Files without the key decode to My queue,
+    /// which is what the old AUTO key did.
+    public var source: AIDJSourceKind
+    /// Which version of the AI DJ setup storage these settings are in (`AIDJSetupMigration`). A file written before the
+    /// merge has none and decodes to 0; a current value is stamped by the migration and by `init`.
+    public var setupVersion: Int
 
     public init(provider: AIProviderConfig = AIProviderConfig(), lastRequest: AIDJSessionRequest = AIDJSessionRequest(),
                 sessionTokenCap: Int = 400_000, coPilotTimeout: CoPilotTimeout = .playAIPick,
-                keyLockDuringSets: Bool = true) {
+                keyLockDuringSets: Bool = true, source: AIDJSourceKind = .yourQueue,
+                setupVersion: Int = AIDJSetupMigration.currentVersion) {
         self.provider = provider
         self.lastRequest = lastRequest
         self.sessionTokenCap = max(0, sessionTokenCap)
         self.coPilotTimeout = coPilotTimeout
         self.keyLockDuringSets = keyLockDuringSets
+        self.source = source
+        self.setupVersion = setupVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -775,7 +805,9 @@ public struct AIDJSettings: Codable, Sendable, Equatable {
                   lastRequest: (try? c.decodeIfPresent(AIDJSessionRequest.self, forKey: .lastRequest)) ?? AIDJSessionRequest(),
                   sessionTokenCap: (try? c.decodeIfPresent(Int.self, forKey: .sessionTokenCap)) ?? 400_000,
                   coPilotTimeout: (try? c.decodeIfPresent(CoPilotTimeout.self, forKey: .coPilotTimeout)) ?? .playAIPick,
-                  keyLockDuringSets: (try? c.decodeIfPresent(Bool.self, forKey: .keyLockDuringSets)) ?? true)
+                  keyLockDuringSets: (try? c.decodeIfPresent(Bool.self, forKey: .keyLockDuringSets)) ?? true,
+                  source: ((try? c.decodeIfPresent(String.self, forKey: .source)) ?? nil).flatMap(AIDJSourceKind.init(rawValue:)) ?? .yourQueue,
+                  setupVersion: (try? c.decodeIfPresent(Int.self, forKey: .setupVersion)) ?? 0)
     }
 }
 

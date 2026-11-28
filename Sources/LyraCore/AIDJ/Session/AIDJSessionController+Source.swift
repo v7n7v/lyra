@@ -1,22 +1,22 @@
 import Foundation
 
-// Overhaul ownership: E1 (wave 1). Scaffold placeholder for the session's source modes (plan §3 "Engine changes").
-// FROZEN signatures: `source`, `start(source:)`. E1 implements `.yourQueue` (the session adds nothing while the
-// queue or a loaded song has something to play, then continues) and may move this into the controller.
+// Overhaul ownership: E1 (wave 1). The session's source modes (plan §3 "Engine changes").
+// FROZEN signatures: `source`, `start(source:)`. The queue-driven mode and the continuation live in
+// AIDJ/Continuation/AIDJSessionController+Continuation.swift.
 
 extension AIDJSessionController {
-    /// The running session's source (nil while off). Placeholder: a running set is always `.pickForMe`.
+    /// The running session's source (nil while off). A set that ran its course and keeps going reads `.yourQueue`.
     public var source: AIDJSource? {
-        guard isActive, let request else { return nil }
-        return .pickForMe(request)
+        isActive ? activeSource : nil
     }
 
-    /// Starts the session from a source. Placeholder: `.pickForMe` starts today's set; `.yourQueue` does nothing
-    /// yet (today the Autopilot alone mixes the queue).
+    /// Starts the session from a source. `.pickForMe` starts today's set; `.yourQueue` mixes what you load and queue
+    /// and adds nothing while a loaded song or the queue has something to play (then the continuation keeps going,
+    /// or the session stops, as "When the queue ends" says).
     public func start(source: AIDJSource) {
         switch source {
         case .pickForMe(let request): start(request)
-        case .yourQueue: break
+        case .yourQueue: startQueueMode()
         }
     }
 }
