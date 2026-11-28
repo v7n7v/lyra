@@ -1,5 +1,61 @@
 import Foundation
 
+/// One 2nd-order Butterworth section (Q = 1/sqrt 2), normalised so a0 = 1. Two of these in cascade make one
+/// 4th-order Linkwitz-Riley half.
+public struct LR4Section: Equatable, Sendable {
+    public var b0: Double
+    public var b1: Double
+    public var b2: Double
+    public var a1: Double
+    public var a2: Double
+
+    public init(b0: Double, b1: Double, b2: Double, a1: Double, a2: Double) {
+        self.b0 = b0
+        self.b1 = b1
+        self.b2 = b2
+        self.a1 = a1
+        self.a2 = a2
+    }
+
+    /// The Butterworth low-pass or high-pass section at `frequency`.
+    public static func butterworth(frequency: Double, highpass: Bool, sampleRate: Double) -> LR4Section {
+        let w = 2.0 * Double.pi * frequency / sampleRate
+        let cosw = cos(w)
+        let q = 0.7071067811865476
+        let alpha = sin(w) / (2.0 * q)
+        let a0 = 1.0 + alpha
+        let b0: Double, b1: Double, b2: Double
+        if highpass {
+            b0 = ((1.0 + cosw) * 0.5) / a0; b1 = (-(1.0 + cosw)) / a0; b2 = b0
+        } else {
+            b0 = ((1.0 - cosw) * 0.5) / a0; b1 = (1.0 - cosw) / a0; b2 = b0
+        }
+        return LR4Section(b0: b0, b1: b1, b2: b2, a1: (-2.0 * cosw) / a0, a2: (1.0 - alpha) / a0)
+    }
+}
+
+/// The isolator's two crossovers as filter sections. The isolator EQ and the waveform analysis (and its live
+/// learner) both read their coefficients from here, so the colours on screen follow exactly what the EQ knobs do.
+public struct IsolatorCrossover: Equatable, Sendable {
+    /// Sampling rate floor the isolator has always used.
+    public static let minimumSampleRate: Double = 8000
+
+    public var lowpass250: LR4Section
+    public var highpass250: LR4Section
+    public var lowpass2500: LR4Section
+    public var highpass2500: LR4Section
+
+    /// Topology (each LR4 is two identical sections in cascade): low = LP250(x); rest = HP250(x);
+    /// mid = LP2500(rest); high = HP2500(rest).
+    public init(sampleRate: Double) {
+        let rate = Swift.max(Self.minimumSampleRate, sampleRate)
+        lowpass250 = .butterworth(frequency: 250, highpass: false, sampleRate: rate)
+        highpass250 = .butterworth(frequency: 250, highpass: true, sampleRate: rate)
+        lowpass2500 = .butterworth(frequency: 2500, highpass: false, sampleRate: rate)
+        highpass2500 = .butterworth(frequency: 2500, highpass: true, sampleRate: rate)
+    }
+}
+
 /// 3-band isolator: 4th-order Linkwitz-Riley crossovers at 250 Hz / 2500 Hz.
 /// Topology: low = LP4-250(x); rest = HP4-250(x);
 /// mid = LP4-2500(rest); high = HP4-2500(rest).
@@ -46,31 +102,14 @@ public final class IsolatorEQ: @unchecked Sendable {
         smoothLow = 1; smoothMid = 1; smoothHigh = 1
     }
 
-    private func coeffs(freq: Double, highpass: Bool) -> (Double, Double, Double, Double, Double) {
-        let w = 2.0 * Double.pi * freq / sampleRate
-        let cosw = cos(w)
-        let q = 0.7071067811865476
-        let alpha = sin(w) / (2.0 * q)
-        let a0 = 1.0 + alpha
-        let b0: Double, b1: Double, b2: Double
-        if highpass {
-            b0 = ((1.0 + cosw) * 0.5) / a0; b1 = (-(1.0 + cosw)) / a0; b2 = b0
-        } else {
-            b0 = ((1.0 - cosw) * 0.5) / a0; b1 = (1.0 - cosw) / a0; b2 = b0
-        }
-        return (b0, b1, b2, (-2.0 * cosw) / a0, (1.0 - alpha) / a0)
-    }
-
     private func updateCoefficients() {
-        let lp250 = coeffs(freq: 250, highpass: false)
-        let hp250 = coeffs(freq: 250, highpass: true)
-        let lp2500 = coeffs(freq: 2500, highpass: false)
-        let hp2500 = coeffs(freq: 2500, highpass: true)
-        let table = [lp250, lp250, hp250, hp250, lp2500, lp2500, hp2500, hp2500]
+        let c = IsolatorCrossover(sampleRate: sampleRate)
+        let table = [c.lowpass250, c.lowpass250, c.highpass250, c.highpass250,
+                     c.lowpass2500, c.lowpass2500, c.highpass2500, c.highpass2500]
         for i in 0..<8 {
-            let c = table[i]
-            filtersL[i].b0 = c.0; filtersL[i].b1 = c.1; filtersL[i].b2 = c.2; filtersL[i].a1 = c.3; filtersL[i].a2 = c.4
-            filtersR[i].b0 = c.0; filtersR[i].b1 = c.1; filtersR[i].b2 = c.2; filtersR[i].a1 = c.3; filtersR[i].a2 = c.4
+            let s = table[i]
+            filtersL[i].b0 = s.b0; filtersL[i].b1 = s.b1; filtersL[i].b2 = s.b2; filtersL[i].a1 = s.a1; filtersL[i].a2 = s.a2
+            filtersR[i].b0 = s.b0; filtersR[i].b1 = s.b1; filtersR[i].b2 = s.b2; filtersR[i].a1 = s.a1; filtersR[i].a2 = s.a2
         }
         smoothCoeff = 1.0 - exp(-1.0 / (0.008 * sampleRate))
     }
