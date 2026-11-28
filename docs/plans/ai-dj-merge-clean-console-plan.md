@@ -17,7 +17,7 @@ Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mocku
 | Name | **AI DJ**, with its AI-connected light on (green when a provider answers). |
 | Console | Clean center mixer and decks as in the two concept images. |
 | Feel | Mixxx-style construction (key walls, top-left light, latched keys sit lower, embossed legends, gripped fader caps, slot tick scales), LED-only light. |
-| When the queue ends | **Open.** Proposed default: keep going with songs similar to what was playing, with a setting to stop instead. |
+| When the queue ends | **Keep going** with songs similar to what was playing (owner, 2026-11-28); a setting lets you stop instead. |
 
 ## 3. The merged AI DJ
 
