@@ -7,6 +7,8 @@ import LyraCore
 @MainActor
 struct TutorialCardView: View {
     @ObservedObject var session: TutorialSession
+    /// Passed through (not observed) for the narration button.
+    let viewModel: StudioViewModel
 
     static let width: CGFloat = 340
 
@@ -18,7 +20,7 @@ struct TutorialCardView: View {
                    lesson.steps.indices.contains(stepIndex) {
                     TutorialStepCard(
                         session: session, lesson: lesson, step: lesson.steps[stepIndex], stepIndex: stepIndex,
-                        demoPlaying: demoPlaying, goalMet: goalMet, tour: tour
+                        demoPlaying: demoPlaying, goalMet: goalMet, tour: tour, viewModel: viewModel
                     )
                 }
             case .finished(let lessonID):
@@ -51,6 +53,7 @@ private struct TutorialStepCard: View {
     let demoPlaying: Bool
     let goalMet: Bool
     let tour: Bool
+    let viewModel: StudioViewModel
 
     private var isLastStep: Bool { stepIndex == lesson.steps.count - 1 }
 
@@ -113,6 +116,7 @@ private struct TutorialStepCard: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            TutorialVoiceButton(viewModel: viewModel)
             FlatIconButton(symbol: "xmark", help: tour ? "Stop the tour (Esc)" : "Exit the lesson (Esc)") {
                 session.stopDemo()
                 session.exit()

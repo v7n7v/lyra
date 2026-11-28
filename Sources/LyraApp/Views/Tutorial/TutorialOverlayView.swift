@@ -26,7 +26,7 @@ private struct TutorialOverlayModifier: ViewModifier {
                 GeometryReader { proxy in
                     // Resolve every tagged anchor in this overlay's coordinate space.
                     let frames = anchors.mapValues { proxy[$0] }
-                    TutorialOverlayView(session: viewModel.tutorial, size: proxy.size, frames: frames)
+                    TutorialOverlayView(session: viewModel.tutorial, size: proxy.size, frames: frames, viewModel: viewModel)
                 }
             }
             .onAppear { viewModel.tutorial.console = viewModel.interfaceMode }
@@ -39,6 +39,8 @@ struct TutorialOverlayView: View {
     @ObservedObject var session: TutorialSession
     let size: CGSize
     let frames: [TutorialAnchor: CGRect]
+    /// Passed through (not observed) for the card's narration button.
+    let viewModel: StudioViewModel
 
     @State private var cardSize = CGSize(width: TutorialCardView.width, height: 230)
     /// The last cut-out, so a spotlight that appears after a gap glides from where it was.
@@ -75,7 +77,7 @@ struct TutorialOverlayView: View {
                         .accessibilityHidden(true)
                 }
 
-                TutorialCardView(session: session)
+                TutorialCardView(session: session, viewModel: viewModel)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
                     .offset(x: placement.origin.x, y: placement.origin.y)
             }

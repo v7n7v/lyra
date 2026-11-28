@@ -2,7 +2,7 @@
 
 Status: plan, 2026-11-28. Not started. To be built like the earlier rounds: frozen contracts first, a builder swarm in isolated worktrees, an Opus critic on every package (up to two fix rounds), then review, integration and a live check.
 
-Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mockups/clean-deck.png), [material study](../mockups/material-study.png).
+Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mockups/clean-deck.png), [header](../mockups/header.png), [material study](../mockups/material-study.png). Before-pictures: [timeline 2026-11-28](../timeline/2026-11-28/).
 
 ## 1. Goals
 
@@ -71,6 +71,22 @@ The knobs, channel faders, level meter, crossfader and one moves row stay.
 
 The platter, song info (key badge with fit light, BPM), one tempo row (BPM, SYNC, fader, rate), the seekable progress bar, play with 4 hot cues, and one effects row (effect, WET, FX ON) stay.
 
+### Header (see the header image)
+
+Today: 11 items (Lyra, AI DJ, status pill, Lite, Advanced, Master, Cast, Routing, Record, Compact, Settings, Learn). Proposed: 7.
+
+| Today | Proposed |
+|---|---|
+| Status pill ("Deck B: Starting Over") | A centre strip: `A Flying Temple ▸ Starting Over B` with the mix progress; short status messages appear there for a few seconds, then it returns to A ▸ B |
+| AI DJ key | One wider AI DJ key: its light plus what it does next ("Ethiopian · mix in 1:25"); the same session as the mixer key |
+| Lite / Advanced switch | The ⋯ menu (View) and ⌘1 / ⌘2 |
+| Routing, Compact, Settings, Learn | The ⋯ menu; Compact also switches by itself on short windows |
+| Cast button | One icon that lights while casting |
+| Record button | A keycap with a red LED dot that lights while recording |
+| Master meter and volume | One compact block: level meter, volume, percent |
+
+Learn Lyra's spotlight anchors move with these controls (the mode switch, routing, settings and Learn buttons sit in the ⋯ menu, so their lessons point at the menu).
+
 ## 5. Real hardware feel (from Mixxx's LateNight skin)
 
 What Mixxx does, read from `/Applications/Mixxx.app/Contents/Resources/skins/LateNight` (classic theme):
@@ -129,6 +145,7 @@ They become AI DJ lessons. Spotlight anchors move to the new controls, the "Show
 | C1 | Session modes and continuation (LyraCore), replacing the refill; genre inference; advisor for queue songs; setting migration; tests | L | C0 |
 | C2 | AI DJ setup panel, top bar, live strip for every run, the mixer's AI DJ key and its status | M | C0 |
 | C3 | Mixer declutter: the crossfader right-click curve menu, the moves row with the touched-deck target, removal of the old rows | M | C0 |
+| C4b | Header: AI DJ wide key, A ▸ B status strip, compact master, Record and Cast keys, the ⋯ menu with View (Lite/Advanced, ⌘1/⌘2), Routing, Compact, Settings and Learn | M | C0, C2 |
 | C4 | Deck declutter: effect key and menu (slots, beat fraction, XY pad), BPM long-press tempo fix, removal of the old controls | M | C0 |
 | C5 | Hardware feel: keycap wall, chamfer, latched and pressed states, embossed legends; fader caps and slot ticks; knob LED rings | L | C0 |
 | C6 | Learn Lyra: lesson text, anchors, demos, narration re-record, showcase pictures | M | C1–C5 |
