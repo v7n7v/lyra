@@ -28,24 +28,27 @@ struct LiteAIDJPanel: View {
             }
             .frame(height: 16)
 
-            Spacer(minLength: 6)
+            // Below the header, the status window, the keys and the transitions sit as one tight group, centred in
+            // whatever height the deck row gives the panel. The status window takes extra height first (up to a cap)
+            // and then reads as a roomier display; the two spacers share the rest equally, so a tall window never
+            // leaves the group scattered across the panel.
+            Spacer(minLength: 10)
 
             LiteAIDJReadoutView(
                 autopilot: viewModel.autopilot,
                 preview: viewModel.autopilotReadoutPreview,
                 isEnabled: viewModel.isAIDJOn
             )
-            .frame(height: 46)
-
-            Spacer(minLength: 8)
+            .frame(minHeight: 46, maxHeight: 150)
+            .layoutPriority(1)
 
             HStack(spacing: 10) {
                 aiDJKey
                 mixNowKey
             }
             .frame(height: 60)
-
-            Spacer(minLength: 10)
+            .padding(.top, 14)
+            .padding(.bottom, 16)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("TRANSITIONS")
@@ -72,6 +75,8 @@ struct LiteAIDJPanel: View {
                     .padding(.leading, 3)
             }
             .tutorialAnchor(.liteStyle)
+
+            Spacer(minLength: 0)
         }
         .padding(18)
         .frame(maxHeight: .infinity)
@@ -149,21 +154,27 @@ private struct LiteAIDJReadoutView: View {
         )
         let accent = readout.isWarning ? StudioPalette.ledAmber : (enabled ? StudioPalette.ledGreen : Color.white.opacity(0.55))
 
-        VStack(alignment: .leading, spacing: 3) {
-            Text(readout.title)
-                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                .tracking(0.5)
-                .foregroundStyle(accent)
-                .lineLimit(1)
-            Text(readout.detail ?? " ")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.62))
-                .lineLimit(1)
-                .truncationMode(.tail)
+        // The panel sizes the window (46 pt on a short row, taller when there is room); a tall window is a roomier
+        // display with larger type and up to three lines of detail. Layout-time only: nothing redraws per frame.
+        GeometryReader { proxy in
+            let roomy = proxy.size.height >= 90
+            VStack(alignment: .leading, spacing: roomy ? 8 : 3) {
+                Text(readout.title)
+                    .font(.system(size: roomy ? 18 : 12.5, weight: .bold, design: .monospaced))
+                    .tracking(roomy ? 0.8 : 0.5)
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(readout.detail ?? " ")
+                    .font(.system(size: roomy ? 13 : 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(roomy ? 3 : 1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, roomy ? 20 : 14)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 46)
+        .frame(maxWidth: .infinity, minHeight: 46, maxHeight: .infinity)
         .background {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {

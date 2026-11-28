@@ -25,9 +25,8 @@ public struct LiteConsoleView: View {
     /// The console starts with the crate collapsed (the decks and the AI DJ are the instrument); applied once per launch.
     private static var appliedLaunchState = false
 
-    /// Height of the deck / AI DJ row: fixed, growing (to a cap) in a tall window so it still looks composed.
-    private static let rowHeight: CGFloat = 340
-    private static let rowMaxHeight: CGFloat = 470
+    /// The deck / AI DJ row never drops below this; above it, the row fills the window (no cap, no centring spacers).
+    private static let rowMinHeight: CGFloat = 340
     private static let stripHeight: CGFloat = 92
 
     public var body: some View {
@@ -105,10 +104,10 @@ public struct LiteConsoleView: View {
 
     /// The two deck cards around the AI DJ panel, the Up next tiles (or the AI DJ's live strip) and the crate's strip.
     private var collapsedRegion: some View {
+        // No spacers: the deck row starts right under the header (the same 10 pt rhythm as the Advanced console) and
+        // takes every point the fixed strips leave, so Up next always sits directly on the crate strip. The cards
+        // spend a taller row on bigger artwork and title (`LiteDeckCard`), the AI DJ panel on its status window.
         VStack(spacing: 10) {
-            // Centre the decks + Up next block in tall windows instead of leaving one empty band.
-            Spacer(minLength: 0)
-
             HStack(alignment: .top, spacing: 14) {
                 LiteDeckCard(deck: .a, viewModel: viewModel)
                     .frame(maxWidth: .infinity)
@@ -119,19 +118,17 @@ public struct LiteConsoleView: View {
                     .frame(maxWidth: .infinity)
                     .tutorialAnchor(.liteDeck(.b))
             }
-            .frame(minHeight: Self.rowHeight, maxHeight: Self.rowMaxHeight)
-            .layoutPriority(1)
+            .frame(minHeight: Self.rowMinHeight, maxHeight: .infinity)
 
             LiteUpNextSlot(viewModel: viewModel)
                 .frame(height: Self.stripHeight)
                 .layoutPriority(1)
                 .tutorialAnchor(.liteUpNext)
 
-            Spacer(minLength: 8)
-
             CrateCollapsedStrip(viewModel: viewModel)
                 .layoutPriority(2)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     /// The folded decks (Browse) and the open crate. A set the AI DJ runs shows its slim live strip above the crate.
@@ -237,32 +234,20 @@ private struct LiteDeckCard: View {
             }
             .frame(height: 24)
 
-            Spacer(minLength: 10)
-
-            // Artwork + title and artist
-            HStack(alignment: .center, spacing: 16) {
-                LiteArtworkView(track: state.track, size: 132, accent: accent)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title)
-                        .font(.system(size: 21, weight: .bold, design: .rounded))
-                        .tracking(-0.3)
-                        .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.62))
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(artist)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(adapterProblem ? StudioPalette.amber : Color.white.opacity(0.74))
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .help(artist)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // Artwork + title and artist take whatever height the row gives the card (layout-time only).
+            GeometryReader { proxy in
+                LiteNowPlaying(
+                    track: state.track,
+                    title: title,
+                    artist: artist,
+                    hasTrack: hasTrack,
+                    adapterProblem: adapterProblem,
+                    accent: accent,
+                    size: proxy.size
+                )
             }
-            .frame(height: 132)
-
-            Spacer(minLength: 12)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
 
             // Progress and time left (telemetry-driven, no card re-render)
             LiteProgressHost(
@@ -275,8 +260,7 @@ private struct LiteDeckCard: View {
                 onSeek: { [weak viewModel] seconds in viewModel?.seek(deck, to: seconds) }
             )
             .frame(height: 28)
-
-            Spacer(minLength: 12)
+            .padding(.bottom, 14)
 
             // Play / pause and the BPM badge
             HStack(spacing: 10) {
@@ -361,6 +345,90 @@ private struct LiteDeckCard: View {
         .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: lit, cornerRadius: 10)
         .help(key == .half ? "Tempo reads double: halve it" : "Tempo reads half: double it")
         .accessibilityLabel(key == .half ? "Halve tempo" : "Double tempo")
+    }
+}
+
+// MARK: - Now playing (artwork, title, artist)
+
+/// The middle of a deck card, laid out for the space it is given. A roomy card (every window from 1320×840 up)
+/// stacks large square artwork over a centred title and artist; the art fills the height, capped by the card's
+/// width (and 560 pt), and any remaining slack is split evenly above and below. A short card falls back to the original row:
+/// artwork beside the text.
+@MainActor
+private struct LiteNowPlaying: View {
+    let track: TrackMetadata?
+    let title: String
+    let artist: String
+    let hasTrack: Bool
+    let adapterProblem: Bool
+    let accent: Color
+    let size: CGSize
+
+    /// Height kept for the title (two lines) and artist under the artwork, so the art never jumps with the title.
+    private static let stackedTextHeight: CGFloat = 84
+    private static let stackedGap: CGFloat = 14
+    /// Below this the stacked art would be smaller than the side-by-side layout reads well.
+    private static let stackedMinArt: CGFloat = 190
+    /// Past this a cover only gets blurrier (most artwork is 600 px or less); a very large window centres it instead.
+    private static let stackedMaxArt: CGFloat = 560
+
+    private var stackedArt: CGFloat {
+        min(Self.stackedMaxArt, size.width, size.height - Self.stackedTextHeight - Self.stackedGap).rounded(.down)
+    }
+
+    var body: some View {
+        if stackedArt >= Self.stackedMinArt {
+            stacked(art: stackedArt)
+        } else {
+            sideBySide(art: max(64, min(160, size.height, size.width * 0.4)).rounded(.down))
+        }
+    }
+
+    private func stacked(art: CGFloat) -> some View {
+        VStack(spacing: Self.stackedGap) {
+            LiteArtworkView(track: track, size: art, accent: accent)
+
+            VStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                artistText(size: 15, lines: 1)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(width: size.width, height: Self.stackedTextHeight, alignment: .top)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func sideBySide(art: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            LiteArtworkView(track: track, size: art, accent: accent)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.62))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+                artistText(size: 14, lines: 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func artistText(size: CGFloat, lines: Int) -> some View {
+        Text(artist)
+            .font(.system(size: size, weight: .medium))
+            .foregroundStyle(adapterProblem ? StudioPalette.amber : Color.white.opacity(0.74))
+            .lineLimit(lines)
+            .truncationMode(.tail)
+            .help(artist)
     }
 }
 
@@ -482,7 +550,7 @@ private struct LiteArtworkView: View {
                 endPoint: .bottomTrailing
             )
             Image(systemName: "music.note")
-                .font(.system(size: 36, weight: .light))
+                .font(.system(size: max(28, size * 0.24), weight: .light))
                 .foregroundStyle(Color.white.opacity(0.48))
         }
     }
