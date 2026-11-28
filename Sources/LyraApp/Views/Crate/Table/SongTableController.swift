@@ -76,6 +76,9 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private var scrollResetKey: String?
     /// The next rows start at the top (a new search, a new order).
     private var pendingScrollToTop = false
+    /// The pointer follows no rows while a scroll gesture runs (every boundary passing under it would redraw two rows
+    /// and move the keycaps); one look when it ends.
+    private var isLiveScrolling = false
     var onSortChange: ((TrackSort) -> Void)?
     /// Called when the number of rows changes (the container shows or hides its empty message).
     var onRowCountChange: ((Int) -> Void)?
@@ -89,6 +92,10 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         services.add(self)
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled(_:)),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted(_:)),
+                                               name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrollEnded(_:)),
+                                               name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
         rebuildKeycaps()
     }
 
@@ -197,6 +204,9 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         if sameBuffer && !themeChanged && !styleChanged && !playedTimeChanged && !pendingScrollToTop { return }
         if newRows == rows {
+            // Equal but stored elsewhere: keep the new storage, so the address shortcut above never compares with a
+            // freed array.
+            rows = newRows
             rememberBuffer(newRows)
             if themeChanged || styleChanged || playedTimeChanged { table.reloadData() }
             scrollToTopIfPending()
@@ -369,6 +379,15 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc private func scrolled(_ note: Notification) {
+        if !isLiveScrolling { refreshHoverFromPointer() }
+    }
+
+    @objc private func liveScrollStarted(_ note: Notification) {
+        isLiveScrolling = true
+    }
+
+    @objc private func liveScrollEnded(_ note: Notification) {
+        isLiveScrolling = false
         refreshHoverFromPointer()
     }
 

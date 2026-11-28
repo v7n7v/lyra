@@ -18,17 +18,77 @@ import LyraDSP
 struct SongWaveformSource: Sendable {
     let cache: any WaveformCaching
     let learned: LearnedWaveformStore
+    /// The content hash of a file is read once while the file stays the same (size and modification time).
+    static let keyMemo = WaveformKeyMemo()
 
     /// Reads the stored waveform of a song. Local files: the cache key is a fingerprint of the file (hash of its
     /// content, size and modification time), so the read happens on a background queue. Streams: the learned store.
     func waveform(for record: TrackRecord) -> WaveformData? {
         switch record.source {
         case .local(let path):
-            guard let key = WaveformAnalyzer.cacheKey(for: URL(fileURLWithPath: path)) else { return nil }
+            let key = Self.keyMemo.key(forPath: path, stat: Self.stat,
+                                       compute: { WaveformAnalyzer.cacheKey(for: URL(fileURLWithPath: $0)) })
+            guard let key else { return nil }
             return cache.waveform(for: key)
         case .youtube, .stream:
             return learned.waveform(forTrackID: record.source.trackID)
         }
+    }
+
+    private static func stat(_ path: String) -> (size: Int64, modified: Double)? {
+        guard let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize else { return nil }
+        return (Int64(size), values.contentModificationDate?.timeIntervalSince1970 ?? 0)
+    }
+}
+
+/// The requests still wanted, newest first and bounded, shared with the worker operations. A row that scrolled out
+/// withdraws its request; a worker takes the newest wanted one when it is free, so after a fast scroll the rows the
+/// user stopped on come first and the rows flown past are never read.
+final class MiniWaveformRequests: @unchecked Sendable {
+    struct Job: Sendable {
+        let record: TrackRecord
+        let style: WaveformStyle
+    }
+
+    /// Wanted requests at most (older ones are dropped).
+    static let capacity = 64
+
+    private let lock = NSLock()
+    private var queue = NewestFirstWorkQueue<String>(capacity: MiniWaveformRequests.capacity)
+    private var jobs: [String: Job] = [:]
+
+    /// Returns the IDs dropped to stay within the capacity.
+    func push(_ id: String, _ job: Job) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        let dropped = queue.push(id)
+        jobs[id] = job
+        for old in dropped { jobs[old] = nil }
+        return dropped
+    }
+
+    /// True when the request had not started.
+    func cancel(_ id: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        jobs[id] = nil
+        return queue.cancel(id)
+    }
+
+    func takeNewest() -> (String, Job)? {
+        lock.lock()
+        defer { lock.unlock() }
+        while let id = queue.popNewest() {
+            if let job = jobs.removeValue(forKey: id) { return (id, job) }
+        }
+        return nil
+    }
+
+    var pendingCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return queue.count
     }
 }
 
@@ -41,6 +101,7 @@ final class SongMiniWaveforms {
     /// waveform exists now).
     private var misses: [String: Date] = [:]
     private let queue: OperationQueue
+    let requests = MiniWaveformRequests()
     private var source: SongWaveformSource?
     private var tint = WaveformRGB(r: 0.62, g: 0.68, b: 0.78)
 
@@ -66,18 +127,29 @@ final class SongMiniWaveforms {
         guard record.hasWaveform, let source, !inFlight.contains(id) else { return nil }
         if let missedAt = misses[id], Date().timeIntervalSince(missedAt) < 30 { return nil }
         inFlight.insert(id)
+        for dropped in requests.push(id, .init(record: record, style: style)) { inFlight.remove(dropped) }
         let tint = tint
         let pixels = SongTableMetrics.waveformPixels
+        let requests = requests
+        // One operation per request; each takes the newest request still wanted when it runs (none: it does nothing),
+        // so a request withdrawn or dropped before a worker is free never reads the file or rasterizes.
         queue.addOperation { [weak self] in
+            guard let (id, job) = requests.takeNewest() else { return }
             var image: CGImage?
-            if let data = source.waveform(for: record), !data.isEmpty {
+            if let data = source.waveform(for: job.record), !data.isEmpty {
                 image = WaveformTileRasterizer.overviewImage(data: data, pixelsWide: pixels.width, pixelsHigh: pixels.height,
-                                                             style: style, tint: tint)
+                                                             style: job.style, tint: tint)
             }
             let finished = image
+            let style = job.style
             Task { @MainActor in self?.finish(id: id, style: style, image: finished) }
         }
         return nil
+    }
+
+    /// The row went out of view (or shows another song): its request is withdrawn when it has not started.
+    func cancel(id: String) {
+        if requests.cancel(id) { inFlight.remove(id) }
     }
 
     private func finish(id: String, style: WaveformStyle, image: CGImage?) {

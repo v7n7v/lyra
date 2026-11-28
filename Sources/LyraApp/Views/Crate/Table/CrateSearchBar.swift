@@ -133,8 +133,11 @@ struct CrateSearchBar: View {
                     if sort.key == key { Label(SongTableSortRule.name(of: key), systemImage: "checkmark") } else { Text(SongTableSortRule.name(of: key)) }
                 }
             }
-            Divider()
-            Button(sort.ascending ? "Reverse Order" : "Original Direction") { sort.ascending.toggle() }
+            // Best fit has one meaningful direction (the best match first).
+            if sort.key != .bestFit {
+                Divider()
+                Button(sort.ascending ? "Reverse Order" : "Original Direction") { sort.ascending.toggle() }
+            }
         } label: {
             HStack(spacing: 4) {
                 Text("Sort: \(SongTableSortRule.name(of: sort.key))")

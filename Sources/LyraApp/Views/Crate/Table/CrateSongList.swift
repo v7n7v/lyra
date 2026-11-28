@@ -9,7 +9,9 @@ import LyraDSP
 //
 // `CrateSongListModel` keeps the rows: it searches the track index (`searchTracks(_:in:)`), builds the table rows
 // and rebuilds them only when something that shows in them changed: the text, the chips, the order, the index, the
-// history, the queue, or what plays (the playing song's tempo, key and energy, the songs on the decks).
+// history, the queue, or what plays (the songs on the decks; the playing song's tempo, key and energy, which only
+// rebuilds once the tempo has settled, `CrateListRefreshPolicy`). The search and the row build of a big library run
+// off the main actor (`CrateListJob`), so the waveform lanes keep drawing while the list refreshes.
 
 @MainActor
 final class CrateSongListModel: ObservableObject {
@@ -24,9 +26,17 @@ final class CrateSongListModel: ObservableObject {
 
     private weak var viewModel: StudioViewModel?
     private var inputs: Inputs?
-    private var lastSignature: Int?
+    private var policy = CrateListRefreshPolicy()
     private var cancellables = Set<AnyCancellable>()
     private var searchTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
+    private var buildTask: Task<Void, Never>?
+    /// Newest build asked for; an older one that finishes later is dropped.
+    private var generation = 0
+    private var hasBuilt = false
+
+    /// Libraries up to this size are built in place (a few milliseconds); bigger ones off the main actor.
+    nonisolated static let inlineLimit = 1500
 
     /// Starts following the view model (once).
     func attach(_ viewModel: StudioViewModel) {
@@ -51,7 +61,7 @@ final class CrateSongListModel: ObservableObject {
         viewModel.objectWillChange
             .receive(on: DispatchQueue.main)
             .throttle(for: .milliseconds(500), scheduler: DispatchQueue.main, latest: true)
-            .sink { [weak self] _ in self?.refreshIfSignatureChanged() }.store(in: &cancellables)
+            .sink { [weak self] _ in self?.checkSignature() }.store(in: &cancellables)
     }
 
     /// New text, chips, order or source. Typing waits a moment so a fast typist searches once.
@@ -71,29 +81,48 @@ final class CrateSongListModel: ObservableObject {
         }
     }
 
-    private func refreshIfSignatureChanged() {
-        guard let viewModel, viewModel.crateTableSignature() != lastSignature else { return }
-        refresh()
+    /// Looks at what the decks and the queue changed. The songs on the decks and what was played rebuild at once; a
+    /// moving tempo waits until it is still (a pitch drag or the AI DJ's glide would rebuild every row twice a second).
+    private func checkSignature() {
+        guard let viewModel else { return }
+        switch policy.observe(viewModel.crateListSignature(), at: Date()) {
+        case .none:
+            break
+        case .rebuildNow:
+            refresh()
+        case .rebuild(let delay):
+            settleTask?.cancel()
+            settleTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled else { return }
+                self?.checkSignature()
+            }
+        }
     }
 
     func refresh() {
         guard let viewModel, let inputs else { return }
+        settleTask?.cancel()
         let query = TrackSearchQuery(text: inputs.text, filters: inputs.filters, sort: inputs.sort)
-        var results = viewModel.searchTracks(query, in: inputs.source)
-        Self.applySampleNames(&results)
-        let built = SongTableRows.build(results, context: viewModel.crateTableContext())
-        lastSignature = viewModel.crateTableSignature()
-        if built != rows { rows = built }
+        let job = viewModel.crateListJob(query: query, source: inputs.source)
+        policy.didBuild(viewModel.crateListSignature())
+        generation &+= 1
+        let mine = generation
+        buildTask?.cancel()
+        if !hasBuilt || job.index.records.count <= Self.inlineLimit {
+            hasBuilt = true
+            publish(job.rows())
+            return
+        }
+        buildTask = Task { [weak self] in
+            let built = await Task.detached(priority: .userInitiated) { job.rows() }.value
+            guard !Task.isCancelled, let self, self.generation == mine else { return }
+            self.publish(built)
+        }
     }
 
-    /// A bundled sample shows its real title and artist, not its file name.
-    private static func applySampleNames(_ results: inout [TrackSearchResult]) {
-        for index in results.indices {
-            guard case .local(let path) = results[index].record.source, path.contains("/Samples/"),
-                  let sample = TutorialSampleLibrary.sample(forFileURL: URL(fileURLWithPath: path)) else { continue }
-            results[index].record.title = String(sample.title.prefix(TrackRecord.maxTextLength))
-            results[index].record.artist = String(sample.artist.prefix(TrackRecord.maxTextLength))
-        }
+    private func publish(_ built: [SongTableRow]) {
+        if built != rows { rows = built }
     }
 }
 

@@ -311,6 +311,9 @@ final class SongWaveformCellView: SongCellView {
     private let lineLayer = CALayer()
     var provider: SongMiniWaveforms?
     var style: WaveformStyle = .rgb
+    /// The song this cell asked a picture for and has not got yet; withdrawn when the cell shows another song or
+    /// leaves the table, so a fast scroll never leaves a backlog of pictures nobody looks at.
+    private var waitingFor: String?
 
     init() {
         super.init(column: .waveform)
@@ -349,8 +352,27 @@ final class SongWaveformCellView: SongCellView {
         applyImage(for: row)
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        withdrawRequest()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { withdrawRequest() }
+    }
+
+    private func withdrawRequest() {
+        guard let waitingFor else { return }
+        provider?.cancel(id: waitingFor)
+        self.waitingFor = nil
+    }
+
     func applyImage(for row: SongTableRow) {
+        let id = row.result.record.id
+        if let waitingFor, waitingFor != id { provider?.cancel(id: waitingFor) }
         let image = provider?.image(for: row.result.record, style: style)
+        waitingFor = image == nil && row.result.record.hasWaveform ? id : nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         waveLayer.contents = image

@@ -292,34 +292,28 @@ extension StudioViewModel {
     /// The same search inside one sidebar source: the library, history (newest first), a crate (its own order),
     /// Up next, the AI DJ's picks, a watched folder. A streaming source has no local songs (its site is shown).
     public func searchTracks(_ query: TrackSearchQuery, in source: CrateSource) -> [TrackSearchResult] {
+        crateListJob(query: query, source: source).results()
+    }
+
+    /// Everything one build of a song list needs, copied as values (the index is copy-on-write), so the search and
+    /// the row build can run off the main actor (`CrateListJob.rows()`).
+    public func crateListJob(query: TrackSearchQuery, source: CrateSource, now: Date = Date()) -> CrateListJob {
         let library = trackLibrary
-        let index = library.index
-        let reference = mixFitReference(for: query.filters.fitsDeck)
-        let ids: [String]?
+        var job = CrateListJob(index: library.index, source: source, query: query,
+                               reference: mixFitReference(for: query.filters.fitsDeck), context: crateTableContext(now: now))
         switch source {
-        case .searchEverything:
-            ids = nil
-        case .library:
-            ids = index.records.filter { $0.origin == .library && !library.referencedOnlyIDs.contains($0.id) }.map(\.id)
-        case .history:
-            ids = index.records.filter { $0.lastPlayedAt != nil }
-                .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }.map(\.id)
+        case .library, .folder:
+            job.referencedOnly = library.referencedOnlyIDs
         case .upNext:
-            ids = queue.upcoming.map(\.trackID)
+            job.upcomingIDs = queue.upcoming.map(\.trackID)
         case .aiDJPicks:
-            ids = queue.upcoming.filter { queue.isAutoAdded($0.id) }.map(\.trackID)
+            job.autoAddedIDs = queue.upcoming.filter { queue.isAutoAdded($0.id) }.map(\.trackID)
         case .crate(let id):
-            ids = library.crates.crate(withID: id)?.tracks.map { $0.source.trackID } ?? []
-        case .folder(let path):
-            let prefix = path.hasSuffix("/") ? path : path + "/"
-            ids = index.records.filter { record in
-                if case .local(let p) = record.source { return p.hasPrefix(prefix) && !library.referencedOnlyIDs.contains(record.id) }
-                return false
-            }.map(\.id)
-        case .streaming:
-            return []
+            job.crateTrackIDs = library.crates.crate(withID: id)?.tracks.map { $0.source.trackID } ?? []
+        case .searchEverything, .history, .streaming:
+            break
         }
-        return index.search(query, reference: reference, within: ids)
+        return job
     }
 
     /// Streaming results for the one search (U5 calls it; the caller debounces and cancels stale calls). Goes
@@ -514,19 +508,16 @@ extension StudioViewModel {
         return SongTableContext(loadedDecks: loaded, playedTrackIDs: played, now: now)
     }
 
-    /// What changes the table's rows besides the index: the playing song's tempo, key and energy, the songs on the
-    /// decks and what was played. Two equal values mean the rows would come out the same.
-    public func crateTableSignature() -> Int {
+    /// What changes the table's rows besides the index: the songs on the decks, what was played, and the playing
+    /// song's tempo, key and energy. `CrateListRefreshPolicy` rebuilds at once for the first three and waits for the
+    /// tempo to settle for the last.
+    public func crateListSignature() -> CrateListSignature {
         var hasher = Hasher()
-        let reference = mixFitReference(for: nil)
-        hasher.combine(reference?.bpm.map { Int(($0 * 10).rounded()) })
-        hasher.combine(reference?.key)
-        hasher.combine(reference?.energy.map { Int(($0 * 100).rounded()) })
         for deck in DeckID.allCases {
             hasher.combine(deckState(deck).track?.id)
         }
         hasher.combine(queue.items.reduce(0) { $0 + (queue.isPlayed($1.id) ? 1 : 0) })
         hasher.combine(history.first?.id)
-        return hasher.finalize()
+        return CrateListSignature(structure: hasher.finalize(), reference: mixFitReference(for: nil))
     }
 }
