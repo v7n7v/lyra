@@ -5,6 +5,10 @@ import LyraCore
 import LyraDSP
 
 // Overhaul ownership: E4 (wave 1, colouring), then U4 (wave 2, seek / end strip / markings). The whole-song overview scrubber. See docs/plans/overhaul-ownership.md.
+// E4: when the caller passes a `WaveformData` the overview is drawn in the waveform language (RGB / 3-band / Simple,
+// peak outer + RMS body, one column per pixel) from the data's overview read, rasterized on a background queue and
+// cached as one CGImage; the played part is dimmed by one black layer and the playhead is a plain white line (no glow).
+// Without `waveform` the legacy 360-slice drawing is unchanged.
 
 // MARK: - Native 120fps Learned/Overview RGB Scrubber
 
@@ -16,9 +20,16 @@ struct SmoothScrubberRepresentable: NSViewRepresentable {
     var fallbackTime: Double
     var fallbackDuration: Double
     var isPlaying: Bool
+    /// The full-resolution waveform (additive). When set and not empty it replaces `overviewSlices`.
+    var waveform: WaveformData? = nil
+    var waveformStyle: WaveformStyle = .rgb
+    var waveformTint: WaveformRGB = .deckA
+    /// Brightness of the played part when `waveform` is drawn (0.4 = dimmed to 40 %).
+    var playedDimming: Double = 0.4
 
     func makeNSView(context: Context) -> SmoothScrubberNSView {
         let view = SmoothScrubberNSView()
+        view.setWaveform(waveform, style: waveformStyle, tint: waveformTint, playedDimming: playedDimming)
         view.configure(
             deck: deck,
             telemetry: telemetry,
@@ -31,6 +42,7 @@ struct SmoothScrubberRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: SmoothScrubberNSView, context: Context) {
+        nsView.setWaveform(waveform, style: waveformStyle, tint: waveformTint, playedDimming: playedDimming)
         nsView.configure(
             deck: deck,
             telemetry: telemetry,
@@ -60,6 +72,17 @@ final class SmoothScrubberNSView: NSView {
     private let playedLayer = CALayer()
     private let playheadLayer = CALayer()
     private var renderedKey = ""
+
+    // Waveform-language overview (E4).
+    private var waveform: WaveformData?
+    private var waveformStyle: WaveformStyle = .rgb
+    private var waveformTint: WaveformRGB = .deckA
+    private var playedDimming: Double = 0.4
+    private var waveformRevision = 0
+    private var waveformKey = ""
+    private var waveformTask: Task<Void, Never>?
+    private var waveformTaskKey = ""
+    private var hasWaveform: Bool { !(waveform?.isEmpty ?? true) }
 
     private let lowColor = NSColor(srgbRed: 0.114, green: 0.420, blue: 1.0, alpha: 0.78).cgColor
     private let midColor = NSColor(srgbRed: 0.063, green: 0.878, blue: 0.627, alpha: 0.86).cgColor
@@ -137,6 +160,41 @@ final class SmoothScrubberNSView: NSView {
         updateProgress()
     }
 
+    /// The full-resolution waveform to draw instead of the legacy slices (nil or empty: legacy). Cheap to call on
+    /// every update: the image is only remade when the data, size, style or colour change.
+    func setWaveform(_ data: WaveformData?, style: WaveformStyle, tint: WaveformRGB, playedDimming: Double) {
+        let incoming = (data?.isEmpty ?? true) ? nil : data
+        let same: Bool
+        if let a = waveform, let b = incoming { same = a.sharesStorage(with: b) } else { same = waveform == nil && incoming == nil }
+        if !same { waveformRevision += 1 }
+        waveform = incoming
+        waveformStyle = style
+        waveformTint = tint
+        self.playedDimming = playedDimming.isFinite ? min(1, max(0, playedDimming)) : 0.4
+        if incoming == nil {
+            waveformTask?.cancel()
+            waveformTask = nil
+            waveformTaskKey = ""
+        }
+        applyPlayedStyle()
+        rebuildIfNeeded()
+        updateProgress()
+    }
+
+    /// The played part: a blue wash in the legacy look, one black dimming layer in the waveform look.
+    private func applyPlayedStyle() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if hasWaveform {
+            playedLayer.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(1 - playedDimming)).cgColor
+            playheadLayer.backgroundColor = NSColor.white.cgColor
+        } else {
+            playedLayer.backgroundColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 0.22).cgColor
+            playheadLayer.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
+        }
+        CATransaction.commit()
+    }
+
     private func ensureDisplayLink() {
         guard window != nil, displayLink == nil else { return }
         let link = self.displayLink(target: self, selector: #selector(onTick(_:)))
@@ -154,6 +212,10 @@ final class SmoothScrubberNSView: NSView {
         let h = bounds.height
         guard w > 2, h > 2 else { return }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        if hasWaveform {
+            rebuildWaveformOverview(width: w, height: h, scale: scale)
+            return
+        }
         let slices = overviewSlices ?? []
         var checksum = 0.0
         for (i, s) in slices.enumerated() { checksum += Double(s.peak + s.low * 2 + s.mid * 3 + s.high * 5) * Double(i % 97 + 1) }
@@ -168,6 +230,49 @@ final class SmoothScrubberNSView: NSView {
             overviewLayer.contents = slices.isEmpty ? nil : rasterize(slices: slices, width: w, height: h, scale: scale)
         }
         CATransaction.commit()
+    }
+
+    /// Makes the waveform overview image on a background queue and swaps it in when ready; the previous image (or the
+    /// legacy one) stays on screen until then.
+    private func rebuildWaveformOverview(width w: CGFloat, height h: CGFloat, scale: CGFloat) {
+        guard let waveform else { return }
+        let pixelsWide = max(1, Int((w * scale).rounded()))
+        let pixelsHigh = max(1, Int((h * scale).rounded()))
+        let key = "\(pixelsWide)x\(pixelsHigh)|\(waveformRevision)|\(waveformStyle.rawValue)|\(waveformTint.r),\(waveformTint.g),\(waveformTint.b)"
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backgroundLayer.frame = bounds
+        overviewLayer.frame = bounds
+        playheadLayer.bounds = CGRect(x: 0, y: 0, width: 2, height: h)
+        CATransaction.commit()
+        guard key != waveformKey, key != waveformTaskKey else { return }
+        waveformTask?.cancel()
+        waveformTaskKey = key
+        let style = waveformStyle, tint = waveformTint
+        waveformTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let image = WaveformTileRasterizer.overviewImage(data: waveform, pixelsWide: pixelsWide, pixelsHigh: pixelsHigh,
+                                                             style: style, tint: tint)
+            if Task.isCancelled { return }
+            let box = OverviewImageBox(image: image)
+            await MainActor.run { [weak self] in
+                self?.installWaveformOverview(box.image, key: key)
+            }
+        }
+    }
+
+    private struct OverviewImageBox: @unchecked Sendable { var image: CGImage? }
+
+    private func installWaveformOverview(_ image: CGImage?, key: String) {
+        guard key == waveformTaskKey, hasWaveform else { return }
+        waveformKey = key
+        renderedKey = "waveform"
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        overviewLayer.contents = image
+        CATransaction.commit()
+        waveformTask = nil
+        // The data may have changed while this one was being made.
+        rebuildIfNeeded()
     }
 
     private func rasterize(slices: [WaveformSlice], width w: CGFloat, height h: CGFloat, scale: CGFloat) -> CGImage? {

@@ -79,7 +79,6 @@ final class SmoothWaveformNSView: NSView {
     private let guideLayers = [CALayer(), CALayer()]
     private let stripContainer = CALayer()
     private let overviewStrip = CALayer()
-    private let playheadGlow = CALayer()
     private let playheadCore = CALayer()
 
     // Overview cache
@@ -132,13 +131,10 @@ final class SmoothWaveformNSView: NSView {
         overviewStrip.contentsGravity = .resize
         stripContainer.addSublayer(overviewStrip)
 
-        playheadGlow.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 0.42).cgColor
-        playheadGlow.cornerRadius = 2
         playheadCore.backgroundColor = NSColor(white: 1.0, alpha: 0.96).cgColor
-        root.addSublayer(playheadGlow)
         root.addSublayer(playheadCore)
 
-        disableImplicitAnimations(on: [horizonLayer, stripContainer, overviewStrip, playheadGlow, playheadCore] + guideLayers)
+        disableImplicitAnimations(on: [horizonLayer, stripContainer, overviewStrip, playheadCore] + guideLayers)
     }
 
     private func disableImplicitAnimations(on layers: [CALayer]) {
@@ -244,7 +240,6 @@ final class SmoothWaveformNSView: NSView {
             guideLayers[i].frame = CGRect(x: 0, y: h * factor, width: w, height: 0.75)
             guideLayers[i].isHidden = !expandedMode
         }
-        playheadGlow.bounds = CGRect(x: 0, y: 0, width: 4, height: h - 2)
         playheadCore.bounds = CGRect(x: 0, y: 0, width: 1.5, height: h - 2)
         stripContainer.bounds = CGRect(x: 0, y: 0, width: 1, height: h)
 
@@ -337,7 +332,6 @@ final class SmoothWaveformNSView: NSView {
         }
 
         let midY = h * 0.5
-        playheadGlow.position = CGPoint(x: playheadX, y: midY)
         playheadCore.position = CGPoint(x: playheadX, y: midY)
         CATransaction.commit()
     }
