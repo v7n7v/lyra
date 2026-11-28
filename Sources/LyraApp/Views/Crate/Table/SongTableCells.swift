@@ -372,7 +372,9 @@ final class SongWaveformCellView: SongCellView {
         let id = row.result.record.id
         if let waitingFor, waitingFor != id { provider?.cancel(id: waitingFor) }
         let image = provider?.image(for: row.result.record, style: style)
-        waitingFor = image == nil && row.result.record.hasWaveform ? id : nil
+        // Every song is looked up (local files by the file, streams in the learned store), so a missing picture may
+        // be on its way whatever the record's waveform flag says.
+        waitingFor = image == nil ? id : nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         waveLayer.contents = image

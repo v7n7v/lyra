@@ -124,7 +124,7 @@ final class MixFitTests: XCTestCase {
         XCTAssertFalse(MixFit.evaluate(MixFitTrack(bpm: 85.333333333333), against: MixFitTrack(bpm: 85.333333333333)).usesHalving)
     }
 
-    func testKeyLightsFollowTheHarmonicBadge() {
+    func testKeyLightsFollowTheCamelotRelation() {
         let ref = MixFitTrack(key: key("8A"))
         func light(_ camelot: String?, confidence: Double = 1) -> KeyFitLight {
             MixFit.evaluate(MixFitTrack(key: camelot.map { key($0, confidence: confidence) }), against: ref).keyLight
@@ -135,7 +135,10 @@ final class MixFitTests: XCTestCase {
         XCTAssertEqual(light("10A"), .lifts)     // up two steps: an energy lift
         XCTAssertEqual(light("2A"), .clashes)
         XCTAssertEqual(light(nil), .unknown)
-        XCTAssertEqual(light("8A", confidence: 0.4), .unknown, "the badge needs a detector at 0.5 or better")
+        // The light compares the keys the Key column shows: no confidence gate (real songs detect at 0.02-0.3).
+        XCTAssertEqual(light("8A", confidence: 0.4), .fits)
+        XCTAssertEqual(light("8A", confidence: 0.02), .fits)
+        XCTAssertEqual(light("2A", confidence: 0.1), .clashes)
     }
 
     func testEnergyDeltaIsSignedAndOptional() {

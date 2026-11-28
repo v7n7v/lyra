@@ -9,38 +9,16 @@ import LyraDSP
 //    overview read of the song's full-resolution waveform (`WaveformData.overview`, i.e. the coarse mip levels),
 //    rasterized by `WaveformTileRasterizer.overviewImage`. The waveform comes from the app's one cache
 //    (`waveforms.cache`, local files analysed on import) or from the learned store (streams played before).
-//    Nothing is analysed here: a song without a stored waveform shows a flat line.
+//    Nothing is analysed here: a song without a stored waveform shows a flat line. Every row is looked up (the
+//    record's `hasWaveform` flag is not a gate: a deck load or an earlier session fills the cache without it); a miss
+//    is asked again after `MiniWaveformRetry.interval`, or at once when the record starts saying a waveform exists.
 //  - `SongArtwork`: cover thumbnails. https only (a stream's `artworkURL`), no cookies, size-capped, downsampled.
 
 // MARK: - Mini waveforms
 
-/// Where a mini waveform can be read from (the app's one cache and the learned store).
-struct SongWaveformSource: Sendable {
-    let cache: any WaveformCaching
-    let learned: LearnedWaveformStore
-    /// The content hash of a file is read once while the file stays the same (size and modification time).
-    static let keyMemo = WaveformKeyMemo()
-
-    /// Reads the stored waveform of a song. Local files: the cache key is a fingerprint of the file (hash of its
-    /// content, size and modification time), so the read happens on a background queue. Streams: the learned store.
-    func waveform(for record: TrackRecord) -> WaveformData? {
-        switch record.source {
-        case .local(let path):
-            let key = Self.keyMemo.key(forPath: path, stat: Self.stat,
-                                       compute: { WaveformAnalyzer.cacheKey(for: URL(fileURLWithPath: $0)) })
-            guard let key else { return nil }
-            return cache.waveform(for: key)
-        case .youtube, .stream:
-            return learned.waveform(forTrackID: record.source.trackID)
-        }
-    }
-
-    private static func stat(_ path: String) -> (size: Int64, modified: Double)? {
-        guard let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-              let size = values.fileSize else { return nil }
-        return (Int64(size), values.contentModificationDate?.timeIntervalSince1970 ?? 0)
-    }
-}
+/// Where a mini waveform can be read from (the app's one cache and the learned store): `MiniWaveformSource` in
+/// LyraCore, which looks local files up by the file (whatever list the row came from) and streams in the learned store.
+typealias SongWaveformSource = MiniWaveformSource
 
 /// The requests still wanted, newest first and bounded, shared with the worker operations. A row that scrolled out
 /// withdraws its request; a worker takes the newest wanted one when it is free, so after a fast scroll the rows the
@@ -97,9 +75,9 @@ final class SongMiniWaveforms {
     /// Finished images, by song and style. About 44 KB each; the cache drops the oldest past ~40 MB.
     private let images = NSCache<NSString, CGImageBox>()
     private var inFlight = Set<String>()
-    /// Songs that had no stored waveform when asked, and when (asked again after a while, or when the row says a
-    /// waveform exists now).
-    private var misses: [String: Date] = [:]
+    /// Songs that had no stored waveform when asked: when, and whether the record said one existed then (asked again
+    /// after a while, or when the record says a waveform exists now).
+    private var misses: [String: (at: Date, flagged: Bool)] = [:]
     private let queue: OperationQueue
     let requests = MiniWaveformRequests()
     private var source: SongWaveformSource?
@@ -124,8 +102,11 @@ final class SongMiniWaveforms {
     func image(for record: TrackRecord, style: WaveformStyle) -> CGImage? {
         let id = record.id
         if let box = images.object(forKey: Self.key(id, style)) { return box.image }
-        guard record.hasWaveform, let source, !inFlight.contains(id) else { return nil }
-        if let missedAt = misses[id], Date().timeIntervalSince(missedAt) < 30 { return nil }
+        guard let source, !inFlight.contains(id) else { return nil }
+        if let miss = misses[id], !MiniWaveformRetry.shouldAskAgain(missedAt: miss.at, flaggedThen: miss.flagged,
+                                                                    flaggedNow: record.hasWaveform, now: Date()) {
+            return nil
+        }
         inFlight.insert(id)
         for dropped in requests.push(id, .init(record: record, style: style)) { inFlight.remove(dropped) }
         let tint = tint
@@ -142,7 +123,8 @@ final class SongMiniWaveforms {
             }
             let finished = image
             let style = job.style
-            Task { @MainActor in self?.finish(id: id, style: style, image: finished) }
+            let flagged = job.record.hasWaveform
+            Task { @MainActor in self?.finish(id: id, style: style, image: finished, flagged: flagged) }
         }
         return nil
     }
@@ -152,10 +134,10 @@ final class SongMiniWaveforms {
         if requests.cancel(id) { inFlight.remove(id) }
     }
 
-    private func finish(id: String, style: WaveformStyle, image: CGImage?) {
+    private func finish(id: String, style: WaveformStyle, image: CGImage?, flagged: Bool) {
         inFlight.remove(id)
         guard let image else {
-            misses[id] = Date()
+            misses[id] = (Date(), flagged)
             return
         }
         misses[id] = nil
