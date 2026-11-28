@@ -57,6 +57,9 @@ struct WaveformTileLane: NSViewRepresentable {
 final class WaveformTileLaneNSView: NSView {
     let deck: DeckID
     weak var telemetry: TelemetryStore?
+    /// U4: called at the end of every frame with the playhead time the strip was just moved to, so the stage's marking
+    /// layers (beat lines, cues, the mix window) move in the same display-link turn as the waveform.
+    var onFrame: ((_ time: Double, _ isMoving: Bool) -> Void)?
 
     private let strip = WaveformTileStrip()
     private let playedOverlay = CALayer()
@@ -205,6 +208,7 @@ final class WaveformTileLaneNSView: NSView {
         CATransaction.setDisableActions(true)
         strip.update(time: time)
         CATransaction.commit()
+        onFrame?(time, moving)
         if moving != linkIsFast, let link = displayLink {
             linkIsFast = moving
             link.preferredFrameRateRange = moving

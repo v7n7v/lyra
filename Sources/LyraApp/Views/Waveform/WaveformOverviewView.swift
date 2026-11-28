@@ -160,6 +160,9 @@ final class SmoothScrubberNSView: NSView {
         updateProgress()
     }
 
+    /// Moves the progress to where the playhead is now (U4: a paused deck that was seeked has no running display link).
+    func refreshProgress() { updateProgress() }
+
     /// The full-resolution waveform to draw instead of the legacy slices (nil or empty: legacy). Cheap to call on
     /// every update: the image is only remade when the data, size, style or colour change.
     func setWaveform(_ data: WaveformData?, style: WaveformStyle, tint: WaveformRGB, playedDimming: Double) {
