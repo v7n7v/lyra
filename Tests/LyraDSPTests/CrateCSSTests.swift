@@ -5,7 +5,7 @@ import LyraCore
 // U3: the crate (Library) web views hide the services' own player bars to give laptop screens more rows.
 // The rules must live only in the crate scripts, never in the deck helpers (LyraAgent) or in the AI DJ's
 // hidden YouTube Music search page. LyraApp is not importable from tests, so the YouTube Music crate
-// script (a Swift string in LibraryDrawerView) and the other-side sources are checked as source text.
+// script (a Swift string in SharedYTMusicWebStore, split out of LibraryDrawerView by the overhaul scaffold) and the other-side sources are checked as source text.
 
 final class CrateCSSTests: XCTestCase {
     private static var repoRoot: URL {
@@ -32,7 +32,7 @@ final class CrateCSSTests: XCTestCase {
     }
 
     func testYouTubeMusicCrateScriptInjectsRulesAndKeepsRowActions() throws {
-        let src = try source("Sources/LyraApp/Views/LibraryDrawerView.swift")
+        let src = try source("Sources/LyraApp/Views/Crate/SharedYTMusicWebStore.swift")
         XCTAssertTrue(src.contains("ServicePageScripts.youtubeMusicCrateHidePlayerBarCSS"),
                       "the crate's injected style must include the player-bar rules")
         // The bar is only hidden while the crate is silent; while it is visible (a preview is playing) its
@@ -155,7 +155,7 @@ final class CrateCSSTests: XCTestCase {
             XCTAssertTrue(script.contains(js), "\(service) crate script includes the audible tracker")
             XCTAssertTrue(script.contains("html:not(.\(audibleClass))"), "\(service) hide rules are scoped")
         }
-        let src = try source("Sources/LyraApp/Views/LibraryDrawerView.swift")
+        let src = try source("Sources/LyraApp/Views/Crate/SharedYTMusicWebStore.swift")
         XCTAssertTrue(src.contains("ServicePageScripts.crateAudibleJS"))
         XCTAssertTrue(src.contains("ServicePageScripts.youtubeMusicCrateHidePlayerBarCSS"))
     }

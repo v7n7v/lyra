@@ -229,6 +229,9 @@ public struct StudioSettingsView: View {
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
+
+            // Overhaul (U4): waveform style, default zoom, bar numbers, mix window. Empty until U4 builds it.
+            WaveformSettingsSection(viewModel: viewModel)
         }
     }
 

@@ -48,6 +48,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var aiDJ: AIDJSettings
     /// Learn Lyra narration voice (recorded, shipped in the app). Older files decode to the female voice.
     public var tutorialVoice: TutorialVoice
+    /// Waveform style, default zoom, bar numbers and the mix window (overhaul C7). Older files decode to RGB.
+    public var waveform: WaveformDisplaySettings
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -70,7 +72,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         interfaceModeChosen: Bool = false,
         syncMode: SyncMode = .auto,
         aiDJ: AIDJSettings = AIDJSettings(),
-        tutorialVoice: TutorialVoice = .female
+        tutorialVoice: TutorialVoice = .female,
+        waveform: WaveformDisplaySettings = WaveformDisplaySettings()
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -89,6 +92,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.syncMode = syncMode
         self.aiDJ = aiDJ
         self.tutorialVoice = tutorialVoice
+        self.waveform = waveform
     }
 
     public init(from decoder: Decoder) throws {
@@ -115,6 +119,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let syncName = (try? c.decodeIfPresent(String.self, forKey: .syncMode)) ?? nil
         let aiDJ = (try? c.decodeIfPresent(AIDJSettings.self, forKey: .aiDJ)) ?? AIDJSettings()
         let voiceName = (try? c.decodeIfPresent(String.self, forKey: .tutorialVoice)) ?? nil
+        let waveform = (try? c.decodeIfPresent(WaveformDisplaySettings.self, forKey: .waveform)) ?? WaveformDisplaySettings()
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -133,7 +138,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             interfaceModeChosen: modeChosen ?? true,
             syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto,
             aiDJ: aiDJ,
-            tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female
+            tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female,
+            waveform: waveform
         )
     }
 

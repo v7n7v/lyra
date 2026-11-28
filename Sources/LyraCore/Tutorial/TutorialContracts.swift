@@ -66,11 +66,31 @@ public enum TutorialAnchor: Hashable, Codable, Sendable {
     case xyPad
     case waveformStage
 
+    // Overhaul (scaffold C0, additive): anchors for the new controls, so the wave-2 builders can tag them and
+    // L1 can point lessons at them in wave 3. Until then nothing carries them.
+    case aiDJKey               // the mixer's AI DJ key (on / off, status line)
+    case aiDJSkip              // the mixer's Skip key
+    case aiDJHeaderKey         // the header's wide AI DJ key (opens the setup)
+    case aiDJSetup             // the AI DJ setup panel
+    case headerMenu            // the header's ⋯ menu (View, Routing, Compact, Settings, Learn)
+    case headerStatusStrip     // the header's A ▸ B centre strip
+    case deckEffectKey(DeckID) // the deck's one effect key ("Echo · ½ beat ▾")
+    case waveformLanes         // the parallel lanes
+    case waveformOverview(DeckID)
+    case waveformMixWindow     // the AI DJ mix window on the lanes
+    case crateCollapsedStrip   // the crate's one-line strip (search, Up next, countdown)
+    case crateSources          // the sources sidebar
+    case crateSongTable        // the song table
+    case crateUpNext           // the Up next column
+    case crateWhenQueueEnds    // "When it ends: keep going" in Up next
+    case foldedDecks           // the decks folded into one line while browsing
+
     /// Controls inside the crate (the drawer, or the full crate when the drawer has no room).
     public var isInCrate: Bool {
         switch self {
         case .crate, .crateTabs, .crateServiceMenu, .crateSearch, .cratePaneToggle, .localFiles,
-             .historyList, .queueList, .keepPlaying, .smartOrder:
+             .historyList, .queueList, .keepPlaying, .smartOrder,
+             .crateSources, .crateSongTable, .crateUpNext, .crateWhenQueueEnds, .foldedDecks:
             return true
         default:
             return false

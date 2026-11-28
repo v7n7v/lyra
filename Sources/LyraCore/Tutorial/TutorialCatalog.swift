@@ -239,7 +239,9 @@ extension TutorialAnchor {
         switch self {
         case .modeSwitch, .learnButton, .settingsButton, .masterVolume,
              .crate, .crateTabs, .crateServiceMenu, .crateSearch, .cratePaneToggle, .localFiles,
-             .historyList, .queueList, .keepPlaying, .smartOrder:
+             .historyList, .queueList, .keepPlaying, .smartOrder,
+             .aiDJHeaderKey, .aiDJSetup, .headerMenu, .headerStatusStrip,
+             .crateCollapsedStrip, .crateSources, .crateSongTable, .crateUpNext, .crateWhenQueueEnds:
             return .both
         case .liteDeck, .liteTempoFix, .liteCrossfader, .liteAutopilot, .liteMixNow, .liteStyle, .liteUpNext:
             return .lite
@@ -247,7 +249,8 @@ extension TutorialAnchor {
              .deckCard, .deckPlay, .deckPlatter, .deckBPM, .deckTempoFix, .deckSync, .deckPitch, .deckHotCues,
              .deckMixPoints, .deckFX,
              .mixerEQ, .mixerFilter, .mixerTrim, .channelFader, .headphoneCue, .crossfader, .crossfaderCurve,
-             .mixNow, .autopilotRow, .transitionBars, .tempoMode, .performanceBar, .xyPad, .waveformStage:
+             .mixNow, .autopilotRow, .transitionBars, .tempoMode, .performanceBar, .xyPad, .waveformStage,
+             .aiDJKey, .aiDJSkip, .deckEffectKey, .waveformLanes, .waveformOverview, .waveformMixWindow, .foldedDecks:
             return .advanced
         }
     }
