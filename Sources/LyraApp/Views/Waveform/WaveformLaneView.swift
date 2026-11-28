@@ -18,26 +18,32 @@ struct StageLaneLabel: View {
     let status: String?
     let accent: Color
     let hasTrack: Bool
+    /// Short lanes (the compact stage): a smaller, lower label that leaves most of the lane to the waveform.
+    var dense: Bool = false
+
+    /// The label's height and its inset from the lane's top-right corner.
+    var height: CGFloat { dense ? 12 : 16 }
+    var inset: CGFloat { dense ? 2 : 5 }
 
     var body: some View {
         HStack(spacing: 0) {
             Text(summary)
-                .font(.system(size: 10.5, weight: .bold))
+                .font(.system(size: dense ? 9 : 10.5, weight: .bold))
                 .foregroundStyle(accent.opacity(hasTrack ? 1 : 0.6))
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let status {
                 Text("  ·  " + status)
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: dense ? 7.5 : 8.5, weight: .semibold))
                     .tracking(0.5)
                     .foregroundStyle(Color.white.opacity(0.45))
                     .lineLimit(1)
                     .fixedSize()
             }
         }
-        .padding(.horizontal, 7)
-        .frame(height: 16)
-        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black.opacity(0.5)))
+        .padding(.horizontal, dense ? 5 : 7)
+        .frame(height: height)
+        .background(RoundedRectangle(cornerRadius: dense ? 4 : 5, style: .continuous).fill(Color.black.opacity(0.5)))
         .frame(maxWidth: 440, alignment: .trailing)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -93,8 +99,8 @@ struct StageLaneCard: View {
             }
             StageLaneRepresentable(input: input, telemetry: telemetry, actions: actions)
             content.label
-                .padding(.top, 5)
-                .padding(.trailing, 7)
+                .padding(.top, content.label.inset)
+                .padding(.trailing, content.label.inset + 2)
         }
         .background(StageColors.laneBackground)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))

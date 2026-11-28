@@ -6,7 +6,8 @@ import LyraDSP
 
 // Overhaul ownership: U4 (wave 2). The waveform stage (waveform plan §2 Layout): two parallel lanes on one time scale with
 // the playhead fixed in the middle, the whole-song overviews below, no headers and no scrubbers. The crate (U5) chooses
-// the layout: `.standard`, `.expanded` for roomy windows, `.overviewsOnly` at the crate's Full height.
+// the layout: `.standard`, `.expanded` for roomy windows, `.overviewsOnly` at the crate's Full height, `.compact` for the
+// collapsed console on a short window (the lanes fill the height the console gives the stage; a new height is a cut).
 // FROZEN: `WaveformStageHost(telemetry:viewModel:expandedMode:layout:)`. See docs/plans/overhaul-ownership.md.
 
 @MainActor
@@ -21,12 +22,24 @@ struct WaveformStageHost: View {
         switch layout {
         case .overviewsOnly: return .overviewsOnly
         case .expanded: return .expanded
-        case .standard: return expandedMode ? .expanded : .standard
+        case .standard, .compact: return expandedMode ? .expanded : .standard
         }
     }
 
     var body: some View {
-        WaveformStageBody(viewModel: viewModel, stage: viewModel.waveformStage, telemetry: telemetry, size: size)
+        if layout == .compact {
+            // The console gives the compact stage an exact height; the lanes take it (nothing when they do not fit).
+            GeometryReader { proxy in
+                if let metrics = WaveformStageMath.compactMetrics(height: Double(proxy.size.height)) {
+                    WaveformStageBody(viewModel: viewModel, stage: viewModel.waveformStage, telemetry: telemetry,
+                                      metrics: metrics, expanded: false)
+                }
+            }
+            .transaction { $0.animation = nil }
+        } else {
+            WaveformStageBody(viewModel: viewModel, stage: viewModel.waveformStage, telemetry: telemetry,
+                              metrics: WaveformStageMath.metrics(for: size), expanded: size == .expanded)
+        }
     }
 }
 
@@ -38,13 +51,17 @@ struct WaveformStageBody: View {
     @ObservedObject var viewModel: StudioViewModel
     @ObservedObject var stage: WaveformStageModel
     let telemetry: TelemetryStore
-    let size: WaveformStageMath.Size
+    let metrics: WaveformStageMath.Metrics
+    /// The tall lanes (the old live lane fallback draws taller too).
+    let expanded: Bool
+
+    /// Short lanes (the compact stage) carry a slimmer label so the waveform stays readable under it.
+    private var denseLabels: Bool { metrics.laneHeight < 34 }
 
     private var settings: WaveformDisplaySettings { viewModel.settings.waveform }
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
     var body: some View {
-        let metrics = WaveformStageMath.metrics(for: size)
         let zoom = stage.zoom ?? settings.defaultZoom
         let reference = WaveformStageMath.referenceEffectiveBPM(a: tempo(.a), b: tempo(.b))
         let vm = viewModel
@@ -52,19 +69,21 @@ struct WaveformStageBody: View {
             if metrics.showsLanes {
                 VStack(spacing: metrics.laneGap) {
                     ForEach(DeckID.allCases, id: \.self) { deck in
-                        lane(deck, zoom: zoom, reference: reference, expanded: size == .expanded)
+                        lane(deck, zoom: zoom, reference: reference, expanded: expanded)
                             .frame(height: metrics.laneHeight)
                     }
                 }
                 .tutorialAnchor(.waveformLanes)
                 .tutorialAnchor(.waveformMixWindow)
-                .padding(.bottom, metrics.sectionGap)
+                .padding(.bottom, metrics.showsOverviews ? metrics.sectionGap : 0)
             }
-            VStack(spacing: metrics.overviewGap) {
-                ForEach(DeckID.allCases, id: \.self) { deck in
-                    StageOverviewCard(input: overviewInput(deck), telemetry: telemetry,
-                                      onSeek: { seconds in vm.seek(deck, to: seconds) })
-                        .frame(height: metrics.overviewHeight)
+            if metrics.showsOverviews {
+                VStack(spacing: metrics.overviewGap) {
+                    ForEach(DeckID.allCases, id: \.self) { deck in
+                        StageOverviewCard(input: overviewInput(deck), telemetry: telemetry,
+                                          onSeek: { seconds in vm.seek(deck, to: seconds) })
+                            .frame(height: metrics.overviewHeight)
+                    }
                 }
             }
         }
@@ -165,7 +184,8 @@ struct WaveformStageBody: View {
         let bpm = songBPM(deck).map { String(format: "%.1f BPM", state.displayBPM > 0 ? state.displayBPM : $0) }
         let key = analysis(deck)?.key.flatMap { $0.confidence >= 0.5 ? $0.camelot : nil }
         let label = StageLaneLabel(deckLetter: deck.rawValue, title: state.track?.title ?? "", bpm: bpm, key: key,
-                                   status: status(state, input: input), accent: accent, hasTrack: hasTrack)
+                                   status: status(state, input: input), accent: accent, hasTrack: hasTrack,
+                                   dense: denseLabels)
         let content = StageLaneCardContent(
             label: label,
             fallbackHistory: input.hasUsableWaveform ? [] : (deck == .a ? telemetry.waveformHistoryA : telemetry.waveformHistoryB),

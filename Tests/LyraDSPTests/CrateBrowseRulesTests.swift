@@ -80,10 +80,92 @@ final class CrateBrowseRulesTests: XCTestCase {
         XCTAssertEqual(CrateShellLayout.make(requested: .collapsed, width: 1600, height: 1059).stage, .standard)
     }
 
-    func testCollapsedHidesTheStageOnShortWindowsAndInCompactMode() {
-        XCTAssertEqual(CrateShellLayout.make(requested: .collapsed, width: 1320, height: 840).stage, .hidden)
-        XCTAssertEqual(CrateShellLayout.make(requested: .collapsed, width: 1320, height: 919).stage, .hidden)
-        XCTAssertEqual(CrateShellLayout.make(requested: .collapsed, width: 1600, height: 1000, isCompactMode: true).stage, .hidden)
+    func testCollapsedStageChoiceIsPinnedAcrossTheHeights() {
+        // The waveforms stay visible: short windows draw the compact stage, 920 the standard one, 1060 the tall one.
+        let expected: [(Double, CrateStageChoice)] = [(840, .compact), (880, .compact), (919, .compact),
+                                                      (920, .standard), (1059, .standard), (1060, .expanded)]
+        for (height, stage) in expected {
+            let layout = CrateShellLayout.make(requested: .collapsed, width: 1320, height: height)
+            XCTAssertEqual(layout.stage, stage, "collapsed at \(height) pt")
+            XCTAssertTrue(layout.showsDecks, "the decks are drawn at \(height) pt")
+        }
+    }
+
+    func testTheUsersCompactModeStillHidesTheStage() {
+        for height in [840.0, 880, 919, 920, 1000, 1060] {
+            XCTAssertEqual(CrateShellLayout.make(requested: .collapsed, width: 1320, height: height,
+                                                 isCompactMode: true).stage, .hidden, "Compact at \(height) pt")
+        }
+    }
+
+    func testTheCompactStageIsOnlyForTheCollapsedConsole() {
+        // Open, a short window keeps Full's overviews on top (the compact stage never sits above the crate).
+        XCTAssertEqual(CrateShellLayout.make(requested: .browse, width: 1320, height: 880).stage, .overviewsOnly)
+        XCTAssertEqual(CrateShellLayout.make(requested: .full, width: 1320, height: 880).stage, .overviewsOnly)
+    }
+
+    // MARK: The compact stage's room (measured 1320 x H: the region is H - 96, the decks and mixer row 596 pt, the
+    // crate strip's dock 54 pt)
+
+    private func compactPlan(windowHeight: Double, setActive: Bool) -> CrateShellLayout.CompactPlan {
+        CrateShellLayout.compactPlan(regionHeight: windowHeight - 96, deckRowHeight: 596, dockHeight: 54,
+                                     stripHeight: setActive ? AIDJStripModel.slimStripHeight : nil)
+    }
+
+    func testCompactStageAt840() {
+        let plan = compactPlan(windowHeight: 840, setActive: false)
+        XCTAssertEqual(plan.stageRoom, 74)
+        XCTAssertEqual(plan.stageHeight, 73, "two 35 pt lanes, no overviews")
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: plan.stageRoom)?.laneHeight, 35)
+        XCTAssertEqual(plan.decksY, 83)
+        XCTAssertEqual(plan.dockY, 690)
+        XCTAssertNil(plan.stripY)
+
+        // A set is active: the live strip keeps its room above the crate strip, the lanes get thinner but stay.
+        let live = compactPlan(windowHeight: 840, setActive: true)
+        XCTAssertEqual(live.stageRoom, 36)
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: live.stageRoom)?.laneHeight, 16)
+        XCTAssertEqual(live.stripY, 648)
+        XCTAssertGreaterThanOrEqual(live.dockY - (live.stripY ?? 0), 40, "at least 40 pt for the live strip")
+    }
+
+    func testCompactStageAt880AndAt919() {
+        let at880 = compactPlan(windowHeight: 880, setActive: false)
+        let metrics880 = WaveformStageMath.compactMetrics(height: at880.stageRoom)
+        XCTAssertEqual(at880.stageHeight, 114)
+        XCTAssertEqual(metrics880?.laneHeight, 43)
+        XCTAssertEqual(metrics880?.overviewHeight, 8, "thin overviews come back")
+        XCTAssertEqual(compactPlan(windowHeight: 880, setActive: true).stageHeight, 75)
+
+        // Just below 920 the compact stage is the standard stage, so crossing 920 moves nothing.
+        let standard = WaveformStageMath.metrics(for: .standard)
+        let at919 = compactPlan(windowHeight: 919, setActive: false)
+        XCTAssertEqual(at919.stageHeight, standard.totalHeight)
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: at919.stageRoom), standard)
+        XCTAssertEqual(at919.decksY, standard.totalHeight + CrateShellLayout.compactStageGap)
+    }
+
+    func testCompactStageNeverPushesTheDecksOrTheStrips() {
+        for height in stride(from: 840.0, through: 919, by: 1) {
+            for setActive in [false, true] {
+                let plan = compactPlan(windowHeight: height, setActive: setActive)
+                XCTAssertGreaterThan(plan.stageHeight, 0, "the lanes are drawn at \(height) pt, set \(setActive)")
+                XCTAssertLessThanOrEqual(plan.stageHeight, plan.stageRoom)
+                XCTAssertLessThanOrEqual(plan.stageHeight, WaveformStageMath.metrics(for: .standard).totalHeight)
+                XCTAssertEqual(plan.dockY, height - 96 - 54, "the crate strip stays at the bottom")
+                let decksBottom = plan.decksY + 596
+                let below = plan.stripY.map { $0 - CrateShellLayout.compactStripTopGap }
+                    ?? plan.dockY - CrateShellLayout.compactDockGap
+                XCTAssertLessThanOrEqual(decksBottom, below + 0.001, "the decks keep their height at \(height) pt")
+            }
+        }
+    }
+
+    func testCompactStageGivesWayWhenThereIsNoRoom() {
+        let plan = CrateShellLayout.compactPlan(regionHeight: 680, deckRowHeight: 596, dockHeight: 54, stripHeight: nil)
+        XCTAssertEqual(plan.stageHeight, 0, "10 pt of room: no lanes, and the decks start at the top")
+        XCTAssertEqual(plan.decksY, 0)
+        XCTAssertEqual(plan.dockY, 626)
     }
 
     func testBrowseAt1600x1000FoldsTheDecksAndKeepsTheLanesOnTop() {
@@ -160,6 +242,7 @@ final class CrateBrowseRulesTests: XCTestCase {
 
     func testStageBudgetsAreOrdered() {
         XCTAssertEqual(CrateBrowseRules.stageHeight(.hidden), 0)
+        XCTAssertLessThanOrEqual(CrateBrowseRules.stageHeight(.compact), CrateBrowseRules.stageHeight(.standard))
         XCTAssertLessThan(CrateBrowseRules.stageHeight(.overviewsOnly), CrateBrowseRules.stageHeight(.standard))
         XCTAssertLessThan(CrateBrowseRules.stageHeight(.standard), CrateBrowseRules.stageHeight(.expanded))
     }

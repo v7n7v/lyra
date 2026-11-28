@@ -24,8 +24,9 @@ public struct CrateShellLayout: Sendable, Equatable {
     /// The sources sidebar width.
     public var sidebarWidth: Double
 
-    /// Window heights from which the collapsed console draws the waveform stage (the stage was hidden below this
-    /// before the overhaul as well: the decks, the mixer and the strip need the room).
+    /// Window heights from which the collapsed console draws the standard waveform stage above the decks. Below it the
+    /// collapsed console draws the compact stage instead (the lanes in the room the decks, the mixer and the strip
+    /// leave), so the waveforms never disappear.
     public static let stageMinHeight: Double = 920
     /// From this height the collapsed console draws the expanded (tall) lanes.
     public static let expandedStageMinHeight: Double = 1060
@@ -33,15 +34,18 @@ public struct CrateShellLayout: Sendable, Equatable {
     /// - Parameters:
     ///   - requested: the stored state (`crateBrowseState`).
     ///   - width / height: the console's content size.
-    ///   - isCompactMode: Compact mode drops the stage from the collapsed console.
+    ///   - isCompactMode: the user's Compact choice drops the stage from the collapsed console (the header's automatic
+    ///     Compact on a short window is not passed here: the compact stage keeps the waveforms visible instead).
     public static func make(requested: CrateBrowseState, width: Double, height: Double,
                             isCompactMode: Bool = false) -> CrateShellLayout {
         let state = CrateBrowseRules.effectiveState(requested: requested, windowHeight: height)
         let stage: CrateStageChoice
         switch state {
         case .collapsed:
-            if isCompactMode || height < stageMinHeight {
+            if isCompactMode {
                 stage = .hidden
+            } else if height < stageMinHeight {
+                stage = .compact
             } else {
                 stage = height >= expandedStageMinHeight ? .expanded : .standard
             }
@@ -60,6 +64,55 @@ public struct CrateShellLayout: Sendable, Equatable {
             upNext: narrow ? .rail : .column,
             sidebarWidth: width < CrateBrowseRules.compactSidebarBelowWidth
                 ? CrateBrowseRules.compactSidebarWidth : CrateBrowseRules.sidebarWidth)
+    }
+
+    // MARK: Compact stage (collapsed console below `stageMinHeight`)
+
+    /// Gap between the compact stage and the decks (the console's section gap).
+    public static let compactStageGap: Double = 10
+    /// The smallest gap between the decks and the crate strip (or the AI DJ live strip).
+    public static let compactDockGap: Double = 10
+    /// Gap between the decks and the AI DJ live strip (the strip's gap to the crate strip is `AIDJStripModel.stripGap`).
+    /// The strip's room is then 6 + 36 + 6 = 48 pt, against the plain 10 pt gap without a set.
+    public static let compactStripTopGap: Double = 6
+
+    /// Where the collapsed console's parts go on a short window. The decks, the mixer and the crate strip keep their
+    /// own heights; the stage takes what is left, up to the standard stage, and only draws when its lanes fit. While
+    /// an AI DJ set is active the live strip keeps its room above the crate strip first (36 pt plus its gaps).
+    public struct CompactPlan: Sendable, Equatable {
+        /// The stage's drawn height (0: not drawn, too little room). Its lanes follow `WaveformStageMath.compactMetrics`.
+        public var stageHeight: Double
+        /// The room offered to the stage (what `stageHeight` was made from).
+        public var stageRoom: Double
+        public var decksY: Double
+        /// The AI DJ live strip's top (nil when no set is active).
+        public var stripY: Double?
+        public var dockY: Double
+    }
+
+    /// - Parameters:
+    ///   - regionHeight: the collapsed region below the header (stage, decks, strip, crate strip).
+    ///   - deckRowHeight: the decks and mixer row's own height (never squeezed).
+    ///   - dockHeight: the crate strip's height.
+    ///   - stripHeight: the AI DJ live strip's height while a set is active, else nil.
+    public static func compactPlan(regionHeight: Double, deckRowHeight: Double, dockHeight: Double,
+                                   stripHeight: Double?) -> CompactPlan {
+        let region = regionHeight.isFinite ? max(0, regionHeight) : 0
+        let below: Double
+        if let stripHeight {
+            below = compactStripTopGap + stripHeight + AIDJStripModel.stripGap
+        } else {
+            below = compactDockGap
+        }
+        let room = max(0, region - deckRowHeight - dockHeight - below - compactStageGap)
+        let stage = WaveformStageMath.compactMetrics(height: room)?.totalHeight ?? 0
+        let dockY = max(0, region - dockHeight)
+        return CompactPlan(
+            stageHeight: stage,
+            stageRoom: room,
+            decksY: stage > 0 ? stage + compactStageGap : 0,
+            stripY: stripHeight.map { dockY - AIDJStripModel.stripGap - $0 },
+            dockY: dockY)
     }
 
     /// Which optional table columns fit in a centre column of this width: the waveform and energy columns go first
