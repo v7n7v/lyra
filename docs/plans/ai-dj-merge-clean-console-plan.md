@@ -17,6 +17,7 @@ Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mocku
 | Name | **AI DJ**, with its AI-connected light on (green when a provider answers). |
 | Console | Clean center mixer and decks as in the two concept images. |
 | Feel | Mixxx-style construction (key walls, top-left light, latched keys sit lower, embossed legends, gripped fader caps, slot tick scales), LED-only light. |
+| Light | **Stays inside the LED and the lit legend**: no bloom past the lens, no wash on the key face, no halo around letters, icons or meter segments (owner, 2026-11-28; already applied to the current app). |
 | When the queue ends | **Keep going** with songs similar to what was playing (owner, 2026-11-28); a setting lets you stop instead. |
 
 ## 3. The merged AI DJ
@@ -85,7 +86,7 @@ What Mixxx does, read from `/Applications/Mixxx.app/Contents/Resources/skins/Lat
   - *elevated* keys: the face has a soft side-to-side shade (`#333` to `#232323`), a darkening overlay toward one edge for curvature, and a crisp black lip along the bottom-right that shows the key's wall;
   - *embedded* keys: pressed or active, they drop into the panel with an inner shadow from the top-left.
 - **Legends:** every icon is drawn twice, a dark copy offset by one pixel and the light icon (`#d2d2d1`) on top, so it looks stamped in.
-- **Lit state:** Mixxx fills the whole face with color. **Lyra does not**: the owner rejected fully lit faces, so light stays in the LED, its bloom, a soft spill and a backlit legend.
+- **Lit state:** Mixxx fills the whole face with color. **Lyra does not**: the owner rejected fully lit faces, and light must not spill into the nearby pixels either, so light stays inside the LED lens and the lit legend: no bloom, no wash, no halo.
 
 What changes in Lyra (`HardwareTheme.swift`, `HardwareLinearFader` and the knobs in `MixerCenterView.swift`, `HardwareKnob.swift`):
 
@@ -106,7 +107,7 @@ What changes in Lyra (`HardwareTheme.swift`, `HardwareLinearFader` and the knobs
    - **slot tick scales** beside the tracks.
 
    All layers are static and only the cap layer moves, as today.
-5. **Knobs:** an LED ring arc for the value (bloom only on the lit part), a chamfered skirt, and the same top-left light.
+5. **Knobs:** an LED ring arc for the value (crisp, no bloom), a chamfered skirt, and the same top-left light.
 6. **Performance rules stay:**
    - no glass, no backdrop blur behind animated content, no per-frame CPU redraw;
    - shadows are rasterized or path-based.

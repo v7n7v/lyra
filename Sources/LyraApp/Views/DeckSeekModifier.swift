@@ -30,7 +30,7 @@ struct DeckSeekModifier: ViewModifier {
                             .fill(Color.white)
                             .overlay(Circle().strokeBorder(accent, lineWidth: 1.5))
                             .frame(width: dragFraction == nil ? 8 : 11, height: dragFraction == nil ? 8 : 11)
-                            .shadow(color: accent.opacity(0.6), radius: 3)
+                            .shadow(color: .black.opacity(0.55), radius: 1.5, y: 1)
                             .position(x: width * shown, y: hitHeight / 2)
                             .allowsHitTesting(false)
                         Text(DeckSeekModifier.format(shown * duration))

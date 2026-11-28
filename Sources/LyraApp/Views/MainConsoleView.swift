@@ -271,7 +271,6 @@ struct TopBarCastButtonHost: View {
                 Circle()
                     .fill(isCasting ? StudioPalette.ledGreen : Color.white.opacity(0.22))
                     .frame(width: 7, height: 7)
-                    .shadow(color: isCasting ? StudioPalette.ledGreen.opacity(0.9) : .clear, radius: 4)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
@@ -297,7 +296,6 @@ private struct TopBarRecordButtonHost: View {
                 Circle()
                     .fill(StudioPalette.ledRed)
                     .frame(width: 8, height: 8)
-                    .shadow(color: isRecording ? StudioPalette.ledRed.opacity(0.95) : .clear, radius: 5)
                 Text(isRecording ? MainConsoleView.format(telemetry.recordingDuration) : "Record")
                     .font(.system(size: 13, weight: .semibold, design: isRecording ? .monospaced : .default))
                     .foregroundStyle(isRecording ? StudioPalette.ledRed : .primary)

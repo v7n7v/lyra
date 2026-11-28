@@ -1442,7 +1442,6 @@ private struct DeckProgressBarHost: View {
             Capsule()
                 .fill(accent)
                 .frame(width: 1.75, height: 10)
-                .shadow(color: accent.opacity(0.7), radius: 2)
                 .position(x: x, y: 2)
             Text(label)
                 .font(.system(size: 5.5, weight: .black, design: .rounded))

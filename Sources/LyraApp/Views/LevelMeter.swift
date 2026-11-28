@@ -292,11 +292,11 @@ private final class HardwareVUMeterNSView: NSView {
         if active {
             seg.backgroundColor = colors.lit
             seg.shadowColor = colors.lit
-            seg.shadowOpacity = 0.85
+            seg.shadowOpacity = 0   // lit segments stay crisp: no light into the neighbouring pixels
         } else if peak {
             seg.backgroundColor = peakColor
             seg.shadowColor = peakColor
-            seg.shadowOpacity = 0.6
+            seg.shadowOpacity = 0
         } else {
             seg.backgroundColor = colors.off
             seg.shadowOpacity = 0

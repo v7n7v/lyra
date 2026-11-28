@@ -215,9 +215,9 @@ public enum HardwareSurface {
     public static let recess = Color(red: 0.035, green: 0.038, blue: 0.046)
 }
 
-/// A real LED light pipe: dark tinted lens when off; when on, a white-hot core,
-/// a coloured bloom that spills past the lens, and soft light cast up onto the
-/// cap face. Only the LED emits — the cap itself stays matte.
+/// A real LED light pipe: dark tinted lens when off; when on, a bright lens with a white-hot core.
+/// The light stays inside the lens: no bloom past its edge and nothing cast onto the cap around it
+/// (the owner's rule, 2026-11-28: light must not spill into the nearby pixels of a button).
 public struct HardwareLED: View {
     public var color: Color
     public var isOn: Bool
@@ -233,12 +233,6 @@ public struct HardwareLED: View {
 
     public var body: some View {
         ZStack {
-            if isOn {
-                // Bloom: light scattering around the lens.
-                Capsule()
-                    .fill(EllipticalGradient(colors: [color.opacity(0.80), color.opacity(0.28), .clear], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5))
-                    .frame(width: width + 20, height: height + 14)
-            }
             Capsule()
                 .fill(isOn
                       ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.96), color, color.opacity(0.92)], startPoint: .top, endPoint: .bottom))
@@ -260,12 +254,10 @@ private struct HardwareKeycapModifier: ViewModifier {
     func body(content: Content) -> some View {
         let well = RoundedRectangle(cornerRadius: cornerRadius + 2, style: .continuous)
         let cap = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let lit = isActive && ledColor != nil
 
         content
             .background {
-                GeometryReader { proxy in
-                    let size = proxy.size
+                GeometryReader { _ in
                     ZStack {
                         // Recess cut into the panel: dark floor, light catching its lower lip.
                         well
@@ -288,19 +280,6 @@ private struct HardwareKeycapModifier: ViewModifier {
                             .fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capMid, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
                             .overlay {
                                 cap.fill(LinearGradient(colors: [Color.white.opacity(0.075), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55)))
-                            }
-                            .overlay {
-                                if lit, let ledColor {
-                                    // Light from the LED washing up the lower cap face.
-                                    cap.fill(
-                                        RadialGradient(
-                                            colors: [ledColor.opacity(0.26), ledColor.opacity(0.07), .clear],
-                                            center: UnitPoint(x: 0.5, y: 1.0),
-                                            startRadius: 0,
-                                            endRadius: max(18, size.height * 0.95)
-                                        )
-                                    )
-                                }
                             }
                             .overlay {
                                 cap.strokeBorder(
@@ -334,7 +313,6 @@ private struct LEDLegendModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(isOn ? color : offColor)
-            .shadow(color: isOn ? color.opacity(0.65) : .clear, radius: isOn ? 3.5 : 0)
     }
 }
 
@@ -441,7 +419,7 @@ public extension View {
         modifier(HardwareKeycapModifier(ledColor: ledColor, isActive: isActive, cornerRadius: cornerRadius))
     }
 
-    /// Tints a button legend with its LED colour and adds a faint emitted halo when on.
+    /// Tints a button legend with its LED colour when on (backlit, with no halo around the letters).
     func ledLegend(_ color: Color, isOn: Bool, offColor: Color = Color.white.opacity(0.88)) -> some View {
         modifier(LEDLegendModifier(color: color, isOn: isOn, offColor: offColor))
     }

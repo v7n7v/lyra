@@ -695,7 +695,6 @@ private struct LiteAutopilotReadoutView: View {
                 .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                 .tracking(0.5)
                 .foregroundStyle(accent)
-                .shadow(color: enabled ? accent.opacity(0.5) : .clear, radius: 2.5)
                 .lineLimit(1)
             Text(readout.detail ?? " ")
                 .font(.system(size: 11, weight: .medium))
