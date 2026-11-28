@@ -18,24 +18,16 @@ public struct DeckView: View {
     public let deck: DeckID
     @ObservedObject public var viewModel: StudioViewModel
 
-    @State private var lowerMode: LowerStripMode = .fxRack
     @State private var isDropTargeted: Bool = false
     @State private var resolvedArtworkNSImage: NSImage? = nil
     @State private var resolvedAtmosphereNSImage: NSImage? = nil
-    @State private var showAllFXPopover: Bool = false
+    @State private var showEffectMenu: Bool = false
+    @State private var effectMenuTab: DeckEffectMenu.Tab = .effects
     @State private var deckWidth: CGFloat = 640
 
     /// Narrow decks (small windows) switch to a compact layout so nothing overlaps.
     private var isCompact: Bool { deckWidth < 560 }
     private var platterSize: CGFloat { isCompact ? 160 : 206 }
-    @State private var popoverTargetSlot: Int = 0
-    @State private var showBPMPopover: Bool = false
-
-    private enum LowerStripMode: String, CaseIterable, Identifiable {
-        case fxRack = "FX"
-        case xyPrismPad = "XY Pad"
-        var id: String { rawValue }
-    }
 
     public init(deck: DeckID, viewModel: StudioViewModel) {
         self.deck = deck
@@ -46,8 +38,6 @@ public struct DeckView: View {
     private var params: DeckChannelParams { state.params }
     private var theme: StudioColorTheme { viewModel.colorTheme }
     private var accent: Color { theme.accent(for: deck) }
-    private var secondary: Color { theme.secondary(for: deck) }
-    private var fxAccent: Color { theme.fxAccent }
 
     private var isOnAir: Bool {
         let (gainA, gainB) = CrossfaderMath.gains(
@@ -67,11 +57,13 @@ public struct DeckView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: isCompact ? 12 : 14) {
             header
             platterRow
+            tempoRow
+            progressRow
             transport
-            lowerCreativeSection
+            effectsRow
         }
         .padding(isCompact ? 16 : 20)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -85,11 +77,24 @@ public struct DeckView: View {
                 dropTargetOverlay
             }
         }
-        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
-            handleDrop(providers)
+        .onDrop(of: DeckDrop.types, isTargeted: $isDropTargeted) { providers in
+            DeckDrop.handle(providers, on: deck, viewModel: viewModel)
         }
         .task(id: artworkTaskID) {
             await loadResolvedArtwork()
+        }
+        // Learn Lyra's "XY pad" lesson asks for the pad: it lives in the effect menu now.
+        .onChange(of: viewModel.tutorialXYPadDecks.contains(deck)) { _, showPad in
+            effectMenuTab = showPad ? .xyPad : .effects
+            showEffectMenu = showPad
+        }
+    }
+
+    /// Records that this deck was the last one touched (the moves row aims at it) without publishing on every tick
+    /// of a drag.
+    private func touch(_ kind: DeckTouchKind) {
+        if viewModel.movesTarget.lastTouched != deck || viewModel.movesTarget.explicit != nil {
+            viewModel.noteDeckTouched(deck, kind: kind)
         }
     }
 
@@ -141,106 +146,59 @@ public struct DeckView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Header (single streamlined status + action row)
+    // MARK: - Header (deck name, on-air, source)
 
     private var header: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
+        HStack(spacing: 10) {
+            HStack(spacing: 7) {
                 Circle()
                     .fill(accent)
                     .frame(width: 7, height: 7)
                     .opacity(isLiveOnAir ? 1.0 : 0.78)
-                Text(deck.displayName)
+                Text(deck.displayName.uppercased())
                     .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .tracking(0.6)
                     .foregroundStyle(.white)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
             .hardwarePill(tint: nil, interactive: false)
 
-            sourcePill
-
             if isLiveOnAir {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 6, height: 6)
-                    Text("ON AIR")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.9))
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .hardwarePill(tint: nil, interactive: false)
+                Text("ON AIR")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(accent)
+                    .accessibilityLabel("On air")
             }
 
             Spacer(minLength: 4)
 
-            Button { openLocalPanel() } label: {
-                Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .hardware3DKeycap(cornerRadius: 16)
-            }
-            .help("Load Local Audio File")
+            sourceLabel
         }
-        .buttonStyle(.plain)
-        .frame(height: 38)
+        .frame(height: 30)
     }
 
+    /// The deck's source, as plain text on the right of the header.
     @ViewBuilder
-    private var sourcePill: some View {
+    private var sourceLabel: some View {
         switch state.track?.source {
         case .youtubeMusic:
-            servicePill(.youtubeMusic)
-
+            sourceText(StreamingService.youtubeMusic.displayName)
         case .stream(let service, _, _):
-            servicePill(service)
-
+            sourceText(service.displayName)
         case .localFile:
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(accent.opacity(0.85))
-                    .frame(width: 6, height: 6)
-                Text("Local Audio")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.88))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .hardwarePill(tint: nil, interactive: false)
-
+            sourceText("Local Audio")
         default:
-            Text("Ready")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.55))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .hardwarePill(tint: nil, interactive: false)
+            sourceText("Ready", dim: true)
         }
     }
 
-    /// The deck's streaming service: its name, with the service symbol for services other than YouTube Music.
-    private func servicePill(_ service: StreamingService) -> some View {
-        HStack(spacing: 5) {
-            if service == .youtubeMusic {
-                Circle()
-                    .fill(StudioPalette.emerald)
-                    .frame(width: 6, height: 6)
-            } else {
-                Image(systemName: service.symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(StudioPalette.emerald)
-            }
-            Text(service.displayName)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.88))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .hardwarePill(tint: nil, interactive: false)
+    private func sourceText(_ text: String, dim: Bool = false) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.white.opacity(dim ? 0.42 : 0.62))
+            .lineLimit(1)
     }
 
     // MARK: - 206pt Platter Disk + Now Playing Glass Showcase
@@ -249,17 +207,9 @@ public struct DeckView: View {
         HStack(alignment: .center, spacing: isCompact ? 14 : 16) {
             machinedGlassPlatter
 
-            VStack(alignment: .leading, spacing: isCompact ? 6 : 10) {
-                nowPlayingShowcase
-                    .frame(maxWidth: .infinity)
-                    .frame(height: isCompact ? 90 : 132)
-
-                bpmAndTempoStrip
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 64)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: platterSize)
+            nowPlayingShowcase
+                .frame(maxWidth: .infinity)
+                .frame(height: platterSize)
         }
     }
 
@@ -303,7 +253,7 @@ public struct DeckView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(state.isPlaying ? accent : Color.white.opacity(0.38))
+                        .fill(state.isPlaying ? StudioPalette.ledGreen : Color.white.opacity(0.38))
                         .frame(width: 5.5, height: 5.5)
 
                     Text(statusCaption)
@@ -311,11 +261,7 @@ public struct DeckView: View {
                         .tracking(1.0)
                         .lineLimit(1)
                         .fixedSize()
-                        .foregroundStyle(state.isPlaying ? Color.white.opacity(0.92) : Color.white.opacity(0.55))
-
-                    if state.isPlaying {
-                        MiniEqualizerBars(isPlaying: true, accent: accent)
-                    }
+                        .ledLegend(StudioPalette.ledGreen, isOn: state.isPlaying, offColor: Color.white.opacity(0.55))
 
                     Spacer(minLength: 0)
                 }
@@ -394,124 +340,84 @@ public struct DeckView: View {
         .accessibilityLabel("Next up")
     }
 
-    /// Key verdict against the playing song, for the idle deck only (nil on the on-air deck or when
-    /// nothing is playing). Reads cached state, never triggers analysis.
-    private func idleKeyVerdict(_ key: MusicalKey) -> HarmonicBadge? {
-        guard let reference = viewModel.onAirDeckForKeys, reference != deck else { return nil }
-        return HarmonicBadge.compatibility(onAir: viewModel.deckAnalysis[reference]?.key, candidate: key)
-    }
-
-    /// Camelot key and analyzed tempo from the cached analysis (hidden until a track is analyzed).
+    /// The key badge and the analysed tempo under the artist: "● 8A fits" and "124.0 BPM". The light and the word
+    /// show how the idle deck's key sits against the playing song; the on-air deck stays neutral. Cached state only,
+    /// never triggers analysis.
     @ViewBuilder
     private var analysisBadges: some View {
         if analysis?.key != nil || analysis?.grid != nil {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if let key = analysis?.key {
                     let sure = key.confidence >= HarmonicBadge.minimumKeyConfidence
-                    // Idle deck only: how this key sits against the song that is playing. The on-air deck
-                    // (or nothing playing) stays neutral.
-                    let verdict = idleKeyVerdict(key)
-                    HStack(spacing: 4) {
+                    let verdict = viewModel.deckKeyVerdict(deck)
+                    HStack(spacing: 5) {
                         HarmonicKeyLED(verdict: verdict)
-                        Text(key.camelot)
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        Text(DeckKeyFitWord.badgeText(camelot: key.camelot, verdict: verdict))
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
                             .foregroundStyle(Color.white.opacity(sure ? 0.92 : 0.6))
                             .fixedSize()
                     }
-                    .padding(.horizontal, 6)
-                    .frame(height: 16)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
                     .hardwarePill(tint: nil, interactive: false)
                     .help(verdict.map { "\($0.text) (key \(key.camelot), \(key.displayName))" }
                           ?? "Key \(key.camelot) (\(key.displayName))" + (sure ? "" : " · low confidence"))
                 }
                 if let grid = analysis?.grid {
                     let sure = grid.confidence >= BeatGrid.minimumConfidenceForBeatmatch
-                    HStack(spacing: 3) {
-                        Image(systemName: "metronome")
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundStyle(Color.white.opacity(0.5))
-                        Text(String(format: "%.1f", grid.bpm))
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(sure ? 0.92 : 0.6))
-                            .fixedSize()
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(height: 16)
-                    .hardwarePill(tint: nil, interactive: false)
-                    .help(String(format: "Analyzed tempo %.1f BPM (grid confidence %.0f%%)", grid.bpm, grid.confidence * 100))
+                    Text(isCompact ? String(format: "%.1f", grid.bpm) : String(format: "%.1f BPM", grid.bpm))
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(sure ? 0.92 : 0.6))
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .hardwarePill(tint: nil, interactive: false)
+                        .help(String(format: "Analyzed tempo %.1f BPM (grid confidence %.0f%%)", grid.bpm, grid.confidence * 100))
                 }
             }
             .lineLimit(1)
         }
     }
 
-    private var bpmAndTempoStrip: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            // Row 1: BPM readout (opens the tempo popover, with Tap tempo) + /2 x2 + SYNC. Desktop
-            // simplification: TAP moved into the popover, and the hold-to-bend arrows went (the platter
-            // drag nudges; the app menu keeps Tap BPM).
-            // Width budget (3-digit BPM "171.4"): compact column is 220 pt (426 pt deck at the 1320 pt
-            // minimum window), regular is 298 pt. Compact ~210 pt: pill 52 (no "BPM" suffix) + fix 41 +
-            // TAP 30 + SYNC 36 + nudges 36 + 5 x 3 gaps. Regular ~291 pt.
-            HStack(alignment: .center, spacing: isCompact ? 3 : 4) {
-                // M7: the readout opens the BPM nudge popover (no new key in this full row). Amber legend =
-                // the tempo is an exact value the user set.
-                Button { showBPMPopover.toggle() } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
-                            .font(.system(size: isCompact ? 14 : 16, weight: .bold, design: .monospaced))
-                            .ledLegend(StudioPalette.ledAmber, isOn: state.bpmOverride != nil && state.manualBPM == nil, offColor: .white)
-                            .lineLimit(1)
-                            .fixedSize()
-                        if !isCompact {
-                            Text("BPM")
-                                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color.white.opacity(0.55))
-                                .fixedSize()
-                        }
-                    }
-                    .padding(.horizontal, isCompact ? 5 : 7)
-                    .padding(.vertical, 4)
-                    .frame(height: 30)
-                    .hardwarePill(tint: nil, interactive: false)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(state.track == nil)
-                .popover(isPresented: $showBPMPopover, arrowEdge: .bottom) { bpmNudgePopover }
-                .help("Click to nudge or round this track's tempo reading (\(bpmReadoutHelp))")
-                .tutorialAnchor(.deckBPM(deck))
+    // MARK: - Tempo row (BPM, SYNC, fader, rate) and the seekable progress bar
 
-                tempoFixKeys
+    /// One row: the BPM readout (click: tempo popover; long-press: ÷2 / ×2), SYNC, the tempo fader with its slot
+    /// ticks, and the rate. TAP tempo lives in the tempo popover; the platter drag nudges.
+    private var tempoRow: some View {
+        HStack(alignment: .center, spacing: isCompact ? 8 : 12) {
+            DeckBPMControl(deck: deck, viewModel: viewModel, isCompact: isCompact)
+                .fixedSize()
 
-                Button { viewModel.syncTempo(deck) } label: {
-                    Text("SYNC")
-                        .font(.system(size: isCompact ? 10 : 10.5, weight: .black, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.9))
-                        .frame(width: isCompact ? 36 : 46, height: 30)
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: false, cornerRadius: 9)
-                .contextMenu {
-                    Picker("Sync mode", selection: Binding(
-                        get: { viewModel.settings.syncMode },
-                        set: { viewModel.setSyncMode($0) }
-                    )) {
-                        Text("Tempo only").tag(SyncMode.tempo)
-                        Text("Tempo + beat").tag(SyncMode.tempoAndBeat)
-                        Text("Auto (beat for files, tempo for streams)").tag(SyncMode.auto)
-                    }
-                    .pickerStyle(.inline)
-                }
-                .help("Match tempo to the opposite deck. Mode: \(StudioViewModel.syncModeSummary(viewModel.settings.syncMode)). Right-click to change the mode.")
-                .tutorialAnchor(.deckSync(deck))
-
-                Spacer(minLength: 0)
+            Button {
+                viewModel.syncTempo(deck)
+                touch(.tempo)
+            } label: {
+                Text("SYNC")
+                    .font(.system(size: isCompact ? 10 : 10.5, weight: .black, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .offset(y: -1.5)
+                    .frame(width: isCompact ? 44 : 52, height: 32)
             }
-            .frame(height: 30)
+            .buttonStyle(Hardware3DButtonStyle())
+            .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest, metrics: .small)
+            .contextMenu {
+                Picker("Sync mode", selection: Binding(
+                    get: { viewModel.settings.syncMode },
+                    set: { viewModel.setSyncMode($0) }
+                )) {
+                    Text("Tempo only").tag(SyncMode.tempo)
+                    Text("Tempo + beat").tag(SyncMode.tempoAndBeat)
+                    Text("Auto (beat for files, tempo for streams)").tag(SyncMode.auto)
+                }
+                .pickerStyle(.inline)
+            }
+            .help("Match tempo to the opposite deck. Mode: \(StudioViewModel.syncModeSummary(viewModel.settings.syncMode)). Right-click to change the mode.")
+            .tutorialAnchor(.deckSync(deck))
 
-            // Row 2: Native CALayer HardwarePitchSlider (zero NSSliderCell modal loop) + 1.000× readout
-            HStack(alignment: .center, spacing: 8) {
+            // The native CALayer tempo fader (no NSSliderCell tracking loop) with its slot tick scale above it.
+            ZStack(alignment: .bottom) {
+                SlotTickScale(orientation: .horizontal, majorEvery: 5, count: 11, sides: .start, endInset: 7)
+                    .frame(height: 30)
                 HardwarePitchSlider(
                     value: state.playbackRate,
                     range: 0.85...1.15,
@@ -519,187 +425,46 @@ public struct DeckView: View {
                     accentColor: NSColor(accent)
                 ) { newRate, isFinal in
                     viewModel.setPlaybackRateLive(deck, rate: newRate, isFinal: isFinal)
+                    if isFinal { touch(.tempo) }
                 }
-                .frame(minWidth: 44, maxWidth: .infinity)
                 .frame(height: 18)
-                .help("Tempo (double-click resets to 1.000×)")
-                .tutorialAnchor(.deckPitch(deck))
-
-                Text(String(format: "%.3f×", state.playbackRate))
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.88))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(minWidth: 50, alignment: .trailing)
-                    .onTapGesture(count: 2) { viewModel.setPlaybackRateLive(deck, rate: 1.0, isFinal: true) }
-                    .help("Double-click to reset tempo to 1.000×")
             }
-            .frame(height: 18)
-
-            // Row 3: Isolated progress bar reading TelemetryStore directly (0 DeckView re-renders)
-            DeckProgressBarHost(
-                telemetry: viewModel.telemetry,
-                deck: deck,
-                fallbackTime: state.currentTime,
-                fallbackDuration: state.duration,
-                isPlaying: state.isPlaying,
-                accent: accent,
-                songRange: state.songRange,
-                onSeek: { [weak viewModel] seconds in viewModel?.seek(deck, to: seconds) }
-            )
-            .frame(height: 10)
-            .contextMenu { mixPointItems }
-        }
-    }
-
-    /// M1: half/double-time fix. A correction, so the lit key means "the detected tempo is being scaled";
-    /// pressing it again (or the other key) returns to the detected tempo. Remembered per track.
-    private var tempoFixKeys: some View {
-        let keyWidth: CGFloat = isCompact ? 20 : 22
-        let hasTrack = state.track != nil
-        return HStack(spacing: isCompact ? 1 : 2) {
-            tempoFixKey(title: "/2", doubling: false, isOn: state.tempoMultiplier == 0.5, width: keyWidth,
-                        help: "Tempo detected at double speed: halve it (remembered for this track)")
-            tempoFixKey(title: "×2", doubling: true, isOn: state.tempoMultiplier == 2, width: keyWidth,
-                        help: "Tempo detected at half speed: double it (remembered for this track)")
-        }
-        .opacity(hasTrack ? 1 : 0.45)
-        .disabled(!hasTrack)
-        .tutorialAnchor(.deckTempoFix(deck))
-    }
-
-    private func tempoFixKey(title: String, doubling: Bool, isOn: Bool, width: CGFloat, help: String) -> some View {
-        Button { viewModel.toggleTempoCorrection(deck, doubling: doubling) } label: {
-            Text(title)
-                .font(.system(size: isCompact ? 10 : 10.5, weight: .black, design: .rounded))
-                .ledLegend(StudioPalette.ledAmber, isOn: isOn, offColor: Color.white.opacity(0.88))
-                .lineLimit(1)
-                .fixedSize()
-                .frame(width: width, height: 30)
-        }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: isOn, cornerRadius: 8)
-        .help(isOn ? "Back to the detected tempo" : help)
-    }
-
-    // MARK: - BPM nudge popover (M7)
-
-    private var bpmReadoutHelp: String {
-        if state.manualBPM != nil { return "tapped tempo" }
-        if state.bpmOverride != nil {
-            return state.analysedBPM > 0 ? String(format: "set by you, analysed %.2f", state.analysedBPM) : "set by you"
-        }
-        return "analysed"
-    }
-
-    private var bpmNudgePopover: some View {
-        let analysed = state.analysedBPM
-        let current = state.displayBPM
-        let isWhole = abs(current - current.rounded()) < 0.005
-        let hasOverride = state.bpmOverride != nil || state.manualBPM != nil
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("TEMPO")
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .tracking(0.8)
-                    .foregroundStyle(Color.white.opacity(0.5))
-                Spacer(minLength: 8)
-                Text(current > 0 ? String(format: "%.2f", current) : "—")
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .ledLegend(StudioPalette.ledAmber, isOn: hasOverride, offColor: .white)
-                Text("BPM")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.55))
-            }
-
-            HStack(spacing: 14) {
-                bpmReadoutCell(title: "ANALYSED", value: analysed > 0 ? String(format: "%.2f", analysed) : "—", lit: false)
-                if let tapped = state.manualBPM {
-                    bpmReadoutCell(title: "TAPPED", value: String(format: "%.2f", tapped), lit: true)
-                } else if let override = state.bpmOverride {
-                    bpmReadoutCell(title: "YOURS", value: String(format: "%.2f", override), lit: true)
-                } else {
-                    bpmReadoutCell(title: "YOURS", value: "—", lit: false)
-                }
-                Spacer(minLength: 0)
-            }
-
-            HStack(spacing: 5) {
-                bpmNudgeKey("−1", delta: -1)
-                bpmNudgeKey("−0.1", delta: -0.1)
-                bpmNudgeKey("−0.01", delta: -0.01)
-                bpmNudgeKey("+0.01", delta: 0.01)
-                bpmNudgeKey("+0.1", delta: 0.1)
-                bpmNudgeKey("+1", delta: 1)
-            }
-
-            HStack(spacing: 6) {
-                bpmActionKey("Whole number", symbol: "number", enabled: !isWhole) {
-                    viewModel.roundBPMToWholeNumber(deck)
-                }
-                bpmActionKey("Reset to analysed", symbol: "arrow.uturn.backward", enabled: hasOverride) {
-                    viewModel.resetBPMToAnalysed(deck)
-                }
-            }
-
-            bpmActionKey("Tap tempo (click on each beat)", symbol: "hand.tap", enabled: state.track != nil) {
-                viewModel.tapBPM(deck)
-            }
-
-            Text("Corrects what Lyra reads as this track's tempo (kept for the track, used by SYNC and Autopilot). Playback speed is unchanged.")
-                .font(.system(size: 10))
-                .foregroundStyle(Color.white.opacity(0.5))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14)
-        .frame(width: 292)
-    }
-
-    private func bpmReadoutCell(title: String, value: String, lit: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .tracking(0.7)
-                .foregroundStyle(Color.white.opacity(0.42))
-            Text(value)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .ledLegend(StudioPalette.ledAmber, isOn: lit, offColor: Color.white.opacity(0.82))
-        }
-    }
-
-    private func bpmNudgeKey(_ title: String, delta: Double) -> some View {
-        Button { viewModel.nudgeBPM(deck, by: delta) } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .black, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.9))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .offset(y: -1.5)
-                .frame(maxWidth: .infinity)
-                .frame(height: 30)
-        }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: false, cornerRadius: 8)
-        .help(String(format: "Nudge the tempo by %+g BPM", delta))
-    }
-
-    private func bpmActionKey(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .bold))
-                Text(title)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(Color.white.opacity(enabled ? 0.9 : 0.35))
-            .offset(y: -1.5)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 44, maxWidth: .infinity)
             .frame(height: 30)
+            .help("Tempo (double-click resets to 1.000×)")
+            .tutorialAnchor(.deckPitch(deck))
+
+            Text(String(format: "%.3f×", state.playbackRate))
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(abs(state.playbackRate - 1.0) > 0.002 ? accent : Color.white.opacity(0.88))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 52, alignment: .trailing)
+                .onTapGesture(count: 2) { viewModel.setPlaybackRateLive(deck, rate: 1.0, isFinal: true) }
+                .help("Double-click to reset tempo to 1.000×")
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: false, cornerRadius: 8)
-        .disabled(!enabled)
+        .frame(height: 36)
+    }
+
+    /// The progress bar reads TelemetryStore directly (no DeckView re-render). Click or drag to seek; right-click for
+    /// the mix points menu (the MIX flag moved here).
+    private var progressRow: some View {
+        DeckProgressBarHost(
+            telemetry: viewModel.telemetry,
+            deck: deck,
+            fallbackTime: state.currentTime,
+            fallbackDuration: state.duration,
+            isPlaying: state.isPlaying,
+            accent: accent,
+            songRange: state.songRange,
+            onSeek: { [weak viewModel] seconds in
+                viewModel?.seek(deck, to: seconds)
+                viewModel?.noteDeckTouched(deck, kind: .transport)
+            }
+        )
+        .frame(height: 14)
+        .contentShape(Rectangle())
+        .contextMenu { mixPointItems }
+        .tutorialAnchor(.deckMixPoints(deck))
     }
 
     // MARK: - Mix points menu (M7 song range)
@@ -728,33 +493,6 @@ public struct DeckView: View {
             .disabled(range == nil)
     }
 
-    /// A small keycap menu in the lower strip's header row (there is room there; the BPM row is full).
-    private var mixPointsMenu: some View {
-        let isSet = state.songRange != nil
-        return Menu {
-            mixPointItems
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "flag.fill")
-                    .font(.system(size: 8.5, weight: .bold))
-                Text("MIX")
-                    .font(.system(size: 9.5, weight: .black, design: .rounded))
-                    .tracking(0.5)
-            }
-            .ledLegend(StudioPalette.ledAmber, isOn: isSet, offColor: Color.white.opacity(0.86))
-            .offset(y: -1)
-            .frame(width: 52, height: 24)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: isSet, cornerRadius: 7)
-        .disabled(state.track == nil)
-        .help("Mix points: where this track should come in (mix-in) and where its mix out should start (mix-out). The Autopilot uses them. Hot cue keys can set them too (right-click).")
-        .tutorialAnchor(.deckMixPoints(deck))
-    }
-
     private var machinedGlassPlatter: some View {
         let platterAccent = accent
 
@@ -775,6 +513,7 @@ public struct DeckView: View {
                 let maxDur = dur > 0 ? dur : .greatestFiniteMagnitude
                 let next = min(maxDur, max(0, baseTime + delta))
                 viewModel.seek(deck, to: next)
+                touch(.transport)
             }
         )
         .frame(width: platterSize, height: platterSize)
@@ -794,7 +533,10 @@ public struct DeckView: View {
 
     private var transport: some View {
         HStack(spacing: isCompact ? 8 : 10) {
-            Button { viewModel.togglePlayPause(deck) } label: {
+            Button {
+                viewModel.togglePlayPause(deck)
+                touch(.transport)
+            } label: {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 22, weight: .bold))
                     .ledLegend(StudioPalette.ledGreen, isOn: state.isPlaying, offColor: Color.white.opacity(0.92))
@@ -831,7 +573,10 @@ public struct DeckView: View {
         let timeColor: Color = isAssigned ? .white.opacity(0.90) : .white.opacity(0.45)
         let helpText = isAssigned ? "Jump to Hot Cue \(slot + 1) (right-click to clear or use as a mix point)" : "Set Hot Cue \(slot + 1)"
 
-        return Button { viewModel.triggerHotCue(deck, slot: slot) } label: {
+        return Button {
+            viewModel.triggerHotCue(deck, slot: slot)
+            touch(.hotCue)
+        } label: {
             VStack(spacing: 2) {
                 Text("\(slot + 1)")
                     .font(.system(size: 15, weight: .black, design: .rounded))
@@ -863,172 +608,19 @@ public struct DeckView: View {
         .help(helpText)
     }
 
-    // MARK: - Lower FX / XY Touch Pad Section (~150pt)
+    // MARK: - Effects row: the effect key, WET and FX ON
 
-    private var lowerCreativeSection: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 2) {
-                    ForEach(LowerStripMode.allCases) { mode in
-                        let selected = lowerMode == mode
-                        Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                lowerMode = mode
-                            }
-                        } label: {
-                            Text(mode.rawValue)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(selected ? Color.white : Color.white.opacity(0.58))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 4)
-                                .background(
-                                    selected ? Color.white.opacity(0.18) : Color.clear,
-                                    in: Capsule()
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(2)
-                .background(Color.black.opacity(0.24), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
-
-                Spacer()
-
-                mixPointsMenu
-
-                if lowerMode == .xyPrismPad {
-                    Picker("FX", selection: Binding(
-                        get: { params.fxMode },
-                        set: { newMode in viewModel.updateDeckParams(deck) { $0.fxMode = newMode } }
-                    )) {
-                        ForEach(DeckFXMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(width: 114)
-                } else {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(params.fxEnabled ? accent : Color.white.opacity(0.25))
-                            .frame(width: 6, height: 6)
-                        Text(params.fxEnabled ? "FX Active" : "FX Ready")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(params.fxEnabled ? Color.white : Color.white.opacity(0.52))
-                    }
-                }
-            }
-            .frame(height: 28)
-
-            Group {
-                switch lowerMode {
-                case .fxRack:
-                    fxRackStrip
-                        .tutorialAnchor(.deckFX(deck))
-                case .xyPrismPad:
-                    PrismXYPadTelemetryHost(
-                        telemetry: viewModel.telemetry,
-                        deck: deck,
-                        accentColor: accent,
-                        secondaryColor: secondary,
-                        filterValue: Binding(
-                            get: { params.filter },
-                            set: { newVal in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.filter = newVal } }
-                        ),
-                        fxWet: Binding(
-                            get: { params.fxWet },
-                            set: { newVal in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.fxWet = newVal } }
-                        ),
-                        fxEnabled: Binding(
-                            get: { params.fxEnabled },
-                            set: { newVal in viewModel.updateDeckParamsLive(deck, isFinal: true) { $0.fxEnabled = newVal } }
-                        ),
-                        onLivePadChange: { newFilter, newWet, enabled, isFinal in
-                            viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { p in
-                                p.filter = newFilter
-                                p.fxWet = newWet
-                                p.fxEnabled = enabled
-                            }
-                        }
-                    )
-                }
-            }
-            .frame(height: 112)
-        }
-        // The XY pad has no deck of its own in the anchor list: Deck A's whole lower section stands for it,
-        // including the "FX | XY Pad" switch the learner presses to reveal the pad.
-        .tutorialAnchorIf(deck == .a, .xyPad)
-        .onChange(of: viewModel.tutorialXYPadDecks.contains(deck)) { _, showPad in
-            withAnimation(.easeInOut(duration: 0.2)) { lowerMode = showPad ? .xyPrismPad : .fxRack }
-        }
-    }
-
-    private var fxRackStrip: some View {
+    /// One row. The effect key opens the effect menu (beat length, the 4 slots, all 20 effects, the XY pad).
+    private var effectsRow: some View {
         let trayShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let rawSlots = viewModel.settings.favoriteFXSlots
-        let slots = rawSlots.count >= 4 ? Array(rawSlots.prefix(4)) : DeckFXMode.defaultFavoriteSlots
-
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        fxSlotButton(idx: idx, mode: slots[idx])
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    HStack(spacing: 5) {
-                        ForEach([(0.5, "½"), (0.75, "¾"), (1.0, "1")], id: \.0) { fraction, label in
-                            let isSelected = params.fxBeatFraction == fraction
-                            Button {
-                                viewModel.updateDeckParams(deck) { $0.fxBeatFraction = fraction }
-                            } label: {
-                                Text(label)
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
-                                    .frame(width: 34, height: 34)
-                            }
-                            .buttonStyle(Hardware3DButtonStyle())
-                            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: isSelected, cornerRadius: 9)
-                        }
-                    }
-
-                    Spacer(minLength: 2)
-
-                    Button {
-                        if let matchIdx = slots.firstIndex(of: params.fxMode) {
-                            popoverTargetSlot = matchIdx
-                        }
-                        showAllFXPopover.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.grid.2x2")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("20 FX")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                    }
-                    .buttonStyle(Hardware3DButtonStyle())
-                    .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: showAllFXPopover, cornerRadius: 10)
-                    .popover(isPresented: $showAllFXPopover, arrowEdge: .top) {
-                        AllStudioFXPopover(
-                            deck: deck,
-                            viewModel: viewModel,
-                            targetSlot: $popoverTargetSlot,
-                            fxAccent: fxAccent,
-                            onDismiss: { showAllFXPopover = false }
-                        )
-                    }
-                    .help("Browse all 20 Studio Effects and customize your 4 slots")
-                }
-            }
-            .frame(maxWidth: .infinity)
+        return HStack(spacing: isCompact ? 8 : 12) {
+            DeckEffectKey(
+                deck: deck,
+                viewModel: viewModel,
+                isMenuOpen: $showEffectMenu,
+                isCompact: isCompact,
+                menuTab: $effectMenuTab
+            )
 
             HardwareKnob(
                 title: "WET",
@@ -1040,22 +632,25 @@ public struct DeckView: View {
                 defaultValue: 0.35,
                 isBipolar: false,
                 accentColor: StudioPalette.ledBlue,
-                size: 52,
+                size: 44,
                 onLiveValueChange: { newValue, isFinal in
                     viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.fxWet = newValue }
+                    if isFinal { touch(.effect) }
                 }
             )
 
             Button {
-                viewModel.updateDeckParams(deck) { $0.fxEnabled.toggle() }
+                viewModel.toggleDeckEffect(deck)
             } label: {
                 Text(params.fxEnabled ? "FX ON" : "FX OFF")
                     .font(.system(size: 12.5, weight: .black, design: .rounded))
-                    .foregroundStyle(params.fxEnabled ? StudioPalette.ledRed : Color.white.opacity(0.88))
-                    .frame(width: 76, height: 50)
+                    .ledLegend(StudioPalette.ledBlue, isOn: params.fxEnabled, offColor: Color.white.opacity(0.88))
+                    .offset(y: -3)
+                    .frame(width: isCompact ? 70 : 84, height: 56)
             }
             .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledRed, isActive: params.fxEnabled, cornerRadius: 14)
+            .hardwareKeycap(led: StudioPalette.ledBlue, pose: params.fxEnabled ? .latched : .rest)
+            .help(params.fxEnabled ? "Switch the effect off" : "Switch the effect on")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1065,125 +660,13 @@ public struct DeckView: View {
                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
-    }
-
-    private func fxSlotButton(idx: Int, mode: DeckFXMode) -> some View {
-        let isSelected = params.fxMode == mode
-        let slotLED: Color = params.fxEnabled ? StudioPalette.ledGreen : StudioPalette.ledBlue
-        let labelColor: Color = isSelected ? .white : Color.white.opacity(0.76)
-
-        return Button {
-            if params.fxMode != mode {
-                viewModel.selectFXSlot(deck: deck, slotIndex: idx)
-            } else if !params.fxEnabled {
-                viewModel.updateDeckParams(deck) { $0.fxEnabled = true }
-            }
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: mode.symbolName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isSelected ? slotLED : Color.white.opacity(0.75))
-                Text(mode.shortName)
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(labelColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46)
-        }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: slotLED, isActive: isSelected, cornerRadius: 11)
-        .contextMenu {
-            ForEach(DeckFXCategory.allCases, id: \.self) { category in
-                Menu(category.rawValue) {
-                    ForEach(DeckFXMode.allCases.filter { $0.category == category }, id: \.self) { fx in
-                        Button {
-                            viewModel.setFXSlot(index: idx, mode: fx)
-                            viewModel.selectFXSlot(deck: deck, slotIndex: idx)
-                        } label: {
-                            Label(fx.rawValue, systemImage: fx.symbolName)
-                        }
-                    }
-                }
-            }
-        }
-        .help("\(mode.rawValue) (right-click to swap with any of 20 Studio FX)")
+        .tutorialAnchor(.deckFX(deck))
+        // The XY pad has no deck of its own in the anchor list: Deck A's effects row stands for it (the pad is in
+        // the effect menu).
+        .tutorialAnchorIf(deck == .a, .xyPad)
     }
 
     // MARK: - Helpers
-
-    private func openLocalPanel() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
-        if panel.runModal() == .OK, let url = panel.url {
-            viewModel.loadLocalFile(deck: deck, url: url)
-        }
-    }
-
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        if let fileProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
-            fileProvider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url: URL?
-                if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
-                else if let u = item as? URL { url = u }
-                else if let str = item as? String { url = URL(string: str) }
-                else { url = nil }
-                guard let url else { return }
-                Task { @MainActor in
-                    if url.isFileURL {
-                        viewModel.loadLocalFile(deck: deck, url: url)
-                    } else {
-                        _ = viewModel.handleDroppedURLOrText(deck: deck, text: url.absoluteString)
-                    }
-                }
-            }
-            return true
-        }
-
-        if let urlProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) }) {
-            urlProvider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
-                let text: String?
-                if let u = item as? URL {
-                    text = u.absoluteString
-                } else if let data = item as? Data {
-                    text = URL(dataRepresentation: data, relativeTo: nil)?.absoluteString
-                        ?? String(data: data, encoding: .utf8)
-                } else if let str = item as? String {
-                    text = str
-                } else {
-                    text = nil
-                }
-                guard let text else { return }
-                Task { @MainActor in
-                    if let url = URL(string: text), url.isFileURL {
-                        viewModel.loadLocalFile(deck: deck, url: url)
-                    } else {
-                        _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
-                    }
-                }
-            }
-            return true
-        }
-
-        if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) }) {
-            textProvider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
-                let text: String?
-                if let str = item as? String { text = str }
-                else if let data = item as? Data { text = String(data: data, encoding: .utf8) }
-                else { text = nil }
-                guard let text else { return }
-                Task { @MainActor in
-                    _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
-                }
-            }
-            return true
-        }
-
-        return false
-    }
 
     private func loadResolvedArtwork() async {
         guard let track = state.track else {
@@ -1350,28 +833,6 @@ private struct DeckArtworkView: View {
     }
 }
 
-@MainActor
-private struct MiniEqualizerBars: View {
-    let isPlaying: Bool
-    let accent: Color
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !isPlaying)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                ForEach(0..<3, id: \.self) { idx in
-                    let wave = 0.5 + 0.5 * sin(t * 7.5 + Double(idx) * 1.9)
-                    let barHeight = isPlaying ? (4.0 + wave * 6.5) : 4.0
-                    Capsule()
-                        .fill(accent)
-                        .frame(width: 2.5, height: barHeight)
-                }
-            }
-            .frame(height: 11, alignment: .bottom)
-        }
-    }
-}
-
 // MARK: - Isolated 60Hz telemetry observers
 
 @MainActor
@@ -1429,7 +890,7 @@ private struct DeckProgressBarHost: View {
                 }
             }
             .frame(height: 4)
-            .deckSeekable(duration: onSeek == nil ? 0 : duration, accent: accent) { onSeek?($0) }
+            .deckSeekable(duration: onSeek == nil ? 0 : duration, accent: accent, extraHelp: "Right-click for mix points") { onSeek?($0) }
 
             Text(duration > 0 ? DeckView.format(duration) : "--:--")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
@@ -1455,133 +916,5 @@ private struct DeckProgressBarHost: View {
         }
         .frame(width: width, height: 4)
         .allowsHitTesting(false)
-    }
-}
-
-@MainActor
-private struct AllStudioFXPopover: View {
-    let deck: DeckID
-    @ObservedObject var viewModel: StudioViewModel
-    @Binding var targetSlot: Int
-    let fxAccent: Color
-    let onDismiss: () -> Void
-
-    private var slots: [DeckFXMode] {
-        let raw = viewModel.settings.favoriteFXSlots
-        return raw.count >= 4 ? Array(raw.prefix(4)) : DeckFXMode.defaultFavoriteSlots
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Studio FX Bank (20 Effects)", systemImage: "sparkles")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                Spacer()
-                Button("Done") { onDismiss() }
-                    .font(.system(size: 11, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .hardwarePill(tint: nil, interactive: true)
-                    .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 6) {
-                Text("Assign to:")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                ForEach(0..<4, id: \.self) { idx in
-                    let active = targetSlot == idx
-                    Button {
-                        targetSlot = idx
-                    } label: {
-                        Text("Slot \(idx + 1) · \(slots[idx].shortName)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.70))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .hardwarePill(tint: active ? fxAccent.opacity(0.26) : nil, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(DeckFXCategory.allCases, id: \.self) { category in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(category.rawValue.uppercased())
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .tracking(0.8)
-                                .foregroundStyle(.secondary)
-
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 122), spacing: 6)], spacing: 6) {
-                                ForEach(DeckFXMode.allCases.filter { $0.category == category }, id: \.self) { fx in
-                                    let isAssigned = slots[min(max(targetSlot, 0), 3)] == fx
-                                    Button {
-                                        viewModel.setFXSlot(index: targetSlot, mode: fx)
-                                        viewModel.selectFXSlot(deck: deck, slotIndex: targetSlot)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: fx.symbolName)
-                                                .font(.system(size: 11, weight: .semibold))
-                                                .foregroundStyle(isAssigned ? fxAccent : Color.white.opacity(0.75))
-                                            Text(fx.rawValue)
-                                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                                .foregroundStyle(.white)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 7)
-                                        .hardwarePill(tint: isAssigned ? fxAccent.opacity(0.24) : nil, interactive: true)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(maxHeight: 320)
-        }
-        .padding(14)
-        .frame(width: 450)
-        .hardwarePanel(tint: nil, cornerRadius: 20)
-    }
-}
-
-@MainActor
-private struct PrismXYPadTelemetryHost: View {
-    let telemetry: TelemetryStore
-    let deck: DeckID
-    let accentColor: Color
-    let secondaryColor: Color
-    @Binding var filterValue: Float
-    @Binding var fxWet: Float
-    @Binding var fxEnabled: Bool
-    let onLivePadChange: (Float, Float, Bool, Bool) -> Void
-
-    var body: some View {
-        let meter = telemetry.meter(for: deck)
-        let energy = min(1, max(0, meter.lowEnergy * 0.5 + meter.midEnergy * 0.3 + meter.highEnergy * 0.2))
-        PrismXYPadView(
-            deck: deck,
-            accentColor: accentColor,
-            secondaryColor: secondaryColor,
-            filterValue: $filterValue,
-            fxWet: $fxWet,
-            fxEnabled: $fxEnabled,
-            audioEnergy: energy,
-            onLivePadChange: onLivePadChange
-        )
-    }
-}
-
-// MARK: - Learn Lyra anchors
-
-private extension View {
-    /// `.tutorialAnchor(_:)` for one of several identical views (e.g. only Deck A's): publishes nothing otherwise.
-    func tutorialAnchorIf(_ condition: Bool, _ anchor: TutorialAnchor) -> some View {
-        transformAnchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { if condition { $0[anchor] = $1 } }
     }
 }
