@@ -82,7 +82,7 @@ final class AIDJLiveStripTests: XCTestCase {
     func testSwappingListsAtMostThreeOptions() {
         let options = (0..<5).map { proposal("o\($0)", "Option \($0)") }
         let m = model(proposals: [proposal("a")], swapping: "a", options: options, coPilot: true)
-        guard case .swapping(let id, let shown) = m.decision else { return XCTFail("expected swapping") }
+        guard case .swapping(let id, let shown, _) = m.decision else { return XCTFail("expected swapping") }
         XCTAssertEqual(id, "a")
         XCTAssertEqual(shown.map(\.id), ["o0", "o1", "o2"])
         XCTAssertEqual(shown.first?.title, "Option 0")
@@ -90,7 +90,7 @@ final class AIDJLiveStripTests: XCTestCase {
 
     func testSwappingWithNoOptionsYetIsStillASwap() {
         let m = model(proposals: [proposal("a")], swapping: "a", options: [], coPilot: true)
-        XCTAssertEqual(m.decision, .swapping(videoID: "a", options: []))
+        XCTAssertEqual(m.decision, .swapping(videoID: "a", options: [], countdownSeconds: nil))
         XCTAssertTrue(m.showsDecision)
     }
 
@@ -104,5 +104,26 @@ final class AIDJLiveStripTests: XCTestCase {
         XCTAssertEqual(M.steeringLayout(width: 1250, stacked: true, showsDecision: true), .labelled)
         XCTAssertEqual(M.steeringLayout(width: 700, stacked: true, showsDecision: true), .iconOnly)
         XCTAssertEqual(M.steeringLayout(width: 500, stacked: true, showsDecision: false), .labelled)
+    }
+
+    func testSwappingCarriesTheCountdown() {
+        func seconds(_ countdown: Int?) -> Int?? {
+            guard case .swapping(_, _, let s) = model(proposals: [proposal("a")], swapping: "a", countdown: countdown,
+                                                      coPilot: true).decision else { return .none }
+            return .some(s)
+        }
+        XCTAssertEqual(seconds(42), .some(42))
+        XCTAssertEqual(seconds(0), .some(nil))
+        XCTAssertEqual(seconds(nil), .some(nil))
+    }
+
+    func testStripAboveCrateUsesTheRealFloor() {
+        let need = AIDJStripModel.slimStripHeight + AIDJStripModel.stripGap + AIDJStripModel.crateFloorHeight
+        XCTAssertTrue(AIDJStripModel.showsStripAboveCrate(regionHeight: need, setActive: true, crateOpen: true))
+        XCTAssertFalse(AIDJStripModel.showsStripAboveCrate(regionHeight: need - 1, setActive: true, crateOpen: true))
+        // About 190 pt of region (1320 x 840, waveform hidden) must still show the countdown.
+        XCTAssertTrue(AIDJStripModel.showsStripAboveCrate(regionHeight: 190, setActive: true, crateOpen: true))
+        XCTAssertFalse(AIDJStripModel.showsStripAboveCrate(regionHeight: 600, setActive: false, crateOpen: true))
+        XCTAssertFalse(AIDJStripModel.showsStripAboveCrate(regionHeight: 600, setActive: true, crateOpen: false))
     }
 }

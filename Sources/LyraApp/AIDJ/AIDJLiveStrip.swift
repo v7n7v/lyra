@@ -159,8 +159,16 @@ struct AIDJLiveStrip: View {
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
-        case .swapping(_, let options):
+        case .swapping(_, let options, let countdown):
             HStack(spacing: 4) {
+                if let seconds = countdown {
+                    FlatTag(text: "\(seconds) s", tint: StudioPalette.amber)
+                        .help(session.coPilotTimeout == .playAIPick
+                              ? "When this reaches 0 the AI's top pick plays"
+                              : "When this reaches 0 your own queue plays")
+                        .accessibilityLabel("\(seconds) seconds left to decide")
+                        .padding(.trailing, 2)
+                }
                 Text("Swap for")
                     .font(.system(size: 10.5, weight: .semibold))
                     .textCase(.uppercase)
@@ -242,10 +250,12 @@ struct AIDJLiveStrip: View {
 // MARK: - Advanced console placement
 
 /// The Advanced console's bottom region while the crate is open: the crate, with the slim strip above it while a
-/// set is active. The strip is only added when the region is tall enough to leave the crate a usable height, and
-/// its height comes out of the crate's flexible space (the region is `maxHeight: .infinity`, so the strip never
-/// asks the decks, the mixer or the waveform stage for room). The crate stays one view in one place, so its
-/// state (the web crate, search text) survives a set starting or ending.
+/// set is active. The strip is added whenever the region can hold it plus the crate's hard floor
+/// (`AIDJStripModel.crateFloorHeight`), and its height comes out of the crate's flexible space (the region is
+/// `maxHeight: .infinity`, so the strip never asks the decks, the mixer or the waveform stage for room). Trade-off:
+/// where the web crate had only 240 to 282 pt of content, the strip's 42 pt pushes it into its "Make the window
+/// taller" bar while a set runs; the countdown stays visible instead. The crate stays one view in one place, so
+/// its state (the web crate, search text) survives a set starting or ending.
 struct AIDJStripDock<Crate: View>: View {
     @ObservedObject var session: AIDJSessionController
     /// The crate is open (otherwise it is the 54 pt dock and the strip sits in the gap above it instead).
@@ -253,13 +263,11 @@ struct AIDJStripDock<Crate: View>: View {
     @ViewBuilder let crate: Crate
     @State private var regionHeight: CGFloat = 0
 
-    /// Smallest crate the strip is allowed to leave: header, panel padding and a usable list.
-    static var minimumCrate: CGFloat { 150 }
-    static var gap: CGFloat { 6 }
+    static var gap: CGFloat { CGFloat(AIDJStripModel.stripGap) }
 
     var body: some View {
-        let showsStrip = isCrateExpanded && session.isActive
-            && regionHeight >= AIDJLiveStrip.slimHeight + Self.gap + Self.minimumCrate
+        let showsStrip = AIDJStripModel.showsStripAboveCrate(regionHeight: Double(regionHeight),
+                                                             setActive: session.isActive, crateOpen: isCrateExpanded)
         VStack(spacing: Self.gap) {
             if showsStrip {
                 AIDJLiveStrip(session: session, style: .slim)

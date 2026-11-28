@@ -14,8 +14,9 @@ public struct AIDJStripModel: Equatable, Sendable {
         case none
         /// The top proposal, with Approve / Swap / Remove and, once a countdown runs, its seconds.
         case proposal(Proposal)
-        /// A swap is open: the alternatives, or an empty list while they are being found.
-        case swapping(videoID: String, options: [Option])
+        /// A swap is open: the alternatives, or an empty list while they are being found. The session keeps
+        /// counting down during a swap (and at 0 queues the original pick), so the countdown stays visible here.
+        case swapping(videoID: String, options: [Option], countdownSeconds: Int?)
     }
 
     public struct Proposal: Equatable, Sendable {
@@ -67,13 +68,14 @@ public struct AIDJStripModel: Equatable, Sendable {
         headline = (led == .playing && !noteText.isEmpty) ? noteText : status
 
         guard isCoPilot, led == .playing else { decision = .none; return }
+        let seconds = coPilotCountdown.flatMap { $0 > 0 ? $0 : nil }
         if let swapping = swappingVideoID {
             decision = .swapping(videoID: swapping, options: swapOptions.prefix(3).map {
                 Option(id: $0.id, title: $0.candidate.title, artist: $0.candidate.artist)
-            })
+            }, countdownSeconds: seconds)
         } else if let top = proposals.first {
             decision = .proposal(Proposal(videoID: top.id, title: top.candidate.title, artist: top.candidate.artist,
-                                          countdownSeconds: coPilotCountdown.flatMap { $0 > 0 ? $0 : nil }))
+                                          countdownSeconds: seconds))
         } else {
             decision = .none
         }
@@ -84,6 +86,21 @@ public struct AIDJStripModel: Equatable, Sendable {
         let flat = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         guard flat.count > maxHeadlineLength else { return flat }
         return String(flat.prefix(maxHeadlineLength - 1)) + "…"
+    }
+
+    /// The smallest height the open Advanced crate can have: the 40 pt header, 10 pt spacing, 24 pt vertical panel
+    /// padding and the ~26 pt "Make the window taller" bar. Below this the crate cannot show anything useful anyway.
+    public static let crateFloorHeight: Double = 100
+    /// Height of the slim strip and the gap between it and the crate.
+    public static let slimStripHeight: Double = 36
+    public static let stripGap: Double = 6
+
+    /// Whether the slim strip sits above the open crate. The strip shows whenever the bottom region can hold it
+    /// plus the crate's hard floor, so the co-pilot countdown is visible at 1320 x 840. Trade-off, accepted: where
+    /// the region leaves the web crate 240 to 282 pt of content (LibraryDrawerView's real threshold), the strip's
+    /// 42 pt tips the crate into its "Make the window taller" bar while a set is active.
+    public static func showsStripAboveCrate(regionHeight: Double, setActive: Bool, crateOpen: Bool) -> Bool {
+        setActive && crateOpen && regionHeight >= slimStripHeight + stripGap + crateFloorHeight
     }
 
     public var showsDecision: Bool { decision != .none }
