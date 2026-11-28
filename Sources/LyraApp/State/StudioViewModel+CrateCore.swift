@@ -487,3 +487,46 @@ extension StudioViewModel {
         return crate
     }
 }
+
+// MARK: - Song table support (U6)
+
+extension StudioViewModel {
+    /// The deck a double-click or Return on a song table row loads: the deck that is not playing, never the live one
+    /// (`SongTableDeckChoice`).
+    public func crateDeckToLoad() -> DeckID {
+        let (gainA, gainB) = CrossfaderMath.gains(position: masterParams.crossfader, curve: masterParams.crossfaderCurve)
+        let a = deckState(.a), b = deckState(.b)
+        return SongTableDeckChoice.deckToLoad(
+            playingA: a.isPlaying, playingB: b.isPlaying, loadedA: a.track != nil, loadedB: b.track != nil,
+            gainA: Double(gainA * a.params.channelFader), gainB: Double(gainB * b.params.channelFader)
+        )
+    }
+
+    /// Which songs are on the decks and which were already played from the queue (the table's ON A / ON B tags,
+    /// deck edges and dimmed rows).
+    public func crateTableContext(now: Date = Date()) -> SongTableContext {
+        var loaded: [DeckID: String] = [:]
+        for deck in DeckID.allCases {
+            if let id = deckState(deck).track?.id, !id.isEmpty { loaded[deck] = id }
+        }
+        var played = Set<String>()
+        for item in queue.items where queue.isPlayed(item.id) { played.insert(item.trackID) }
+        return SongTableContext(loadedDecks: loaded, playedTrackIDs: played, now: now)
+    }
+
+    /// What changes the table's rows besides the index: the playing song's tempo, key and energy, the songs on the
+    /// decks and what was played. Two equal values mean the rows would come out the same.
+    public func crateTableSignature() -> Int {
+        var hasher = Hasher()
+        let reference = mixFitReference(for: nil)
+        hasher.combine(reference?.bpm.map { Int(($0 * 10).rounded()) })
+        hasher.combine(reference?.key)
+        hasher.combine(reference?.energy.map { Int(($0 * 100).rounded()) })
+        for deck in DeckID.allCases {
+            hasher.combine(deckState(deck).track?.id)
+        }
+        hasher.combine(queue.items.reduce(0) { $0 + (queue.isPlayed($1.id) ? 1 : 0) })
+        hasher.combine(history.first?.id)
+        return hasher.finalize()
+    }
+}
