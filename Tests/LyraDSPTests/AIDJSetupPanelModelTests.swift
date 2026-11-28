@@ -27,7 +27,8 @@ final class AIDJSetupPanelModelTests: XCTestCase {
         let clean = M.sanitized(messy)
         XCTAssertEqual(clean.vibe, "wedding after-party high energy")
         XCTAssertFalse(clean.vibe.contains("\n"))
-        XCTAssertEqual(clean.styleBias, 0, "Traditional / Electronic applies to Ethiopian only")
+        XCTAssertEqual(clean.styleBias, 0.8, "the stored bias survives a genre switch")
+        XCTAssertEqual(M.startRequest(messy).styleBias, 0, "Traditional / Electronic applies to Ethiopian only")
         XCTAssertEqual(clean.genre, .pop)
         XCTAssertEqual(clean.mode, .coPilot)
         XCTAssertEqual(clean.lengthMinutes, 90)
@@ -36,6 +37,16 @@ final class AIDJSetupPanelModelTests: XCTestCase {
 
         let ethiopian = M.sanitized(AIDJSessionRequest(genre: .ethiopian, styleBias: 0.6))
         XCTAssertEqual(ethiopian.styleBias, 0.6)
+        XCTAssertEqual(M.startRequest(ethiopian).styleBias, 0.6)
+        // Ethiopian -> Dance -> Ethiopian keeps the slider where the user left it.
+        var request = ethiopian
+        request.genre = .dance
+        let stored = M.sanitized(request)
+        XCTAssertEqual(stored.styleBias, 0.6)
+        XCTAssertEqual(M.startRequest(stored).styleBias, 0)
+        request = stored
+        request.genre = .ethiopian
+        XCTAssertEqual(M.startRequest(M.sanitized(request)).styleBias, 0.6)
     }
 
     func testLongOrLineBrokenVibeTextIsCapped() {

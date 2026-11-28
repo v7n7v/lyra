@@ -15,8 +15,8 @@ struct MixerMovesRow: View {
     @ObservedObject var movesTarget: MovesTargetModel
 
     static let height: CGFloat = 42
-    /// The letter's click zone: the right part of the key, where the label ends.
-    private static let letterZone: CGFloat = 38
+    /// Room added around the letter's own width for its click zone (each side).
+    private static let letterPad: CGFloat = 6
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
@@ -53,6 +53,7 @@ struct MixerMovesRow: View {
                     .ledLegend(deckColor, isOn: lit, offColor: Color.white.opacity(0.92))
                 Text(target.rawValue)
                     .foregroundStyle(deckColor)
+                    .anchorPreference(key: MoveLetterBoundsKey.self, value: .bounds) { $0 }
             }
             .font(.system(size: 14, weight: .semibold, design: .rounded))
             .lineLimit(1)
@@ -61,16 +62,25 @@ struct MixerMovesRow: View {
         }
         .buttonStyle(Hardware3DButtonStyle())
         .hardwareKeycap(led: deckColor, pose: lit ? .latched : .rest)
-        // The letter is the only part that flips the target (a button inside the label would not take the click).
-        .overlay(alignment: .trailing) {
-            Button {
-                viewModel.flipMovesTarget()
-            } label: {
-                Color.clear.frame(width: Self.letterZone, height: Self.height).contentShape(Rectangle())
+        // Only the letter (and a few points round it) flips the target; the rest of the key face fires the move. The
+        // zone follows the letter's measured frame (a button inside the label would not take the click).
+        .overlayPreferenceValue(MoveLetterBoundsKey.self) { anchor in
+            GeometryReader { proxy in
+                if let anchor {
+                    let letter = proxy[anchor]
+                    Button {
+                        viewModel.flipMovesTarget()
+                    } label: {
+                        Color.clear
+                            .frame(width: letter.width + Self.letterPad * 2, height: Self.height)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Aim the moves at Deck \(MovesTargetRules.other(than: target).rawValue)")
+                    .accessibilityLabel("Aim the moves at deck \(MovesTargetRules.other(than: target).rawValue)")
+                    .position(x: letter.midX, y: proxy.size.height / 2)
+                }
             }
-            .buttonStyle(.plain)
-            .help("Aim the moves at Deck \(MovesTargetRules.other(than: target).rawValue)")
-            .accessibilityLabel("Aim the moves at deck \(MovesTargetRules.other(than: target).rawValue)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(move.label(target: target))
@@ -99,5 +109,13 @@ struct MixerMovesRow: View {
               ? "Mix now: start the next transition at the next phrase"
               : "Mix now: blend from the playing deck into the song loaded on the other deck, using the AI DJ's mixing style")
         .tutorialAnchor(.mixNow)
+    }
+}
+
+/// The target letter's frame inside a move key, so its click zone can be sized to it.
+private struct MoveLetterBoundsKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }

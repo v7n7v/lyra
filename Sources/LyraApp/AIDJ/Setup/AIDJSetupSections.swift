@@ -173,11 +173,13 @@ struct AIDJWhatToPlaySection: View {
                 Text("Era")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.7))
-                biasSlider(left: "Classic", right: "Modern",
-                           value: Binding(get: { request.eraBias }, set: { v in updateRequest { $0.eraBias = v } }))
+                AIDJBiasSlider(left: "Classic", right: "Modern", stored: request.eraBias) { v in
+                    updateRequest { $0.eraBias = v }
+                }
                 if AIDJSetupPanelModel.showsStyleBias(for: request.genre) {
-                    biasSlider(left: "Traditional", right: "Electronic",
-                               value: Binding(get: { request.styleBias }, set: { v in updateRequest { $0.styleBias = v } }))
+                    AIDJBiasSlider(left: "Traditional", right: "Electronic", stored: request.styleBias) { v in
+                        updateRequest { $0.styleBias = v }
+                    }
                 }
             }
 
@@ -198,17 +200,49 @@ struct AIDJWhatToPlaySection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.03)))
     }
+}
 
-    private func biasSlider(left: String, right: String, value: Binding<Double>) -> some View {
+/// A bias slider that keeps its position in local state while it is dragged and stores it once, when the drag ends
+/// (and when the panel closes or a start is about to read it): a store is a JSON encode and a file write on the main
+/// thread plus a redraw of everything watching the settings, which must not happen on every drag tick mid-mix.
+struct AIDJBiasSlider: View {
+    let left: String
+    let right: String
+    let stored: Double
+    let commit: (Double) -> Void
+
+    @State private var draft: Double
+    @State private var isEditing = false
+
+    init(left: String, right: String, stored: Double, commit: @escaping (Double) -> Void) {
+        self.left = left
+        self.right = right
+        self.stored = stored
+        self.commit = commit
+        _draft = State(initialValue: stored)
+    }
+
+    private func commitIfChanged() {
+        guard draft != stored else { return }
+        commit(draft)
+    }
+
+    var body: some View {
         HStack(spacing: 8) {
             Text(left).frame(width: 74, alignment: .trailing)
-            Slider(value: value, in: -1...1)
-                .controlSize(.small)
-                .accessibilityLabel("\(left) to \(right)")
+            Slider(value: $draft, in: -1...1) { editing in
+                isEditing = editing
+                if !editing { commitIfChanged() }
+            }
+            .controlSize(.small)
+            .accessibilityLabel("\(left) to \(right)")
             Text(right).frame(width: 74, alignment: .leading)
         }
         .font(.system(size: 11.5))
         .foregroundStyle(Color.white.opacity(0.7))
+        .onChange(of: stored) { _, new in if !isEditing { draft = new } }
+        .onDisappear(perform: commitIfChanged)
+        .onReceive(NotificationCenter.default.publisher(for: .lyraAIDJSetupWillStart)) { _ in commitIfChanged() }
     }
 }
 

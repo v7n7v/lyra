@@ -51,7 +51,7 @@ extension StudioViewModel {
         state.transitioning = false
         switch setup.source {
         case .yourQueue: startQueueAIDJ()
-        case .pickForMe: startAIDJ(setup.request)
+        case .pickForMe: startAIDJ(AIDJSetupPanelModel.startRequest(setup.request))
         }
     }
 

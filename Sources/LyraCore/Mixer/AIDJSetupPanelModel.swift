@@ -54,17 +54,25 @@ public enum AIDJSetupPanelModel {
     /// The longest vibe text kept (the request type caps it too).
     public static let maxVibeLength = 200
 
-    /// A request as it is stored: the vibe is trimmed of line breaks and capped, and the Traditional / Electronic
-    /// bias is dropped for genres it does not apply to (it would otherwise steer a set invisibly).
+    /// A request as it is stored: the vibe is trimmed of line breaks and capped. The Traditional / Electronic bias is
+    /// kept as the user set it (switching genres and back must not lose it); `startRequest(_:)` drops it where it
+    /// does not apply, so it never steers a set invisibly.
     public static func sanitized(_ request: AIDJSessionRequest) -> AIDJSessionRequest {
         var vibe = request.vibe.unicodeScalars.map { $0.properties.isWhitespace ? " " : String($0) }.joined()
         vibe = vibe.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
         return AIDJSessionRequest(
             genre: request.genre, mode: request.mode, vibe: String(vibe.prefix(maxVibeLength)),
             lengthMinutes: request.lengthMinutes, eraBias: request.eraBias,
-            styleBias: showsStyleBias(for: request.genre) ? request.styleBias : 0,
-            allowExplicit: request.allowExplicit
+            styleBias: request.styleBias, allowExplicit: request.allowExplicit
         )
+    }
+
+    /// The request handed to a session: cleaned, and with the Traditional / Electronic bias at 0 for genres it does
+    /// not apply to (the stored value stays, so it is back when the genre is).
+    public static func startRequest(_ request: AIDJSessionRequest) -> AIDJSessionRequest {
+        var clean = sanitized(request)
+        if !showsStyleBias(for: clean.genre) { clean.styleBias = 0 }
+        return clean
     }
 
     // MARK: Mixing
