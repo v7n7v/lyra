@@ -337,8 +337,14 @@ extension StudioViewModel: AIDJHost {
     }
 
     /// The session ended (stopped, finished, or failed before it began): key lock goes back and the status says why.
+    ///
+    /// An end the app did not start itself (the strip's or panel's Stop and Close, a set that failed or ran its
+    /// course) keeps the AI DJ key and AUTO one switch: a set hands over to the queue-only session (the old Stop's
+    /// promise, "keeps playing the queue"), and a stopped queue-only run turns AUTO off (`AIDJSessionEndPolicy`).
     func aiDJSessionDidEnd() {
         let state = aiDJState
+        // The ended session's source, read before it is cleared (`activeSource` is already nil by now).
+        let endedSource = aiDJMerge.sessionSource
         state.setIsRunning = false
         aiDJMerge.sessionSource = nil
         if let before = state.keyLockBeforeSet {
@@ -346,18 +352,34 @@ extension StudioViewModel: AIDJHost {
             if state.keyLockWasSetBeforeSet { setKeyLock(before) } else { resetKeyLockToDefaults() }
         }
         let session = aiDJSession
-        if case .failed(let message) = session.phase {
-            statusMessage = message
+        var failure: String?
+        if case .failed(let message) = session.phase { failure = message }
+        let action = AIDJSessionEndPolicy.action(
+            endedSource: endedSource, failed: failure != nil, endedWithTheQueue: session.endedWithTheQueue,
+            appInitiated: state.transitioning, autopilotOn: autopilotIsEnabled)
+        if let failure {
+            statusMessage = failure
         } else if session.endedWithTheQueue {
             statusMessage = Self.queueEndedMessage
-            // The queue-only session ended with the queue: the Autopilot has nothing left to do either.
-            if autopilotIsEnabled {
-                state.transitioning = true
-                toggleAutopilot()
-                state.transitioning = false
-            }
         } else if !state.transitioning {
             statusMessage = "AI DJ stopped"
+        }
+        switch action {
+        case .none:
+            break
+        case .turnAutopilotOff:
+            state.transitioning = true
+            toggleAutopilot()
+            state.transitioning = false
+        case .restartQueue:
+            // Deferred: the end can arrive from inside the session's own start-up task, which must unwind first.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard self.autopilotIsEnabled, !self.aiDJState.setIsRunning else { return }
+                self.startQueueAIDJ()
+                self.statusMessage = failure.map { "\($0) The AI DJ keeps mixing your queue." }
+                    ?? "AI DJ set ended: still mixing your queue"
+            }
         }
         refreshAIDJKeyStatus()
     }

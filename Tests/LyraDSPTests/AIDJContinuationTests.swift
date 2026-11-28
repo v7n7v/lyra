@@ -197,6 +197,39 @@ final class AIDJContinuationTests: XCTestCase {
         XCTAssertEqual(result.note, "Keeping it Ethiopian (from the writing): added \(result.items.count) songs")
     }
 
+    func testSongsOfTheInferredGenreSurviveAHugeBetterFittingUntaggedLibrary() async {
+        // An Amharic song at 120 BPM, 200 untagged songs at exactly 120 BPM, and a few Ethiopic songs at 124 BPM:
+        // the genre the note names must not be cut by the fit shortlist.
+        let playing = local(amharic[0], "ሙላቱ")
+        let untagged = (0..<200).map { local("Track \($0)", "Nobody \($0)") }
+        let ethiopic = amharic.dropFirst().map { local($0) }
+        var analyses = [playing.trackID: analysis(bpm: 120, pitch: 9)]
+        for item in untagged { analyses[item.trackID] = analysis(bpm: 120, pitch: 9) }
+        for item in ethiopic { analyses[item.trackID] = analysis(bpm: 124, pitch: 9) }
+        let ctx = context(recent: recent([playing], analyses: analyses), library: untagged + ethiopic)
+        let result = await engine(analyses).continuation(for: ctx, limit: 5)
+        XCTAssertEqual(result.genre.genre, .ethiopian)
+        XCTAssertEqual(Set(titles(result).prefix(ethiopic.count)), Set(amharic.dropFirst()),
+                       "the songs that match come first, however many untagged songs fit slightly better")
+    }
+
+    func testTheGenreGateSeesTheMatchingSongsOfABigLibraryNotJustTheBestFits() async {
+        let playing = local(amharic[0], "ሙላቱ")
+        let untagged = (0..<200).map { local("Track \($0) Yes", "Nobody \($0)") }
+        let ethiopic = amharic.dropFirst().map { local($0) }
+        var analyses = [playing.trackID: analysis(bpm: 120, pitch: 9)]
+        for item in untagged { analyses[item.trackID] = analysis(bpm: 120, pitch: 9) }
+        for item in ethiopic { analyses[item.trackID] = analysis(bpm: 124, pitch: 9) }
+        let provider = VerdictProvider()
+        let e = AIDJContinuationEngine(analysis: { analyses[$0.trackID] })
+        e.provider = { provider }
+        e.gate = AIDJGenreGate(provider: { provider }, budget: nil, log: nil)
+        let ctx = context(recent: recent([playing], analyses: analyses), library: untagged + ethiopic)
+        let result = await e.continuation(for: ctx, limit: 5)
+        XCTAssertEqual(Set(titles(result).prefix(ethiopic.count)), Set(amharic.dropFirst()))
+        XCTAssertTrue(provider.shownTitles.allSatisfy { !amharic.contains($0) }, "the songs the script vouches for skip the model")
+    }
+
     func testAMixedQueueIsContinuedByTempoAndKeyAndSaysSo() async {
         let plays = recent([local("a", "Adele"), local("b", "Eminem"), local("c", "Rihanna"), local("d", "Dr. Dre")])
         let ctx = context(recent: plays, library: [local("Hello", "Adele"), local("Untitled")])
@@ -345,7 +378,7 @@ final class AIDJContinuationTests: XCTestCase {
         let started = Date()
         let result = await engine().continuation(for: context(recent: recent([local("p", "Teddy Afro")]), library: lib), limit: 5)
         XCTAssertEqual(result.items.count, 5)
-        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.5, "a continuation runs on the main actor once per song")
     }
 
     // MARK: The genre gate (with a key)

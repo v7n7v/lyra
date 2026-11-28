@@ -10,7 +10,8 @@ import Foundation
 //  2. The pool. Your library and history first (this session's plays before the library), under the same repeat
 //     rules as the old refill (`QueueRefill.pools`). Songs that are clearly another genre are left out.
 //  3. The order. Each pick is the best `MixFit` (the crate's and the ranker's tempo, key and energy terms) after the
-//     one before it, with the energy arc, artist spacing and the genre as small nudges.
+//     one before it, with the energy arc and artist spacing as small nudges. Songs that vouch for the genre are found
+//     in the whole pool (before any cut) and rank ahead of better-fitting strangers.
 //  4. The gate. With a key, songs the tags and artists cannot vouch for are checked by the model in batches
 //     (strict: unsure means no); if the model cannot be reached the picks go through unchecked rather than the music
 //     stopping.
@@ -44,6 +45,8 @@ public final class AIDJContinuationEngine: AIDJContinuationProviding {
     public static let minimumGenreConfidence = 0.35
     /// Songs the first stage keeps for the genre test and the chain (a library can hold thousands).
     static let shortlistSize = 80
+    /// What a song that vouches for the genre adds to its fit score (a fit is 0...1).
+    static let matchBonus = 0.35
     static let gateBatchSize = 15
     static let gateRounds = 2
 
@@ -177,27 +180,38 @@ public final class AIDJContinuationEngine: AIDJContinuationProviding {
         let drift = Self.arcDrift(context.mixing.arc, playedCount: context.playedIDs.count) + Self.energyDrift(energyShift)
         let recentArtists = recent.map(\.item.artist)
 
-        // Stage 1: fit alone, over everything. The shortlist keeps the genre test cheap on a big library.
+        // Stage 1: the genre, from what a song itself says (artist, script, tags), for the whole pool before any
+        // cut: it is cheap string work, and a cut by fit alone would drop the songs of the genre the DJ note names.
+        // Another genre is left out.
+        if let genre {
+            for index in locals.indices {
+                let votes = AIDJOfflineGenreInference.votes(title: locals[index].item.title,
+                                                            artist: locals[index].item.artist)
+                if votes.contains(where: { $0.genre == genre }) {
+                    locals[index].status = .match
+                } else if !votes.isEmpty {
+                    locals[index].status = .conflict
+                }
+            }
+            locals.removeAll { $0.status == .conflict }
+            guard !locals.isEmpty else { return [] }
+        }
+
+        // Stage 2: fit (with the genre bonus), over everything. The shortlist keeps the chain cheap on a big library:
+        // the best fits overall plus the best fits among the songs that vouch for the genre, so neither crowds out
+        // the other.
         let firstPass = locals.map { Self.score($0, after: reference, drift: drift, recentArtists: recentArtists) }
         var order = Array(locals.indices)
         order.sort { a, b in
             firstPass[a] != firstPass[b] ? firstPass[a] > firstPass[b] : locals[a].tie < locals[b].tie
         }
-        var shortlist = order.prefix(Self.shortlistSize).map { locals[$0] }
-
-        // Stage 2: the genre, from what a song itself says (artist, script, tags). Another genre is left out.
-        if let genre {
-            for index in shortlist.indices {
-                let votes = AIDJOfflineGenreInference.votes(title: shortlist[index].item.title,
-                                                            artist: shortlist[index].item.artist)
-                if votes.contains(where: { $0.genre == genre }) {
-                    shortlist[index].status = .match
-                } else if !votes.isEmpty {
-                    shortlist[index].status = .conflict
-                }
-            }
-            shortlist.removeAll { $0.status == .conflict }
+        var chosen = Array(order.prefix(Self.shortlistSize))
+        if genre != nil {
+            let inChosen = Set(chosen)
+            chosen += order.lazy.filter { locals[$0].status == .match && !inChosen.contains($0) }
+                .prefix(Self.shortlistSize / 2)
         }
+        let shortlist = chosen.map { locals[$0] }
 
         // Stage 3: a chain, each song the best fit after the one before it.
         let chain = Self.chain(shortlist, from: reference, drift: drift, recentArtists: recentArtists,
@@ -219,7 +233,8 @@ public final class AIDJContinuationEngine: AIDJContinuationProviding {
             // The arc's wish for the energy step replaces part of the plain "stay close" term.
             score = 0.8 * score + 0.2 * max(0, 1 - abs(delta - drift))
         }
-        if local.status == .match { score += 0.15 }
+        // "Same style" is the point of the genre: a song that vouches for it outranks a better-fitting stranger.
+        if local.status == .match { score += matchBonus }
         if local.fromSession { score += 0.03 }
         // The same artist again is allowed only when nothing else fits.
         let spacing = RankerFeatureMath.artistSpacing(artist: local.item.artist, recentArtists: recentArtists)
