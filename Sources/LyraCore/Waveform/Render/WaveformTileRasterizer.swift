@@ -1,37 +1,203 @@
 import Foundation
 import CoreGraphics
 
-// Overhaul ownership: E4 (wave 1). Scaffold placeholders for tile rasterization and colouring (waveform plan §2, §4).
-// FROZEN: `WaveformTileRasterizer()` with its `WaveformTileRendering` conformance, and
-// `WaveformColorMath.color(for:style:tint:)`. E4 implements the peak + RMS envelope, the three styles and the
-// tile benchmark. Lives in LyraCore so tests (which cannot import LyraApp) can rasterize and time it.
+// Overhaul ownership: E4 (wave 1). Tile rasterization for the waveform lanes, overviews and mini waveforms
+// (waveform plan §2 Shape, §4 Rendering).
+// FROZEN: `WaveformTileRasterizer()` with its `WaveformTileRendering` conformance. Lives in LyraCore so tests (which
+// cannot import LyraApp) can rasterize and time it; everything but the final `CGImage` wrap is plain byte math.
+//
+// Shape: a continuous, filled, symmetric envelope, one column per pixel, drawn edge to edge. Each column draws its
+// peak (outer, lighter) and its RMS (inner body, full colour). Vertical edges are anti-aliased by pixel coverage;
+// nothing is smoothed horizontally, so transients stay sharp. Silent columns stay transparent. There is no glow,
+// shadow or blur of any kind (the light rule): colour lives only inside the envelope.
 
-public enum WaveformColorMath {
-    /// The colour of one column (alpha carries loudness). Placeholder: an energy-weighted mix of the band colours.
-    public static func color(for column: WaveformColumn, style: WaveformStyle, tint: WaveformRGB) -> (rgb: WaveformRGB, alpha: Float) {
-        let low = WaveformData.decode(column.lowRMS)
-        let mid = WaveformData.decode(column.midRMS)
-        let high = WaveformData.decode(column.highRMS)
-        let alpha = WaveformData.decode(column.peak)
-        switch style {
-        case .simple:
-            return (tint, alpha)
-        case .rgb, .threeBand:
-            let total = max(low + mid + high, 0.0001)
-            let rgb = WaveformRGB(
-                r: (WaveformRGB.bass.r * low + WaveformRGB.mids.r * mid + WaveformRGB.highs.r * high) / total,
-                g: (WaveformRGB.bass.g * low + WaveformRGB.mids.g * mid + WaveformRGB.highs.g * high) / total,
-                b: (WaveformRGB.bass.b * low + WaveformRGB.mids.b * mid + WaveformRGB.highs.b * high) / total
-            )
-            return (rgb, alpha)
-        }
+/// A premultiplied RGBA bitmap (sRGB, row-major, top row first). Plain data so it can be tested and hashed.
+public struct WaveformBitmap: Sendable, Equatable {
+    public let width: Int
+    public let height: Int
+    public var pixels: [UInt8]
+
+    public init(width: Int, height: Int, pixels: [UInt8]) {
+        self.width = max(0, width)
+        self.height = max(0, height)
+        self.pixels = pixels
+    }
+
+    /// The premultiplied RGBA of one pixel (zeros outside the bitmap).
+    public func pixel(x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        guard x >= 0, x < width, y >= 0, y < height else { return (0, 0, 0, 0) }
+        let o = (y * width + x) * 4
+        return (pixels[o], pixels[o + 1], pixels[o + 2], pixels[o + 3])
+    }
+
+    /// The bitmap as a `CGImage` (sRGB, premultiplied alpha), or nil when it is empty.
+    public var cgImage: CGImage? {
+        guard width > 0, height > 0, pixels.count == width * height * 4,
+              let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }
 
-/// Rasterizes lane tiles. Placeholder: returns nil (nothing draws through it yet; the current lane renderer is
-/// unchanged).
+/// Rasterizes lane tiles. Pure and thread-safe: call it on a background queue.
 public struct WaveformTileRasterizer: WaveformTileRendering {
+    /// Fraction of the lane's half height the loudest column may use (a little air above and below the envelope).
+    public static let fillFraction: Float = 0.94
+    /// Opacities of the 3-band style's stacked envelopes.
+    public static let bandBodyOpacity: Float = 0.92
+    public static let bandOuterOpacity: Float = 0.38
+
     public init() {}
 
-    public func render(_ request: WaveformTileRequest, data: WaveformData) -> CGImage? { nil }
+    public func render(_ request: WaveformTileRequest, data: WaveformData) -> CGImage? {
+        bitmap(for: request, data: data).cgImage
+    }
+
+    /// The tile as a bitmap: `widthPixels` columns read from the matching mip level of `data` (one column per
+    /// pixel), drawn at `heightPixels`.
+    public func bitmap(for request: WaveformTileRequest, data: WaveformData) -> WaveformBitmap {
+        let columns = data.slice(from: request.startSeconds, to: request.endSeconds, pixels: request.widthPixels)
+        return Self.bitmap(columns: columns, height: request.heightPixels, style: request.style, tint: request.tint)
+    }
+
+    /// The whole song as one image of `pixelsWide × pixelsHigh` (overviews and mini waveforms), made from the
+    /// overview read of the waveform (peak = max, RMS = quadratic mean of the covered columns).
+    public static func overviewImage(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
+                                     style: WaveformStyle, tint: WaveformRGB) -> CGImage? {
+        guard pixelsWide > 0, pixelsHigh > 0, !data.isEmpty else { return nil }
+        let columns = data.overview(pixels: pixelsWide)
+        return bitmap(columns: columns, height: pixelsHigh, style: style, tint: tint).cgImage
+    }
+
+    // MARK: Core
+
+    /// One filled symmetric span of a column, drawn with "over" compositing.
+    private struct Span {
+        var half: Float
+        var r: Float
+        var g: Float
+        var b: Float
+        var a: Float
+    }
+
+    /// Rasterizes `columns` (one per pixel) at `height` pixels.
+    public static func bitmap(columns: [WaveformColumn], height: Int, style: WaveformStyle, tint: WaveformRGB) -> WaveformBitmap {
+        let width = columns.count
+        let h = max(1, height)
+        guard width > 0 else { return WaveformBitmap(width: 0, height: h, pixels: []) }
+        var pixels = [UInt8](repeating: 0, count: width * h * 4)
+        let halfMax = Float(h) / 2 * fillFraction
+        var spans = [Span](repeating: Span(half: 0, r: 0, g: 0, b: 0, a: 0), count: 6)
+        pixels.withUnsafeMutableBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            spans.withUnsafeMutableBufferPointer { spanBuffer in
+                guard let spanBase = spanBuffer.baseAddress else { return }
+                for x in 0..<width {
+                    let column = columns[x]
+                    guard column.peak > 0 || column.rms > 0 else { continue }
+                    let count: Int
+                    switch style {
+                    case .rgb, .simple:
+                        count = fillSingle(column, style: style, tint: tint, halfMax: halfMax, into: spanBase)
+                    case .threeBand:
+                        count = fillBands(column, halfMax: halfMax, into: spanBase)
+                    }
+                    for s in 0..<count {
+                        paint(spanBase[s], column: x, width: width, height: h, into: base)
+                    }
+                }
+            }
+        }
+        return WaveformBitmap(width: width, height: h, pixels: pixels)
+    }
+
+    /// RGB and Simple: the lighter outer peak, then the RMS body on top. Returns the span count.
+    private static func fillSingle(_ column: WaveformColumn, style: WaveformStyle, tint: WaveformRGB,
+                                   halfMax: Float, into spans: UnsafeMutablePointer<Span>) -> Int {
+        let (rgb, brightness) = WaveformColorMath.color(for: column, style: style, tint: tint)
+        guard brightness > 0 else { return 0 }
+        let peakHalf = WaveformColorMath.envelopeHeight(column.peak) * halfMax
+        let rmsHalf = min(WaveformColorMath.envelopeHeight(column.rms) * halfMax, peakHalf)
+        var n = 0
+        if peakHalf > rmsHalf {
+            let o = WaveformColorMath.outer(of: rgb)
+            spans[n] = Span(half: peakHalf, r: o.r, g: o.g, b: o.b, a: brightness * WaveformColorMath.outerOpacity)
+            n += 1
+        }
+        if rmsHalf > 0 {
+            spans[n] = Span(half: rmsHalf, r: rgb.r, g: rgb.g, b: rgb.b, a: brightness)
+            n += 1
+        }
+        return n
+    }
+
+    /// 3-band: each band's peak as a pale outer envelope and its RMS as a body in the band's colour, drawn from the
+    /// tallest to the shortest so every band stays visible. Band heights use the same tilt as the colour mix and
+    /// never exceed the whole signal's peak.
+    private static func fillBands(_ column: WaveformColumn, halfMax: Float, into spans: UnsafeMutablePointer<Span>) -> Int {
+        let tilt = WaveformColorMath.bandHeightTilt
+        let cap = WaveformColorMath.envelopeHeight(column.peak) * halfMax
+        guard cap > 0 else { return 0 }
+        func height(_ value: UInt8, _ gain: Float) -> Float {
+            min(cap, WaveformColorMath.envelopeHeight(linear: min(1, WaveformData.decode(value) * gain)) * halfMax)
+        }
+        let colours = [WaveformRGB.bass, WaveformRGB.mids, WaveformRGB.highs]
+        var n = 0
+        // Two passes (peaks, then RMS bodies), tallest first. Three bands: sort by index with a tiny network.
+        for pass in 0..<2 {
+            let values: (Float, Float, Float) = pass == 0
+                ? (height(column.lowPeak, tilt.low), height(column.midPeak, tilt.mid), height(column.highPeak, tilt.high))
+                : (height(column.lowRMS, tilt.low), height(column.midRMS, tilt.mid), height(column.highRMS, tilt.high))
+            var order = (0, 1, 2)
+            let v = [values.0, values.1, values.2]
+            if v[order.0] < v[order.1] { swap(&order.0, &order.1) }
+            if v[order.1] < v[order.2] { swap(&order.1, &order.2) }
+            if v[order.0] < v[order.1] { swap(&order.0, &order.1) }
+            for band in [order.0, order.1, order.2] where v[band] > 0.05 {
+                let rgb = colours[band]
+                if pass == 0 {
+                    let o = WaveformColorMath.outer(of: rgb)
+                    spans[n] = Span(half: v[band], r: o.r, g: o.g, b: o.b, a: bandOuterOpacity)
+                } else {
+                    spans[n] = Span(half: v[band], r: rgb.r, g: rgb.g, b: rgb.b, a: bandBodyOpacity)
+                }
+                n += 1
+            }
+        }
+        return n
+    }
+
+    /// Composites one symmetric span into column `x` ("over", premultiplied). Rows are covered by their pixel
+    /// coverage, which anti-aliases the top and bottom edges. Only the upper half is computed and mirrored.
+    @inline(__always)
+    private static func paint(_ span: Span, column x: Int, width: Int, height: Int, into base: UnsafeMutablePointer<UInt8>) {
+        guard span.half > 0, span.a > 0 else { return }
+        let centre = Float(height) / 2
+        let lastUpper = (height - 1) / 2
+        let firstRow = max(0, Int(centre - span.half - 1))
+        guard firstRow <= lastUpper else { return }
+        let stride = width * 4
+        for y in firstRow...lastUpper {
+            let distance = centre - (Float(y) + 0.5)
+            let coverage = min(max(span.half - distance + 0.5, 0), 1)
+            guard coverage > 0 else { continue }
+            let a = span.a * coverage
+            let sr = span.r * a, sg = span.g * a, sb = span.b * a
+            let inv = 1 - a
+            let top = base + y * stride + x * 4
+            over(top, sr, sg, sb, a, inv)
+            let mirror = height - 1 - y
+            if mirror != y { over(base + mirror * stride + x * 4, sr, sg, sb, a, inv) }
+        }
+    }
+
+    @inline(__always)
+    private static func over(_ p: UnsafeMutablePointer<UInt8>, _ sr: Float, _ sg: Float, _ sb: Float, _ sa: Float, _ inv: Float) {
+        p[0] = UInt8(min(255, sr * 255 + Float(p[0]) * inv + 0.5))
+        p[1] = UInt8(min(255, sg * 255 + Float(p[1]) * inv + 0.5))
+        p[2] = UInt8(min(255, sb * 255 + Float(p[2]) * inv + 0.5))
+        p[3] = UInt8(min(255, sa * 255 + Float(p[3]) * inv + 0.5))
+    }
 }
