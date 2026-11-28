@@ -65,25 +65,24 @@ Lines are approximate, at `6ac0b03`.
 
 The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraAgent. Split out a **LyraCoreTests** target that runs on both systems: it is the guarantee that the AI DJ and Autopilot decide identically on Mac and Windows.
 
-## 4. The stack (the owner decides this first)
+## 4. The stack (decided 2026-11-28: shared Swift core)
 
-**Recommended: a shared Swift core with a native Windows shell.**
+**Chosen: a shared Swift core with a native Windows shell.**
 - LyraCore stays one codebase for both apps (same decisions, same tests).
 - The Windows app is Swift too: UI in **WinUI 3** through `swift-winrt` (the approach The Browser Company used to ship Arc on Windows), with WASAPI and Media Foundation for audio, and WebView2 for the helper.
 - The deck and mixer controls are custom-drawn with Win2D or Direct2D composition, to get the keycaps, fader caps and waveforms at full refresh rate.
 - **Risk:** Swift on Windows tooling (WinUI bindings, debugging) is younger than C#.
 
-**Alternative: a C# / WinUI 3 app.**
+**Not chosen: a C# / WinUI 3 app.**
 - It has the most mature Windows tooling (NAudio or WASAPI directly, WebView2, Win2D), and Claude is strong in C#.
 - The cost is that LyraCore is ported to C# and the two apps drift apart over time. Behaviour parity then needs shared JSON test fixtures that both test suites run.
 
-Whichever is chosen, put it in `docs/plans/windows-port-plan.md` §6 as a decision with the date.
 
 ## 5. Phases
 
 | Phase | Work | Done when |
 |---|---|---|
-| **P0 Toolchain and core** | Install the Swift for Windows toolchain (or .NET 9 + Windows App SDK for the C# route) and Visual Studio Build Tools. Make LyraCore compile on Windows with the shims above. Add a `#if os(Windows)` section in `Package.swift` with only the Windows targets, so the Mac build is unchanged. Split out LyraCoreTests. | LyraCore builds and LyraCoreTests pass on Windows; the Mac build and all 1,132 tests still pass |
+| **P0 Toolchain and core** | Install the Swift for Windows toolchain and Visual Studio Build Tools. Make LyraCore compile on Windows with the shims above. Add a `#if os(Windows)` section in `Package.swift` with only the Windows targets, so the Mac build is unchanged. Split out LyraCoreTests. | LyraCore builds and LyraCoreTests pass on Windows; the Mac build and all 1,132 tests still pass |
 | **P1 Audio engine** | WASAPI output; Media Foundation decoding to 48 kHz stereo float; two decks; the mixer and isolator EQ; effects; tempo/key lock; meters; recording to WAV. Port the DSP maths with a vector shim. | Two local files mix with a crossfade, EQ and effects, glitch-free at a 10 ms buffer |
 | **P2 Streaming helper** | A WebView2 helper per deck; the page scripts; loopback capture of the helper process into the deck; the same IPC and recovery rules as LyraAgent. | A YouTube Music song plays on a deck and transitions via Autopilot |
 | **P3 UI to the new design** | The console from the overhaul plans and concept images: header, decks, mixer, hardware keycaps and faders, waveforms (RGB, tiles composited on the GPU), crate (one search, fit lights, mini waveforms, Up next, decks fold while browsing), AI DJ setup and live strip, Lite and Advanced. | It matches the concept images; smooth at the display rate |
@@ -95,7 +94,7 @@ Whichever is chosen, put it in `docs/plans/windows-port-plan.md` §6 as a decisi
 | Date | Decision |
 |---|---|
 | 2026-11-28 | Same repository for both apps; files byte-identical through `.gitattributes`. |
-| – | Windows stack: *to be decided by the owner (§4)*. |
+| 2026-11-28 | **Windows stack: a shared Swift core with a native Windows shell** (owner). LyraCore stays one codebase for both apps; the Windows app is Swift with WinUI 3 through swift-winrt, WASAPI and Media Foundation for audio, WebView2 for the streaming helper. The C# route is not taken. |
 
 ## 7. Working rules for the Windows session
 
