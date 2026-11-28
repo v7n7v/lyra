@@ -12,12 +12,8 @@ import XCTest
 // (which SwiftPM wraps in `asyncTest`, giving the table the plain nonisolated type). Test names sort alphabetically, so
 // this empty async test, named to sort first, is that entry. It asserts nothing and exists only on Windows.
 extension AIDJDecisionLogTests { func test0WindowsDiscoveryAnchor() async throws {} }
-extension AIDJGenreHarnessTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension AIDJSetPlannerTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension AIDJTransitionAdvisorTests { func test0WindowsDiscoveryAnchor() async throws {} }
-extension AIDJSessionTests { func test0WindowsDiscoveryAnchor() async throws {} }
-extension AIDJSessionIntegrationTests { func test0WindowsDiscoveryAnchor() async throws {} }
-extension AIDJInstantStartTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension CandidateRankerTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension QueueModelTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension AutopilotAdviceKeyTests { func test0WindowsDiscoveryAnchor() async throws {} }

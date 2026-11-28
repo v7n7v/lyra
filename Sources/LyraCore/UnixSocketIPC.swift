@@ -467,7 +467,6 @@ private func writeAll(to fd: Int32, data: Data) -> Bool {
 }
 
 #endif
-
 /// Encodes `value` as one newline-delimited JSON frame.
 private func encodeFrame<T: Encodable>(_ value: T) -> Data? {
     guard var data = try? JSONEncoder().encode(value) else { return nil }
