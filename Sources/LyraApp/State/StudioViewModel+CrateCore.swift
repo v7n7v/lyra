@@ -94,6 +94,17 @@ extension StudioViewModel {
             .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.crateCoreRefreshLoadedDecks() }
             .store(in: &library.cancellables)
+        // A deck finished reading or analysing a local file's waveform (it is in the one cache now): the song's row
+        // says so, and its mini waveform is looked up again at once instead of after the miss interval.
+        for deckPublisher in [$deckA, $deckB] {
+            deckPublisher
+                .map { CrateDeckWaveformMark(trackID: $0.track?.id, hasWaveform: $0.waveform != nil) }
+                .removeDuplicates()
+                .filter(\.hasWaveform)
+                .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+                .sink { [weak self] _ in self?.crateCoreMarkDeckWaveforms() }
+                .store(in: &library.cancellables)
+        }
         library.crates.$crates
             .dropFirst()
             .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
@@ -252,6 +263,21 @@ extension StudioViewModel {
             if record != existing { refreshed.append(record) }
         }
         if !refreshed.isEmpty { library.index.upsert(refreshed) }
+    }
+
+    /// The local files on the decks whose full waveform is ready: their records say a waveform exists, so the song
+    /// table's mini waveform reads it from the cache (the deck stored it there under the file's key).
+    private func crateCoreMarkDeckWaveforms() {
+        let library = trackLibrary
+        var marked: [TrackRecord] = []
+        for deck in DeckID.allCases {
+            let state = deckState(deck)
+            guard state.waveform != nil, let id = state.track?.id, var record = library.index.record(id: id),
+                  !record.hasWaveform, case .local = record.source else { continue }
+            record.hasWaveform = true
+            marked.append(record)
+        }
+        if !marked.isEmpty { library.index.upsert(marked) }
     }
 
     /// Makes sure every song in a crate or the queue is searchable, and lets go of the ones nothing holds any more.
@@ -520,4 +546,10 @@ extension StudioViewModel {
         hasher.combine(history.first?.id)
         return CrateListSignature(structure: hasher.finalize(), reference: mixFitReference(for: nil))
     }
+}
+
+/// The song on a deck and whether its full waveform is ready (what the crate watches on the decks).
+private struct CrateDeckWaveformMark: Equatable {
+    var trackID: String?
+    var hasWaveform: Bool
 }

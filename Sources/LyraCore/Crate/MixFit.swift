@@ -92,13 +92,7 @@ public enum MixFit {
         } else {
             tempoLight = .unknown
         }
-        let keyLight: KeyFitLight
-        switch HarmonicBadge.compatibility(onAir: reference.key, candidate: candidate.key) {
-        case .match: keyLight = .fits
-        case .boost: keyLight = .lifts
-        case .clash: keyLight = .clashes
-        case .unknown: keyLight = .unknown
-        }
+        let keyLight = keyLight(reference: reference.key, candidate: candidate.key)
         let energyDelta = candidate.energy.flatMap { c in reference.energy.map { c - $0 } }
         let tempo = difference.map { tempoTerm(error: abs($0)) } ?? neutral
         let key = keyTerm(from: reference.key, to: candidate.key)
@@ -106,6 +100,24 @@ public enum MixFit {
         return MixFitResult(bpmDifference: difference, usesHalving: halving, tempoLight: tempoLight, keyLight: keyLight,
                             energyDelta: energyDelta,
                             score: tempoWeight * tempo + keyWeight * key + energyWeight * energy)
+    }
+
+    /// The key light of `candidate` after `reference`: the Camelot relation of the two keys exactly as the Key column
+    /// shows them (green = same key, ±1 or relative; amber = up two, an energy lift; grey = anything else), with
+    /// `HarmonicRules`' thresholds, the same verdicts as `HarmonicBadge`. Unknown only when a key is missing.
+    ///
+    /// No detector-confidence gate: the column prints every detected key, so a light that went dark below some
+    /// confidence would contradict the text next to it (two "8A" rows with no verdict). Real songs score far below
+    /// `HarmonicBadge.minimumKeyConfidence` (KeyDetector's confidence is its best-vs-runner-up margin, typically
+    /// 0.02-0.3 on mastered dance music), and the runner-up is nearly always the relative key or a wheel neighbour,
+    /// which reads the same. The confidence still counts where it matters: `keyTerm` discounts an unsure key in the
+    /// best-fit score, exactly as the AI DJ ranker does.
+    public static func keyLight(reference: MusicalKey?, candidate: MusicalKey?) -> KeyFitLight {
+        guard let reference, let candidate else { return .unknown }
+        let raw = HarmonicRules.compatibility(from: reference, to: candidate)
+        if HarmonicRules.isGood(raw) { return .fits }
+        if HarmonicRules.isClash(raw) { return .clashes }
+        return .lifts
     }
 
     /// True when the fit shows no clash and at least one sign that the song mixes (a green or amber tempo, or a
