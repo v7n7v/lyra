@@ -479,6 +479,9 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         recorder.stopRecording()
     }
 
+    /// The failure (e.g. disk full) that stopped a recording on its own; consumed once.
+    public func takeRecordingFailure() -> MixRecorder.Failure? { recorder.takeFailure() }
+
     public func setCastStreaming(active: Bool, muteLocalSpeakers: Bool) {
         let wasActive = castStreamingActive.exchange(active, ordering: .acquiringAndReleasing)
         castMuteLocalSpeakers.store(active && muteLocalSpeakers, ordering: .releasing)

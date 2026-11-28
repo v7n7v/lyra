@@ -13,6 +13,16 @@ import Synchronization
 /// stalling the audio thread.
 public final class MixRecorder: @unchecked Sendable {
 
+    /// Why a recording stopped on its own (e.g. the disk filled up). The file
+    /// at `fileURL` is closed and holds every frame written before the error.
+    public struct Failure: Sendable, Equatable {
+        public let message: String
+        public let fileURL: URL?
+    }
+
+    /// Test seam for the per-chunk disk write; production is `AVAudioFile.write(from:)`.
+    typealias ChunkWriter = (AVAudioFile, AVAudioPCMBuffer) throws -> Void
+
     public let sampleRate: Double
 
     private let ringBuffer: SPSCRingBuffer
@@ -26,8 +36,13 @@ public final class MixRecorder: @unchecked Sendable {
     private let recordingFlag = Atomic<Bool>(false)
     private let framesWritten = Atomic<Int64>(0)
 
+    private let failurePending = Atomic<Bool>(false)
+
     private let stateLock = NSLock()
     private var fileURL: URL?
+    private var failure: Failure?
+    private let recordingsDirectoryOverride: URL?
+    private let chunkWriter: ChunkWriter
 
     // Writer-queue-confined state.
     private var audioFile: AVAudioFile?
@@ -35,8 +50,17 @@ public final class MixRecorder: @unchecked Sendable {
     private var drainScratch: UnsafeMutableBufferPointer<Float>?
     private let drainChunkFrames = 4096
 
-    public init(sampleRate: Double = 48000) {
+    public convenience init(sampleRate: Double = 48000) {
+        self.init(sampleRate: sampleRate, recordingsDirectory: nil, chunkWriter: nil)
+    }
+
+    /// - Parameters:
+    ///   - recordingsDirectory: overrides `~/Music/Lyra Recordings/` (tests).
+    ///   - chunkWriter: overrides the per-chunk disk write (tests inject failures).
+    init(sampleRate: Double, recordingsDirectory: URL?, chunkWriter: ChunkWriter?) {
         self.sampleRate = sampleRate
+        self.recordingsDirectoryOverride = recordingsDirectory
+        self.chunkWriter = chunkWriter ?? { file, buffer in try file.write(from: buffer) }
         // ~8 s of stereo headroom between the render thread and the writer.
         self.ringBuffer = SPSCRingBuffer(capacityFrames: Int(sampleRate * 8))
         self.scratch = UnsafeMutableBufferPointer<Float>.allocate(capacity: scratchFrameCapacity * 2)
@@ -62,6 +86,19 @@ public final class MixRecorder: @unchecked Sendable {
         Double(framesWritten.load(ordering: .relaxed)) / sampleRate
     }
 
+    /// Returns and clears the failure that stopped the last recording on its
+    /// own, if any. Cheap to poll every telemetry tick (one atomic load when
+    /// nothing failed). Never called from the real-time thread.
+    public func takeFailure() -> Failure? {
+        guard failurePending.load(ordering: .acquiring) else { return nil }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let taken = failure
+        failure = nil
+        failurePending.store(false, ordering: .releasing)
+        return taken
+    }
+
     // MARK: - Lifecycle
 
     /// Creates the recordings directory/file and starts the writer drain.
@@ -72,10 +109,15 @@ public final class MixRecorder: @unchecked Sendable {
     public func startRecording() throws -> URL {
         if isRecording, let existing = currentFileURL { return existing }
 
-        let musicDirectory = try FileManager.default.url(
-            for: .musicDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        let directory = musicDirectory.appendingPathComponent("Lyra Recordings", isDirectory: true)
+        let directory: URL
+        if let recordingsDirectoryOverride {
+            directory = recordingsDirectoryOverride
+        } else {
+            let musicDirectory = try FileManager.default.url(
+                for: .musicDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+            )
+            directory = musicDirectory.appendingPathComponent("Lyra Recordings", isDirectory: true)
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()
@@ -107,10 +149,14 @@ public final class MixRecorder: @unchecked Sendable {
         )
         _ = format // format is embodied by `file.processingFormat` on the writer queue
 
+        // The writer drain is stopped here, so this caller is the ring's only
+        // consumer; clear() never touches the producer's write index.
         ringBuffer.clear()
         framesWritten.store(0, ordering: .relaxed)
         stateLock.lock()
         fileURL = url
+        failure = nil
+        failurePending.store(false, ordering: .releasing)
         stateLock.unlock()
 
         writerQueue.sync {
@@ -135,8 +181,10 @@ public final class MixRecorder: @unchecked Sendable {
     /// the file, and returns its URL (`nil` when not recording).
     @discardableResult
     public func stopRecording() -> URL? {
-        guard isRecording else { return nil }
-        recordingFlag.store(false, ordering: .relaxed)
+        guard recordingFlag.exchange(false, ordering: .acquiringAndReleasing) else { return nil }
+        stateLock.lock()
+        let url = fileURL
+        stateLock.unlock()
 
         // Closing happens on the writer queue after a final drain, so the
         // returned file is complete by the time this call returns.
@@ -148,7 +196,6 @@ public final class MixRecorder: @unchecked Sendable {
         }
 
         stateLock.lock()
-        let url = fileURL
         fileURL = nil
         stateLock.unlock()
         return url
@@ -184,6 +231,7 @@ public final class MixRecorder: @unchecked Sendable {
     private func drainAvailableFrames() {
         guard let audioFile, let drainScratch, let scratchBase = drainScratch.baseAddress else { return }
         let format = audioFile.processingFormat
+        let writeChunk = chunkWriter
 
         while ringBuffer.availableToReadFrames > 0 {
             let chunk = min(drainChunkFrames, ringBuffer.availableToReadFrames)
@@ -196,15 +244,36 @@ public final class MixRecorder: @unchecked Sendable {
             buffer.frameLength = AVAudioFrameCount(read)
             destination.update(from: scratchBase, count: read * 2)
             do {
-                try audioFile.write(from: buffer)
+                try writeChunk(audioFile, buffer)
             } catch {
-                // Disk error on the writer queue: stop draining rather than
-                // spin. The recording flag/file state is left for the UI to
-                // observe via recordedDuration stalling; the real-time
-                // thread is never involved.
+                failRecording(error)
                 return
             }
             framesWritten.add(Int64(read), ordering: .relaxed)
         }
+    }
+
+    /// Disk error (e.g. disk full) on the writer queue: stop recording
+    /// cleanly instead of silently discarding audio while the UI shows REC.
+    /// Closes the file so everything written so far stays a valid WAV, and
+    /// publishes a `Failure` for `takeFailure()`. Writer-queue only.
+    private func failRecording(_ error: Error) {
+        // Stop the render thread feeding the ring (it only checks this flag).
+        recordingFlag.store(false, ordering: .releasing)
+        drainTimer?.cancel()
+        drainTimer = nil
+        audioFile = nil // releasing the AVAudioFile closes it and finalizes the header
+        // Drop whatever is still queued; the next start clears again anyway.
+        ringBuffer.clear()
+
+        stateLock.lock()
+        let url = fileURL
+        fileURL = nil
+        failure = Failure(
+            message: "Recording stopped: couldn't write to disk (\(error.localizedDescription))",
+            fileURL: url
+        )
+        failurePending.store(true, ordering: .releasing)
+        stateLock.unlock()
     }
 }
