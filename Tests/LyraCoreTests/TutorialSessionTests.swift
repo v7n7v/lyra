@@ -1,5 +1,7 @@
 import XCTest
+#if canImport(Combine)
 import Combine
+#endif
 @testable import LyraCore
 
 /// A performer that records what it is asked to do. `.wait` can be held until `cancelTutorialActions()`.

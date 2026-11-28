@@ -1,5 +1,7 @@
 import XCTest
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import LyraCore
 
 final class TutorialLayoutTests: XCTestCase {

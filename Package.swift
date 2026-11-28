@@ -1,6 +1,26 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+#if os(Windows)
+// Windows port (phase P0): only the portable core and its tests are declared.
+let package = Package(
+    name: "Lyra",
+    products: [
+        .library(name: "LyraCore", targets: ["LyraCore"])
+    ],
+    targets: [
+        .target(
+            name: "LyraCore",
+            path: "Sources/LyraCore"
+        ),
+        .testTarget(
+            name: "LyraCoreTests",
+            dependencies: ["LyraCore"],
+            path: "Tests/LyraCoreTests"
+        )
+    ]
+)
+#else
 let package = Package(
     name: "Lyra",
     platforms: [
@@ -55,6 +75,12 @@ let package = Package(
             name: "LyraDSPTests",
             dependencies: ["LyraCore", "LyraDSP", "LyraAgent"],
             path: "Tests/LyraDSPTests"
+        ),
+        .testTarget(
+            name: "LyraCoreTests",
+            dependencies: ["LyraCore"],
+            path: "Tests/LyraCoreTests"
         )
     ]
 )
+#endif
