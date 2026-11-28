@@ -9,7 +9,8 @@ final class TutorialCatalogTests: XCTestCase {
 
     private static let expectedIDs = [
         "welcome", "your-music", "lite-autopilot", "lite-mix-now", "lite-tempo-fix", "lite-crossfader",
-        "adv-tour", "adv-decks", "adv-cues", "adv-mixer", "adv-effects", "adv-autopilot", "adv-set-list", "adv-outputs",
+        "adv-tour", "adv-decks", "adv-waveforms", "adv-cues", "adv-mixer", "adv-effects", "adv-autopilot", "adv-browse",
+        "adv-set-list", "adv-outputs",
     ]
 
     /// Every action of a step (setup and demo).
@@ -39,7 +40,7 @@ final class TutorialCatalogTests: XCTestCase {
 
     // MARK: Structure
 
-    func testAllFourteenLessonsArePresentInOrder() {
+    func testAllLessonsArePresentInOrder() {
         XCTAssertEqual(lessons.map(\.id), Self.expectedIDs)
     }
 
@@ -131,8 +132,8 @@ final class TutorialCatalogTests: XCTestCase {
     func testAutopilotBlendDemosStartNearTheEndOfASong() {
         for (lessonID, stepID) in [("lite-autopilot", "start"), ("adv-autopilot", "watch")] {
             let step = TutorialCatalog.lesson(id: lessonID)!.steps.first { $0.id == stepID }!
-            XCTAssertTrue(step.demo.contains(.setAutopilot(true)))
-            // Deck A is already playing when Autopilot starts, so Autopilot adopts that song.
+            XCTAssertTrue(step.demo.contains(.setAIDJ(true)))
+            // Deck A is already playing when the AI DJ starts, so it adopts that song.
             XCTAssertTrue(step.setup.contains(.loadSample(sampleID: "lost-utopia", deck: .a, autoPlay: true)), "\(lessonID)/\(stepID)")
             let seeks = step.setup.compactMap { action -> Double? in
                 if case .seek(_, let seconds) = action { return seconds }
@@ -149,10 +150,10 @@ final class TutorialCatalogTests: XCTestCase {
         // Autopilot with nothing playing loads the queue head onto Deck A, so Deck A must already be playing.
         var checked = 0
         for (lesson, step) in allSteps() {
-            guard let start = step.demo.firstIndex(of: .setAutopilot(true)),
+            guard let start = step.demo.firstIndex(of: .setAIDJ(true)),
                   let play = step.demo.firstIndex(of: .play(.a)) else { continue }
             checked += 1
-            XCTAssertLessThan(play, start, "\(lesson.id)/\(step.id): .play(.a) must come before .setAutopilot(true)")
+            XCTAssertLessThan(play, start, "\(lesson.id)/\(step.id): .play(.a) must come before .setAIDJ(true)")
         }
         XCTAssertGreaterThanOrEqual(checked, 3)
     }
@@ -212,14 +213,19 @@ final class TutorialCatalogTests: XCTestCase {
         XCTAssertFalse(midi.body.contains("In Settings"))
         let settings = TutorialCatalog.lesson(id: "welcome")!.steps.first { $0.id == "settings" }!
         XCTAssertFalse(settings.body.lowercased().contains("theme"))
+        // The song list has A and B keys on a row and songs can be dragged onto a deck.
         let load = TutorialCatalog.lesson(id: "your-music")!.steps.first { $0.id == "load" }!
-        XCTAssertFalse(load.body.lowercased().contains("drag"))
+        XCTAssertTrue(load.body.contains("A or B key"))
+        XCTAssertTrue(load.body.lowercased().contains("drag"))
         for (lessonID, stepID) in [("lite-autopilot", "queue"), ("adv-set-list", "queue")] {
             let step = TutorialCatalog.lesson(id: lessonID)!.steps.first { $0.id == stepID }!
-            XCTAssertTrue(step.goal?.instruction.contains("add-to-queue") ?? false, lessonID)
+            XCTAssertTrue(step.goal?.instruction.contains("+ key") ?? false, lessonID)
         }
+        // "When the queue ends" replaced Keep playing: the AI DJ keeps going with similar songs (owner decision).
         let keep = TutorialCatalog.lesson(id: "lite-autopilot")!.steps.first { $0.id == "keep-playing" }!
-        XCTAssertTrue(keep.body.contains("History and Local Files"))
+        XCTAssertEqual(keep.title, "When the queue ends")
+        XCTAssertTrue(keep.body.contains("keeps going"))
+        XCTAssertEqual(keep.anchor, .crateWhenQueueEnds)
     }
 
     func testEffectsCardsNameTheRealControls() {
@@ -259,7 +265,7 @@ final class TutorialCatalogTests: XCTestCase {
                 if action == .play(.b) { bPlaying = true }
                 if case .loadSample(_, .b, true) = action { bPlaying = true }
                 if case .mixNow = action { break }
-                if case .setAutopilot(true) = action { break }
+                if case .setAIDJ(true) = action { break }
                 if case .glideCrossfader(let to, _) = action, to > 0.5 {
                     XCTAssertTrue(bPlaying, "\(lesson.id)/\(step.id): slides to Deck B but Deck B isn't playing")
                     break
@@ -269,7 +275,7 @@ final class TutorialCatalogTests: XCTestCase {
     }
 
     func testAdvancedLessonsNeverMentionAStartButtonForAutopilot() {
-        // The Advanced console turns Autopilot on and off with the AUTO keycap; "Start" exists only on Lite.
+        // The Advanced console turns the AI DJ on and off with the AI DJ key; "Start" exists nowhere any more.
         for (lesson, step) in allSteps() where lesson.console == .advanced {
             var texts = [step.title, step.body]
             if let goal = step.goal { texts.append(goal.instruction) }
@@ -280,7 +286,7 @@ final class TutorialCatalogTests: XCTestCase {
                 XCTAssertFalse(text.contains("pressing Start"), "\(lesson.id)/\(step.id): \(text)")
             }
             if let goal = step.goal, goal.kind == .autopilotStarted {
-                XCTAssertTrue(goal.instruction.contains("AUTO"), "\(lesson.id)/\(step.id)")
+                XCTAssertTrue(goal.instruction.contains("AI DJ"), "\(lesson.id)/\(step.id)")
             }
         }
     }
@@ -478,7 +484,7 @@ final class TutorialCatalogTests: XCTestCase {
     func testDemosLastFourToThirtySecondsAndBlendsAtMostFortyFive() {
         for (lesson, step) in allSteps() where !step.demo.isEmpty {
             let seconds = step.demo.reduce(0) { $0 + $1.scriptedSeconds }
-            let isBlend = step.demo.contains(.setAutopilot(true))
+            let isBlend = step.demo.contains(.setAIDJ(true))
             let limit: Double = isBlend ? 45 : 30
             XCTAssertGreaterThanOrEqual(seconds, 4, "\(lesson.id)/\(step.id): \(seconds) s")
             XCTAssertLessThanOrEqual(seconds, limit, "\(lesson.id)/\(step.id): \(seconds) s")
@@ -494,6 +500,7 @@ final class TutorialCatalogTests: XCTestCase {
             var crossfaderCurve: CrossfaderCurve?
             var multiplier: [DeckID: Double] = [:]
             var autopilotOn = false
+            var zoom: Int?
             for action in step.demo {
                 switch action {
                 case .setLiteStyle(let value): style = value
@@ -501,7 +508,8 @@ final class TutorialCatalogTests: XCTestCase {
                 case .setTempoMode(let value): tempoMode = value
                 case .setCrossfaderCurve(let value): crossfaderCurve = value
                 case .setTempoMultiplier(let deck, let value): multiplier[deck] = value
-                case .setAutopilot(let value): autopilotOn = value
+                case .setAIDJ(let value): autopilotOn = value
+                case .setWaveformZoom(let bars): zoom = bars
                 default: break
                 }
             }
@@ -511,9 +519,10 @@ final class TutorialCatalogTests: XCTestCase {
             if let tempoMode { XCTAssertEqual(tempoMode, .syncThenGlide, where_) }
             if let crossfaderCurve { XCTAssertEqual(crossfaderCurve, .smoothBlend, where_) }
             for (_, value) in multiplier { XCTAssertEqual(value, 1, "\(where_): tempo key left on") }
-            // Autopilot demos either stop it, or are the lesson's "start" step that the next step stops.
+            if let zoom { XCTAssertEqual(zoom, 8, "\(where_): the lanes' zoom is put back") }
+            // AI DJ demos either stop it, or are the lesson's "start" step that the next step stops.
             if autopilotOn {
-                XCTAssertTrue(["lite-autopilot/start"].contains(where_), "\(where_) leaves Autopilot running")
+                XCTAssertTrue(["lite-autopilot/start"].contains(where_), "\(where_) leaves the AI DJ running")
             }
         }
     }
@@ -528,6 +537,10 @@ final class TutorialCatalogTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(lessons.flatMap(\.steps).filter { $0.goal != nil }.count, 25)
     }
 
+    /// Lite stays under twelve minutes. Advanced has grown with the overhaul (the waveform lesson, Browse while you
+    /// mix, the AI DJ setup steps and the new crate lessons), so its hands-free tour may run up to sixteen: it is
+    /// optional, and every lesson on it is also a lesson of its own (see `TutorialOverhaulLessonsTests`, which
+    /// caps each lesson at seven minutes).
     func testTourLengthStaysUnderTwelveMinutesPerConsole() {
         let pacing = TutorialPacing()
         for console in InterfaceMode.allCases {
@@ -544,7 +557,8 @@ final class TutorialCatalogTests: XCTestCase {
                 }
             }
             XCTAssertGreaterThan(seconds / 60, 3, "\(console) tour: \(seconds / 60) min")
-            XCTAssertLessThan(seconds / 60, 12, "\(console) tour: \(seconds / 60) min")
+            let limit: Double = console == .lite ? 12 : 16
+            XCTAssertLessThan(seconds / 60, limit, "\(console) tour: \(seconds / 60) min")
         }
     }
 
@@ -632,7 +646,6 @@ final class TutorialCatalogTests: XCTestCase {
             switch anchor {
             case .localFiles: return .localFiles
             case .historyList: return .history
-            case .queueList, .smartOrder, .keepPlaying: return .queue
             default: return nil
             }
         }

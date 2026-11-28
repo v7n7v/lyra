@@ -44,8 +44,8 @@ DOCS_DIR="$ROOT_DIR/docs/tutorial"
 IMAGES_DIR="$DOCS_DIR/images"
 MAX_SECONDS="${LYRA_SHOWCASE_MAX_SECONDS:-2400}"
 # Lite fits 1440x900. Advanced needs 920 pt of height for its waveform strip and 1480 pt of width for the full top
-# bar; 1600x1000 also fits a 1080p screen. (Its crate drawer has no room at that height: the lessons open the full
-# crate instead, as they do for anyone with a window that size.)
+# bar; 1600x1000 also fits a 1080p screen. (The open crate keeps the waveform lanes on top at that height, so the
+# waveform and Browse lessons show them.)
 window_size() { [[ "$1" == "advanced" ]] && echo "1600x1000" || echo "1440x900"; }
 
 if pgrep -x Lyra > /dev/null 2>&1; then

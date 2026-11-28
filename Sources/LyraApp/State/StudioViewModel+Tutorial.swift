@@ -11,8 +11,9 @@ import LyraDSP
 //     (no fake UI state): the faders move because the parameters move, the songs are the bundled samples.
 //  2. It reports what the learner does (`reportTutorial`, called from one-line hooks in the existing action
 //     methods) so a step's "Try it" goal can complete.
-//  3. It keeps the learner's settings safe: what a lesson changes (Autopilot style, blend length, tempo mode,
-//     keep playing, crossfader curve, console, and the queue it clears) is restored when the lesson ends.
+//  3. It keeps the learner's settings safe: what a lesson changes (AI DJ style, blend length, tempo mode,
+//     "when the queue ends", crossfader curve, console, waveform zoom, the search text, and the queue it clears) is
+//     restored when the lesson ends.
 //
 // Audio thread: nothing here runs on it. Glides step on the main actor through `update*ParamsLive`.
 
@@ -36,6 +37,9 @@ struct TutorialSettingsSnapshot {
     var continueWhenQueueEnds: Bool
     var curve: CrossfaderCurve
     var mode: InterfaceMode
+    /// The lanes' zoom (nil = the default from Settings) and the crate's search text.
+    var zoom: WaveformZoom?
+    var searchText: String
 }
 
 /// Everything the performer remembers between calls. One instance per view model (a single stored property).
@@ -52,15 +56,17 @@ final class TutorialRuntime {
 
     var snapshot: TutorialSettingsSnapshot?
     var modeChangedByTutorial = false
-    /// Whether Autopilot was on when the lesson started, and whether the tutorial switched it since: the
+    /// Whether the AI DJ was on when the lesson started, and whether the tutorial switched it since: the
     /// restore puts the learner's own state back (on or off), and only if a lesson touched it.
     var autopilotWasOn = false
     var autopilotTouchedByTutorial = false
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
-    /// True while the full crate is open because a lesson needed the crate and the drawer had no room
-    /// (a short Advanced window): closed again when the spotlight leaves the crate or the lesson ends.
-    var fullCrateOpenedByTutorial = false
+    /// A lesson typed into the crate's search field, or zoomed the lanes: put back when the lesson ends.
+    var searchTouchedByTutorial = false
+    var zoomTouchedByTutorial = false
+    /// The text the tutorial itself typed last: the debounced search signal ignores it.
+    var lastTutorialSearch: String?
 
     var dirtyDeck: [TutorialDirty] = [[], []]
     var dirtyCrossfader = false
@@ -213,50 +219,65 @@ extension StudioViewModel {
                 MainActor.assumeIsolated { self?.tutorialStateChanged(to: state) }
             }
             .store(in: &runtime.cancellables)
+        // The crate opened: either open height counts (Browse, or Full from the menu).
         $isLibraryExpanded
+            .combineLatest($showFullLibrarySheet)
+            .map { $0 || $1 }
             .dropFirst()
             .removeDuplicates()
-            .sink { [weak self] expanded in
-                MainActor.assumeIsolated { if expanded { self?.reportTutorial(.crateOpened) } }
+            .sink { [weak self] open in
+                MainActor.assumeIsolated { if open { self?.reportTutorial(.crateOpened) } }
             }
             .store(in: &runtime.cancellables)
-        $selectedLibraryTab
+        // A source picked in the crate (a sidebar row, the Lite source menu, or a legacy tab write the shell follows).
+        crateShell.$source
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] _ in
                 MainActor.assumeIsolated { self?.reportTutorial(.crateTabChanged) }
             }
             .store(in: &runtime.cancellables)
+        // Something typed in the search field (after a short quiet; what the tutorial typed itself does not count).
+        crateShell.$searchText
+            .dropFirst()
+            .removeDuplicates()
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
+            .sink { [weak self] text in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty, text != self.tutorialRuntime.lastTutorialSearch else { return }
+                    self.reportTutorial(.searched)
+                }
+            }
+            .store(in: &runtime.cancellables)
+        // The lanes zoomed (a change the tutorial makes itself is ignored by `performing`).
+        waveformStage.$zoom
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportTutorial(.waveformZoomed) }
+            }
+            .store(in: &runtime.cancellables)
+        // The open crate folds the decks into one line and hides the mixer: a step that points at a deck or mixer
+        // control closes the crate first, so the spotlight has something to land on.
         tutorial.$spotlight
             .removeDuplicates()
             .sink { [weak self] anchor in
                 MainActor.assumeIsolated {
-                    guard let anchor, !anchor.isInCrate else { return }
-                    self?.closeTutorialFullCrate()
+                    guard let self, let anchor, anchor.needsDecksVisible, self.crateBrowseState != .collapsed else { return }
+                    withCrateRegionSwap { self.crateBrowseState = .collapsed }
                 }
             }
             .store(in: &runtime.cancellables)
     }
 
-    /// Opens the crate for a lesson. When the drawer is too short to show anything (Advanced in a window
-    /// under ~1100 pt tall: "Make the window taller..."), opens the full crate over the console instead,
-    /// so the lesson's spotlight has something to point at.
+    /// Opens the crate (Browse) for a lesson and waits for it to lay out. A crate that is already open, in Browse or
+    /// Full, stays as it is. (The crate always has room now: a short window shows Full instead of a sheet.)
     func openCrateForTutorial(gen: Int) async {
-        if !isLibraryExpanded {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isLibraryExpanded = true }
-            _ = await tutorialSleep(0.45, gen: gen)     // the drawer lays out and reports its room
-        }
-        guard tutorialRuntime.generation == gen, !crateHasRoom, !showFullLibrarySheet else { return }
-        tutorialRuntime.fullCrateOpenedByTutorial = true
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showFullLibrarySheet = true }
-    }
-
-    /// Closes the full crate if a lesson opened it (never one the learner opened).
-    func closeTutorialFullCrate() {
-        let runtime = tutorialRuntime
-        guard runtime.fullCrateOpenedByTutorial else { return }
-        runtime.fullCrateOpenedByTutorial = false
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showFullLibrarySheet = false }
+        guard crateBrowseState == .collapsed else { return }
+        withCrateRegionSwap { crateBrowseState = .browse }
+        _ = await tutorialSleep(0.45, gen: gen)     // the crate lays out and the decks fold
     }
 
     private func tutorialStateChanged(to state: TutorialState) {
@@ -266,7 +287,7 @@ extension StudioViewModel {
         if running {
             if runtime.snapshot == nil {
                 runtime.snapshot = tutorialSnapshot()
-                runtime.autopilotWasOn = autopilotIsEnabled
+                runtime.autopilotWasOn = isAIDJOn
                 runtime.autopilotTouchedByTutorial = false
             }
         } else if let snapshot = runtime.snapshot {
@@ -283,12 +304,15 @@ extension StudioViewModel {
             tempoMode: autopilotSettings.tempoMode,
             continueWhenQueueEnds: autopilotSettings.continueWhenQueueEnds,
             curve: userCrossfaderCurve,
-            mode: settings.interfaceMode
+            mode: settings.interfaceMode,
+            zoom: waveformStage.zoom,
+            searchText: crateShell.searchText
         )
     }
 
-    /// Puts back what the lesson changed: Autopilot options, the crossfader curve, the console (only when the
-    /// tutorial switched it), the queue it cleared, and Autopilot itself when the tutorial turned it on.
+    /// Puts back what the lesson changed: the AI DJ options, the crossfader curve, the console (only when the
+    /// tutorial switched it), the lanes' zoom, the search text, the queue it cleared, and the AI DJ itself when the
+    /// tutorial turned it on or off.
     private func restoreAfterTutorial(_ snapshot: TutorialSettingsSnapshot) {
         let runtime = tutorialRuntime
         runtime.generation += 1
@@ -297,7 +321,7 @@ extension StudioViewModel {
 
         if runtime.autopilotTouchedByTutorial {
             runtime.autopilotTouchedByTutorial = false
-            if autopilotIsEnabled != runtime.autopilotWasOn { toggleAutopilot() }
+            if isAIDJOn != runtime.autopilotWasOn { setAIDJ(on: runtime.autopilotWasOn) }
         }
         updateAutopilotSettings {
             $0.style = snapshot.style
@@ -311,7 +335,15 @@ extension StudioViewModel {
             tutorial.console = snapshot.mode
         }
         runtime.modeChangedByTutorial = false
-        closeTutorialFullCrate()
+        if runtime.zoomTouchedByTutorial {
+            runtime.zoomTouchedByTutorial = false
+            setWaveformZoom(snapshot.zoom)
+        }
+        if runtime.searchTouchedByTutorial {
+            runtime.searchTouchedByTutorial = false
+            runtime.lastTutorialSearch = snapshot.searchText
+            crateShell.searchText = snapshot.searchText
+        }
         tutorialXYPadDecks = []
         if let backup = runtime.queueBackup {
             runtime.queueBackup = nil
@@ -379,7 +411,7 @@ extension StudioViewModel: TutorialActionPerformer {
         case .stunt(let deck, _):
             return tutorialDeckLoaded(deck) && isActionAllowed(.stunt)
 
-        case .setAutopilot:
+        case .setAutopilot, .setAIDJ:
             return isActionAllowed(.autopilot)
         case .mixNow:
             return isActionAllowed(.mixNow) && mixNowAvailable
@@ -388,8 +420,10 @@ extension StudioViewModel: TutorialActionPerformer {
         case .smartOrder:
             return queue.upcoming.count >= 2
 
-        case .setInterfaceMode, .setCrateOpen, .selectCrateTab:
+        case .setInterfaceMode, .setCrateOpen, .selectCrateTab, .searchCrate:
             return true
+        case .setWaveformZoom(let bars):
+            return interfaceMode == .advanced && WaveformZoom(rawValue: bars) != nil
         case .wait, .spotlight, .caption:
             return true
         }
@@ -524,10 +558,13 @@ extension StudioViewModel: TutorialActionPerformer {
                 guard await tutorialSleep(0.05, gen: gen) else { return }
             }
 
-        // Autopilot
-        case .setAutopilot(let on):
-            if autopilotIsEnabled != on {
-                toggleAutopilot()
+        // AI DJ: always the queue-only run (never a "Pick for me" set, which would reach the network)
+        case .setAutopilot(let on), .setAIDJ(let on):
+            if on, !isAIDJOn {
+                startQueueAIDJ()
+                runtime.autopilotTouchedByTutorial = true
+            } else if !on, isAIDJOn {
+                stopAIDJ()
                 runtime.autopilotTouchedByTutorial = true
             }
         case .mixNow:
@@ -572,18 +609,33 @@ extension StudioViewModel: TutorialActionPerformer {
         case .setCrateOpen(let open):
             if open {
                 await openCrateForTutorial(gen: gen)
-            } else {
-                closeTutorialFullCrate()
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isLibraryExpanded = false }
+            } else if crateBrowseState != .collapsed {
+                withCrateRegionSwap { crateBrowseState = .collapsed }
+                _ = await tutorialSleep(0.3, gen: gen)
             }
         case .selectCrateTab(let tab):
+            // The tab names are the old ones; each is a source of the one crate now.
             switch tab {
-            case .streaming: selectedLibraryTab = selectedLibraryTab.streamingService != nil ? selectedLibraryTab : .youtubeMusic
-            case .localFiles: selectedLibraryTab = .localFiles
-            case .history: selectedLibraryTab = .history
-            case .queue: selectedLibraryTab = .queue
+            case .streaming: selectCrateSource(.streaming(crateShell.source.streamingService ?? .youtubeMusic))
+            case .localFiles: selectCrateSource(.library)
+            case .history: selectCrateSource(.history)
+            case .queue: selectCrateSource(.upNext)
             }
             await openCrateForTutorial(gen: gen)
+        case .searchCrate(let text):
+            // Short, plain text from the catalog; capped anyway.
+            let clipped = String(text.prefix(60))
+            await openCrateForTutorial(gen: gen)
+            guard !tutorialCancelled(gen) else { return }
+            runtime.searchTouchedByTutorial = true
+            runtime.lastTutorialSearch = clipped
+            crateShell.searchText = clipped
+
+        // Waveforms
+        case .setWaveformZoom(let bars):
+            guard let zoom = WaveformZoom(rawValue: bars) else { return }
+            runtime.zoomTouchedByTutorial = true
+            setWaveformZoom(zoom)
 
         // Pacing (the session handles captions and the spotlight itself)
         case .wait(let seconds):

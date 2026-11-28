@@ -8,7 +8,7 @@ extension TutorialCatalog {
 
     static let advancedTour = TutorialLesson(
         id: "adv-tour", title: "Tour of the Advanced console",
-        summary: "A quick look at the decks, the mixer, the waveforms, Autopilot and the crate.",
+        summary: "A quick look at the decks, the mixer, the waveforms, the AI DJ and the crate.",
         console: .advanced, minutes: 3, symbol: "rectangle.3.group",
         steps: [
             TutorialStep(
@@ -25,7 +25,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "stage", title: "The waveform stage",
-                body: "The waveforms show each song as a picture of its sound, with the beats marked. They scroll as the songs play, so you can see what is coming.",
+                body: "The waveforms show each song as a coloured picture of its sound: colour is the frequency and height is the loudness. They scroll as the songs play, so you can see what is coming.",
                 anchor: .waveformStage,
                 demo: [
                     .spotlight(.waveformStage),
@@ -45,12 +45,12 @@ extension TutorialCatalog {
                     .wait(seconds: 3),
                 ]),
             TutorialStep(
-                id: "autopilot", title: "Autopilot and Mix now",
-                body: "This strip is Autopilot, which can mix your queue by itself. Mix now blends into the next song when you press it.",
-                anchor: .autopilotRow,
+                id: "ai-dj", title: "The AI DJ and Mix now",
+                body: "This key is the AI DJ. Turn it on and it mixes your queue by itself, and Skip starts the next mix. Mix now blends into the next song when you press it.",
+                anchor: .aiDJKey,
                 demo: [
-                    .spotlight(.autopilotRow),
-                    .caption("Autopilot mixes the queue for you"),
+                    .spotlight(.aiDJKey),
+                    .caption("The AI DJ mixes the queue for you"),
                     .wait(seconds: 3),
                     .spotlight(.mixNow),
                     .caption("Mix now blends into the next song"),
@@ -58,13 +58,18 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "crate", title: "The crate",
-                body: "The crate holds your music and your queue. Load songs onto the decks from here.",
-                anchor: .crate,
-                setup: [.setCrateOpen(true)],
+                body: "The crate holds your music and your queue, in one line at the bottom. Open it and the decks fold into one line while the waveforms stay on top.",
+                anchor: .crateCollapsedStrip,
+                setup: [.setCrateOpen(false)],
                 demo: [
-                    .spotlight(.crate),
+                    .spotlight(.crateCollapsedStrip),
                     .caption("Your music and your queue live in the crate"),
+                    .wait(seconds: 3),
+                    .setCrateOpen(true),
+                    .spotlight(.foldedDecks),
+                    .caption("Open it and the decks fold into one line"),
                     .wait(seconds: 4),
+                    .setCrateOpen(false),
                 ]),
         ])
 
@@ -160,7 +165,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.synced, deck: .a, instruction: "Press SYNC on Deck A")),
             TutorialStep(
                 id: "tempo-fix", title: "Fix a half or double reading",
-                body: "Sometimes Lyra reads a song at half or double its real speed. The /2 and ×2 keys fix the reading, and Lyra remembers it for that song.",
+                body: "Sometimes Lyra reads a song at half or double its real speed. Long-press the BPM and pick ÷2 or ×2 to fix the reading. Lyra remembers the fix for that song.",
                 anchor: .deckTempoFix(.a),
                 setup: deckAOnlyAdvanced + [
                     .loadSample(sampleID: gloryDays, deck: .a, autoPlay: false),
@@ -173,15 +178,15 @@ extension TutorialCatalog {
                     .caption("Lyra hears Glory Days at half speed: about 92 BPM"),
                     .wait(seconds: 3),
                     .spotlight(.deckTempoFix(.a)),
-                    .caption("Pressing ×2: the reading becomes 184"),
+                    .caption("Long-press the BPM, then pick ×2: it reads 184"),
                     .setTempoMultiplier(.a, 2),
                     .wait(seconds: 5),
-                    .caption("Pressing it again goes back to 92"),
+                    .caption("Picking Detected tempo goes back to 92"),
                     .setTempoMultiplier(.a, 1),
                     .wait(seconds: 3),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.tempoFixChanged, deck: .a, instruction: "Press /2 or ×2 on Deck A")),
+                goal: TutorialGoal(.tempoFixChanged, deck: .a, instruction: "Long-press Deck A's BPM and pick ÷2 or ×2")),
             TutorialStep(
                 id: "nudge-tap", title: "Nudge, round and tap",
                 body: "Click the BPM readout to nudge it a little, round it to a whole number, or tap the beat yourself. Tap tempo means you tap along and Lyra measures your taps.",
@@ -208,6 +213,135 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.bpmNudged, deck: .a, instruction: "Click the BPM and nudge it")),
         ])
 
+    // MARK: Waveforms
+
+    /// Lost Utopia on A and Flying Temple on B, paused, the mixer flat and the crossfader in the middle.
+    private static let waveformSongs: [TutorialAction] = bothDecksAdvanced + [
+        .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false),
+        .loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false),
+    ]
+
+    static let advancedWaveforms = TutorialLesson(
+        id: "adv-waveforms", title: "Reading the waveforms",
+        summary: "What the colours mean, the lanes, bars, zoom and the AI DJ's mix window.",
+        console: .advanced, minutes: 5, symbol: "waveform",
+        steps: [
+            TutorialStep(
+                id: "colours", title: "Colour is frequency",
+                body: "Colour shows the sound: red is bass, green the middle, blue the highs, and white means everything at once. Height is loudness. The waveforms show when the window is tall enough.",
+                anchor: .waveformLanes,
+                setup: waveformSongs,
+                demo: [
+                    .seek(.a, seconds: 40),
+                    .play(.a),
+                    .spotlight(.waveformLanes),
+                    .caption("Red is bass, green the middle, blue the highs"),
+                    .wait(seconds: 4),
+                    .caption("White is everything at once, like a big hit"),
+                    .wait(seconds: 4),
+                    .caption("Taller means louder"),
+                    .wait(seconds: 3),
+                    .pause(.a),
+                ]),
+            TutorialStep(
+                id: "lanes", title: "Two lanes, one time scale",
+                body: "Deck A is the top lane and Deck B the bottom one, on one shared time scale with the playhead fixed in the middle. When the decks are synced, their beats line up in a column.",
+                anchor: .waveformLanes,
+                setup: waveformSongs,
+                demo: [
+                    .seek(.a, seconds: 40),
+                    .seek(.b, seconds: 40),
+                    .play(.a),
+                    .play(.b),
+                    .spotlight(.waveformLanes),
+                    .caption("Deck A on top, Deck B below"),
+                    .wait(seconds: 3),
+                    .caption("Pressing SYNC on Deck B"),
+                    .sync(.b),
+                    .wait(seconds: 3),
+                    .caption("Now the beats line up across both lanes"),
+                    .wait(seconds: 5),
+                    .pause(.a),
+                    .pause(.b),
+                ]),
+            TutorialStep(
+                id: "bars", title: "Beats, bars and phrases",
+                body: "Thin lines are beats and taller lines are bars, with bar numbers. A stronger line marks a phrase of 8 or 16 bars. Hover a lane to read the time and the bar under the pointer.",
+                anchor: .waveformLanes,
+                setup: waveformSongs,
+                demo: [
+                    .seek(.a, seconds: 40),
+                    .play(.a),
+                    .spotlight(.waveformLanes),
+                    .caption("Thin lines are beats"),
+                    .wait(seconds: 3),
+                    .caption("Taller lines are bars, with their numbers"),
+                    .wait(seconds: 3),
+                    .caption("A stronger line marks a phrase"),
+                    .wait(seconds: 3),
+                    .pause(.a),
+                ]),
+            TutorialStep(
+                id: "zoom", title: "Zoom",
+                body: "Scroll or pinch on the lanes to zoom through 2, 4, 8 or 16 bars; both lanes zoom together. Double-click a lane to go back to the default.",
+                anchor: .waveformLanes,
+                setup: waveformSongs,
+                demo: [
+                    .seek(.a, seconds: 40),
+                    .play(.a),
+                    .spotlight(.waveformLanes),
+                    .caption("2 bars: a close-up"),
+                    .setWaveformZoom(bars: 2),
+                    .wait(seconds: 4),
+                    .caption("16 bars: the big picture"),
+                    .setWaveformZoom(bars: 16),
+                    .wait(seconds: 4),
+                    .caption("Back to 8 bars"),
+                    .setWaveformZoom(bars: 8),
+                    .wait(seconds: 2),
+                    .pause(.a),
+                ],
+                goal: TutorialGoal(.waveformZoomed, instruction: "Scroll on a lane to zoom")),
+            TutorialStep(
+                id: "mix-window", title: "The AI DJ mix window",
+                body: "When the AI DJ plans a mix, a shaded window appears on both lanes with a tag like MIX 16 BARS. Drag the window's edges to move the mix points yourself.",
+                anchor: .waveformMixWindow,
+                setup: blendSetup,
+                demo: [
+                    .queueSamples([ascend]),
+                    .setTransitionBars(4),
+                    .setAIDJ(false),
+                    nearEnd(lostUtopia, .a, before: 38),
+                    .play(.a),
+                    .setAIDJ(true),
+                    .wait(seconds: 6),
+                    .spotlight(.waveformMixWindow),
+                    .caption("The shaded window is where the mix will happen"),
+                    .wait(seconds: 10),
+                    .caption("The tag says how long the mix is"),
+                    .wait(seconds: 8),
+                    .setAIDJ(false),
+                    .setTransitionBars(8),
+                    .pause(.a),
+                    .pause(.b),
+                    .glideCrossfader(to: -1, seconds: 0.5),
+                ]),
+            TutorialStep(
+                id: "overview", title: "Overviews and the end of a song",
+                body: "Under the lanes, each overview shows the whole song. Click or drag it to jump. A magenta strip marks the last 30 seconds, and the playhead blinks in the last 15.",
+                anchor: .waveformOverview(.a),
+                setup: waveformSongs,
+                demo: [
+                    .spotlight(.waveformOverview(.a)),
+                    .caption("The whole song, in the same colours"),
+                    .wait(seconds: 3),
+                    .caption("Click it to jump to that spot"),
+                    .wait(seconds: 3),
+                    .caption("The last 30 seconds are marked in magenta"),
+                    .wait(seconds: 3),
+                ]),
+        ])
+
     // MARK: Hot cues and mix points
 
     private static let cueSong: [TutorialAction] = deckAOnlyAdvanced + [
@@ -216,7 +350,7 @@ extension TutorialCatalog {
 
     static let advancedCues = TutorialLesson(
         id: "adv-cues", title: "Hot cues and mix points",
-        summary: "Bookmark spots in a song and tell Autopilot where to mix.",
+        summary: "Bookmark spots in a song and tell the AI DJ where to mix.",
         console: .advanced, minutes: 5, symbol: "bookmark",
         steps: [
             TutorialStep(
@@ -257,7 +391,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.hotCueTriggered, deck: .a, instruction: "Press a lit pad on Deck A")),
             TutorialStep(
                 id: "mix-points", title: "Mix points",
-                body: "A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. Autopilot follows both.",
+                body: "A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. The AI DJ follows both.",
                 anchor: .deckMixPoints(.a),
                 setup: cueSong + [.clearMixPoints(.a)],
                 demo: [
@@ -275,9 +409,9 @@ extension TutorialCatalog {
                 ],
                 goal: TutorialGoal(.mixPointSet, deck: .a, instruction: "Open the mix point menu and set a mix-in")),
             TutorialStep(
-                id: "autopilot-obeys", title: "Autopilot follows them",
-                body: "With a mix-out set, Autopilot starts blending at that spot. Watch it take over close to the mix-out point.",
-                anchor: .autopilotRow,
+                id: "autopilot-obeys", title: "The AI DJ follows them",
+                body: "With a mix-out set, the AI DJ starts blending at that spot. Watch it take over close to the mix-out point.",
+                anchor: .aiDJKey,
                 setup: cueSong,
                 demo: [
                     .queueSamples([lostUtopia]),
@@ -285,23 +419,23 @@ extension TutorialCatalog {
                     .seek(.a, seconds: 40),
                     .setMixPointHere(.a, .mixOut),
                     .seek(.a, seconds: 26),
-                    .caption("Mix-out is set at 0:40; Autopilot is starting"),
+                    .caption("Mix-out is set at 0:40; the AI DJ is starting"),
                     .play(.a),
-                    .setAutopilot(true),
+                    .setAIDJ(true),
                     .wait(seconds: 8),
-                    .spotlight(.autopilotRow),
-                    .caption("Autopilot is getting the next song ready"),
+                    .spotlight(.aiDJKey),
+                    .caption("The AI DJ is getting the next song ready"),
                     .wait(seconds: 8),
                     .spotlight(.crossfader),
                     .caption("It blends in around the mix-out point"),
                     .wait(seconds: 14),
-                    .setAutopilot(false),
+                    .setAIDJ(false),
                     .pause(.a),
                     .pause(.b),
                     .glideCrossfader(to: -1, seconds: 0.5),
                     .clearMixPoints(.a),
                 ],
-                goal: TutorialGoal(.autopilotStarted, instruction: "Press AUTO on the Autopilot strip")),
+                goal: TutorialGoal(.autopilotStarted, instruction: "Press the AI DJ key on the mixer")),
         ])
 
     // MARK: Mixer
@@ -442,7 +576,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.crossfaderMoved, instruction: "Drag the crossfader")),
             TutorialStep(
                 id: "curve", title: "The crossfader curve",
-                body: "The curve sets how the crossfader mixes. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other.",
+                body: "The curve sets how the crossfader mixes. Right-click the crossfader to pick it. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other.",
                 anchor: .crossfaderCurve,
                 setup: mixerSongsBoth,
                 demo: [
@@ -452,7 +586,7 @@ extension TutorialCatalog {
                     .play(.a),
                     .play(.b),
                     .spotlight(.crossfaderCurve),
-                    .caption("The curve menu picks how the crossfader mixes"),
+                    .caption("Right-click the crossfader for the curve menu"),
                     .wait(seconds: 3),
                     .caption("Sliding to Deck B with the curve you have now"),
                     .glideCrossfader(to: 1, seconds: 4),
@@ -462,25 +596,25 @@ extension TutorialCatalog {
                     .pause(.a),
                     .pause(.b),
                 ],
-                goal: TutorialGoal(.curveChanged, instruction: "Pick a different curve")),
+                goal: TutorialGoal(.curveChanged, instruction: "Right-click the crossfader and pick a curve")),
         ])
 
     // MARK: Effects
 
     static let advancedEffects = TutorialLesson(
         id: "adv-effects", title: "Effects",
-        summary: "The effects rack, how much effect you hear, the XY pad and one-tap stunts.",
+        summary: "The effect key, how much effect you hear, the XY pad and one-tap moves.",
         console: .advanced, minutes: 5, symbol: "sparkles",
         steps: [
             TutorialStep(
-                id: "rack", title: "The effects rack",
-                body: "Each deck has four effect slots. Press one to pick an effect, then press FX ON to hear it. Right-click a slot to swap in any of the 20 effects.",
-                anchor: .deckFX(.a),
+                id: "rack", title: "The effect key",
+                body: "Each deck has one effect key. It shows the effect and its beat length. Click it to pick a beat length, one of your 4 slots or any of the 20 effects, then press FX ON to hear it.",
+                anchor: .deckEffectKey(.a),
                 setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
-                    .caption("Picking the first slot, then FX ON"),
+                    .caption("Choosing an effect, then FX ON"),
                     .selectFX(.a, slot: 0),
                     .glideFXWet(.a, to: 0.6, seconds: 1),
                     .wait(seconds: 5),
@@ -511,11 +645,11 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Turn the WET knob on Deck A")),
             TutorialStep(
                 id: "xy-pad", title: "The XY pad",
-                body: "Press XY Pad above the effects to swap the rack for the pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
-                anchor: .xyPad,
+                body: "Open the effect key's menu and pick XY Pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
+                anchor: .deckEffectKey(.a),
                 demo: [
-                    .spotlight(.xyPad),
-                    .caption("Press XY Pad to show the pad"),
+                    .spotlight(.deckEffectKey(.a)),
+                    .caption("The effect key's menu has the XY Pad"),
                     .showXYPad(.a, true),
                     .wait(seconds: 2),
                     .caption("Left and right sweep the filter"),
@@ -526,8 +660,8 @@ extension TutorialCatalog {
                     .glideFXWet(.a, to: 0, seconds: 1.5),
                 ]),
             TutorialStep(
-                id: "stunts", title: "One-tap stunts",
-                body: "Stunts are one-tap moves that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song like a turntable.",
+                id: "stunts", title: "One-tap moves",
+                body: "Moves are one-tap tricks that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song. The letter shows the deck; click it to flip.",
                 anchor: .performanceBar,
                 setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
@@ -545,118 +679,117 @@ extension TutorialCatalog {
                     .pause(.a),
                     .resetMixer,
                 ],
-                goal: TutorialGoal(.stuntTriggered, instruction: "Press a stunt")),
+                goal: TutorialGoal(.stuntTriggered, instruction: "Press Drop, Echo or Brake")),
         ])
 
-    // MARK: Autopilot, advanced
+    // MARK: AI DJ, advanced
 
-    /// Deck A playing a song with about 38 s left, so Autopilot adopts it and a blend is heard soon.
-    private static let blendSetup: [TutorialAction] = [.setAutopilot(false)] + deckAOnlyAdvanced + [
+    /// Deck A playing a song with about 38 s left, so the AI DJ adopts it and a blend is heard soon.
+    private static let blendSetup: [TutorialAction] = [.setAIDJ(false)] + deckAOnlyAdvanced + [
         .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
         nearEnd(lostUtopia, .a, before: 38),
     ]
 
+    // The id keeps its old name ("adv-autopilot"): learners' finished lessons are stored by id.
     static let advancedAutopilot = TutorialLesson(
-        id: "adv-autopilot", title: "Autopilot, advanced",
-        summary: "Blend length, tempo mode, styles, Mix now, and why streaming songs cut.",
+        id: "adv-autopilot", title: "AI DJ, advanced",
+        summary: "The setup, blend length, tempo mode, style, Mix now, and why streaming songs cut.",
         console: .advanced, minutes: 8, symbol: "wand.and.stars",
         steps: [
             TutorialStep(
-                id: "strip", title: "The Autopilot strip",
-                body: "Press AUTO and Autopilot plays your queue, mixing from song to song. Press it again to stop. Its readout counts down to the next mix.",
-                anchor: .autopilotRow,
+                id: "strip", title: "The AI DJ key",
+                body: "Press the AI DJ key and it plays your queue, mixing from song to song. The line under its name says what it will do next, and Skip starts the next mix at the next phrase.",
+                anchor: .aiDJKey,
                 demo: [
-                    .spotlight(.autopilotRow),
-                    .caption("AUTO turns Autopilot on and off"),
+                    .spotlight(.aiDJKey),
+                    .caption("The AI DJ key turns it on and off"),
                     .wait(seconds: 3),
-                    .caption("The readout counts down to the next mix"),
+                    .caption("The line under it counts down to the next mix"),
+                    .wait(seconds: 3),
+                    .spotlight(.aiDJSkip),
+                    .caption("Skip: start the next mix at the next phrase"),
                     .wait(seconds: 3),
                 ]),
             TutorialStep(
-                id: "bars", title: "Blend length in bars",
-                body: "A bar is four beats. A blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it.",
-                anchor: .transitionBars,
+                id: "setup", title: "The AI DJ setup",
+                body: "Click the AI DJ key at the top to open the setup. What to play is your queue or Pick for me, Mixing sets style, blend length and tempo, and When the queue ends keeps going or stops.",
+                anchor: .aiDJHeaderKey,
                 demo: [
-                    .spotlight(.transitionBars),
-                    .caption("2 bars: a quick blend"),
-                    .setTransitionBars(2),
-                    .wait(seconds: 2),
-                    .caption("4 bars"),
-                    .setTransitionBars(4),
-                    .wait(seconds: 2),
-                    .caption("8 bars: the usual choice"),
-                    .setTransitionBars(8),
-                    .wait(seconds: 2),
-                    .caption("16 bars: long and slow"),
-                    .setTransitionBars(16),
-                    .wait(seconds: 2),
-                    .setTransitionBars(8),
+                    .spotlight(.aiDJHeaderKey),
+                    .caption("This key opens the AI DJ setup"),
+                    .wait(seconds: 3),
+                    .caption("What to play, Mixing, and When the queue ends"),
+                    .wait(seconds: 4),
+                ]),
+            TutorialStep(
+                id: "bars", title: "Blend length in bars",
+                body: "A bar is four beats. In the setup, a blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it.",
+                anchor: .aiDJHeaderKey,
+                demo: [
+                    .spotlight(.aiDJHeaderKey),
+                    .caption("In the setup, under Mixing, pick the blend length"),
+                    .wait(seconds: 3),
+                    .caption("2 bars is quick, 8 is the usual choice"),
+                    .wait(seconds: 3),
+                    .caption("16 bars is long and slow"),
+                    .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.barsChanged, instruction: "Pick a different blend length")),
+                goal: TutorialGoal(.barsChanged, instruction: "Open the setup and pick a blend length")),
             TutorialStep(
                 id: "tempo-mode", title: "Tempo mode",
-                body: "Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed.",
-                anchor: .tempoMode,
+                body: "Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed. Pick it under Mixing.",
+                anchor: .aiDJHeaderKey,
                 demo: [
-                    .spotlight(.tempoMode),
+                    .spotlight(.aiDJHeaderKey),
                     .caption("Hold: never change a song's speed"),
-                    .setTempoMode(.holdNative),
                     .wait(seconds: 3),
                     .caption("Sync: match the new song and stay there"),
-                    .setTempoMode(.sync),
                     .wait(seconds: 3),
                     .caption("Glide: match, then ease back"),
-                    .setTempoMode(.syncThenGlide),
                     .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.tempoModeChanged, instruction: "Pick a different tempo mode")),
+                goal: TutorialGoal(.tempoModeChanged, instruction: "Open the setup and pick a tempo mode")),
             TutorialStep(
                 id: "style", title: "Transition style",
-                body: "The style menu picks the kind of blend. Smart chooses for each pair, Classic is a smooth EQ blend, Crossfade is a plain fade and Cut is a hard cut.",
-                anchor: .autopilotRow,
+                body: "Under Mixing, the style picks the kind of blend. Smart chooses for each pair, Classic is a smooth EQ blend, Crossfade is a plain fade and Cut is a hard cut.",
+                anchor: .aiDJHeaderKey,
                 demo: [
-                    .spotlight(.autopilotRow),
+                    .spotlight(.aiDJHeaderKey),
                     .caption("Smart: Lyra picks by key, tempo and energy"),
-                    .setLiteStyle(.auto),
                     .wait(seconds: 3),
                     .caption("Classic: a smooth blend over many beats"),
-                    .setLiteStyle(.smooth),
                     .wait(seconds: 3),
-                    .caption("Crossfade, then Cut"),
-                    .setLiteStyle(.crossfade),
-                    .wait(seconds: 2),
-                    .setLiteStyle(.cut),
-                    .wait(seconds: 2),
-                    .setLiteStyle(.auto),
+                    .caption("Crossfade is a plain fade, Cut a hard cut"),
+                    .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.styleChanged, instruction: "Choose a different style")),
+                goal: TutorialGoal(.styleChanged, instruction: "Open the setup and choose a style")),
             TutorialStep(
                 id: "watch", title: "Watch a real blend",
-                body: "The song on Deck A is near its end. Press AUTO and Autopilot mixes into the next song in your queue, within about half a minute.",
-                anchor: .autopilotRow,
+                body: "The song on Deck A is near its end. Press the AI DJ key and it mixes into the next song in your queue, within about half a minute.",
+                anchor: .aiDJKey,
                 setup: blendSetup,
                 demo: [
-                    .caption("Adding a song to follow, then pressing AUTO"),
+                    .caption("Adding a song to follow, then turning on the AI DJ"),
                     .queueSamples([ascend]),
                     .setTransitionBars(4),
-                    .setAutopilot(false),
+                    .setAIDJ(false),
                     nearEnd(lostUtopia, .a, before: 38),
                     .play(.a),
-                    .setAutopilot(true),
+                    .setAIDJ(true),
                     .wait(seconds: 8),
-                    .spotlight(.autopilotRow),
-                    .caption("The readout counts down to the mix"),
+                    .spotlight(.aiDJKey),
+                    .caption("The key counts down to the mix"),
                     .wait(seconds: 10),
                     .spotlight(.crossfader),
                     .caption("The mix has begun: Deck B takes over"),
                     .wait(seconds: 18),
-                    .setAutopilot(false),
+                    .setAIDJ(false),
                     .setTransitionBars(8),
-                    .spotlight(.autopilotRow),
-                    .caption("Autopilot is stopped; the music keeps playing"),
+                    .spotlight(.aiDJKey),
+                    .caption("The AI DJ is off; the music keeps playing"),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.autopilotStarted, instruction: "Press AUTO on the Autopilot strip")),
+                goal: TutorialGoal(.autopilotStarted, instruction: "Press the AI DJ key on the mixer")),
             TutorialStep(
                 id: "mix-now", title: "Mix now",
                 body: "Mix now blends into the next song immediately. While it works, the button counts the mix, for example Mixing 40%.",
@@ -673,47 +806,102 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.mixNowStarted, instruction: "Press Mix now")),
             TutorialStep(
                 id: "streaming-cuts", title: "Why streaming songs cut",
-                body: "Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so Autopilot cuts between them. Local files and YouTube Music can blend.",
-                anchor: .autopilotRow,
+                body: "Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so the AI DJ cuts between them. Local files and YouTube Music can blend.",
+                anchor: .aiDJKey,
                 demo: [
-                    .spotlight(.autopilotRow),
-                    .caption("Two Spotify songs in a row: Autopilot can only cut"),
+                    .spotlight(.aiDJKey),
+                    .caption("Two Spotify songs in a row: the AI DJ can only cut"),
                     .wait(seconds: 4),
                     .caption("A local song and a Spotify song can still blend"),
                     .wait(seconds: 4),
                 ]),
         ])
 
-    // MARK: Set list
+    // MARK: Browse while you mix
 
-    static let advancedSetList = TutorialLesson(
-        id: "adv-set-list", title: "Set list",
-        summary: "Order your queue with Smart Order, pin songs and look back at History.",
-        console: .advanced, minutes: 4, symbol: "list.number",
+    static let advancedBrowse = TutorialLesson(
+        id: "adv-browse", title: "Browse while you mix",
+        summary: "The decks fold into one line while the crate is open, and the waveforms stay on top.",
+        console: .advanced, minutes: 3, symbol: "rectangle.stack",
         steps: [
             TutorialStep(
-                id: "queue", title: "Your set list",
-                body: "Your set list is the Queue tab: the songs that will play, in order. Add songs with the add-to-queue button in Local Files, drag to reorder, or press Delete to remove one.",
-                anchor: .localFiles,
+                id: "fold", title: "The decks fold away",
+                body: "Open the crate and the decks fold into one line, so the waveforms stay on top while you browse. The line keeps play, the time, the tempo, SYNC and a small crossfader. Esc closes the crate.",
+                anchor: .crateCollapsedStrip,
+                setup: bothDecksAdvanced + [
+                    .loadSample(sampleID: startingOver, deck: .a, autoPlay: false),
+                    .loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false),
+                    .setCrateOpen(false),
+                ],
+                demo: [
+                    .caption("Opening the crate"),
+                    .setCrateOpen(true),
+                    .spotlight(.foldedDecks),
+                    .caption("The two decks fold into one line"),
+                    .wait(seconds: 4),
+                    .spotlight(.waveformLanes),
+                    .caption("The waveforms stay on top"),
+                    .wait(seconds: 3),
+                ],
+                goal: TutorialGoal(.crateOpened, instruction: "Open the crate with ⌘L")),
+            TutorialStep(
+                id: "drag", title: "Drag a song onto a deck",
+                body: "Drag a song from the list onto a waveform lane or a folded deck and it loads there. Drop it on Up next to queue it. The A and B keys on a row do the same.",
+                anchor: .crateSongTable,
                 setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
-                    .caption("Adding three sample songs to the set list"),
+                    .spotlight(.crateSongTable),
+                    .caption("Drag a song onto a lane, or press its A or B key"),
+                    .wait(seconds: 3),
+                    .spotlight(.waveformLanes),
+                    .caption("Dropping Starting Over onto Deck A's lane"),
+                    .loadSample(sampleID: startingOver, deck: .a, autoPlay: false),
+                    .wait(seconds: 3),
+                ],
+                goal: TutorialGoal(.loaded, instruction: "Drag a song onto a lane, or press A or B")),
+            TutorialStep(
+                id: "full", title: "More rows with Full",
+                body: "For more rows, press the expand button in the crate's top right corner. The waveforms shrink to overviews. A short window uses Full by itself; press the button again to go back.",
+                anchor: .crate,
+                setup: [.setCrateOpen(true)],
+                demo: [
+                    .spotlight(.crate),
+                    .caption("The expand button gives the list more rows"),
+                    .wait(seconds: 4),
+                    .caption("Esc collapses the crate to one line again"),
+                    .wait(seconds: 3),
+                ]),
+        ])
+
+    // MARK: Set list
+
+    // The id keeps its old name ("adv-set-list"): learners' finished lessons are stored by id.
+    static let advancedSetList = TutorialLesson(
+        id: "adv-set-list", title: "Up next and the queue",
+        summary: "Build your queue, order it with Smart Order, pin songs and choose what happens when it ends.",
+        console: .advanced, minutes: 5, symbol: "list.number",
+        steps: [
+            TutorialStep(
+                id: "queue", title: "Your Up next list",
+                body: "Up next is the queue: the songs that will play, in order. Press a song's + key, or Return, to add it. Drag to reorder, and press Delete to remove one.",
+                anchor: .crateSongTable,
+                setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
+                demo: [
+                    .caption("Adding three sample songs to Up next"),
                     .queueSamples([ascend, gloryDays, lostUtopia]),
-                    .selectCrateTab(.queue),
-                    .spotlight(.queueList),
+                    .spotlight(.crateUpNext),
                     .caption("They will play in this order"),
                     .wait(seconds: 4),
-                    .selectCrateTab(.localFiles),
-                    .spotlight(.localFiles),
-                    .caption("Your turn: add a song from Local Files"),
+                    .spotlight(.crateSongTable),
+                    .caption("Your turn: add a song with its + key"),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.queued, instruction: "Press the add-to-queue button (a list with a plus)")),
+                goal: TutorialGoal(.queued, instruction: "Press the + key on a song to add it to Up next")),
             TutorialStep(
                 id: "smart-order", title: "Smart Order",
                 body: "Smart Order reorders the songs that have not played yet, by tempo, key and energy, so they flow together. Pinned songs keep their place.",
                 anchor: .smartOrder,
-                setup: [.setCrateOpen(true), .selectCrateTab(.queue)],
+                setup: [.setCrateOpen(true)],
                 demo: [
                     .spotlight(.smartOrder),
                     .caption("Pressing Smart Order"),
@@ -726,8 +914,9 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.smartOrdered, instruction: "Press Smart Order")),
             TutorialStep(
                 id: "energy-arc", title: "The energy arc",
-                body: "The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Smart Order aims for it.",
+                body: "The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Pick it in the ⋯ menu above the queue; Smart Order aims for it.",
                 anchor: .smartOrder,
+                setup: [.setCrateOpen(true)],
                 demo: [
                     .spotlight(.smartOrder),
                     .caption("Steady, Build, or Peak then cool"),
@@ -737,19 +926,33 @@ extension TutorialCatalog {
                 id: "pin", title: "Pin a song",
                 body: "Press the pin on a song to hold its slot. Smart Order moves the other songs around it and never moves a pinned one.",
                 anchor: .queueList,
+                setup: [.setCrateOpen(true)],
                 demo: [
                     .spotlight(.queueList),
                     .caption("A pinned song keeps its place"),
                     .wait(seconds: 4),
                 ]),
             TutorialStep(
-                id: "tidy-history", title: "Remove Played and History",
-                body: "Remove Played clears songs that already played from the list. They stay in History, so you can load them again.",
-                anchor: .queueList,
-                setup: [.setCrateOpen(true), .selectCrateTab(.queue)],
+                id: "when-it-ends", title: "When the queue ends",
+                body: "The line under the queue says what happens when it runs out. Keep going adds songs like the ones that played; click it to stop instead. The AI DJ setup holds the same choice.",
+                anchor: .crateWhenQueueEnds,
+                setup: [.setCrateOpen(true)],
                 demo: [
-                    .spotlight(.queueList),
-                    .caption("Remove Played tidies the set list"),
+                    .spotlight(.crateWhenQueueEnds),
+                    .caption("Keep going: more songs in the same style"),
+                    .wait(seconds: 4),
+                    .caption("Click it to stop at the end instead"),
+                    .wait(seconds: 3),
+                ],
+                goal: TutorialGoal(.keepPlayingChanged, instruction: "Click the When it ends line")),
+            TutorialStep(
+                id: "tidy-history", title: "Remove Played and History",
+                body: "The ⋯ menu above the queue has Remove Played, which clears songs that already played. They stay in History, one click away in the sources list.",
+                anchor: .smartOrder,
+                setup: [.setCrateOpen(true)],
+                demo: [
+                    .spotlight(.smartOrder),
+                    .caption("Remove Played tidies the queue"),
                     .wait(seconds: 3),
                     .selectCrateTab(.history),
                     .spotlight(.historyList),
@@ -757,7 +960,7 @@ extension TutorialCatalog {
                     .wait(seconds: 4),
                     .selectCrateTab(.queue),
                     .spotlight(.queueList),
-                    .caption("Back to the set list"),
+                    .caption("Back to the queue"),
                     .wait(seconds: 1.5),
                 ]),
         ])
@@ -780,7 +983,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "routing", title: "Outputs and routing",
-                body: "Audio routing picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones.",
+                body: "Routing, in the ⋯ menu, picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones.",
                 anchor: .routingButton,
                 demo: [
                     .spotlight(.routingButton),
@@ -798,7 +1001,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "midi", title: "MIDI controllers",
-                body: "A MIDI controller is a hardware box of knobs and buttons. Open Audio routing, click a control in the MIDI list, then move the knob on your controller to link them.",
+                body: "A MIDI controller is a hardware box of knobs and buttons. Open Audio routing from the ⋯ menu, click a control in the MIDI list, then move the knob on your controller to link them.",
                 anchor: .routingButton,
                 demo: [
                     .spotlight(.routingButton),

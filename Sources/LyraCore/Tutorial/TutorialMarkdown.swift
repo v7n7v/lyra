@@ -21,7 +21,7 @@ public enum TutorialMarkdown {
 
         let sections: [(title: String, intro: String, console: TutorialConsole)] = [
             ("Both consoles", "These lessons work the same on Lite and Advanced.", .both),
-            ("Lite console", "The simple console: two songs, a crossfader and Autopilot.", .lite),
+            ("Lite console", "The simple console: two songs, a crossfader and the AI DJ.", .lite),
             ("Advanced console", "The full DJ console: decks, mixer, effects and more.", .advanced),
         ]
         for section in sections {

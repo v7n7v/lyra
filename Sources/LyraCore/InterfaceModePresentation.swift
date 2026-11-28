@@ -1,6 +1,7 @@
 import Foundation
 
-/// Pure presentation rules for the Lite and Advanced consoles (M2). Kept in LyraCore so the mapping
+/// Pure presentation rules for the Lite and Advanced consoles (M2). The Lite crate's layout rules are in
+/// `InterfaceModePresentation+LiteCrate.swift`. Kept in LyraCore so the mapping
 /// between what the Lite console shows and what the engine stores is unit-testable.
 
 /// The four transition-style words the Lite console shows, and how they map onto the stored
@@ -115,7 +116,7 @@ public enum InterfaceModePresentation {
         }
     }
 
-    /// The Lite defaults: Autopilot style Auto, never-dry queue and silence trim on.
+    /// The Lite defaults: AI DJ style Auto, "when the queue ends: keep going" and silence trim on.
     /// Applied once, when the user picks Lite at first launch.
     public static func applyLiteDefaults(to autopilot: inout AutopilotSettings) {
         autopilot.style = .smart
@@ -138,7 +139,7 @@ public enum InterfaceModePresentation {
     }
 }
 
-/// The plain-language status line on the Lite Autopilot panel, built from the controller's phase.
+/// The plain-language status line on the Lite AI DJ panel, built from the Autopilot controller's phase (the AI DJ's hands).
 public struct LiteAutopilotReadout: Equatable, Sendable {
     public var title: String
     public var detail: String?
@@ -162,13 +163,13 @@ public struct LiteAutopilotReadout: Equatable, Sendable {
 
     public static func make(enabled: Bool, phase: AutopilotPhase, summary: String?) -> LiteAutopilotReadout {
         guard enabled else {
-            return LiteAutopilotReadout(title: "AUTOPILOT OFF", detail: "Press Start and Lyra mixes your queue")
+            return LiteAutopilotReadout(title: "AI DJ OFF", detail: "Press the AI DJ key and Lyra mixes your queue")
         }
         switch phase {
         case .off:
             return LiteAutopilotReadout(title: "STARTING", detail: nil)
         case .waitingForTracks:
-            return LiteAutopilotReadout(title: "WAITING FOR TRACKS", detail: "Add songs from the Library")
+            return LiteAutopilotReadout(title: "WAITING FOR TRACKS", detail: "Add songs from the crate")
         case .playing(let secondsToMix):
             if let secondsToMix {
                 return LiteAutopilotReadout(title: "NEXT MIX IN \(clock(secondsToMix))", detail: summary)
