@@ -302,6 +302,9 @@ public struct HardwareSegmented<Value: Hashable>: View {
 public extension View {
     /// Anodized aluminium console panel (opaque: no backdrop blur, so moving
     /// content beneath or inside never forces the compositor to re-blur).
+    ///
+    /// - Parameter glowIntensity: ignored. Panels never glow (the light rule: light comes only from LEDs and
+    ///   stays inside them). The parameter stays so the existing call sites keep compiling.
     func hardwarePanel(
         tint: Color? = nil,
         cornerRadius: CGFloat = 22,
@@ -375,7 +378,7 @@ public extension View {
     }
 }
 
-/// The Lyra mark: a black record inside a blue → violet → amber light ring,
+/// The Lyra mark: a black record inside a blue → violet → amber ring (flat paint, no glow),
 /// with three lyre strings (which double as level bars) on the label.
 public struct LyraMark: View {
     public var size: CGFloat
@@ -400,7 +403,6 @@ public struct LyraMark: View {
                 .trim(from: 0, to: 300.0 / 360.0)
                 .stroke(Self.ring, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(-66))
-                .shadow(color: Color(red: 0.45, green: 0.5, blue: 1.0).opacity(0.7), radius: size * 0.08)
             Circle()
                 .fill(Color(red: 0.03, green: 0.032, blue: 0.04))
                 .overlay { Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6) }

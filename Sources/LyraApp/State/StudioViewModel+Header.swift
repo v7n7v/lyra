@@ -16,6 +16,8 @@ public final class HeaderStatusModel: ObservableObject {
     @Published public internal(set) var messageUntil: Date?
     /// True while the Compact layout is on because the window is short (the ⋯ menu says so).
     @Published public internal(set) var isCompactAutomatic = false
+    /// The one-time tip after the AI DJ merge while it is on screen (a small popover under the strip), else nil.
+    @Published public internal(set) var updateTip: String?
 
     var autoCompact = AutoCompactPolicy()
     var windowHeight: Double = 0
@@ -80,6 +82,25 @@ extension StudioViewModel {
     /// Starts following `statusMessage` for the centre strip. Called once from the app's root (`LyraStudioApp`).
     public func startHeaderStatus() {
         headerStatus.follow($statusMessage, initial: statusMessage)
+        // A moment after launch, once the window has settled: the one-time tip for users upgrading past the merge.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            self?.showMergeTipIfDue()
+        }
+    }
+
+    /// Shows the one-time tip after the AI DJ merge when it is owed (`AIDJMergeTip`): only for a settings file from
+    /// before the merge, never on a fresh install, and only once (it is marked shown and saved as it appears).
+    func showMergeTipIfDue() {
+        guard AIDJMergeTip.isDue(settings, needsInterfaceModeChoice: needsInterfaceModeChoice) else { return }
+        var tip: String?
+        updateSettings { tip = AIDJMergeTip.take(from: &$0, needsInterfaceModeChoice: false) }
+        headerStatus.updateTip = tip
+    }
+
+    /// Closes the tip ("Got it", or a click anywhere else).
+    func dismissMergeTip() {
+        headerStatus.updateTip = nil
     }
 
     /// The centre strip: `A <title> ▸ <title> B`, the mix progress, or a short message.

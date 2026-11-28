@@ -352,6 +352,8 @@ public final class StudioViewModel: ObservableObject {
         #if DEBUG || LYRA_DEV_HOOKS
         // Debug-only test hooks (compiled out of release builds):
         //   LYRA_AUTOLOAD_A / LYRA_AUTOLOAD_B=<audio file>  load + play a local file
+        //   LYRA_QA_LOAD_PAUSED=1                                the autoloads load paused (silent screenshots
+        //                                                        of loaded decks); LYRA_AUTOPLAY still presses play
         //   LYRA_AUTOPLAY=1                                      press play on loaded decks
         let env = ProcessInfo.processInfo.environment
         let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
@@ -493,10 +495,11 @@ public final class StudioViewModel: ObservableObject {
             }
         }
         if !autoloads.isEmpty {
+            let autoloadPlays = env["LYRA_QA_LOAD_PAUSED"] == nil
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(4))
                 for (deck, path) in autoloads {
-                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: true)
+                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: autoloadPlays)
                 }
             }
         }

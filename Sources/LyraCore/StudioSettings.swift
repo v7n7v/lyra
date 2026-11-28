@@ -52,6 +52,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var tutorialVoice: TutorialVoice
     /// Waveform style, default zoom, bar numbers and the mix window (overhaul C7). Older files decode to RGB.
     public var waveform: WaveformDisplaySettings
+    /// True once the one-time tip about the merged AI DJ (`AIDJMergeTip`) has been shown, or when there is nothing to
+    /// tell: settings built fresh (a new install) and files written by the merged build start true. Only a file
+    /// from before the merge (no AI DJ setup version, or no AI DJ block at all) decodes to false.
+    public var mergeTipShown: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -75,7 +79,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         syncMode: SyncMode = .auto,
         aiDJ: AIDJSettings = AIDJSettings(),
         tutorialVoice: TutorialVoice = .female,
-        waveform: WaveformDisplaySettings = WaveformDisplaySettings()
+        waveform: WaveformDisplaySettings = WaveformDisplaySettings(),
+        mergeTipShown: Bool = true
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -95,6 +100,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.aiDJ = aiDJ
         self.tutorialVoice = tutorialVoice
         self.waveform = waveform
+        self.mergeTipShown = mergeTipShown
     }
 
     public init(from decoder: Decoder) throws {
@@ -122,6 +128,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let aiDJ = (try? c.decodeIfPresent(AIDJSettings.self, forKey: .aiDJ)) ?? AIDJSettings()
         let voiceName = (try? c.decodeIfPresent(String.self, forKey: .tutorialVoice)) ?? nil
         let waveform = (try? c.decodeIfPresent(WaveformDisplaySettings.self, forKey: .waveform)) ?? WaveformDisplaySettings()
+        // Read before the migration below stamps the version: a file older than the merge still owes its user the tip.
+        let fileSetupVersion = c.contains(.aiDJ) ? aiDJ.setupVersion : 0
+        let tipShown = (try? c.decodeIfPresent(Bool.self, forKey: .mergeTipShown)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -141,7 +150,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto,
             aiDJ: aiDJ,
             tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female,
-            waveform: waveform
+            waveform: waveform,
+            mergeTipShown: tipShown ?? (fileSetupVersion >= AIDJSetupMigration.currentVersion)
         )
         // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
         // every way of decoding a settings file gives the migrated value.

@@ -175,6 +175,13 @@ struct HeaderStatusStripView: View {
         .accessibilityLabel("Now mixing")
         .accessibilityValue(strip.spokenSummary)
         .tutorialAnchor(.headerStatusStrip)
+        // The one-time tip after the AI DJ merge: too long for the one-line strip, so a small flat popover under it.
+        .popover(isPresented: Binding(
+            get: { status.updateTip != nil },
+            set: { if !$0 { viewModel.dismissMergeTip() } }
+        ), arrowEdge: .bottom) {
+            HeaderUpdateTipView(text: status.updateTip ?? "", dismiss: { viewModel.dismissMergeTip() })
+        }
     }
 
     private func titles(_ strip: HeaderStatusStrip, theme: StudioColorTheme) -> some View {
@@ -216,6 +223,30 @@ struct HeaderStatusStripView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
+    }
+}
+
+/// The one-time update tip: plain text and one button. Flat, no glow.
+private struct HeaderUpdateTipView: View {
+    var text: String
+    var dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What moved")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.system(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Got it", action: dismiss)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14)
+        .frame(width: 300)
     }
 }
 
@@ -417,18 +448,20 @@ struct HeaderMenuButton: View {
         }
     }
 
+    /// The rows show their shortcut (⌘1, ⌘2, ⌘,) as a hint in the title but register no key equivalent: the
+    /// main menu (`LyraStudioApp`) owns those keys, so each runs exactly once and obeys the main menu's
+    /// first-launch lock (a second copy here would let ⌘1 skip the Lite / Advanced choice and its Lite defaults).
     @ViewBuilder
     private func row(_ entry: HeaderMenuEntry) -> some View {
+        let locked = viewModel.needsInterfaceModeChoice
         switch entry.item {
-        case .viewLite:
-            checked(entry, shortcut: "1")
-        case .viewAdvanced:
-            checked(entry, shortcut: "2")
+        case .viewLite, .viewAdvanced:
+            checked(entry)
+                .disabled(locked)
         case .compact:
-            checked(entry, shortcut: nil)
+            checked(entry)
         case .settings:
-            Button(entry.title) { viewModel.performHeaderMenu(entry.item) }
-                .keyboardShortcut(",", modifiers: [.command])
+            Button(Self.title(entry)) { viewModel.performHeaderMenu(entry.item) }
         case .routing:
             Button(entry.title) {
                 // Let the menu finish closing, then open the routing popover on the same button.
@@ -436,20 +469,25 @@ struct HeaderMenuButton: View {
             }
         case .learn:
             Button(entry.title) { viewModel.performHeaderMenu(entry.item) }
+                .disabled(locked)
         }
     }
 
-    @ViewBuilder
-    private func checked(_ entry: HeaderMenuEntry, shortcut: KeyEquivalent?) -> some View {
-        let toggle = Toggle(entry.title, isOn: Binding(
+    private func checked(_ entry: HeaderMenuEntry) -> some View {
+        Toggle(Self.title(entry), isOn: Binding(
             get: { entry.isChecked },
-            set: { _ in viewModel.performHeaderMenu(entry.item) }
+            set: { _ in
+                // The first-launch choice sets the mode itself (with the Lite defaults); never bypass it.
+                if entry.item == .viewLite || entry.item == .viewAdvanced, viewModel.needsInterfaceModeChoice { return }
+                viewModel.performHeaderMenu(entry.item)
+            }
         ))
-        if let shortcut {
-            toggle.keyboardShortcut(shortcut, modifiers: [.command])
-        } else {
-            toggle
-        }
+    }
+
+    /// The row title with its shortcut hint ("Lite   ⌘1"), text only.
+    static func title(_ entry: HeaderMenuEntry) -> String {
+        guard let shortcut = entry.shortcut, !shortcut.isEmpty else { return entry.title }
+        return "\(entry.title)   \(shortcut)"
     }
 }
 
