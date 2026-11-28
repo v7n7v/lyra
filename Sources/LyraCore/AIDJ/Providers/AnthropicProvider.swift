@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // B1: Anthropic Messages API with a forced tool call, so the reply is always a JSON object matching the schema.
 

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// YouTube Data API v3: view and like counts (`videos.list`, 1 quota unit per call for up to 50 videos)
 /// and the fallback song search (`search.list`, 100 units). Requests and parsing only; the caller sends

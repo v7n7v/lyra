@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// The network seam for the popularity sources and the resolver's API fallback. Tests inject a fake,
 /// so nothing in the test suite ever touches the network.
@@ -71,6 +74,20 @@ enum PopularityURL {
     }
 
     /// Non-negative integer from a JSON string or number; nil for anything else.
+#if os(Windows)
+    static func integer(_ any: Any?) -> Int64? {
+        if let s = any as? String {
+            guard s.utf8.count <= 20, !s.isEmpty, s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let v = Int64(s) else { return nil }
+            return v
+        }
+        if let n = any as? NSNumber, !n.lyraIsBoolean {
+            let d = n.doubleValue
+            guard d.isFinite, d >= 0, d < 1e15 else { return nil }
+            return Int64(d)
+        }
+        return nil
+    }
+#else
     static func integer(_ any: Any?) -> Int64? {
         if let s = any as? String {
             guard s.utf8.count <= 20, !s.isEmpty, s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let v = Int64(s) else { return nil }
@@ -83,4 +100,5 @@ enum PopularityURL {
         }
         return nil
     }
+#endif
 }

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // B1: every provider that speaks the OpenAI Chat Completions format (OpenRouter, OpenAI, Gemini's OpenAI endpoint,
 // Groq, DeepSeek, Ollama, LM Studio, custom). Strongest JSON mode first, then step down when the server refuses.

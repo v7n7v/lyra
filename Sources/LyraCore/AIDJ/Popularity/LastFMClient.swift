@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Last.fm API 2.0 (free key, non-commercial use). Requests and parsing only; the key appears only in
 /// the request URL. Callers keep to 4 requests per second (`RequestRateLimiter`).

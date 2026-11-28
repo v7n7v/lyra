@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // B1: picks the provider for a config. A hosted kind without a key gets `UnconfiguredAIProvider`.
 
