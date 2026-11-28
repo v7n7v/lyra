@@ -51,13 +51,16 @@ public struct MainConsoleView: View {
                     }
                     .layoutPriority(1)
 
+                    // The AI DJ Live Strip (only while a set is active) takes its height from the crate's flexible
+                    // space: collapsed, from the gap above the dock; open, from the crate itself (AIDJStripDock).
                     if !viewModel.isLibraryExpanded {
-                        Spacer(minLength: 8)
+                        AIDJCollapsedStripSlot(session: viewModel.aiDJSession)
                     }
 
-                    LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
-                        .frame(maxWidth: .infinity, maxHeight: viewModel.isLibraryExpanded ? .infinity : 54)
-                        .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
+                    AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: viewModel.isLibraryExpanded) {
+                        LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
+                    }
+                    .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
                 }
                 .padding(.top, 26)
                 .padding(.horizontal, 14)

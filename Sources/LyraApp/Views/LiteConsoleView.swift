@@ -63,7 +63,7 @@ public struct LiteConsoleView: View {
                     )
                     .layoutPriority(1)
 
-                    LiteUpNextStrip(viewModel: viewModel)
+                    LiteUpNextSlot(viewModel: viewModel)
                         .frame(height: Self.stripHeight)
                         .layoutPriority(1)
                         .tutorialAnchor(.liteUpNext)
@@ -733,6 +733,30 @@ private struct LiteAutopilotReadoutView: View {
 }
 
 // MARK: - Up next strip
+
+/// The Up Next slot below the decks: the AI DJ Live Strip while a set is active (the same 92 pt), otherwise the
+/// queue strip. It observes the session itself, so only this slot re-renders when the set changes.
+@MainActor
+private struct LiteUpNextSlot: View {
+    @ObservedObject var viewModel: StudioViewModel
+    @ObservedObject private var session: AIDJSessionController
+
+    init(viewModel: StudioViewModel) {
+        self.viewModel = viewModel
+        self._session = ObservedObject(wrappedValue: viewModel.aiDJSession)
+    }
+
+    var body: some View {
+        if session.isActive {
+            AIDJLiveStrip(session: session, style: .stacked)
+                .frame(maxWidth: .infinity)
+                .frame(height: 92)
+                .hardwarePanel(tint: nil, cornerRadius: 22)
+        } else {
+            LiteUpNextStrip(viewModel: viewModel)
+        }
+    }
+}
 
 /// The queue as a horizontal strip of tiles. Reorder, pinning and Smart Order stay in the Library's
 /// Queue tab ("Manage").
