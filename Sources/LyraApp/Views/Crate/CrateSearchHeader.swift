@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import LyraCore
 import LyraDSP
 
@@ -72,6 +73,9 @@ struct CrateSearchField: View {
 @MainActor
 enum CrateSearchFocus {
     static var isFocused = false
+    /// A crate name field in the sidebar (rename / new crate) is open: Esc cancels it instead of collapsing the crate.
+    static var isNaming = false
+    static let cancelNamingRequests = PassthroughSubject<Void, Never>()
 }
 
 // MARK: - Header
@@ -283,7 +287,7 @@ struct CrateSearchHeader: View {
             }
             .disabled(layout.isForcedFull)
             FlatIconButton(symbol: "chevron.down", help: "Collapse the crate (Esc)") {
-                withoutCrateAnimation { viewModel.collapseCrate() }
+                withCrateRegionSwap { viewModel.collapseCrate() }
             }
         }
     }

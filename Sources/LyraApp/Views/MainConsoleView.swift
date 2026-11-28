@@ -55,6 +55,8 @@ public struct MainConsoleView: View {
                             layout: Self.stageLayout(layout.stage)
                         )
                         .layoutPriority(2)
+                        // The stage's height change is a cut, never an animated relayout.
+                        .transaction { $0.animation = nil }
                     }
 
                     // Every branch fills this region, so a change of height swaps views (opacity and a small scale on
@@ -70,8 +72,11 @@ public struct MainConsoleView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    // Only the insert / remove transitions animate (render-server opacity and scale). The animation sits
+                    // inside the frame and the nil transaction outside it, so the frame itself is never animated.
                     .animation(.easeInOut(duration: 0.22), value: layout.showsDecks)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transaction { $0.animation = nil }
                 }
                 .padding(.top, 26)
                 .padding(.horizontal, 14)
@@ -87,6 +92,10 @@ public struct MainConsoleView: View {
         .tutorialOverlay(viewModel: viewModel)
         .onAppear(perform: applyLaunchState)
         // A write to the old tab from outside (the menu's Show Queue, a lesson, adding a service) moves the crate.
+        // The menu's "Hide Library" only writes `isLibraryExpanded`: in Full that has to collapse the crate too.
+        .onChange(of: viewModel.isLibraryExpanded) { _, expanded in
+            if !expanded, viewModel.showFullLibrarySheet { withCrateRegionSwap { viewModel.collapseCrate() } }
+        }
         .onReceive(viewModel.crateTabChanges) { viewModel.crateShellFollowsLibraryTab($0) }
         // The "YouTube Music Sign-In Studio" menu command opens the full crate on the site it names.
         .onChange(of: viewModel.showFullLibrarySheet) { _, isFull in

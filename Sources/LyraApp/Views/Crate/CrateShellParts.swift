@@ -30,6 +30,7 @@ struct CrateCollapsedStrip: View {
         self.queue = viewModel.queue
         self.aiDJ = viewModel.aiDJMerge
         self.library = viewModel.trackLibrary
+        self._libraryCount = State(initialValue: viewModel.localLibraryFiles.count)
     }
 
     var body: some View {
@@ -94,12 +95,12 @@ struct CrateCollapsedStrip: View {
         .tutorialAnchor(.crate)
         .tutorialAnchor(.crateCollapsedStrip)
         .onReceive(viewModel.crateFitInputs) { _ in fitTick &+= 1 }
-        .onReceive(viewModel.$localLibraryFiles.map(\.count).removeDuplicates()) { libraryCount = $0 }
+        .onReceive(viewModel.crateShell.libraryCountChanges(for: viewModel)) { libraryCount = $0 }
         .onReceive(viewModel.crateQueueChanges) { _ in fitTick &+= 1 }
     }
 
     private func open(_ source: CrateSource?) {
-        withoutCrateAnimation {
+        withCrateRegionSwap {
             if let source { viewModel.selectCrateSource(source) } else { viewModel.crateBrowseState = .browse }
         }
     }
@@ -193,7 +194,7 @@ struct CrateSourcesSidebar: View {
             .padding(.trailing, 8)
         }
         .tutorialAnchor(.crateSources)
-        .onReceive(viewModel.$settings.map(\.enabledServices).removeDuplicates()) { services = $0 }
+        .onReceive(viewModel.crateShell.enabledServicesChanges(for: viewModel)) { services = $0 }
         .tutorialAnchor(.crateTabs)
         .confirmationDialog("Delete this crate?", isPresented: Binding(
             get: { crateToDelete != nil }, set: { if !$0 { crateToDelete = nil } }), presenting: crateToDelete) { crate in
@@ -279,7 +280,13 @@ struct CrateSourcesSidebar: View {
         .padding(.horizontal, 8)
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(CrateStyle.fieldFill))
-        .onAppear { nameFocused = true }
+        .onAppear {
+            nameFocused = true
+            CrateSearchFocus.isNaming = true
+        }
+        .onDisappear { CrateSearchFocus.isNaming = false }
+        // Esc (a hidden key equivalent fires before the field's own handler) asks the field to cancel, not the crate.
+        .onReceive(CrateSearchFocus.cancelNamingRequests) { cancelNaming() }
         // Clicking elsewhere keeps what was typed (the commits ignore a second call).
         .onChange(of: nameFocused) { _, focused in if !focused { onSubmit() } }
     }

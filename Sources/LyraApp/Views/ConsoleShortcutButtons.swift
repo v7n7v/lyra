@@ -77,7 +77,7 @@ struct ConsoleShortcutButtons: View {
                         }
                     } else {
                         // Advanced: ⌘L opens the crate (Browse) or collapses it from any height, never animating layout.
-                        withoutCrateAnimation {
+                        withCrateRegionSwap {
                             viewModel.crateBrowseState = viewModel.crateBrowseState == .collapsed ? .browse : .collapsed
                         }
                     }
@@ -87,12 +87,12 @@ struct ConsoleShortcutButtons: View {
                 if !blocksTransportInFull {
                     Button("") {
                         guard viewModel.isActionAllowed(.library) else { return }
-                        withoutCrateAnimation { viewModel.openCrateSearch() }
+                        withCrateRegionSwap { viewModel.openCrateSearch() }
                     }
                     .keyboardShortcut("k", modifiers: [.command])
                     Button("") {
                         guard viewModel.isActionAllowed(.library) else { return }
-                        withoutCrateAnimation { viewModel.openCrateSearch() }
+                        withCrateRegionSwap { viewModel.openCrateSearch() }
                     }
                     .keyboardShortcut("f", modifiers: [.command])
                 }
@@ -122,12 +122,15 @@ struct ConsoleShortcutButtons: View {
                                 viewModel.showFullLibrarySheet = false
                             }
                         }
+                    } else if CrateSearchFocus.isNaming {
+                        // A crate name is being typed in the sidebar: Esc cancels that, not the crate.
+                        CrateSearchFocus.cancelNamingRequests.send()
                     } else if CrateSearchFocus.isFocused, !viewModel.crateShell.searchText.isEmpty {
                         // The search field has the keyboard and text in it: Esc clears the search first.
                         viewModel.crateShell.searchText = ""
                     } else if viewModel.crateBrowseState != .collapsed, !Self.isWebViewFocused {
                         // Advanced: Esc collapses the crate (a streaming page that has the keyboard keeps its own Esc).
-                        withoutCrateAnimation { viewModel.collapseCrate() }
+                        withCrateRegionSwap { viewModel.collapseCrate() }
                     }
                 }
                 .keyboardShortcut(.escape, modifiers: [])

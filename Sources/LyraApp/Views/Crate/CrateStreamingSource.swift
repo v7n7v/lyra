@@ -116,6 +116,9 @@ struct CrateStreamingSource: View {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: Self.paneMigrationKey) else { return }
         defaults.set(true, forKey: Self.paneMigrationKey)
+        // The new one-pane default only applies when the layout was never saved: a stored layout is the user's own
+        // choice (and the Lite drawer shares it), so it is left alone.
+        guard crates.layouts.stored[CrateLayoutStore.sharedKey] == nil else { return }
         crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) { $0.settingMode(.leftOnly) }
     }
 

@@ -13,13 +13,24 @@ import LyraDSP
 // the menu commands and the lessons write them directly, so they keep working. The state the console SHOWS is
 // `CrateBrowseRules.effectiveState` (Browse becomes Full on a short window); the request itself is never rewritten.
 
-/// Runs `body` with animations off. Every crate height change and the Up next fold / unfold go through this: the
-/// song table (an NSTableView) and the stage below must never be laid out frame by frame; motion lives only in the
-/// opacity / scale transitions of the swapped regions (render-server layer properties).
+/// Runs `body` with animations off (`disablesAnimations`: nothing below animates, not even the transitions). Used for
+/// the changes that must be a clean cut: Browse <-> Full and the Up next fold / unfold. The song table (an
+/// NSTableView) and the stage below must never be laid out frame by frame.
 @MainActor
 func withoutCrateAnimation(_ body: () -> Void) {
     var transaction = Transaction()
     transaction.disablesAnimations = true
+    withTransaction(transaction, body)
+}
+
+/// Runs `body` for the collapsed <-> open swap (opening, closing, Cmd+L / Cmd+K / Cmd+F, Esc, the chevrons). The
+/// transaction carries NO animation but does not set `disablesAnimations`, so the region swap in MainConsoleView still
+/// animates its own insert / remove transitions (opacity and a small scale: layer transforms on the render server, no
+/// relayout), while nothing laid out (the stage height, the region frame, the table) is animated frame by frame.
+@MainActor
+func withCrateRegionSwap(_ body: () -> Void) {
+    var transaction = Transaction()
+    transaction.animation = nil
     withTransaction(transaction, body)
 }
 
@@ -57,6 +68,8 @@ public final class CrateShellModel: ObservableObject {
     private var cachedSettingsChanges: AnyPublisher<Void, Never>?
     private var cachedThemeChanges: AnyPublisher<Void, Never>?
     private var cachedQueueChanges: AnyPublisher<Void, Never>?
+    private var cachedLibraryCount: AnyPublisher<Int, Never>?
+    private var cachedEnabledServices: AnyPublisher<[StreamingService], Never>?
 
     /// Shared change publishers for views that re-read on a change (`onReceive` in a view body must not build a new
     /// publisher on every redraw; the console redraws at the deck publish rate). Each drops the replayed first value.
@@ -86,6 +99,22 @@ public final class CrateShellModel: ObservableObject {
         let shared = viewModel.queue.$items.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
         cachedQueueChanges = shared
         return shared
+    }
+
+    /// The local library's song count (replays the current value to a new subscriber, then only changes).
+    func libraryCountChanges(for viewModel: StudioViewModel) -> AnyPublisher<Int, Never> {
+        if let cachedLibraryCount { return cachedLibraryCount }
+        let publisher = viewModel.$localLibraryFiles.map(\.count).removeDuplicates().eraseToAnyPublisher()
+        cachedLibraryCount = publisher
+        return publisher
+    }
+
+    /// The enabled streaming services (replays the current value, then only changes).
+    func enabledServicesChanges(for viewModel: StudioViewModel) -> AnyPublisher<[StreamingService], Never> {
+        if let cachedEnabledServices { return cachedEnabledServices }
+        let publisher = viewModel.$settings.map(\.enabledServices).removeDuplicates().eraseToAnyPublisher()
+        cachedEnabledServices = publisher
+        return publisher
     }
 
     /// The shared "fit inputs changed" publisher (see `StudioViewModel.crateFitInputs`).
@@ -180,11 +209,15 @@ extension StudioViewModel {
         if Self.libraryTab(for: crateShell.source) != tab { crateShell.select(wanted) }
     }
 
-    /// Opens or changes the crate's height with no animation (a switch between Browse and Full must not resize the
-    /// table frame by frame).
+    /// Opens or changes the crate's height. A switch between Browse and Full is a plain cut (the table must not resize
+    /// frame by frame); opening from or closing to the collapsed strip keeps the fold's own transition.
     func setCrateHeight(_ state: CrateBrowseState) {
         if state == .full { crateShell.fullRequestedFromShell = true }
-        withoutCrateAnimation { crateBrowseState = state }
+        if crateBrowseState == .collapsed || state == .collapsed {
+            withCrateRegionSwap { crateBrowseState = state }
+        } else {
+            withoutCrateAnimation { crateBrowseState = state }
+        }
     }
 
     /// The deck a song loaded from the crate lands on: the one that is not playing (never the live deck), the empty
