@@ -115,7 +115,9 @@ public final class SharedYTMusicWebStore: ObservableObject {
             }
             ytmusic-responsive-list-item-renderer:hover .gd-hover-actions,
             ytmusic-list-item-renderer:hover .gd-hover-actions,
-            ytmusic-two-row-item-renderer:hover .gd-hover-actions {
+            ytmusic-two-row-item-renderer:hover .gd-hover-actions,
+            ytmusic-player-bar:hover .gd-hover-actions,
+            ytmusic-player-bar .gd-hover-actions {
               opacity: 1;
               pointer-events: auto;
             }
@@ -203,7 +205,9 @@ public final class SharedYTMusicWebStore: ObservableObject {
           `;
           (document.head || document.documentElement).appendChild(style);
 
-          const ROW_SELECTOR = 'ytmusic-responsive-list-item-renderer, ytmusic-list-item-renderer, ytmusic-two-row-item-renderer';
+          \(ServicePageScripts.crateAudibleJS)
+
+          const ROW_SELECTOR = 'ytmusic-responsive-list-item-renderer, ytmusic-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-player-bar';
 
           function videoIDFrom(root){
             if (!root) return null;

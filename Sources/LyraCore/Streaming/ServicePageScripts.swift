@@ -41,25 +41,70 @@ public enum ServicePageScripts {
 
     // MARK: Crate player-bar hiding (crate web views only)
 
-    /// The crate (Library) web views are for browsing: they never play audio (the LyraAgent deck helpers
-    /// do), so the services' own bottom player bars only cost a laptop screen 60-110 pt of rows. These
-    /// rules are CSS only, scoped, and harmless when a selector stops matching; nothing is removed from
-    /// the DOM and no browse, search, sign-in or consent control is hidden. They are injected only by the
-    /// crate's page scripts (YouTube Music: LibraryDrawerView, Spotify / Apple Music: `libraryScript`),
-    /// never by the deck helpers or the AI DJ's hidden search page. Each block carries `crateHideMarker`
-    /// so tests can tell the crate scripts from the others.
+    /// The crate (Library) web views are for browsing, but they can still play a preview when the DJ clicks a
+    /// row or a play button in the page (the YouTube Music crate allows media without a gesture; a Spotify /
+    /// Apple Music play can be audible too). The services' own bottom player bars cost a laptop screen
+    /// 60-110 pt of rows, so they are hidden ONLY WHILE THE CRATE PAGE IS SILENT: every rule below is scoped
+    /// under `crateSilentSelector` (`html:not(.lyra-crate-audible)`), and `crateAudibleJS` toggles that class
+    /// on `<html>` while any media element is playing, so a preview always has its bar (pause button,
+    /// YouTube Music's Deck 1 / Deck 2 pills) back on screen. The rules are CSS only, scoped, and harmless
+    /// when a selector stops matching; nothing is removed from the DOM and no browse, search, sign-in or
+    /// consent control is hidden. They are injected only by the crate's page scripts (YouTube Music:
+    /// LibraryDrawerView, Spotify / Apple Music: `libraryScript`), never by the deck helpers or the AI DJ's
+    /// hidden search page. Each block carries `crateHideMarker` so tests can tell the crate scripts from
+    /// the others.
     public static let crateHideMarker = "lyra-crate-hide-player-bar"
+
+    /// Class set on `<html>` while a crate page is playing audio or video.
+    public static let crateAudibleClass = "lyra-crate-audible"
+
+    /// Prefix of every hide rule: only while the page is silent.
+    public static let crateSilentSelector = "html:not(.\(crateAudibleClass))"
+
+    /// Crate page script snippet (no template literals, no backslashes: it is spliced into both a Swift
+    /// string and a raw string). Capture-phase listeners on `document` track which media elements are
+    /// playing; media events do not bubble but do reach a capture listener on `document`. Event driven, no
+    /// timers.
+    public static let crateAudibleJS = """
+        /* \(crateHideMarker) audible tracker */
+        {
+          const AUDIBLE_CLASS = '\(crateAudibleClass)';
+          const playing = new Set();
+          const sync = () => {
+            try {
+              for (const m of Array.from(playing)) {
+                if (!m.isConnected || m.paused || m.ended) playing.delete(m);
+              }
+              document.documentElement.classList.toggle(AUDIBLE_CLASS, playing.size > 0);
+            } catch (e) {}
+          };
+          const onEvent = (e) => {
+            try {
+              const t = e.target;
+              if (!t || (t.tagName !== 'AUDIO' && t.tagName !== 'VIDEO')) return;
+              if (e.type === 'playing') playing.add(t); else playing.delete(t);
+              sync();
+            } catch (err) {}
+          };
+          for (const type of ['playing', 'pause', 'ended', 'emptied']) {
+            document.addEventListener(type, onEvent, true);
+          }
+        }
+        """
 
     /// YouTube Music: hide the player bar and the background plate behind it, and zero the bar-height
     /// variable the layout uses to reserve bottom space (list padding, side-nav height).
     public static let youtubeMusicCrateHidePlayerBarCSS = """
         /* \(crateHideMarker) */
-        ytmusic-player-bar,
-        ytmusic-app-layout > [slot="player-bar"],
-        #player-bar-background {
+        \(crateSilentSelector) ytmusic-player-bar,
+        \(crateSilentSelector) ytmusic-app-layout > [slot="player-bar"],
+        \(crateSilentSelector) #player-bar-background {
           display: none !important;
         }
-        html, ytmusic-app, ytmusic-app-layout, #layout {
+        \(crateSilentSelector),
+        \(crateSilentSelector) ytmusic-app,
+        \(crateSilentSelector) ytmusic-app-layout,
+        \(crateSilentSelector) #layout {
           --ytmusic-player-bar-height: 0px !important;
         }
         """
@@ -67,8 +112,8 @@ public enum ServicePageScripts {
     /// Spotify: hide the now-playing bar. The page grid's bottom row is `auto`, so it collapses with it.
     public static let spotifyCrateHidePlayerBarCSS = """
         /* \(crateHideMarker) */
-        [data-testid="now-playing-bar"],
-        .Root__now-playing-bar {
+        \(crateSilentSelector) [data-testid="now-playing-bar"],
+        \(crateSilentSelector) .Root__now-playing-bar {
           display: none !important;
         }
         """
@@ -76,14 +121,14 @@ public enum ServicePageScripts {
     /// Apple Music: hide the player chrome (artwork, transport controls, scrubber).
     public static let appleMusicCrateHidePlayerBarCSS = """
         /* \(crateHideMarker) */
-        amp-chrome-player {
+        \(crateSilentSelector) amp-chrome-player {
           display: none !important;
         }
         """
 
     private static func assemble(config: String) -> String {
         "(() => {\n  'use strict';\n  if (window.__lyraLibraryInstalled) return;\n  window.__lyraLibraryInstalled = true;\n"
-            + config + sharedBody + "\n})();\n"
+            + config + sharedBody + "\n" + crateAudibleJS + "\n})();\n"
     }
 
     // MARK: Apple Music (music.apple.com)
