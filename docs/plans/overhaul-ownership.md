@@ -326,7 +326,7 @@ Each package creates its own new test files (listed in section 3) and may update
 |---|---|---|
 | E1 | `AIDJContinuationTests`, `AIDJSetupMigrationTests`, `AIDJGenreInferenceTests`, `AIDJSourceModeTests` | `QueueRefillTests`, `StudioSettingsAutopilotTests`, `AIDJSessionTests`, `AIDJPlannerTests`, `TransitionAdviceTests`, `AutopilotControllerTests`, `AutopilotPlannerTests`, `AIDJFakes`, `AIDJDecisionLogTests`, `AIDJGenreHarnessTests`, `GenreProfileTests`, `PopularityTests`, `AIProviderTests`, `AIDJLiveStripTests` |
 | E2 | `TrackIndexTests`, `MixFitTests`, `CrateStoreTests`, `LibraryImportAnalyzerTests`, `StreamingCrateSearchTests` | `CandidateRankerTests`, `ResolverParsingTests`, `AnalysisServiceTests` |
-| E3 | `WaveformAnalyzerTests`, `WaveformCacheTests`, `WaveformStreamLearningTests`, `WaveformAnalysisBenchmarkTests` | `LiveAnalysisTests`, `LocalLoadingAuditTests`, `DSPHygieneAuditTests`, `LyraDSPTests` |
+| E3 | `WaveformAnalyzerTests`, `WaveformCacheTests`, `WaveformStreamLearningTests`, `WaveformAnalysisBenchmarkTests`, `LiveWaveformCaptureTests`, `WaveformStreamLearningRulesTests` | `LiveAnalysisTests`, `LocalLoadingAuditTests`, `DSPHygieneAuditTests`, `LyraDSPTests` |
 | E4 | `WaveformColorTests`, `WaveformTileBenchmarkTests` | — |
 | E5 | `HardwareFeelGeometryTests` | — |
 | U1 | `MovesTargetTests`, `AIDJSetupPanelModelTests` | `CrossfadeAndMixNowTests`, `AIDJLiveStripTests` |

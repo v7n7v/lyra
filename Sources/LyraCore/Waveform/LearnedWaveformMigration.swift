@@ -2,46 +2,185 @@ import Foundation
 
 // Overhaul ownership: E3 (wave 1). Stream waveform learning and the migration from the 360-slice
 // `learnedWaveform` (waveform plan §3 "Streams"). FROZEN: `LearnedWaveformMigration.waveform(fromLegacySlices:
-// duration:)` and `WaveformStreamLearner()` with its `WaveformStreamLearning` conformance. E3 owns the bodies.
+// duration:)` and `WaveformStreamLearner()` with its `WaveformStreamLearning` conformance.
 
 public enum LearnedWaveformMigration {
     /// The legacy slice count (`CueStore` learned waveforms before the overhaul).
     public static let legacySliceCount = 360
+    /// Crest factor assumed when a band's energy has to stand in for its peak (+3 dB).
+    static let legacyPeakFactor: Float = 1.41
 
-    /// Upsamples old 360-slice learned waveforms to full resolution so nothing is lost. Placeholder: nearest
-    /// slice, the slice's band values as both peak and RMS.
+    /// Upsamples old 360-slice learned waveforms to full resolution so nothing is lost.
+    ///
+    /// Slice values were smoothed band energies, so each becomes that band's RMS (`slice.mid` is the mid band's
+    /// RMS) and its peak is estimated 3 dB above it; the slice's own `peak` is the overall peak. Between two
+    /// learned slices the values are interpolated linearly (a slice is centred on its time span), so the old
+    /// waveform does not look like 360 steps; next to a gap (a part that was never heard) the nearest slice is
+    /// used and the gap stays silent.
     public static func waveform(fromLegacySlices slices: [WaveformSlice], duration: Double) -> WaveformData {
         guard !slices.isEmpty, duration.isFinite, duration > 0 else { return .empty }
         let count = min(WaveformData.maximumColumns, Int((duration * WaveformData.columnsPerSecond).rounded(.up)))
+        guard count > 0 else { return .empty }
+        let n = slices.count
+        func learned(_ s: WaveformSlice) -> Bool { s.peak >= 0.005 || s.low > 0 || s.mid > 0 || s.high > 0 }
         var bytes = [UInt8](repeating: 0, count: count * WaveformData.bytesPerColumn)
         for i in 0..<count {
-            let s = slices[min(slices.count - 1, i * slices.count / max(count, 1))]
-            let values = [s.low, s.low, s.mid, s.mid, s.high, s.high, s.peak, s.peak]
-            for k in 0..<WaveformData.bytesPerColumn {
-                bytes[i * WaveformData.bytesPerColumn + k] = WaveformData.encode(values[k])
+            // Position in slice units, 0 at the centre of slice 0.
+            let position = (Double(i) + 0.5) / Double(count) * Double(n) - 0.5
+            let lower = min(n - 1, max(0, Int(position.rounded(.down))))
+            let upper = min(n - 1, lower + 1)
+            let nearest = min(n - 1, max(0, Int(position.rounded())))
+            let a = slices[lower], b = slices[upper]
+            let s: WaveformSlice
+            if learned(a), learned(b), lower != upper, position > 0 {
+                let t = Float(min(1, max(0, position - Double(lower))))
+                s = WaveformSlice(low: a.low + (b.low - a.low) * t, mid: a.mid + (b.mid - a.mid) * t,
+                                  high: a.high + (b.high - a.high) * t, peak: a.peak + (b.peak - a.peak) * t)
+            } else {
+                s = slices[nearest]
             }
+            guard learned(s) else { continue }
+            let low = max(0, s.low), mid = max(0, s.mid), high = max(0, s.high)
+            let peak = max(0, s.peak)
+            let rms = min(1, (low * low + mid * mid + high * high).squareRoot())
+            let o = i * WaveformData.bytesPerColumn
+            bytes[o] = WaveformData.encode(min(1, low * legacyPeakFactor))
+            bytes[o + 1] = WaveformData.encode(low)
+            bytes[o + 2] = WaveformData.encode(min(1, mid * legacyPeakFactor))
+            bytes[o + 3] = WaveformData.encode(mid)
+            bytes[o + 4] = WaveformData.encode(min(1, high * legacyPeakFactor))
+            bytes[o + 5] = WaveformData.encode(high)
+            bytes[o + 6] = WaveformData.encode(max(peak, rms))
+            bytes[o + 7] = WaveformData.encode(rms)
         }
         return WaveformData(duration: duration, bytes: bytes)
     }
+
+    /// The 360-slice summary of a full-resolution waveform, in the legacy scale (band RMS relative to the loudest
+    /// RMS in the song, overall peak as is). It keeps the old overview views and `TrackMemory.hasLearnedWaveform`
+    /// working, and costs 360 slices in the library file instead of the whole waveform.
+    public static func legacySlices(from waveform: WaveformData, count: Int = legacySliceCount) -> [WaveformSlice] {
+        guard !waveform.isEmpty, count > 0 else { return [] }
+        let columns = waveform.overview(pixels: count)
+        var maxRMS: Float = 0.0001
+        for c in columns { maxRMS = max(maxRMS, WaveformData.decode(c.rms)) }
+        return columns.map { c in
+            WaveformSlice(low: min(1, WaveformData.decode(c.lowRMS) / maxRMS),
+                          mid: min(1, WaveformData.decode(c.midRMS) / maxRMS),
+                          high: min(1, WaveformData.decode(c.highRMS) / maxRMS),
+                          peak: min(1, WaveformData.decode(c.peak)))
+        }
+    }
 }
 
-/// Collects a stream's columns while it plays. Placeholder: keeps `existing` and ignores new columns.
+/// Collects a stream's columns while it plays and merges them with what an earlier listen learned. A column
+/// that was never heard stays silent; hearing a position again replaces its column (never with silence, so a
+/// pause or a buffering gap cannot erase good data).
 @MainActor
 public final class WaveformStreamLearner: WaveformStreamLearning {
-    public private(set) var current: WaveformData?
     private var trackID: String?
+    private var bytes: [UInt8] = []
+    private var filled: [Bool] = []
+    private var duration: Double = 0
+    private var changed = false          // something was learned since `begin`
+    private var stale = true             // `cache` no longer matches `bytes`
+    private var cache: WaveformData?
 
     public init() {}
 
+    /// The track being learned (nil before `begin` and after `finish`).
+    public var activeTrackID: String? { trackID }
+
+    /// Fraction of the song heard so far, 0…1.
+    public var coverage: Double {
+        guard !filled.isEmpty else { return 0 }
+        return Double(filled.reduce(0) { $0 + ($1 ? 1 : 0) }) / Double(filled.count)
+    }
+
+    public var current: WaveformData? {
+        guard trackID != nil else { return nil }
+        if stale || cache == nil {
+            cache = WaveformData(duration: max(duration, Double(filled.count) / WaveformData.columnsPerSecond), bytes: bytes)
+            stale = false
+        }
+        return cache
+    }
+
     public func begin(trackID: String, duration: Double, existing: WaveformData?) {
         self.trackID = trackID
-        current = existing
+        self.duration = duration.isFinite ? max(0, duration) : 0
+        changed = false
+        stale = true
+        cache = nil
+        let wanted = min(WaveformData.maximumColumns, Int((self.duration * WaveformData.columnsPerSecond).rounded(.up)))
+        bytes = []
+        if let existing, !existing.isEmpty, let level = existing.levels.first {
+            if abs(level.columnsPerSecond - WaveformData.columnsPerSecond) < 0.001 {
+                bytes = level.bytes
+            } else {
+                // Another column rate: nearest column at full rate.
+                let n = Int((existing.duration * WaveformData.columnsPerSecond).rounded(.up))
+                bytes = [UInt8](repeating: 0, count: min(n, WaveformData.maximumColumns) * WaveformData.bytesPerColumn)
+                for i in 0..<(bytes.count / WaveformData.bytesPerColumn) {
+                    let src = min(level.columnCount - 1, Int(Double(i) * level.columnsPerSecond / WaveformData.columnsPerSecond))
+                    let o = src * WaveformData.bytesPerColumn
+                    for k in 0..<WaveformData.bytesPerColumn { bytes[i * WaveformData.bytesPerColumn + k] = level.bytes[o + k] }
+                }
+            }
+            self.duration = max(self.duration, existing.duration)
+        }
+        let columns = max(wanted, bytes.count / WaveformData.bytesPerColumn)
+        if bytes.count < columns * WaveformData.bytesPerColumn {
+            bytes.append(contentsOf: repeatElement(0, count: columns * WaveformData.bytesPerColumn - bytes.count))
+        }
+        filled = (0..<columns).map { index in
+            let o = index * WaveformData.bytesPerColumn
+            return bytes[o..<(o + WaveformData.bytesPerColumn)].contains { $0 != 0 }
+        }
     }
 
-    public func record(columns: [WaveformColumn], startingAt seconds: Double) {}
+    public func record(columns: [WaveformColumn], startingAt seconds: Double) {
+        guard trackID != nil, !columns.isEmpty, seconds.isFinite else { return }
+        let first = Int((seconds * WaveformData.columnsPerSecond).rounded())
+        for (k, column) in columns.enumerated() {
+            let index = first + k
+            guard index >= 0, index < WaveformData.maximumColumns else { continue }
+            if index >= filled.count {
+                // A stream longer than announced (or announced late): grow.
+                let grown = min(WaveformData.maximumColumns, max(index + 1, filled.count + filled.count / 8 + 150))
+                bytes.append(contentsOf: repeatElement(0, count: (grown - filled.count) * WaveformData.bytesPerColumn))
+                filled.append(contentsOf: repeatElement(false, count: grown - filled.count))
+            }
+            // Silence is what an unheard column already is, and it never replaces one that was heard.
+            if column == .silent { continue }
+            let incoming = column.bytes
+            let o = index * WaveformData.bytesPerColumn
+            var differs = !filled[index]
+            for b in 0..<WaveformData.bytesPerColumn where bytes[o + b] != incoming[b] {
+                bytes[o + b] = incoming[b]
+                differs = true
+            }
+            filled[index] = true
+            if differs { changed = true; stale = true }
+        }
+    }
 
     public func finish() -> WaveformData? {
-        trackID = nil
-        return nil
+        defer {
+            trackID = nil
+            bytes = []
+            filled = []
+            cache = nil
+            stale = true
+            changed = false
+        }
+        guard trackID != nil, changed, filled.contains(true) else { return nil }
+        return WaveformData(duration: max(duration, Double(filled.count) / WaveformData.columnsPerSecond), bytes: bytes)
     }
+
+    /// True when columns were learned since `begin` or the last `markPersisted()`.
+    public var hasNewColumns: Bool { changed }
+
+    /// The caller saved `current`; `hasNewColumns` is false until something new is heard. Learning goes on.
+    public func markPersisted() { changed = false }
 }
