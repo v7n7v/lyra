@@ -4,173 +4,205 @@ import QuartzCore
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U4 (wave 2). The two-lane waveform stage layout. See docs/plans/overhaul-ownership.md.
-
-@MainActor
-public struct WaveformStageView: View {
-    public var deckAName: String
-    public var deckBName: String
-    public var historyA: [WaveformSlice]
-    public var historyB: [WaveformSlice]
-    public var localOverviewA: LocalTrackOverview?
-    public var localOverviewB: LocalTrackOverview?
-    public var currentTimeA: Double
-    public var durationA: Double
-    public var isPlayingA: Bool
-    public var hotCuesA: [Int: HotCue]
-    public var isTapActiveA: Bool
-    public var currentTimeB: Double
-    public var durationB: Double
-    public var isPlayingB: Bool
-    public var hotCuesB: [Int: HotCue]
-    public var isTapActiveB: Bool
-    public var crossfader: Float
-    public var onSeekA: (Double) -> Void
-    public var onSeekB: (Double) -> Void
-    public var theme: StudioColorTheme
-    public var expandedMode: Bool
-    public var telemetry: TelemetryStore?
-    public var learnedOverviewA: [WaveformSlice]?
-    public var learnedOverviewB: [WaveformSlice]?
-    /// The user's mix points per deck (M7), drawn as static IN / OUT ticks on the overview.
-    public var songRangeA: SongRange?
-    public var songRangeB: SongRange?
-
-    public init(
-        deckAName: String, deckBName: String,
-        historyA: [WaveformSlice], historyB: [WaveformSlice],
-        localOverviewA: LocalTrackOverview?, localOverviewB: LocalTrackOverview?,
-        currentTimeA: Double, durationA: Double, isPlayingA: Bool, hotCuesA: [Int: HotCue], isTapActiveA: Bool,
-        currentTimeB: Double, durationB: Double, isPlayingB: Bool, hotCuesB: [Int: HotCue], isTapActiveB: Bool,
-        crossfader: Float,
-        onSeekA: @escaping (Double) -> Void, onSeekB: @escaping (Double) -> Void,
-        theme: StudioColorTheme = .prismNeon,
-        expandedMode: Bool = false,
-        telemetry: TelemetryStore? = nil,
-        learnedOverviewA: [WaveformSlice]? = nil,
-        learnedOverviewB: [WaveformSlice]? = nil,
-        songRangeA: SongRange? = nil,
-        songRangeB: SongRange? = nil
-    ) {
-        self.deckAName = deckAName
-        self.deckBName = deckBName
-        self.historyA = historyA
-        self.historyB = historyB
-        self.localOverviewA = localOverviewA
-        self.localOverviewB = localOverviewB
-        self.currentTimeA = currentTimeA
-        self.durationA = durationA
-        self.isPlayingA = isPlayingA
-        self.hotCuesA = hotCuesA
-        self.isTapActiveA = isTapActiveA
-        self.currentTimeB = currentTimeB
-        self.durationB = durationB
-        self.isPlayingB = isPlayingB
-        self.hotCuesB = hotCuesB
-        self.isTapActiveB = isTapActiveB
-        self.crossfader = crossfader
-        self.onSeekA = onSeekA
-        self.onSeekB = onSeekB
-        self.theme = theme
-        self.expandedMode = expandedMode
-        self.telemetry = telemetry
-        self.learnedOverviewA = learnedOverviewA
-        self.learnedOverviewB = learnedOverviewB
-        self.songRangeA = songRangeA
-        self.songRangeB = songRangeB
-    }
-
-    public var body: some View {
-        VStack(spacing: expandedMode ? 6 : 4) {
-            DeckWaveformLane(
-                deck: .a,
-                deckLabel: "DECK A",
-                name: deckAName,
-                history: historyA,
-                overview: localOverviewA,
-                learnedOverview: learnedOverviewA,
-                currentTime: currentTimeA,
-                duration: durationA,
-                isPlaying: isPlayingA,
-                hotCues: hotCuesA,
-                songRange: songRangeA,
-                isTapActive: isTapActiveA,
-                lowColor: theme.deckASecondary,
-                midColor: theme.deckA,
-                emphasis: 1 - Double(max(crossfader, 0)) * 0.24,
-                expandedMode: expandedMode,
-                telemetry: telemetry,
-                onSeek: onSeekA
-            )
-            Rectangle()
-                .fill(Color.white.opacity(0.09))
-                .frame(height: 0.75)
-            DeckWaveformLane(
-                deck: .b,
-                deckLabel: "DECK B",
-                name: deckBName,
-                history: historyB,
-                overview: localOverviewB,
-                learnedOverview: learnedOverviewB,
-                currentTime: currentTimeB,
-                duration: durationB,
-                isPlaying: isPlayingB,
-                hotCues: hotCuesB,
-                songRange: songRangeB,
-                isTapActive: isTapActiveB,
-                lowColor: theme.deckBSecondary,
-                midColor: theme.deckB,
-                emphasis: 1 - Double(max(-crossfader, 0)) * 0.24,
-                expandedMode: expandedMode,
-                telemetry: telemetry,
-                onSeek: onSeekB
-            )
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, expandedMode ? 8 : 5)
-        .hardwarePanel(tint: nil, cornerRadius: 22)
-        .tutorialAnchor(.waveformStage)
-        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expandedMode)
-    }
-}
+// Overhaul ownership: U4 (wave 2). The waveform stage (waveform plan §2 Layout): two parallel lanes on one time scale with
+// the playhead fixed in the middle, the whole-song overviews below, no headers and no scrubbers. The crate (U5) chooses
+// the layout: `.standard`, `.expanded` for roomy windows, `.overviewsOnly` at the crate's Full height.
+// FROZEN: `WaveformStageHost(telemetry:viewModel:expandedMode:layout:)`. See docs/plans/overhaul-ownership.md.
 
 @MainActor
 struct WaveformStageHost: View {
     let telemetry: TelemetryStore
     @ObservedObject var viewModel: StudioViewModel
     var expandedMode: Bool = false
-    /// FROZEN (overhaul): the crate (U5) asks for `.overviewsOnly` at its Full height. U4 implements it;
-    /// the scaffold ignores it.
+    /// FROZEN (overhaul): the crate (U5) asks for `.overviewsOnly` at its Full height.
     var layout: WaveformStageLayout = .standard
 
+    private var size: WaveformStageMath.Size {
+        switch layout {
+        case .overviewsOnly: return .overviewsOnly
+        case .expanded: return .expanded
+        case .standard: return expandedMode ? .expanded : .standard
+        }
+    }
+
     var body: some View {
-        WaveformStageView(
-            deckAName: viewModel.deckA.track?.title ?? "",
-            deckBName: viewModel.deckB.track?.title ?? "",
-            historyA: telemetry.waveformHistoryA,
-            historyB: telemetry.waveformHistoryB,
-            localOverviewA: viewModel.deckA.localOverview,
-            localOverviewB: viewModel.deckB.localOverview,
-            currentTimeA: viewModel.deckA.currentTime,
-            durationA: viewModel.deckA.duration,
-            isPlayingA: viewModel.deckA.isPlaying,
-            hotCuesA: viewModel.deckA.hotCues,
-            isTapActiveA: viewModel.deckA.isTapActive,
-            currentTimeB: viewModel.deckB.currentTime,
-            durationB: viewModel.deckB.duration,
-            isPlayingB: viewModel.deckB.isPlaying,
-            hotCuesB: viewModel.deckB.hotCues,
-            isTapActiveB: viewModel.deckB.isTapActive,
-            crossfader: viewModel.masterParams.crossfader,
-            onSeekA: { viewModel.seek(.a, to: $0) },
-            onSeekB: { viewModel.seek(.b, to: $0) },
-            theme: viewModel.colorTheme,
-            expandedMode: expandedMode,
-            telemetry: telemetry,
-            learnedOverviewA: viewModel.deckA.learnedWaveform,
-            learnedOverviewB: viewModel.deckB.learnedWaveform,
-            songRangeA: viewModel.deckA.songRange,
-            songRangeB: viewModel.deckB.songRange
+        WaveformStageBody(viewModel: viewModel, stage: viewModel.waveformStage, telemetry: telemetry, size: size)
+    }
+}
+
+/// The stage content. Observes the view model (decks, analysis, settings) and the stage store (zoom, mix windows, loops);
+/// everything it hands to the AppKit views is plain `Equatable` data, so a republish that changes nothing about a lane or
+/// an overview does no work below this view.
+@MainActor
+struct WaveformStageBody: View {
+    @ObservedObject var viewModel: StudioViewModel
+    @ObservedObject var stage: WaveformStageModel
+    let telemetry: TelemetryStore
+    let size: WaveformStageMath.Size
+
+    private var settings: WaveformDisplaySettings { viewModel.settings.waveform }
+    private var theme: StudioColorTheme { viewModel.colorTheme }
+
+    var body: some View {
+        let metrics = WaveformStageMath.metrics(for: size)
+        let zoom = stage.zoom ?? settings.defaultZoom
+        let reference = WaveformStageMath.referenceEffectiveBPM(a: tempo(.a), b: tempo(.b))
+        let vm = viewModel
+        return VStack(spacing: 0) {
+            if metrics.showsLanes {
+                VStack(spacing: metrics.laneGap) {
+                    ForEach(DeckID.allCases, id: \.self) { deck in
+                        lane(deck, zoom: zoom, reference: reference, expanded: size == .expanded)
+                            .frame(height: metrics.laneHeight)
+                    }
+                }
+                .tutorialAnchor(.waveformLanes)
+                .tutorialAnchor(.waveformMixWindow)
+                .padding(.bottom, metrics.sectionGap)
+            }
+            VStack(spacing: metrics.overviewGap) {
+                ForEach(DeckID.allCases, id: \.self) { deck in
+                    StageOverviewCard(input: overviewInput(deck), telemetry: telemetry,
+                                      onSeek: { seconds in vm.seek(deck, to: seconds) })
+                        .frame(height: metrics.overviewHeight)
+                }
+            }
+        }
+        .frame(height: metrics.totalHeight)
+        .tutorialAnchor(.waveformStage)
+        .task { viewModel.startWaveformStageObservers() }
+    }
+
+    // MARK: Per deck
+
+    private func analysis(_ deck: DeckID) -> TrackAnalysis? { viewModel.deckAnalysis[deck] }
+
+    /// The beat grid worth drawing: one the tracker is reasonably sure of.
+    private func grid(_ deck: DeckID) -> BeatGrid? {
+        guard let grid = analysis(deck)?.grid, grid.bpm > 0, grid.bpm.isFinite, grid.confidence >= 0.5 else { return nil }
+        return grid
+    }
+
+    /// The song's own tempo for the time scale: the grid's, else the readout's.
+    private func songBPM(_ deck: DeckID) -> Double? {
+        if let grid = grid(deck) { return grid.bpm }
+        let shown = viewModel.deckState(deck).displayBPM
+        return shown > 0 ? shown : nil
+    }
+
+    private func tempo(_ deck: DeckID) -> StageTempoInput {
+        let state = viewModel.deckState(deck)
+        return StageTempoInput(bpm: songBPM(deck), rate: state.playbackRate, isPlaying: state.isPlaying)
+    }
+
+    private func duration(_ deck: DeckID) -> Double {
+        let state = viewModel.deckState(deck)
+        return max(state.duration, telemetry.playhead(for: deck).duration, state.waveform?.duration ?? 0,
+                   state.localOverview?.duration ?? 0)
+    }
+
+    private func mixWindows(_ deck: DeckID) -> [LaneMixWindow] {
+        guard settings.showMixWindow else { return [] }
+        let state = viewModel.deckState(deck)
+        let user = MixWindowPlanner.userWindows(range: state.songRange, duration: duration(deck), bpm: songBPM(deck),
+                                                fallbackBeats: viewModel.settings.autopilot.preferredLengthBeats)
+        return MixWindowPlanner.merged(plan: stage.planWindows[deck], user: user)
+    }
+
+    private func laneInput(_ deck: DeckID, zoom: WaveformZoom, reference: Double?) -> StageLaneInput {
+        let state = viewModel.deckState(deck)
+        var input = StageLaneInput()
+        input.deck = deck
+        input.waveform = WaveformDataBox(data: state.waveform)
+        input.style = settings.style
+        input.tint = StageColors.rgb(theme.accent(for: deck))
+        input.visibleSongSeconds = WaveformStageMath.visibleSongSeconds(zoom: zoom, referenceEffectiveBPM: reference, rate: state.playbackRate)
+        input.duration = duration(deck)
+        input.grid = grid(deck)
+        input.phrases = analysis(deck)?.phrases
+        input.hotCues = state.hotCues.values.sorted { $0.slot < $1.slot }
+        input.loop = stage.loops[deck]
+        input.mixWindows = mixWindows(deck)
+        input.showBarNumbers = settings.showBarNumbers
+        input.isPlaying = state.isPlaying
+        input.isLocal = state.isLocalMode
+        input.rate = state.playbackRate
+        input.zoom = zoom
+        return input
+    }
+
+    private func overviewInput(_ deck: DeckID) -> StageOverviewInput {
+        let state = viewModel.deckState(deck)
+        var input = StageOverviewInput()
+        input.deck = deck
+        input.waveform = WaveformDataBox(data: state.waveform)
+        input.legacySlices = state.localOverview?.slices ?? (hasLearnedSlices(state) ? state.learnedWaveform : nil)
+        input.style = settings.style
+        input.tint = StageColors.rgb(theme.accent(for: deck))
+        input.duration = duration(deck)
+        input.grid = grid(deck)
+        input.phrases = analysis(deck)?.phrases
+        input.hotCues = state.hotCues.values.sorted { $0.slot < $1.slot }
+        input.mixWindows = mixWindows(deck)
+        input.isPlaying = state.isPlaying
+        input.isLocal = state.isLocalMode
+        return input
+    }
+
+    private func hasLearnedSlices(_ state: DeckUIState) -> Bool {
+        guard let learned = state.learnedWaveform else { return false }
+        return learned.contains { $0.peak > 0.001 || $0.low > 0.001 || $0.mid > 0.001 || $0.high > 0.001 }
+    }
+
+    // MARK: Lane
+
+    private func lane(_ deck: DeckID, zoom: WaveformZoom, reference: Double?, expanded: Bool) -> StageLaneCard {
+        let vm = viewModel
+        let state = viewModel.deckState(deck)
+        let input = laneInput(deck, zoom: zoom, reference: reference)
+        let accent = theme.accent(for: deck)
+        let hasTrack = state.track != nil && state.track?.source != .empty
+        let bpm = songBPM(deck).map { String(format: "%.1f BPM", state.displayBPM > 0 ? state.displayBPM : $0) }
+        let key = analysis(deck)?.key.flatMap { $0.confidence >= 0.5 ? $0.camelot : nil }
+        let label = StageLaneLabel(deckLetter: deck.rawValue, title: state.track?.title ?? "", bpm: bpm, key: key,
+                                   status: status(state, input: input), accent: accent, hasTrack: hasTrack)
+        let content = StageLaneCardContent(
+            label: label,
+            fallbackHistory: input.hasUsableWaveform ? [] : (deck == .a ? telemetry.waveformHistoryA : telemetry.waveformHistoryB),
+            fallbackOverview: state.localOverview,
+            currentTime: state.currentTime,
+            expanded: expanded
         )
+        return StageLaneCard(input: input, content: content, telemetry: telemetry, actions: actions(deck, input: input),
+                             accent: accent, onDrop: { [weak vm] drag in vm?.loadCrateTrack(drag, on: deck) })
+    }
+
+    /// A short note while the full-resolution waveform is on its way (the old live lane shows meanwhile).
+    private func status(_ state: DeckUIState, input: StageLaneInput) -> String? {
+        guard state.track != nil, !input.hasUsableWaveform else { return nil }
+        if state.isLocalMode { return "ANALYSING" }
+        return state.isTapActive ? "LEARNING" : "STREAM"
+    }
+
+    private func actions(_ deck: DeckID, input: StageLaneInput) -> StageLaneActions {
+        let vm = viewModel
+        var actions = StageLaneActions()
+        actions.seek = { [weak vm] seconds in vm?.seek(deck, to: seconds) }
+        actions.setMixPoint = { [weak vm] role, seconds in
+            vm?.setMixPoint(deck, role == .outgoing ? .mixOut : .mixIn, at: seconds)
+        }
+        actions.clearMixPoints = { [weak vm] in vm?.clearMixPoints(deck) }
+        actions.setHotCue = { [weak vm] slot, seconds in vm?.setHotCue(deck, slot: slot, at: seconds) }
+        actions.setZoom = { [weak vm] zoom in vm?.setWaveformZoom(zoom) }
+        actions.setStyle = { [weak vm] style in vm?.setWaveformStyle(style) }
+        actions.toggleBarNumbers = { [weak vm] in vm?.updateWaveformSettings { $0.showBarNumbers.toggle() } }
+        actions.toggleMixWindow = { [weak vm] in vm?.updateWaveformSettings { $0.showMixWindow.toggle() } }
+        actions.hover = { [weak vm] text in vm?.setWaveformHoverReadout(text) }
+        actions.style = settings.style
+        actions.showBarNumbers = settings.showBarNumbers
+        actions.showMixWindow = settings.showMixWindow
+        let range = viewModel.deckState(deck).songRange
+        actions.hasMixPoints = !(range?.isEmpty ?? true)
+        return actions
     }
 }
