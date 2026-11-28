@@ -33,7 +33,7 @@ public enum TutorialAnchor: Hashable, Codable, Sendable {
     case liteDeck(DeckID)
     case liteTempoFix(DeckID)  // ×2 / ÷2 keys
     case liteCrossfader
-    case liteAutopilot         // Start / Stop
+    case liteAutopilot         // the Lite AI DJ key (on / off; the id keeps its old name so nothing stored changes)
     case liteMixNow
     case liteStyle             // Auto / Smooth / Crossfade / Cut
     case liteUpNext
@@ -59,11 +59,11 @@ public enum TutorialAnchor: Hashable, Codable, Sendable {
     case crossfader
     case crossfaderCurve
     case mixNow
-    case autopilotRow          // Autopilot strip (start / stop, readout)
-    case transitionBars        // blend length in bars
-    case tempoMode             // Autopilot tempo mode
+    case autopilotRow          // the mixer's AI DJ row (key, status line, Skip)
+    case transitionBars        // blend length in bars (inside the AI DJ setup)
+    case tempoMode             // tempo handling (inside the AI DJ setup)
     case performanceBar        // one-tap stunts
-    case xyPad
+    case xyPad                 // the XY pad (the effect key's menu)
     case waveformStage
 
     // Overhaul (scaffold C0, additive): anchors for the new controls, so the wave-2 builders can tag them and
@@ -85,7 +85,23 @@ public enum TutorialAnchor: Hashable, Codable, Sendable {
     case crateWhenQueueEnds    // "When it ends: keep going" in Up next
     case foldedDecks           // the decks folded into one line while browsing
 
-    /// Controls inside the crate (the drawer, or the full crate when the drawer has no room).
+    /// Controls on the decks, the mixer and the Lite centre column. The open crate folds the decks into one line and
+    /// hides the mixer and the Lite centre column, so a step that points at one of these closes the crate first.
+    /// (The crossfader keeps a mini copy on the folded line, and the lanes stay on top, so neither is listed.)
+    public var needsDecksVisible: Bool {
+        switch self {
+        case .liteDeck, .liteTempoFix, .liteAutopilot, .liteMixNow, .liteStyle, .liteUpNext,
+             .deckCard, .deckPlay, .deckPlatter, .deckBPM, .deckTempoFix, .deckSync, .deckPitch, .deckHotCues,
+             .deckMixPoints, .deckFX, .deckEffectKey,
+             .mixerEQ, .mixerFilter, .mixerTrim, .channelFader, .headphoneCue, .crossfaderCurve,
+             .mixNow, .autopilotRow, .transitionBars, .tempoMode, .performanceBar, .xyPad, .aiDJKey, .aiDJSkip:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Controls inside the crate (the open crate, in Browse or Full).
     public var isInCrate: Bool {
         switch self {
         case .crate, .crateTabs, .crateServiceMenu, .crateSearch, .cratePaneToggle, .localFiles,
@@ -148,8 +164,9 @@ public enum TutorialAction: Hashable, Sendable {
     case glideFXWet(DeckID, to: Double, seconds: Double)          // 0...1 (0 = FX off)
     case stunt(DeckID, TutorialStunt)
 
-    // Autopilot
-    case setAutopilot(Bool)
+    // AI DJ (the merged Autopilot): the lessons turn on the queue-only run, never a "Pick for me" set
+    case setAutopilot(Bool)              // the old name; performs exactly what `setAIDJ` does
+    case setAIDJ(Bool)
     case mixNow
     case setLiteStyle(LiteTransitionStyle)
     case setTransitionBars(Int)              // 2, 4, 8 or 16
@@ -161,6 +178,10 @@ public enum TutorialAction: Hashable, Sendable {
     case setInterfaceMode(InterfaceMode)
     case setCrateOpen(Bool)
     case selectCrateTab(TutorialCrateTab)
+    case searchCrate(String)                 // types into the crate's one search field ("" clears it)
+
+    // Waveforms (Advanced)
+    case setWaveformZoom(bars: Int)          // 2, 4, 8 or 16; both lanes zoom together
 
     // Pacing and presentation
     case wait(seconds: Double)
@@ -182,6 +203,10 @@ public enum TutorialSignalKind: String, Codable, Sendable, CaseIterable {
     case styleChanged, barsChanged, tempoModeChanged
     case crateOpened, crateTabChanged, queued, keepPlayingChanged, smartOrdered
     case modeChanged
+    /// The crate's search field got text (the learner typed or pasted a search).
+    case searched
+    /// The lanes' zoom changed (scroll, pinch, double-click or the lane's menu).
+    case waveformZoomed
 }
 
 public struct TutorialSignal: Hashable, Sendable {

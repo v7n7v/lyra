@@ -26,29 +26,49 @@
    "spoken": "The lessons use free sample songs, not your music"
   },
   {
-   "id": "7225942e911d0d8b",
-   "text": "Two consoles, one switch. Lite is the simple console: two songs, a crossfader and Autopilot. Advanced is the full DJ console. Switch here any time; the music keeps playing.",
-   "spoken": "Two consoles, one switch. Lite is the simple console: two songs, a crossfader and Autopilot. Advanced is the full D J console. Switch here any time; the music keeps playing."
+   "id": "0cdf97f183ab6d0d",
+   "text": "Two consoles, one switch. Lite is the simple console: two songs, a crossfader and the AI DJ. Advanced is the full DJ console. Switch in the ⋯ menu, under View, any time; the music keeps playing.",
+   "spoken": "Two consoles, one switch. Lite is the simple console: two songs, a crossfader and the A I D J. Advanced is the full D J console. Switch in the more menu, under View, any time; the music keeps playing."
   },
   {
-   "id": "db7041914c3fbfd6",
-   "text": "Lite on the left: simple and calm",
-   "spoken": "Lite on the left: simple and calm"
+   "id": "10ffa120c49f1f89",
+   "text": "Lite is simple and calm",
+   "spoken": "Lite is simple and calm"
   },
   {
-   "id": "326de2a44e39b649",
-   "text": "Advanced on the right: every DJ control",
-   "spoken": "Advanced on the right: every D J control"
+   "id": "0c31c51fbb318ba7",
+   "text": "Advanced has every DJ control",
+   "spoken": "Advanced has every D J control"
   },
   {
-   "id": "da7cc27dc8934a63",
-   "text": "Learn is always here. Press Learn to pick a lesson, repeat one, or watch the whole tour. Press Esc to leave the tutorial at any moment.",
-   "spoken": "Learn is always here. Press Learn to pick a lesson, repeat one, or watch the whole tour. Press Escape to leave the tutorial at any moment."
+   "id": "a5e7bbc73b6a99bd",
+   "text": "Switch in the ⋯ menu, under View",
+   "spoken": "Switch in the more menu, under View"
   },
   {
-   "id": "506970ee4c840d0e",
-   "text": "Learn opens the lesson list any time",
-   "spoken": "Learn opens the lesson list any time"
+   "id": "7e8b3e63af418ece",
+   "text": "Meet the AI DJ. The AI DJ plays your songs and mixes them for you. Click its key at the top to open the setup: what to play, how to mix, and what happens when the queue ends. Its light shows when it is on.",
+   "spoken": "Meet the A I D J. The A I D J plays your songs and mixes them for you. Click its key at the top to open the setup: what to play, how to mix, and what happens when the queue ends. Its light shows when it is on."
+  },
+  {
+   "id": "1a6caa5588ffc730",
+   "text": "The AI DJ key opens the AI DJ setup",
+   "spoken": "The A I D J key opens the A I D J setup"
+  },
+  {
+   "id": "60a6fcab558d3d50",
+   "text": "This strip shows what plays now, then what is next",
+   "spoken": "This strip shows what plays now, then what is next"
+  },
+  {
+   "id": "ee2cc70c46d1051e",
+   "text": "Learn is always here. Open the ⋯ menu and choose Learn Lyra to pick a lesson, repeat one, or watch the whole tour. Press Esc to leave the tutorial at any moment.",
+   "spoken": "Learn is always here. Open the more menu and choose Learn Lyra to pick a lesson, repeat one, or watch the whole tour. Press Escape to leave the tutorial at any moment."
+  },
+  {
+   "id": "3b3bc9cd5e0962d9",
+   "text": "The ⋯ menu opens Learn Lyra any time",
+   "spoken": "The more menu opens Learn Lyra any time"
   },
   {
    "id": "fa234e01eb14f938",
@@ -66,49 +86,34 @@
    "spoken": "Master volume controls the loudness of the whole mix"
   },
   {
-   "id": "f7accecd329077a5",
-   "text": "Settings. Settings holds your preferences: how songs load, Deck SYNC, Autopilot defaults and the effect bank. Open it any time to change them.",
-   "spoken": "Settings. Settings holds your preferences: how songs load, Deck sync, Autopilot defaults and the effect bank. Open it any time to change them."
+   "id": "c3d33542cc619419",
+   "text": "Settings. Settings, in the ⋯ menu, holds your preferences: how songs load, Deck SYNC, the waveform colours, the AI DJ connection and the effect bank. Open it any time to change them.",
+   "spoken": "Settings. Settings, in the more menu, holds your preferences: how songs load, Deck sync, the waveform colours, the A I D J connection and the effect bank. Open it any time to change them."
   },
   {
-   "id": "b4862f80c7d63542",
-   "text": "Settings: loading, Deck SYNC, Autopilot and effects",
-   "spoken": "Settings: loading, Deck sync, Autopilot and effects"
+   "id": "b4d038be21bcc216",
+   "text": "Settings: loading, SYNC, waveforms, AI DJ and effects",
+   "spoken": "Settings: loading, sync, waveforms, A I D J and effects"
   },
   {
-   "id": "df2185684501c4c7",
-   "text": "The crate. The crate is the drawer at the bottom that holds all your music. Click its arrow to open it or close it.",
-   "spoken": "The crate. The crate is the drawer at the bottom that holds all your music. Click its arrow to open it or close it."
+   "id": "0b738b09cb005897",
+   "text": "The crate. The crate holds all your music. Closed, it is one line at the bottom with a search field and what plays next. Click its arrow, or press ⌘L, to open it.",
+   "spoken": "The crate. The crate holds all your music. Closed, it is one line at the bottom with a search field and what plays next. Click its arrow, or press Command L, to open it."
   },
   {
-   "id": "2d6c857df3e8cd7a",
-   "text": "The crate holds all your music",
-   "spoken": "The crate holds all your music"
+   "id": "d4f8eab389c11fba",
+   "text": "Closed: one line with search and Up next",
+   "spoken": "Closed: one line with search and Up next"
   },
   {
-   "id": "a96ccd1bfc9abf9b",
-   "text": "Click the arrow to close it",
-   "spoken": "Click the arrow to close it"
+   "id": "381f2d89e60f58e5",
+   "text": "Open: the songs, and Up next on the right",
+   "spoken": "Open: the songs, and Up next on the right"
   },
   {
-   "id": "3f2d7b0a2af6fc5a",
-   "text": "And again to open it",
-   "spoken": "And again to open it"
-  },
-  {
-   "id": "9abec47d08fea60e",
-   "text": "Four tabs. Streaming shows your music services. Local Files lists songs on your Mac. History remembers what you played, and Queue is your play order.",
-   "spoken": "Four tabs. Streaming shows your music services. Local Files lists songs on your Mac. History remembers what you played, and Queue is your play order."
-  },
-  {
-   "id": "ce7d95487bf09de7",
-   "text": "Streaming: your music services",
-   "spoken": "Streaming: your music services"
-  },
-  {
-   "id": "9121805d18339d5e",
-   "text": "Local Files: songs on your Mac",
-   "spoken": "Local Files: songs on your Mac"
+   "id": "c63950d528908ed1",
+   "text": "Where songs come from. A source decides which songs the list shows: Search everything, Up next, History, your Library, your crates and your streaming sites. Pick one on the left, or in the menu at the top in Lite.",
+   "spoken": "Where songs come from. A source decides which songs the list shows: Search everything, Up next, History, your Library, your crates and your streaming sites. Pick one on the left, or in the menu at the top in Lite."
   },
   {
    "id": "e381fa8abbd8f0dd",
@@ -116,44 +121,59 @@
    "spoken": "History: songs you already played"
   },
   {
-   "id": "990bebd5fda798cc",
-   "text": "Queue: what plays next",
-   "spoken": "Queue: what plays next"
+   "id": "5165d98d511d7e9f",
+   "text": "Up next: what plays next",
+   "spoken": "Up next: what plays next"
   },
   {
-   "id": "03981b3d1d56d23e",
-   "text": "Streaming and signing in. Streaming tabs show services like YouTube Music, Spotify and Apple Music. You sign in yourself, inside the tab; Lyra never signs in for you.",
-   "spoken": "Streaming and signing in. Streaming tabs show services like YouTube Music, Spotify and Apple Music. You sign in yourself, inside the tab; Lyra never signs in for you."
+   "id": "acb0fbd63698e909",
+   "text": "Streaming: your music sites",
+   "spoken": "Streaming: your music sites"
   },
   {
-   "id": "e6437c86c63e1bad",
-   "text": "This menu picks the service for the tab",
-   "spoken": "This menu picks the service for the tab"
+   "id": "0469eb299f229f38",
+   "text": "Library: the songs on your Mac",
+   "spoken": "Library: the songs on your Mac"
   },
   {
-   "id": "a326fb3352625bba",
-   "text": "Switch between your library and search",
-   "spoken": "Switch between your library and search"
+   "id": "6dba9ff6a4f98bfc",
+   "text": "Find a song with ⌘K. Press ⌘K, or click the search field, and type. One search looks through your Library, History, crates and YouTube Music. Esc clears it.",
+   "spoken": "Find a song with Command K. Press Command K, or click the search field, and type. One search looks through your Library, History, crates and YouTube Music. Escape clears it."
   },
   {
-   "id": "161d35b063ca5f89",
-   "text": "Show one tab or two side by side",
-   "spoken": "Show one tab or two side by side"
+   "id": "c396fd8acdb80b7e",
+   "text": "Typing a few letters finds the song",
+   "spoken": "Typing a few letters finds the song"
   },
   {
-   "id": "6dd446f8dc56a5cb",
-   "text": "Local Files. Local Files lists the songs on your Mac; the five sample songs are already here. Use Add Files, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.",
-   "spoken": "Local Files. Local Files lists the songs on your Mac; the five sample songs are already here. Use Add Files, or drop audio onto the list. Lyra reads M P 3, wave, flack, M4A, A I F F and A A C."
+   "id": "0ead00def8ab1071",
+   "text": "Flying Temple is in the results",
+   "spoken": "Flying Temple is in the results"
   },
   {
-   "id": "7a8f58c0b8708303",
-   "text": "Add Files, or drop songs onto this list",
-   "spoken": "Add Files, or drop songs onto this list"
+   "id": "149c20dbcc5d214f",
+   "text": "Clear the field to see every song again",
+   "spoken": "Clear the field to see every song again"
   },
   {
-   "id": "6d9aad5b874c8623",
-   "text": "Load a song onto a deck. Each song has a Deck A and a Deck B button. Press one to load the song there.",
-   "spoken": "Load a song onto a deck. Each song has a Deck A and a Deck B button. Press one to load the song there."
+   "id": "230f997d0e96dd80",
+   "text": "Will it mix well? Each row shows tempo and key. The small lights say how well a song mixes with the one playing: green fits, amber is close, grey does not fit. Tempo is green within 2 percent.",
+   "spoken": "Will it mix well? Each row shows tempo and key. The small lights say how well a song mixes with the one playing: green fits, amber is close, grey does not fit. Tempo is green within 2 percent."
+  },
+  {
+   "id": "5277eacf439861fe",
+   "text": "The lights compare each song with Deck A",
+   "spoken": "The lights compare each song with Deck A"
+  },
+  {
+   "id": "172066799ebc5125",
+   "text": "Green fits, amber is close, grey does not fit",
+   "spoken": "Green fits, amber is close, grey does not fit"
+  },
+  {
+   "id": "dd32eb1404e75a5d",
+   "text": "Load a song onto a deck. Hover a song and press its A or B key to load it on that deck. Return adds it to Up next. You can also drag a song onto a deck.",
+   "spoken": "Load a song onto a deck. Hover a song and press its A or B key to load it on that deck. Return adds it to Up next. You can also drag a song onto a deck."
   },
   {
    "id": "6cfc7c67b126a9f7",
@@ -166,9 +186,34 @@
    "spoken": "And Flying Temple onto Deck B"
   },
   {
-   "id": "cf46f985d3380591",
-   "text": "History. History lists songs you played, newest first. You can load any of them again with the same deck buttons.",
-   "spoken": "History. History lists songs you played, newest first. You can load any of them again with the same deck buttons."
+   "id": "dd8b267734eb48bb",
+   "text": "Your Library. Your Library lists the songs on your Mac; the five sample songs are already here. Add files or a folder from the + menu, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.",
+   "spoken": "Your Library. Your Library lists the songs on your Mac; the five sample songs are already here. Add files or a folder from the plus menu, or drop audio onto the list. Lyra reads M P 3, wave, flack, M4A, A I F F and A A C."
+  },
+  {
+   "id": "afd66a00d65c3623",
+   "text": "Add files, or drop songs onto this list",
+   "spoken": "Add files, or drop songs onto this list"
+  },
+  {
+   "id": "23e38fba383108eb",
+   "text": "Streaming and signing in. Streaming sites like YouTube Music, Spotify and Apple Music sit in the sources list. You sign in yourself, inside the page; Lyra never signs in for you.",
+   "spoken": "Streaming and signing in. Streaming sites like YouTube Music, Spotify and Apple Music sit in the sources list. You sign in yourself, inside the page; Lyra never signs in for you."
+  },
+  {
+   "id": "7d58ed2d9cf7ae36",
+   "text": "Each streaming site is a source of its own",
+   "spoken": "Each streaming site is a source of its own"
+  },
+  {
+   "id": "671f7f446ae789b3",
+   "text": "The one search also finds YouTube Music songs",
+   "spoken": "The one search also finds YouTube Music songs"
+  },
+  {
+   "id": "e1b922ecc33f85a4",
+   "text": "History. History lists songs you played, newest first. Each row has the same A and B keys, so you can load any of them again.",
+   "spoken": "History. History lists songs you played, newest first. Each row has the same A and B keys, so you can load any of them again."
   },
   {
    "id": "a6a31d9f6d88b003",
@@ -176,29 +221,29 @@
    "spoken": "Everything you played is listed here"
   },
   {
-   "id": "9918a20e81c27ae1",
-   "text": "Deck A or Deck B on a row plays it again",
-   "spoken": "Deck A or Deck B on a row plays it again"
+   "id": "b768c3d05b29fa69",
+   "text": "A or B on a row plays it again",
+   "spoken": "A or B on a row plays it again"
   },
   {
-   "id": "ab115dabed93439b",
-   "text": "Meet Autopilot. Autopilot plays your queue and blends from one song into the next, like a DJ would. You only choose the songs.",
-   "spoken": "Meet Autopilot. Autopilot plays your queue and blends from one song into the next, like a D J would. You only choose the songs."
+   "id": "f3ea82931cc5c577",
+   "text": "Meet the AI DJ. The AI DJ plays your queue and blends from one song into the next, like a DJ would. You only choose the songs.",
+   "spoken": "Meet the A I D J. The A I D J plays your queue and blends from one song into the next, like a D J would. You only choose the songs."
   },
   {
-   "id": "8286691711771670",
-   "text": "Autopilot plays and mixes your queue for you",
-   "spoken": "Autopilot plays and mixes your queue for you"
+   "id": "2f14fb571f678490",
+   "text": "The AI DJ plays and mixes your queue for you",
+   "spoken": "The A I D J plays and mixes your queue for you"
   },
   {
-   "id": "72cb356f74bcdf2d",
-   "text": "Start and Stop live on this panel",
-   "spoken": "Start and Stop live on this panel"
+   "id": "92bee08bd09f9ea4",
+   "text": "Its key turns it on and off",
+   "spoken": "Its key turns it on and off"
   },
   {
-   "id": "1b18ce08e520df56",
-   "text": "Add songs to the queue. The queue is your playlist. Press the add-to-queue button (a list with a plus) on a song in Local Files, and Autopilot plays the queue in order.",
-   "spoken": "Add songs to the queue. The queue is your playlist. Press the add-to-queue button (a list with a plus) on a song in Local Files, and Autopilot plays the queue in order."
+   "id": "5b58496ceba37a98",
+   "text": "Add songs to the queue. The queue is your playlist, called Up next. Hover a song in the crate and press its + key, or select it and press Return, and the AI DJ plays the queue in order.",
+   "spoken": "Add songs to the queue. The queue is your playlist, called Up next. Hover a song in the crate and press its plus key, or select it and press Return, and the A I D J plays the queue in order."
   },
   {
    "id": "67e9e586bafa4f25",
@@ -211,29 +256,29 @@
    "spoken": "They will play in this order"
   },
   {
-   "id": "1d2c65244ada35da",
-   "text": "Your turn: add a song from Local Files",
-   "spoken": "Your turn: add a song from Local Files"
+   "id": "40751a28633cef26",
+   "text": "Your turn: add a song with its + key",
+   "spoken": "Your turn: add a song with its plus key"
   },
   {
-   "id": "8e3a8c7e402215f6",
-   "text": "Keep playing. When the queue runs out, Keep playing adds songs from your History and Local Files, so the music never stops. Switch it off if you want silence at the end.",
-   "spoken": "Keep playing. When the queue runs out, Keep playing adds songs from your History and Local Files, so the music never stops. Switch it off if you want silence at the end."
+   "id": "5b0976e9dd5e4e65",
+   "text": "When the queue ends. When the queue runs out, the AI DJ keeps going with songs like the ones you just heard, so the music never stops. Click the \"When it ends\" line under Up next to make it stop instead.",
+   "spoken": "When the queue ends. When the queue runs out, the A I D J keeps going with songs like the ones you just heard, so the music never stops. Click the When it ends line under Up next to make it stop instead."
   },
   {
-   "id": "de3788b760993b11",
-   "text": "Keep playing: when it is on, the music never runs dry",
-   "spoken": "Keep playing: when it is on, the music never runs dry"
+   "id": "c5e97e1ee035a455",
+   "text": "Keep going: the music never runs dry",
+   "spoken": "Keep going: the music never runs dry"
   },
   {
-   "id": "350a6fcb1a65b54d",
-   "text": "Switch it off if you want silence at the end",
-   "spoken": "Switch it off if you want silence at the end"
+   "id": "9c4b402041fadcb8",
+   "text": "One click switches it to stop at the end",
+   "spoken": "One click switches it to stop at the end"
   },
   {
-   "id": "9f02e15abcf49343",
-   "text": "Press Start. The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue.",
-   "spoken": "Press Start. The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue."
+   "id": "9f5b24a19f7661c9",
+   "text": "Turn on the AI DJ. The song on Deck A is near its end. Press the AI DJ key and it mixes into the next song in your queue.",
+   "spoken": "Turn on the A I D J. The song on Deck A is near its end. Press the A I D J key and it mixes into the next song in your queue."
   },
   {
    "id": "03476447b7a8aee4",
@@ -241,9 +286,9 @@
    "spoken": "Adding one more song to follow"
   },
   {
-   "id": "7d11e327f47ca5e5",
-   "text": "Starting Autopilot near the end of a song",
-   "spoken": "Starting Autopilot near the end of a song"
+   "id": "496b3af384629917",
+   "text": "Turning on the AI DJ near the end of a song",
+   "spoken": "Turning on the A I D J near the end of a song"
   },
   {
    "id": "677bcbb2c62c8dfa",
@@ -256,14 +301,14 @@
    "spoken": "Now it blends: the crossfader slides by itself"
   },
   {
-   "id": "1b7b476849ebebea",
-   "text": "Stop any time. Stop ends the automatic mixing, but the song playing now keeps playing. Press Start again whenever you like.",
-   "spoken": "Stop any time. Stop ends the automatic mixing, but the song playing now keeps playing. Press Start again whenever you like."
+   "id": "bdafb8b67f4c5f46",
+   "text": "Stop any time. Press the AI DJ key again to end the automatic mixing. The song playing now keeps playing, and you can turn it on again whenever you like.",
+   "spoken": "Stop any time. Press the A I D J key again to end the automatic mixing. The song playing now keeps playing, and you can turn it on again whenever you like."
   },
   {
-   "id": "a5232104ba82317e",
-   "text": "Stopping Autopilot",
-   "spoken": "Stopping Autopilot"
+   "id": "caedd9dc9b9658e8",
+   "text": "Turning the AI DJ off",
+   "spoken": "Turning the A I D J off"
   },
   {
    "id": "19aae800cff2cc75",
@@ -411,14 +456,14 @@
    "spoken": "times two doubles it, for songs read too slow"
   },
   {
-   "id": "80c7ca7e7f96f1ef",
-   "text": "Why it matters. Autopilot uses this number to line songs up. A right reading means cleaner blends.",
-   "spoken": "Why it matters. Autopilot uses this number to line songs up. A right reading means cleaner blends."
+   "id": "a1524a22d8d3a087",
+   "text": "Why it matters. The AI DJ uses this number to line songs up. A right reading means cleaner blends.",
+   "spoken": "Why it matters. The A I D J uses this number to line songs up. A right reading means cleaner blends."
   },
   {
-   "id": "873e33a8f2f187a3",
-   "text": "Autopilot lines up songs using this number",
-   "spoken": "Autopilot lines up songs using this number"
+   "id": "9d551b116f6e9043",
+   "text": "The AI DJ lines up songs using this number",
+   "spoken": "The A I D J lines up songs using this number"
   },
   {
    "id": "ce8f3eb9f26ea8c7",
@@ -466,9 +511,9 @@
    "spoken": "And back to Deck A"
   },
   {
-   "id": "9fe94835bfe969a8",
-   "text": "Autopilot does it for you. During a blend, Autopilot moves the crossfader by itself. You can still grab it any time.",
-   "spoken": "Autopilot does it for you. During a blend, Autopilot moves the crossfader by itself. You can still grab it any time."
+   "id": "39398dd555d3d728",
+   "text": "The AI DJ does it for you. During a blend, the AI DJ moves the crossfader by itself. You can still grab it any time.",
+   "spoken": "The A I D J does it for you. During a blend, the A I D J moves the crossfader by itself. You can still grab it any time."
   },
   {
    "id": "e0ab8bc1eeef0536",
@@ -501,9 +546,9 @@
    "spoken": "Deck B plays another"
   },
   {
-   "id": "2b6c7ca3c27cd641",
-   "text": "The waveform stage. The waveforms show each song as a picture of its sound, with the beats marked. They scroll as the songs play, so you can see what is coming.",
-   "spoken": "The waveform stage. The waveforms show each song as a picture of its sound, with the beats marked. They scroll as the songs play, so you can see what is coming."
+   "id": "3c6d5fd205479797",
+   "text": "The waveform stage. The waveforms show each song as a coloured picture of its sound: colour is the frequency and height is the loudness. They scroll as the songs play, so you can see what is coming.",
+   "spoken": "The waveform stage. The waveforms show each song as a coloured picture of its sound: colour is the frequency and height is the loudness. They scroll as the songs play, so you can see what is coming."
   },
   {
    "id": "56a6a864e05fdc74",
@@ -526,14 +571,14 @@
    "spoken": "The crossfader blends between the decks"
   },
   {
-   "id": "8d525bfbc3abc781",
-   "text": "Autopilot and Mix now. This strip is Autopilot, which can mix your queue by itself. Mix now blends into the next song when you press it.",
-   "spoken": "Autopilot and Mix now. This strip is Autopilot, which can mix your queue by itself. Mix now blends into the next song when you press it."
+   "id": "43ebc9e69755005f",
+   "text": "The AI DJ and Mix now. This key is the AI DJ. Turn it on and it mixes your queue by itself, and Skip starts the next mix. Mix now blends into the next song when you press it.",
+   "spoken": "The A I D J and Mix now. This key is the A I D J. Turn it on and it mixes your queue by itself, and Skip starts the next mix. Mix now blends into the next song when you press it."
   },
   {
-   "id": "5e8775bd0ba4f3fa",
-   "text": "Autopilot mixes the queue for you",
-   "spoken": "Autopilot mixes the queue for you"
+   "id": "f1ea739377d4f79a",
+   "text": "The AI DJ mixes the queue for you",
+   "spoken": "The A I D J mixes the queue for you"
   },
   {
    "id": "0e6e8961afc89472",
@@ -541,14 +586,19 @@
    "spoken": "Mix now blends into the next song"
   },
   {
-   "id": "baa9dbd88ce22389",
-   "text": "The crate. The crate holds your music and your queue. Load songs onto the decks from here.",
-   "spoken": "The crate. The crate holds your music and your queue. Load songs onto the decks from here."
+   "id": "e73cfe6e22c2559d",
+   "text": "The crate. The crate holds your music and your queue, in one line at the bottom. Open it and the decks fold into one line while the waveforms stay on top.",
+   "spoken": "The crate. The crate holds your music and your queue, in one line at the bottom. Open it and the decks fold into one line while the waveforms stay on top."
   },
   {
    "id": "a386d9b4be002785",
    "text": "Your music and your queue live in the crate",
    "spoken": "Your music and your queue live in the crate"
+  },
+  {
+   "id": "668399b6524e6cc1",
+   "text": "Open it and the decks fold into one line",
+   "spoken": "Open it and the decks fold into one line"
   },
   {
    "id": "108d42e5a8ce2d6d",
@@ -621,9 +671,9 @@
    "spoken": "Deck A now runs at 128 and the beats match"
   },
   {
-   "id": "7d434d117f6eeaf2",
-   "text": "Fix a half or double reading. Sometimes Lyra reads a song at half or double its real speed. The /2 and ×2 keys fix the reading, and Lyra remembers it for that song.",
-   "spoken": "Fix a half or double reading. Sometimes Lyra reads a song at half or double its real speed. The /2 and times two keys fix the reading, and Lyra remembers it for that song."
+   "id": "3d93d6261ffab42d",
+   "text": "Fix a half or double reading. Sometimes Lyra reads a song at half or double its real speed. Long-press the BPM and pick ÷2 or ×2 to fix the reading. Lyra remembers the fix for that song.",
+   "spoken": "Fix a half or double reading. Sometimes Lyra reads a song at half or double its real speed. Long-press the B P M and pick divided by two or times two to fix the reading. Lyra remembers the fix for that song."
   },
   {
    "id": "0f6a09a8da09e0f8",
@@ -631,14 +681,14 @@
    "spoken": "Lyra hears Glory Days at half speed: about 92 B P M"
   },
   {
-   "id": "3cb287ad869ce600",
-   "text": "Pressing ×2: the reading becomes 184",
-   "spoken": "Pressing times two: the reading becomes 184"
+   "id": "8ddef2e85a5a4318",
+   "text": "Long-press the BPM, then pick ×2: it reads 184",
+   "spoken": "Long-press the B P M, then pick times two: it reads 184"
   },
   {
-   "id": "cee299a95c76620c",
-   "text": "Pressing it again goes back to 92",
-   "spoken": "Pressing it again goes back to 92"
+   "id": "53e4342de29bb9f8",
+   "text": "Picking Detected tempo goes back to 92",
+   "spoken": "Picking Detected tempo goes back to 92"
   },
   {
    "id": "5f06d7326b48724b",
@@ -664,6 +714,121 @@
    "id": "63ffb9a5b486f27c",
    "text": "Reset puts the reading back",
    "spoken": "Reset puts the reading back"
+  },
+  {
+   "id": "7de72830c0481393",
+   "text": "Colour is frequency. Colour shows the sound: red is bass, green the middle, blue the highs, and white means everything at once. Height is loudness. The waveforms show when the window is tall enough.",
+   "spoken": "Colour is frequency. Colour shows the sound: red is bass, green the middle, blue the highs, and white means everything at once. Height is loudness. The waveforms show when the window is tall enough."
+  },
+  {
+   "id": "f991c162ecba95dc",
+   "text": "Red is bass, green the middle, blue the highs",
+   "spoken": "Red is bass, green the middle, blue the highs"
+  },
+  {
+   "id": "b12999c7b6f8f672",
+   "text": "White is everything at once, like a big hit",
+   "spoken": "White is everything at once, like a big hit"
+  },
+  {
+   "id": "aefaaa7ce20c7c4e",
+   "text": "Taller means louder",
+   "spoken": "Taller means louder"
+  },
+  {
+   "id": "712e0ee6e8932c19",
+   "text": "Two lanes, one time scale. Deck A is the top lane and Deck B the bottom one, on one shared time scale with the playhead fixed in the middle. When the decks are synced, their beats line up in a column.",
+   "spoken": "Two lanes, one time scale. Deck A is the top lane and Deck B the bottom one, on one shared time scale with the playhead fixed in the middle. When the decks are synced, their beats line up in a column."
+  },
+  {
+   "id": "d551400390cbc3d5",
+   "text": "Deck A on top, Deck B below",
+   "spoken": "Deck A on top, Deck B below"
+  },
+  {
+   "id": "a081cc9f23a85bf3",
+   "text": "Pressing SYNC on Deck B",
+   "spoken": "Pressing sync on Deck B"
+  },
+  {
+   "id": "b1e40697a07dc685",
+   "text": "Now the beats line up across both lanes",
+   "spoken": "Now the beats line up across both lanes"
+  },
+  {
+   "id": "fd8c3e1712af1968",
+   "text": "Beats, bars and phrases. Thin lines are beats and taller lines are bars, with bar numbers. A stronger line marks a phrase of 8 or 16 bars. Hover a lane to read the time and the bar under the pointer.",
+   "spoken": "Beats, bars and phrases. Thin lines are beats and taller lines are bars, with bar numbers. A stronger line marks a phrase of 8 or 16 bars. Hover a lane to read the time and the bar under the pointer."
+  },
+  {
+   "id": "bb6bb95d8c24965a",
+   "text": "Thin lines are beats",
+   "spoken": "Thin lines are beats"
+  },
+  {
+   "id": "1b5dc91517df38d4",
+   "text": "Taller lines are bars, with their numbers",
+   "spoken": "Taller lines are bars, with their numbers"
+  },
+  {
+   "id": "82ae1e3b97c23440",
+   "text": "A stronger line marks a phrase",
+   "spoken": "A stronger line marks a phrase"
+  },
+  {
+   "id": "6e93d7a04d0c9d8a",
+   "text": "Zoom. Scroll or pinch on the lanes to zoom through 2, 4, 8 or 16 bars; both lanes zoom together. Double-click a lane to go back to the default.",
+   "spoken": "Zoom. Scroll or pinch on the lanes to zoom through 2, 4, 8 or 16 bars; both lanes zoom together. Double-click a lane to go back to the default."
+  },
+  {
+   "id": "6f1f608f4f028064",
+   "text": "2 bars: a close-up",
+   "spoken": "2 bars: a close-up"
+  },
+  {
+   "id": "361f61b3ab913025",
+   "text": "16 bars: the big picture",
+   "spoken": "16 bars: the big picture"
+  },
+  {
+   "id": "2ff4bc454c231ba7",
+   "text": "Back to 8 bars",
+   "spoken": "Back to 8 bars"
+  },
+  {
+   "id": "d61456cdfebbec86",
+   "text": "The AI DJ mix window. When the AI DJ plans a mix, a shaded window appears on both lanes with a tag like MIX 16 BARS. Drag the window's edges to move the mix points yourself.",
+   "spoken": "The A I D J mix window. When the A I D J plans a mix, a shaded window appears on both lanes with a tag like MIX 16 BARS. Drag the window's edges to move the mix points yourself."
+  },
+  {
+   "id": "8dfaa35f64ad18fd",
+   "text": "The shaded window is where the mix will happen",
+   "spoken": "The shaded window is where the mix will happen"
+  },
+  {
+   "id": "64f7d7d02df92763",
+   "text": "The tag says how long the mix is",
+   "spoken": "The tag says how long the mix is"
+  },
+  {
+   "id": "ce06873bdb07ee3d",
+   "text": "Overviews and the end of a song. Under the lanes, each overview shows the whole song. Click or drag it to jump. A magenta strip marks the last 30 seconds, and the playhead blinks in the last 15.",
+   "spoken": "Overviews and the end of a song. Under the lanes, each overview shows the whole song. Click or drag it to jump. A magenta strip marks the last 30 seconds, and the playhead blinks in the last 15."
+  },
+  {
+   "id": "97d754b23878cbcb",
+   "text": "The whole song, in the same colours",
+   "spoken": "The whole song, in the same colours"
+  },
+  {
+   "id": "88e580d560a4624f",
+   "text": "Click it to jump to that spot",
+   "spoken": "Click it to jump to that spot"
+  },
+  {
+   "id": "a40d2eeeaa9bda30",
+   "text": "The last 30 seconds are marked in magenta",
+   "spoken": "The last 30 seconds are marked in magenta"
   },
   {
    "id": "87c306bcd7b0def6",
@@ -701,9 +866,9 @@
    "spoken": "Pressing pad 1 jumps right back"
   },
   {
-   "id": "88cb0fa2d1b06f78",
-   "text": "Mix points. A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. Autopilot follows both.",
-   "spoken": "Mix points. A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. Autopilot follows both."
+   "id": "49ed1956c026d550",
+   "text": "Mix points. A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. The AI DJ follows both.",
+   "spoken": "Mix points. A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. The A I D J follows both."
   },
   {
    "id": "7c835a8eedee404e",
@@ -721,19 +886,19 @@
    "spoken": "Both points are saved with the song"
   },
   {
-   "id": "4a766538b9dbafc1",
-   "text": "Autopilot follows them. With a mix-out set, Autopilot starts blending at that spot. Watch it take over close to the mix-out point.",
-   "spoken": "Autopilot follows them. With a mix-out set, Autopilot starts blending at that spot. Watch it take over close to the mix-out point."
+   "id": "3fe6480f5c9bc139",
+   "text": "The AI DJ follows them. With a mix-out set, the AI DJ starts blending at that spot. Watch it take over close to the mix-out point.",
+   "spoken": "The A I D J follows them. With a mix-out set, the A I D J starts blending at that spot. Watch it take over close to the mix-out point."
   },
   {
-   "id": "beed83b60b814911",
-   "text": "Mix-out is set at 0:40; Autopilot is starting",
-   "spoken": "Mix-out is set at 0:40; Autopilot is starting"
+   "id": "0000128c63aea4c1",
+   "text": "Mix-out is set at 0:40; the AI DJ is starting",
+   "spoken": "Mix-out is set at 0:40; the A I D J is starting"
   },
   {
-   "id": "bebea55d0876b7c2",
-   "text": "Autopilot is getting the next song ready",
-   "spoken": "Autopilot is getting the next song ready"
+   "id": "b168372f969e2e62",
+   "text": "The AI DJ is getting the next song ready",
+   "spoken": "The A I D J is getting the next song ready"
   },
   {
    "id": "3d85b6363087d24e",
@@ -861,14 +1026,14 @@
    "spoken": "Right: only Deck B"
   },
   {
-   "id": "f6c495621987256c",
-   "text": "The crossfader curve. The curve sets how the crossfader mixes. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other.",
-   "spoken": "The crossfader curve. The curve sets how the crossfader mixes. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other."
+   "id": "c5fff9b6892aa2ed",
+   "text": "The crossfader curve. The curve sets how the crossfader mixes. Right-click the crossfader to pick it. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other.",
+   "spoken": "The crossfader curve. The curve sets how the crossfader mixes. Right-click the crossfader to pick it. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other."
   },
   {
-   "id": "0cfc735eb60f1f99",
-   "text": "The curve menu picks how the crossfader mixes",
-   "spoken": "The curve menu picks how the crossfader mixes"
+   "id": "5dbc8507dd655389",
+   "text": "Right-click the crossfader for the curve menu",
+   "spoken": "Right-click the crossfader for the curve menu"
   },
   {
    "id": "8a2397e3af5be242",
@@ -881,14 +1046,14 @@
    "spoken": "Blend is smooth, Power is even, Cut jumps"
   },
   {
-   "id": "7eb805faea3bb0c6",
-   "text": "The effects rack. Each deck has four effect slots. Press one to pick an effect, then press FX ON to hear it. Right-click a slot to swap in any of the 20 effects.",
-   "spoken": "The effects rack. Each deck has four effect slots. Press one to pick an effect, then press effects on to hear it. Right-click a slot to swap in any of the 20 effects."
+   "id": "03dcb156b8b49de1",
+   "text": "The effect key. Each deck has one effect key. It shows the effect and its beat length. Click it to pick a beat length, one of your 4 slots or any of the 20 effects, then press FX ON to hear it.",
+   "spoken": "The effect key. Each deck has one effect key. It shows the effect and its beat length. Click it to pick a beat length, one of your 4 slots or any of the 20 effects, then press effects on to hear it."
   },
   {
-   "id": "74a9ab463179d7ff",
-   "text": "Picking the first slot, then FX ON",
-   "spoken": "Picking the first slot, then effects on"
+   "id": "f425c6814bed5edf",
+   "text": "Choosing an effect, then FX ON",
+   "spoken": "Choosing an effect, then effects on"
   },
   {
    "id": "ec8de6d023b31777",
@@ -916,14 +1081,14 @@
    "spoken": "And none"
   },
   {
-   "id": "ee5dc2bf4893c788",
-   "text": "The XY pad. Press XY Pad above the effects to swap the rack for the pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
-   "spoken": "The X Y pad. Press X Y Pad above the effects to swap the rack for the pad. Drag left and right to sweep the filter, and up and down for more or less effect."
+   "id": "a44da468707a1c56",
+   "text": "The XY pad. Open the effect key's menu and pick XY Pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
+   "spoken": "The X Y pad. Open the effect key's menu and pick X Y Pad. Drag left and right to sweep the filter, and up and down for more or less effect."
   },
   {
-   "id": "f662b3d9f1df734e",
-   "text": "Press XY Pad to show the pad",
-   "spoken": "Press X Y Pad to show the pad"
+   "id": "9333563d9fb726ce",
+   "text": "The effect key's menu has the XY Pad",
+   "spoken": "The effect key's menu has the X Y Pad"
   },
   {
    "id": "9b6dbcc9c175bb12",
@@ -936,9 +1101,9 @@
    "spoken": "Up and down change the amount of effect"
   },
   {
-   "id": "e3e26a81bd6877a6",
-   "text": "One-tap stunts. Stunts are one-tap moves that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song like a turntable.",
-   "spoken": "One-tap stunts. Stunts are one-tap moves that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song like a turntable."
+   "id": "ad9c0961d0205c12",
+   "text": "One-tap moves. Moves are one-tap tricks that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song. The letter shows the deck; click it to flip.",
+   "spoken": "One-tap moves. Moves are one-tap tricks that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song. The letter shows the deck; click it to flip."
   },
   {
    "id": "c79102bb440ff290",
@@ -956,49 +1121,64 @@
    "spoken": "Brake: the song slows to a stop"
   },
   {
-   "id": "d3f7854acd9bfc31",
-   "text": "The Autopilot strip. Press AUTO and Autopilot plays your queue, mixing from song to song. Press it again to stop. Its readout counts down to the next mix.",
-   "spoken": "The Autopilot strip. Press auto and Autopilot plays your queue, mixing from song to song. Press it again to stop. Its readout counts down to the next mix."
+   "id": "374e8991d97a6c5a",
+   "text": "The AI DJ key. Press the AI DJ key and it plays your queue, mixing from song to song. The line under its name says what it will do next, and Skip starts the next mix at the next phrase.",
+   "spoken": "The A I D J key. Press the A I D J key and it plays your queue, mixing from song to song. The line under its name says what it will do next, and Skip starts the next mix at the next phrase."
   },
   {
-   "id": "dbfb2dd3383e775e",
-   "text": "AUTO turns Autopilot on and off",
-   "spoken": "auto turns Autopilot on and off"
+   "id": "4aa51c8d3a93d3f9",
+   "text": "The AI DJ key turns it on and off",
+   "spoken": "The A I D J key turns it on and off"
   },
   {
-   "id": "cccebed7b1555b85",
-   "text": "The readout counts down to the next mix",
-   "spoken": "The readout counts down to the next mix"
+   "id": "a17e8207d59b1358",
+   "text": "The line under it counts down to the next mix",
+   "spoken": "The line under it counts down to the next mix"
   },
   {
-   "id": "f6ba44b75adad744",
-   "text": "Blend length in bars. A bar is four beats. A blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it.",
-   "spoken": "Blend length in bars. A bar is four beats. A blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it."
+   "id": "7ab2db7d9bd33cda",
+   "text": "Skip: start the next mix at the next phrase",
+   "spoken": "Skip: start the next mix at the next phrase"
   },
   {
-   "id": "03820332a83a850e",
-   "text": "2 bars: a quick blend",
-   "spoken": "2 bars: a quick blend"
+   "id": "5657ff7e21322b5d",
+   "text": "The AI DJ setup. Click the AI DJ key at the top to open the setup. What to play is your queue or Pick for me, Mixing sets style, blend length and tempo, and When the queue ends keeps going or stops.",
+   "spoken": "The A I D J setup. Click the A I D J key at the top to open the setup. What to play is your queue or Pick for me, Mixing sets style, blend length and tempo, and When the queue ends keeps going or stops."
   },
   {
-   "id": "2806fab52bb80b1f",
-   "text": "4 bars",
-   "spoken": "4 bars"
+   "id": "d6eff89c2d495729",
+   "text": "This key opens the AI DJ setup",
+   "spoken": "This key opens the A I D J setup"
   },
   {
-   "id": "acf34c7d672ba7f1",
-   "text": "8 bars: the usual choice",
-   "spoken": "8 bars: the usual choice"
+   "id": "48be345d7fab1f1f",
+   "text": "What to play, Mixing, and When the queue ends",
+   "spoken": "What to play, Mixing, and When the queue ends"
   },
   {
-   "id": "bc872ab5163c3fb6",
-   "text": "16 bars: long and slow",
-   "spoken": "16 bars: long and slow"
+   "id": "000c6ba148da90d9",
+   "text": "Blend length in bars. A bar is four beats. In the setup, a blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it.",
+   "spoken": "Blend length in bars. A bar is four beats. In the setup, a blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it."
   },
   {
-   "id": "0cd5c8c953523514",
-   "text": "Tempo mode. Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed.",
-   "spoken": "Tempo mode. Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed."
+   "id": "ff32af6592321e2b",
+   "text": "In the setup, under Mixing, pick the blend length",
+   "spoken": "In the setup, under Mixing, pick the blend length"
+  },
+  {
+   "id": "cfee3115cc5bd204",
+   "text": "2 bars is quick, 8 is the usual choice",
+   "spoken": "2 bars is quick, 8 is the usual choice"
+  },
+  {
+   "id": "c26884e1021915ac",
+   "text": "16 bars is long and slow",
+   "spoken": "16 bars is long and slow"
+  },
+  {
+   "id": "78cf1d977630372c",
+   "text": "Tempo mode. Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed. Pick it under Mixing.",
+   "spoken": "Tempo mode. Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed. Pick it under Mixing."
   },
   {
    "id": "e47e32e285365a25",
@@ -1016,9 +1196,9 @@
    "spoken": "Glide: match, then ease back"
   },
   {
-   "id": "f3c71f05cf041204",
-   "text": "Transition style. The style menu picks the kind of blend. Smart chooses for each pair, Classic is a smooth EQ blend, Crossfade is a plain fade and Cut is a hard cut.",
-   "spoken": "Transition style. The style menu picks the kind of blend. Smart chooses for each pair, Classic is a smooth E Q blend, Crossfade is a plain fade and Cut is a hard cut."
+   "id": "c09280d5264eab8b",
+   "text": "Transition style. Under Mixing, the style picks the kind of blend. Smart chooses for each pair, Classic is a smooth EQ blend, Crossfade is a plain fade and Cut is a hard cut.",
+   "spoken": "Transition style. Under Mixing, the style picks the kind of blend. Smart chooses for each pair, Classic is a smooth E Q blend, Crossfade is a plain fade and Cut is a hard cut."
   },
   {
    "id": "568d4573c200d5f0",
@@ -1031,24 +1211,24 @@
    "spoken": "Classic: a smooth blend over many beats"
   },
   {
-   "id": "6c5656d8c3eadb16",
-   "text": "Crossfade, then Cut",
-   "spoken": "Crossfade, then Cut"
+   "id": "5b5cc14dc9d7a1ba",
+   "text": "Crossfade is a plain fade, Cut a hard cut",
+   "spoken": "Crossfade is a plain fade, Cut a hard cut"
   },
   {
-   "id": "2e54ded362c7f25c",
-   "text": "Watch a real blend. The song on Deck A is near its end. Press AUTO and Autopilot mixes into the next song in your queue, within about half a minute.",
-   "spoken": "Watch a real blend. The song on Deck A is near its end. Press auto and Autopilot mixes into the next song in your queue, within about half a minute."
+   "id": "ccf1ba2d0b13499b",
+   "text": "Watch a real blend. The song on Deck A is near its end. Press the AI DJ key and it mixes into the next song in your queue, within about half a minute.",
+   "spoken": "Watch a real blend. The song on Deck A is near its end. Press the A I D J key and it mixes into the next song in your queue, within about half a minute."
   },
   {
-   "id": "10a342a8d462711d",
-   "text": "Adding a song to follow, then pressing AUTO",
-   "spoken": "Adding a song to follow, then pressing auto"
+   "id": "d4cb9d780558bafa",
+   "text": "Adding a song to follow, then turning on the AI DJ",
+   "spoken": "Adding a song to follow, then turning on the A I D J"
   },
   {
-   "id": "d2c99eae21152b08",
-   "text": "The readout counts down to the mix",
-   "spoken": "The readout counts down to the mix"
+   "id": "86de4b76e08963b9",
+   "text": "The key counts down to the mix",
+   "spoken": "The key counts down to the mix"
   },
   {
    "id": "d3bdad8116e7779c",
@@ -1056,9 +1236,9 @@
    "spoken": "The mix has begun: Deck B takes over"
   },
   {
-   "id": "e15ff397d49907fe",
-   "text": "Autopilot is stopped; the music keeps playing",
-   "spoken": "Autopilot is stopped; the music keeps playing"
+   "id": "199f4dbab90186a2",
+   "text": "The AI DJ is off; the music keeps playing",
+   "spoken": "The A I D J is off; the music keeps playing"
   },
   {
    "id": "b7251a580a297e02",
@@ -1071,14 +1251,14 @@
    "spoken": "The button shows the progress of the mix"
   },
   {
-   "id": "ef946046ceaaa25f",
-   "text": "Why streaming songs cut. Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so Autopilot cuts between them. Local files and YouTube Music can blend.",
-   "spoken": "Why streaming songs cut. Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so Autopilot cuts between them. Local files and YouTube Music can blend."
+   "id": "9a0448cb28c520ef",
+   "text": "Why streaming songs cut. Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so the AI DJ cuts between them. Local files and YouTube Music can blend.",
+   "spoken": "Why streaming songs cut. Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so the A I D J cuts between them. Local files and YouTube Music can blend."
   },
   {
-   "id": "3d2990a38bff34b4",
-   "text": "Two Spotify songs in a row: Autopilot can only cut",
-   "spoken": "Two Spotify songs in a row: Autopilot can only cut"
+   "id": "cd0099d352497224",
+   "text": "Two Spotify songs in a row: the AI DJ can only cut",
+   "spoken": "Two Spotify songs in a row: the A I D J can only cut"
   },
   {
    "id": "67d84627133a25ea",
@@ -1086,14 +1266,64 @@
    "spoken": "A local song and a Spotify song can still blend"
   },
   {
-   "id": "5035577e019fc1a9",
-   "text": "Your set list. Your set list is the Queue tab: the songs that will play, in order. Add songs with the add-to-queue button in Local Files, drag to reorder, or press Delete to remove one.",
-   "spoken": "Your set list. Your set list is the Queue tab: the songs that will play, in order. Add songs with the add-to-queue button in Local Files, drag to reorder, or press Delete to remove one."
+   "id": "9bb0ac76e11ece67",
+   "text": "The decks fold away. Open the crate and the decks fold into one line, so the waveforms stay on top while you browse. The line keeps play, the time, the tempo, SYNC and a small crossfader. Esc closes the crate.",
+   "spoken": "The decks fold away. Open the crate and the decks fold into one line, so the waveforms stay on top while you browse. The line keeps play, the time, the tempo, sync and a small crossfader. Escape closes the crate."
   },
   {
-   "id": "59aa8a56169fc042",
-   "text": "Adding three sample songs to the set list",
-   "spoken": "Adding three sample songs to the set list"
+   "id": "9db50815704ed6c7",
+   "text": "Opening the crate",
+   "spoken": "Opening the crate"
+  },
+  {
+   "id": "b234bea2ad91ed6b",
+   "text": "The two decks fold into one line",
+   "spoken": "The two decks fold into one line"
+  },
+  {
+   "id": "ee078cec5cad2bf9",
+   "text": "The waveforms stay on top",
+   "spoken": "The waveforms stay on top"
+  },
+  {
+   "id": "a4ee9a1616b23f4f",
+   "text": "Drag a song onto a deck. Drag a song from the list onto a waveform lane or a folded deck and it loads there. Drop it on Up next to queue it. The A and B keys on a row do the same.",
+   "spoken": "Drag a song onto a deck. Drag a song from the list onto a waveform lane or a folded deck and it loads there. Drop it on Up next to queue it. The A and B keys on a row do the same."
+  },
+  {
+   "id": "47953b23fbfde407",
+   "text": "Drag a song onto a lane, or press its A or B key",
+   "spoken": "Drag a song onto a lane, or press its A or B key"
+  },
+  {
+   "id": "e0efaf432e3c5808",
+   "text": "Dropping Starting Over onto Deck A's lane",
+   "spoken": "Dropping Starting Over onto Deck A's lane"
+  },
+  {
+   "id": "055df3d11a3d28de",
+   "text": "More rows with Full. For more rows, press the expand button in the crate's top right corner. The waveforms shrink to overviews. A short window uses Full by itself; press the button again to go back.",
+   "spoken": "More rows with Full. For more rows, press the expand button in the crate's top right corner. The waveforms shrink to overviews. A short window uses Full by itself; press the button again to go back."
+  },
+  {
+   "id": "7efb767b478ba491",
+   "text": "The expand button gives the list more rows",
+   "spoken": "The expand button gives the list more rows"
+  },
+  {
+   "id": "70019b2edbcc74c7",
+   "text": "Esc collapses the crate to one line again",
+   "spoken": "Escape collapses the crate to one line again"
+  },
+  {
+   "id": "ecd508ba7a52a470",
+   "text": "Your Up next list. Up next is the queue: the songs that will play, in order. Press a song's + key, or Return, to add it. Drag to reorder, and press Delete to remove one.",
+   "spoken": "Your Up next list. Up next is the queue: the songs that will play, in order. Press a song's plus key, or Return, to add it. Drag to reorder, and press Delete to remove one."
+  },
+  {
+   "id": "4d89324721efdfaf",
+   "text": "Adding three sample songs to Up next",
+   "spoken": "Adding three sample songs to Up next"
   },
   {
    "id": "57dcdc5d88a793e1",
@@ -1111,9 +1341,9 @@
    "spoken": "The unplayed songs are now in a smoother order"
   },
   {
-   "id": "37a7cbe2a95a8904",
-   "text": "The energy arc. The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Smart Order aims for it.",
-   "spoken": "The energy arc. The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Smart Order aims for it."
+   "id": "3c33039abc977ae5",
+   "text": "The energy arc. The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Pick it in the ⋯ menu above the queue; Smart Order aims for it.",
+   "spoken": "The energy arc. The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Pick it in the more menu above the queue; Smart Order aims for it."
   },
   {
    "id": "30886a0337a9d0f3",
@@ -1131,14 +1361,29 @@
    "spoken": "A pinned song keeps its place"
   },
   {
-   "id": "1dc507a3be5f7144",
-   "text": "Remove Played and History. Remove Played clears songs that already played from the list. They stay in History, so you can load them again.",
-   "spoken": "Remove Played and History. Remove Played clears songs that already played from the list. They stay in History, so you can load them again."
+   "id": "7b6e9a667314f3bf",
+   "text": "When the queue ends. The line under the queue says what happens when it runs out. Keep going adds songs like the ones that played; click it to stop instead. The AI DJ setup holds the same choice.",
+   "spoken": "When the queue ends. The line under the queue says what happens when it runs out. Keep going adds songs like the ones that played; click it to stop instead. The A I D J setup holds the same choice."
   },
   {
-   "id": "e94cc5cdbb2fae99",
-   "text": "Remove Played tidies the set list",
-   "spoken": "Remove Played tidies the set list"
+   "id": "9992e4307edb3134",
+   "text": "Keep going: more songs in the same style",
+   "spoken": "Keep going: more songs in the same style"
+  },
+  {
+   "id": "39b2c4d480d76484",
+   "text": "Click it to stop at the end instead",
+   "spoken": "Click it to stop at the end instead"
+  },
+  {
+   "id": "1217691e1cd53eda",
+   "text": "Remove Played and History. The ⋯ menu above the queue has Remove Played, which clears songs that already played. They stay in History, one click away in the sources list.",
+   "spoken": "Remove Played and History. The more menu above the queue has Remove Played, which clears songs that already played. They stay in History, one click away in the sources list."
+  },
+  {
+   "id": "2d6bbd72e63d4a74",
+   "text": "Remove Played tidies the queue",
+   "spoken": "Remove Played tidies the queue"
   },
   {
    "id": "148f4a8119c524db",
@@ -1146,9 +1391,9 @@
    "spoken": "Played songs are remembered in History"
   },
   {
-   "id": "4344ddd308006218",
-   "text": "Back to the set list",
-   "spoken": "Back to the set list"
+   "id": "db0c7f92fb8387cf",
+   "text": "Back to the queue",
+   "spoken": "Back to the queue"
   },
   {
    "id": "c197af9d3302fe57",
@@ -1161,9 +1406,9 @@
    "spoken": "Record saves your mix; press again to stop"
   },
   {
-   "id": "9f3fa4cde5e5ac11",
-   "text": "Outputs and routing. Audio routing picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones.",
-   "spoken": "Outputs and routing. Audio routing picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones."
+   "id": "60d69bea132b2392",
+   "text": "Outputs and routing. Routing, in the ⋯ menu, picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones.",
+   "spoken": "Outputs and routing. Routing, in the more menu, picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones."
   },
   {
    "id": "2552193ccf2c6a6c",
@@ -1181,9 +1426,9 @@
    "spoken": "cue previews a deck in your headphones"
   },
   {
-   "id": "dccfa17e7dba7e48",
-   "text": "MIDI controllers. A MIDI controller is a hardware box of knobs and buttons. Open Audio routing, click a control in the MIDI list, then move the knob on your controller to link them.",
-   "spoken": "middy controllers. A middy controller is a hardware box of knobs and buttons. Open Audio routing, click a control in the middy list, then move the knob on your controller to link them."
+   "id": "3d55cc507e29d45a",
+   "text": "MIDI controllers. A MIDI controller is a hardware box of knobs and buttons. Open Audio routing from the ⋯ menu, click a control in the MIDI list, then move the knob on your controller to link them.",
+   "spoken": "middy controllers. A middy controller is a hardware box of knobs and buttons. Open Audio routing from the more menu, click a control in the middy list, then move the knob on your controller to link them."
   },
   {
    "id": "8a5f26be19f743fd",

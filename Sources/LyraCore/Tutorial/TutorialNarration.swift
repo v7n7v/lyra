@@ -97,7 +97,7 @@ public enum TutorialNarration {
         var s = normalized(text)
         let symbols: [(String, String)] = [
             ("×2", "times two"), ("÷2", "divided by two"), ("▸", ", then "), ("→", " to "), ("↔", " to "),
-            ("…", "..."), ("&", " and "), ("⌘", "Command "), ("⇧", "Shift "), ("⌥", "Option "),
+            ("…", "..."), ("⋯", "more"), ("&", " and "), ("+", " plus "), ("⌘", "Command "), ("⇧", "Shift "), ("⌥", "Option "),
             ("Cmd+", "Command "), ("Ctrl+", "Control "), ("±", "plus or minus "), ("%", " percent"), (" / ", " or "),
         ]
         for (from, to) in symbols { s = s.replacingOccurrences(of: from, with: to) }
