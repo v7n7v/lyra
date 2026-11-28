@@ -201,8 +201,11 @@ public final class SharedYTMusicWebStore: ObservableObject {
               background: rgba(255,255,255,0.10);
               margin: 4px 6px;
             }
+            \(ServicePageScripts.youtubeMusicCrateHidePlayerBarCSS)
           `;
           (document.head || document.documentElement).appendChild(style);
+
+          \(ServicePageScripts.crateAudibleJS)
 
           const ROW_SELECTOR = 'ytmusic-responsive-list-item-renderer, ytmusic-list-item-renderer, ytmusic-two-row-item-renderer, ytmusic-player-bar';
 

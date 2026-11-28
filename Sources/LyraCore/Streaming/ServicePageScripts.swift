@@ -39,9 +39,131 @@ public enum ServicePageScripts {
         }
     }
 
+    // MARK: Crate player-bar hiding (crate web views only)
+
+    /// The crate (Library) web views are for browsing, but they can still play a preview when the DJ clicks a
+    /// row or a play button in the page (the YouTube Music crate allows media without a gesture; a Spotify /
+    /// Apple Music play can be audible too). The services' own bottom player bars cost a laptop screen
+    /// 60-110 pt of rows, so they are hidden ONLY WHILE THE CRATE PAGE IS SILENT: every rule below is scoped
+    /// under `crateSilentSelector` (`html:not(.lyra-crate-audible)`), and `crateAudibleJS` toggles that class
+    /// on `<html>` while any media element is playing, so a preview always has its bar (pause button,
+    /// YouTube Music's Deck 1 / Deck 2 pills) back on screen. The rules are CSS only, scoped, and harmless
+    /// when a selector stops matching; nothing is removed from the DOM and no browse, search, sign-in or
+    /// consent control is hidden. They are injected only by the crate's page scripts (YouTube Music:
+    /// LibraryDrawerView, Spotify / Apple Music: `libraryScript`), never by the deck helpers or the AI DJ's
+    /// hidden search page. Each block carries `crateHideMarker` so tests can tell the crate scripts from
+    /// the others.
+    public static let crateHideMarker = "lyra-crate-hide-player-bar"
+
+    /// Class set on `<html>` while a crate page is playing audio or video.
+    public static let crateAudibleClass = "lyra-crate-audible"
+
+    /// Prefix of every hide rule: only while the page is silent.
+    public static let crateSilentSelector = "html:not(.\(crateAudibleClass))"
+
+    /// Crate page script snippet (no template literals, no backslashes: it is spliced into both a Swift
+    /// string and a raw string). Capture-phase listeners on `document` track which media elements are
+    /// playing (media events do not bubble but do reach a capture listener on `document`); the page also
+    /// counts as audible when `navigator.mediaSession.playbackState` is 'playing' or Spotify's now-playing
+    /// bar shows a pause button, which covers players that keep a detached media element. The class is
+    /// removed only after a short silent delay (one event-driven timeout, no polling).
+    public static let crateAudibleJS = """
+        /* \(crateHideMarker) audible tracker */
+        {
+          const AUDIBLE_CLASS = '\(crateAudibleClass)';
+          const HIDE_DELAY_MS = 2000;
+          const playing = new Set();
+          let hideTimer = 0;
+          // Two signals: media elements seen by the capture listeners below (attached to the document only),
+          // and the service's own playing state, for players that keep a detached media element.
+          const audibleNow = () => {
+            for (const m of Array.from(playing)) {
+              if (!m.isConnected || m.paused || m.ended) playing.delete(m);
+            }
+            if (playing.size > 0) return true;
+            try {
+              if (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') return true;
+            } catch (e) {}
+            try {
+              if (document.querySelector('[data-testid="now-playing-bar"] [data-testid="control-button-pause"], [data-testid="now-playing-bar"] [data-testid="control-button-playpause"][aria-label*="ause"]')) return true;
+            } catch (e) {}
+            return false;
+          };
+          // The class turns on at once; it turns off only after the page has stayed silent for HIDE_DELAY_MS
+          // (one event-driven timeout, not a poll), so pausing or a track change does not make the bar and
+          // the list jump.
+          const sync = () => {
+            try {
+              const root = document.documentElement;
+              if (audibleNow()) {
+                if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+                root.classList.add(AUDIBLE_CLASS);
+              } else if (root.classList.contains(AUDIBLE_CLASS) && !hideTimer) {
+                hideTimer = setTimeout(() => {
+                  hideTimer = 0;
+                  try { if (!audibleNow()) document.documentElement.classList.remove(AUDIBLE_CLASS); } catch (e) {}
+                }, HIDE_DELAY_MS);
+              }
+            } catch (e) {}
+          };
+          const onEvent = (e) => {
+            try {
+              const t = e.target;
+              if (!t || (t.tagName !== 'AUDIO' && t.tagName !== 'VIDEO')) return;
+              if (e.type === 'playing') playing.add(t); else playing.delete(t);
+              sync();
+            } catch (err) {}
+          };
+          for (const type of ['playing', 'pause', 'ended', 'emptied']) {
+            document.addEventListener(type, onEvent, true);
+          }
+          // The Spotify / Apple Music scripts call this from their throttled MutationObserver scan.
+          window.__lyraCrateAudibleSync = sync;
+          sync();
+        }
+        """
+
+    /// YouTube Music: hide the player bar and the background plate behind it, and zero the bar-height
+    /// variable the layout uses to reserve bottom space (list padding, side-nav height).
+    public static let youtubeMusicCrateHidePlayerBarCSS = """
+        /* \(crateHideMarker) */
+        \(crateSilentSelector) ytmusic-player-bar,
+        \(crateSilentSelector) ytmusic-app-layout > [slot="player-bar"],
+        \(crateSilentSelector) #player-bar-background {
+          display: none !important;
+        }
+        \(crateSilentSelector),
+        \(crateSilentSelector) ytmusic-app,
+        \(crateSilentSelector) ytmusic-app-layout,
+        \(crateSilentSelector) #layout {
+          --ytmusic-player-bar-height: 0px !important;
+        }
+        """
+
+    /// Spotify: hide the now-playing bar. The page grid's bottom row is `auto`, so it collapses with it.
+    public static let spotifyCrateHidePlayerBarCSS = """
+        /* \(crateHideMarker) */
+        \(crateSilentSelector) [data-testid="now-playing-bar"],
+        \(crateSilentSelector) .Root__now-playing-bar {
+          display: none !important;
+        }
+        """
+
+    /// Apple Music: hide the floating player bar (`div.player-bar[data-testid="player-bar"]`, holding the
+    /// `chrome-player` with transport controls and volume) together with its 20 px margin. Sign-in lives
+    /// outside the bar. `amp-chrome-player` stays as a fallback for older builds.
+    public static let appleMusicCrateHidePlayerBarCSS = """
+        /* \(crateHideMarker) */
+        \(crateSilentSelector) [data-testid="player-bar"],
+        \(crateSilentSelector) .player-bar.player-bar__floating-player,
+        \(crateSilentSelector) amp-chrome-player {
+          display: none !important;
+        }
+        """
+
     private static func assemble(config: String) -> String {
         "(() => {\n  'use strict';\n  if (window.__lyraLibraryInstalled) return;\n  window.__lyraLibraryInstalled = true;\n"
-            + config + sharedBody + "\n})();\n"
+            + config + sharedBody + "\n" + crateAudibleJS + "\n})();\n"
     }
 
     // MARK: Apple Music (music.apple.com)
@@ -55,6 +177,7 @@ public enum ServicePageScripts {
       const HOST = 'music.apple.com';
       const ID_RE = /[?&]i=(\d{1,12}|i\.[A-Za-z0-9]{6,40})(?![A-Za-z0-9.])|\/song\/(?:[^\/?#]+\/)?(\d{1,12})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '.songs-list-row, [data-testid="track-list-item"]';
+      const CRATE_HIDE_CSS = `\#(appleMusicCrateHidePlayerBarCSS)`;
 
       function rowID(row) {
         const links = row.querySelectorAll('a[href]');
@@ -129,6 +252,7 @@ public enum ServicePageScripts {
       const HOST = 'open.spotify.com';
       const ID_RE = /\/track\/([A-Za-z0-9]{22})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '[data-testid="tracklist-row"]';
+      const CRATE_HIDE_CSS = `\#(spotifyCrateHidePlayerBarCSS)`;
 
       function rowID(row) {
         const links = row.querySelectorAll('a[href*="/track/"]');
@@ -221,7 +345,7 @@ public enum ServicePageScripts {
         .lyra-svc-btn:hover { transform: scale(1.06); }
         .lyra-svc-a { border-color: rgba(122, 184, 250, 0.55); background: rgba(122, 184, 250, 0.26); }
         .lyra-svc-b { border-color: rgba(235, 184, 122, 0.55); background: rgba(235, 184, 122, 0.26); }
-      `;
+      ` + '\n' + CRATE_HIDE_CSS;
       (document.head || document.documentElement).appendChild(style);
 
       // ---- row actions ------------------------------------------------------------
@@ -304,6 +428,7 @@ public enum ServicePageScripts {
 
       function scan() {
         try { document.querySelectorAll(ROW_SELECTOR).forEach(decorate); } catch (e) {}
+        try { if (window.__lyraCrateAudibleSync) window.__lyraCrateAudibleSync(); } catch (e) {}
       }
 
       // Throttled (not debounced): both players mutate their DOM constantly (progress bars), so a
