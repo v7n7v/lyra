@@ -488,6 +488,8 @@ public final class StudioViewModel: ObservableObject {
         // First: helpers about to be terminated below must never be respawned.
         stopAgentRecovery()
         autopilot.stop()
+        // Quitting clears the queue: each launch starts with an empty set list (the owner's choice).
+        queue.clear()
         queue.flush()
         persistLearnedWaveformIfNeeded(for: .a)
         persistLearnedWaveformIfNeeded(for: .b)
