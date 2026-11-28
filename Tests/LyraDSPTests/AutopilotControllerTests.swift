@@ -1825,6 +1825,31 @@ final class AutopilotUserPickTests: XCTestCase {
         XCTAssertEqual(rig.controller.nextItem?.id, a.id, "the queue follows the user's track")
     }
 
+    func testAStreamingSongTheUserLoadsIsReloadedCuedAndMixedInto() async throws {
+        let rig = Rig()
+        let a = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+        let b = rig.add("Bravo", analysis: makeAnalysis(bpm: 126, key: "9A", firstPhrase: 32))
+        await rig.startAndPlayFirst()
+        XCTAssertEqual(rig.host.decks[.a]?.item?.id, a.id)
+
+        let mine = QueueItem(source: .youtube(videoID: "userSong001"), title: "Mine", artist: "Me", durationSeconds: 200)
+        rig.host.put(mine, on: .b)
+        await rig.step(0.1)
+        XCTAssertEqual(rig.controller.nextItem?.id, mine.id, "the user's stream is next")
+
+        rig.host.decks[.a]?.position = 140
+        let done = await rig.run(timeout: 200) { rig.host.log.contains("scheduler finished") }
+        XCTAssertTrue(done, "a transition into the user's stream (log: \(rig.host.log.suffix(6)))")
+        XCTAssertTrue(rig.host.log.contains { $0.hasPrefix("load Mine on B") },
+                      "the stream was reloaded by Autopilot, cued at the mix point, like a queue song")
+        XCTAssertFalse(rig.host.log.contains { $0.hasPrefix("load Bravo on B") }, "the queue never took the user's deck")
+        await rig.step(0.1)
+        XCTAssertTrue(rig.host.isPlaying(.b))
+        XCTAssertEqual(rig.host.decks[.b]?.item?.trackID, mine.trackID)
+        XCTAssertFalse(rig.fakeQueue.played.contains(b.id))
+        XCTAssertEqual(rig.controller.nextItem?.id, b.id, "then the queue continues")
+    }
+
     func testStartingIgnoringLoadedTracksPlaysTheQueueFirst() async {
         let rig = Rig()
         let a = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))

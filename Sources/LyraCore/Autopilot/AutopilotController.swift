@@ -688,8 +688,11 @@ public final class AutopilotController: ObservableObject {
     /// A track the user loaded on `deck` (paused, not one the Autopilot played or loaded, and not finished):
     /// it plays next, before the queue.
     private func userPick(on deck: DeckID, host: AutopilotDeckHost) -> QueueItem? {
-        // While the Autopilot is loading a deck itself, what that deck reports is its own load, not a pick.
-        guard !loading, !firstLoading, host.isLoaded(deck), !host.isPlaying(deck), let item = host.loadedItem(deck),
+        // While the Autopilot is loading a deck itself, what that deck reports is its own load, not a pick
+        // (unless it is reloading the pick itself, cued at the mix point).
+        let reloadingPick = loading && loadingItem != nil && loadingItem?.id == userPickItem?.item.id
+        guard reloadingPick || (!loading && !firstLoading), host.isLoaded(deck), !host.isPlaying(deck),
+              let item = host.loadedItem(deck),
               item.trackID != consumedDeckTracks[deck] else {
             if userPickItem?.deck == deck { userPickItem = nil }
             return nil
@@ -895,10 +898,13 @@ public final class AutopilotController: ObservableObject {
         if let shot = oneShot {
             next = shot.incomingItem   // Mix now: the track on the idle deck, not the queue's next
         } else if let pick = userPick(on: idle, host: host) {
-            // The user loaded the idle deck: mix into that track (already loaded, so no queue load happens).
+            // The user loaded the idle deck: mix into that track before anything from the queue.
             next = pick
             setNext(pick)
-            if loaded?.itemID != pick.id || loaded?.deck != idle {
+            // A local file is used as loaded (seeking it is instant). A streaming song is reloaded by the
+            // Autopilot itself, cued at the mix point, exactly like a queue song: a user-loaded stream sits cued
+            // at its start, and seeking a cued web player just before starting it can leave it silent.
+            if pick.source.isLocal, loaded?.itemID != pick.id || loaded?.deck != idle {
                 loaded = LoadedIncoming(itemID: pick.id, deck: idle, startAt: host.position(idle).current)
             }
         } else {
@@ -1357,12 +1363,17 @@ public final class AutopilotController: ObservableObject {
             me.loadingItem = nil
             let t = Double(host.engineFrame) / max(1, host.sampleRate)
             if ok {
-                me.consumedDeckTracks[deck] = item.trackID
+                // The user's own pick, reloaded at the mix point, stays the user's pick.
+                if me.userPickItem?.item.id != item.id { me.consumedDeckTracks[deck] = item.trackID }
                 me.loaded = LoadedIncoming(itemID: item.id, deck: deck, startAt: startAt)
                 me.appliedTrim[deck] = nil
                 me.applyTrim(host, deck: deck, analysis: me.currentAnalysis(for: item, on: deck, host: host))
             } else {
-                // Skip this item, try the next one (R10).
+                // Skip this item, try the next one (R10). A user pick that failed to reload is given up.
+                if me.userPickItem?.item.id == item.id {
+                    me.consumedDeckTracks[deck] = item.trackID
+                    me.userPickItem = nil
+                }
                 me.failedAttempts[item.id, default: 0] += 1
                 me.markPlayed(item.id)
                 me.prep = nil
