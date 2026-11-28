@@ -250,7 +250,10 @@ public final class LibraryImportAnalyzer: LibraryImportAnalyzing {
         let url = job.url
         let path = url.path
         let parts = TrackRecordBuilder.filenameParts(path: path)
-        let tags = knownTags[path]
+        var tags = knownTags[path]
+        // A forced job skips the batch tag read; read the tags now (no decoding) so "Analyse again" never replaces
+        // the stored title and artist with file-name guesses.
+        if tags == nil, job.force { tags = await tagReader(url) }
         let title = tags?.title ?? parts.title
         let artist = tags?.artist ?? parts.artist
         progress = ImportAnalysisProgress(done: progress.done, total: progress.total,

@@ -510,3 +510,42 @@ private struct SystemRandomNumberGeneratorSeeded {
         return z ^ (z >> 31)
     }
 }
+
+/// E2 fix: an analysis that came from `AnalysisService` already carries the half / double-time correction; the
+/// record must take its tempo as it is (never apply the memory's multiplier a second time).
+final class TrackRecordCorrectedTempoTests: XCTestCase {
+    private func raw(_ bpm: Double) -> TrackAnalysis {
+        TrackAnalysis(source: .offline, durationSeconds: 200,
+                      grid: BeatGrid(bpm: bpm, firstBeatSeconds: 0.1, confidence: 0.9))
+    }
+
+    private func check(multiplier: Double, expected: Double, file: StaticString = #filePath, line: UInt = #line) {
+        var memory = TrackMemory(trackID: "/a")
+        memory.tempoMultiplier = multiplier
+        let corrected = raw(87).applyingTempoMultiplier(multiplier)
+        XCTAssertEqual(corrected.grid?.bpm ?? 0, expected, accuracy: 0.01, file: file, line: line)
+        let existing = TrackRecord(source: .local(path: "/a"), title: "A", artist: "B", bpm: expected)
+
+        let record = TrackRecordBuilder.refreshed(existing, analysis: corrected, memory: memory, hasWaveform: nil,
+                                                  analysisIsCorrected: true)
+        XCTAssertEqual(record.bpm ?? 0, expected, accuracy: 0.01, "corrected analysis, correction not repeated", file: file, line: line)
+
+        // The raw path (stored analysis + memory) agrees with it.
+        let fromRaw = TrackRecordBuilder.refreshed(existing, analysis: raw(87), memory: memory, hasWaveform: nil)
+        XCTAssertEqual(fromRaw.bpm ?? 0, expected, accuracy: 0.01, file: file, line: line)
+    }
+
+    func testDoubleTimeIsNotAppliedTwice() { check(multiplier: 2, expected: 174) }
+
+    func testHalfTimeIsNotAppliedTwice() { check(multiplier: 0.5, expected: 43.5) }
+
+    func testExactOverrideStillWinsOnCorrectedAnalysis() {
+        var memory = TrackMemory(trackID: "/a")
+        memory.bpmOverride = 120
+        memory.tempoMultiplier = 2
+        let existing = TrackRecord(source: .local(path: "/a"), title: "A", artist: "B")
+        let record = TrackRecordBuilder.refreshed(existing, analysis: raw(87), memory: memory, hasWaveform: nil,
+                                                  analysisIsCorrected: true)
+        XCTAssertEqual(record.bpm, 120)
+    }
+}

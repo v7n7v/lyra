@@ -122,11 +122,16 @@ public enum TrackRecordBuilder {
     }
 
     /// `record` with what is newly known: analysis (tempo, key, energy), the waveform flag and the play time.
-    /// Fields the new data does not have keep their old value.
+    /// Fields the new data does not have keep their old value. `analysisIsCorrected` is true for an analysis that
+    /// came from `AnalysisService` (it already has the user's half / double-time correction applied): its tempo is
+    /// taken as it is, so the correction is not applied a second time. The memory then only supplies the exact
+    /// override, the waveform flag and the play time.
     public static func refreshed(_ record: TrackRecord, analysis: TrackAnalysis?, memory: TrackMemory?,
-                                 hasWaveform: Bool?) -> TrackRecord {
+                                 hasWaveform: Bool?, analysisIsCorrected: Bool = false) -> TrackRecord {
         var out = record
-        if let tempo = bpm(analysis: analysis, memory: memory) { out.bpm = tempo }
+        let tempo = analysisIsCorrected ? bpm(correctedAnalysis: analysis, memory: memory)
+                                        : bpm(analysis: analysis, memory: memory)
+        if let tempo { out.bpm = tempo }
         if let key = analysis?.key { out.key = key }
         if let score = analysis?.energy?.score { out.energy = MixFit.energy(fromScore: score) }
         if out.durationSeconds == nil, let d = analysis?.durationSeconds, d > 0 { out.durationSeconds = d }
@@ -176,6 +181,14 @@ public enum TrackRecordBuilder {
         guard let grid = analysis?.grid, grid.bpm.isFinite, grid.bpm > 0 else { return nil }
         let multiplier = memory?.tempoMultiplier
         return multiplier == 2 || multiplier == 0.5 ? grid.bpm * (multiplier ?? 1) : grid.bpm
+    }
+
+    /// The tempo from an analysis that already carries the half / double-time correction (what `AnalysisService`
+    /// hands out): an exact override wins, otherwise the grid tempo as it is.
+    public static func bpm(correctedAnalysis analysis: TrackAnalysis?, memory: TrackMemory?) -> Double? {
+        if let override = memory?.bpmOverride, override.isFinite, override > 0 { return override }
+        guard let grid = analysis?.grid, grid.bpm.isFinite, grid.bpm > 0 else { return nil }
+        return grid.bpm
     }
 
     /// Genre words for the genre chip: the file's genre tag split into words, "Ethiopian" when the title or

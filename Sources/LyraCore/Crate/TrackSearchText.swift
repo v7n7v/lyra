@@ -65,17 +65,6 @@ enum TrackSearchText {
     static func sortKey(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
-
-    /// First 8 bytes of the sort key, big-endian: a cheap integer compare that settles almost every pair.
-    static func sortPrefix(_ key: String) -> UInt64 {
-        var value: UInt64 = 0
-        var count = 0
-        for byte in key.utf8.prefix(8) {
-            value = (value << 8) | UInt64(byte)
-            count += 1
-        }
-        return value << UInt64(8 * (8 - count))
-    }
 }
 
 /// A parsed query: words, their masks and their transliteration forms.

@@ -236,7 +236,7 @@ extension StudioViewModel {
         let library = trackLibrary
         guard let existing = library.index.record(id: url.path) else { return }
         let refreshed = TrackRecordBuilder.refreshed(existing, analysis: analysis, memory: cueStore.memory(for: url.path),
-                                                     hasWaveform: waveform == nil ? nil : true)
+                                                     hasWaveform: waveform == nil ? nil : true, analysisIsCorrected: true)
         if refreshed != existing { library.index.upsert([refreshed]) }
     }
 
@@ -248,7 +248,7 @@ extension StudioViewModel {
             guard let id = deckState(deck).track?.id, let analysis = deckAnalysis[deck],
                   let existing = library.index.record(id: id) else { continue }
             let record = TrackRecordBuilder.refreshed(existing, analysis: analysis, memory: cueStore.memory(for: id),
-                                                      hasWaveform: nil)
+                                                      hasWaveform: nil, analysisIsCorrected: true)
             if record != existing { refreshed.append(record) }
         }
         if !refreshed.isEmpty { library.index.upsert(refreshed) }
@@ -350,7 +350,12 @@ extension StudioViewModel {
             library.streamingStatus = .searching
             let outcome = await StreamingCrateSearch.run([YouTubeMusicCrateSearch(resolver: resolver)], text: query,
                                                          limit: min(limit, StreamingCrateSearch.maxResults))
-            if Task.isCancelled || generation != library.streamingGeneration { return [] }
+            if generation != library.streamingGeneration { return [] }
+            if Task.isCancelled {
+                // Cancelled with nothing newer started (empty text, the crate closed): do not stay on "searching".
+                library.streamingStatus = .idle
+                return []
+            }
             if outcome.unavailable && outcome.records.isEmpty {
                 library.streamingStatus = .unavailable
                 return []

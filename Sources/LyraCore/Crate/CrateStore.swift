@@ -207,8 +207,12 @@ public final class CrateStore: ObservableObject, CrateStoring {
 
     private func preserveUnloadedFile(at url: URL) {
         let fm = FileManager.default
-        let backup = url.appendingPathExtension("bak")
-        try? fm.removeItem(at: backup)
+        // Never replace an earlier backup (it may hold the user's real crates): later ones get a timestamp.
+        var backup = url.appendingPathExtension("bak")
+        if fm.fileExists(atPath: backup.path) {
+            backup = url.appendingPathExtension("\(Int(Date().timeIntervalSince1970)).bak")
+            try? fm.removeItem(at: backup)
+        }
         do {
             try fm.copyItem(at: url, to: backup)
         } catch {
