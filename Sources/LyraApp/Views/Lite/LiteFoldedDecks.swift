@@ -24,6 +24,7 @@ struct LiteFoldedDecks: View {
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
         .hardwarePanel(tint: nil, cornerRadius: 14)
+        .tutorialAnchor(.foldedDecks)
     }
 }
 

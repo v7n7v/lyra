@@ -59,6 +59,9 @@ final class TutorialRuntime {
     /// Whether the AI DJ was on when the lesson started, and whether the tutorial switched it since: the
     /// restore puts the learner's own state back (on or off), and only if a lesson touched it.
     var autopilotWasOn = false
+    /// The run that was on was the queue-only one (My queue): the restore starts that again, not the stored setup's
+    /// source (which may be Pick for me).
+    var autopilotWasQueueRun = false
     var autopilotTouchedByTutorial = false
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
@@ -288,6 +291,7 @@ extension StudioViewModel {
             if runtime.snapshot == nil {
                 runtime.snapshot = tutorialSnapshot()
                 runtime.autopilotWasOn = isAIDJOn
+                runtime.autopilotWasQueueRun = isAIDJOn && aiDJSession.isActive && aiDJSession.isQueueDriven
                 runtime.autopilotTouchedByTutorial = false
             }
         } else if let snapshot = runtime.snapshot {
@@ -321,7 +325,13 @@ extension StudioViewModel {
 
         if runtime.autopilotTouchedByTutorial {
             runtime.autopilotTouchedByTutorial = false
-            if isAIDJOn != runtime.autopilotWasOn { setAIDJ(on: runtime.autopilotWasOn) }
+            if isAIDJOn != runtime.autopilotWasOn {
+                if runtime.autopilotWasOn, runtime.autopilotWasQueueRun {
+                    startQueueAIDJ()
+                } else {
+                    setAIDJ(on: runtime.autopilotWasOn)
+                }
+            }
         }
         updateAutopilotSettings {
             $0.style = snapshot.style

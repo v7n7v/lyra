@@ -541,7 +541,7 @@ final class TutorialCatalogTests: XCTestCase {
     /// mix, the AI DJ setup steps and the new crate lessons), so its hands-free tour may run up to sixteen: it is
     /// optional, and every lesson on it is also a lesson of its own (see `TutorialOverhaulLessonsTests`, which
     /// caps each lesson at seven minutes).
-    func testTourLengthStaysUnderTwelveMinutesPerConsole() {
+    func testTourLengthStaysUnderTheLimitPerConsole() {
         let pacing = TutorialPacing()
         for console in InterfaceMode.allCases {
             let session = TutorialSession(defaults: UserDefaults(suiteName: "lyra.tests.tutorial.len.\(UUID().uuidString)")!)
