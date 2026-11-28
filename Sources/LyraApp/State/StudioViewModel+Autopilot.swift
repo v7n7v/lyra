@@ -121,7 +121,9 @@ extension StudioViewModel {
     #endif
 
     /// AUTO keycap / ⌘⇧A: turns autopilot on or off.
-    public func toggleAutopilot() {
+    public func toggleAutopilot() { toggleAutopilot(ignoringLoadedTracks: false) }
+
+    func toggleAutopilot(ignoringLoadedTracks: Bool) {
         let controller = autopilot
         if controller.isEnabled {
             controller.stop()
@@ -130,7 +132,7 @@ extension StudioViewModel {
         } else {
             controller.host = self
             controller.analysis = silenceTrimProvider
-            controller.start()
+            controller.start(ignoringLoadedTracks: ignoringLoadedTracks)
             statusMessage = "Autopilot on"
             reportTutorial(.autopilotStarted)
         }

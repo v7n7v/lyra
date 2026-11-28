@@ -57,8 +57,9 @@ extension StudioViewModel: AIDJHost {
         return state.session?.pausesQueueRefill ?? true
     }
 
+    /// An AI DJ set starts with its own picks: tracks left cued on the decks are not played first.
     public func setAutopilotEnabled(_ on: Bool) {
-        if autopilotIsEnabled != on { toggleAutopilot() }
+        if autopilotIsEnabled != on { toggleAutopilot(ignoringLoadedTracks: on) }
     }
 
     public func analysis(forTrackID trackID: String) -> TrackAnalysis? {

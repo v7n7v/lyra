@@ -206,6 +206,9 @@ final class SessionRig {
                                     planner: planner, advisor: advisor, log: log, profile: { _ in theProfile })
         session = AIDJSessionController(host: host, dependencies: deps)
         session.automaticTicks = false
+        // These tests cover the planned start (pool first, AI picks the first songs); the instant start
+        // (the default) has its own tests in AIDJInstantStartTests.
+        session.startsOnFirstSong = false
         session.randomIndex = { _ in 0 }
         session.now = { [unowned self] in self.clock }
         session.onSessionEnded = { [unowned self] in self.sessionEndedCalls += 1 }
@@ -1258,5 +1261,77 @@ final class GatedPlanner: SetPlanning {
     func nextPicks(_ context: PlanningContext) async throws -> SetPlan {
         await gate.pass()
         return SetPlan(picks: context.ranked.prefix(context.picksWanted).map { SetPick(videoID: $0.candidate.videoID, reason: "AI") })
+    }
+}
+
+
+/// Resolves the first query at once and holds every later one until released (a slow search page).
+@MainActor
+final class SlowAfterFirstResolver: SongResolving {
+    let base: FakeSongResolver
+    private var calls = 0
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var releaseAll = false
+    init(_ base: FakeSongResolver) { self.base = base }
+    func resolve(_ query: SongQuery) async throws -> TrackCandidate? {
+        calls += 1
+        if calls > 1, !releaseAll { await withCheckedContinuation { held.append($0) } }
+        return try await base.resolve(query)
+    }
+    var heldCount: Int { held.count }
+    func release() {
+        releaseAll = true
+        let waiting = held
+        held = []
+        waiting.forEach { $0.resume() }
+    }
+}
+
+@MainActor
+final class AIDJInstantStartTests: XCTestCase {
+    private func makeSession(_ resolver: any SongResolving, host: FakeAIDJHost, planner: FakePlanner,
+                             popularity: FakePopularity) -> AIDJSessionController {
+        let deps = AIDJDependencies(provider: { FakeAIProvider() }, resolver: resolver, popularity: popularity,
+                                    ranker: FakeRanker(), planner: planner, advisor: FakeAdvisor(), log: FakeSessionLog(),
+                                    profile: { _ in SessionRig.profile() })
+        let session = AIDJSessionController(host: host, dependencies: deps)
+        session.automaticTicks = false
+        return session
+    }
+
+    func testHandsFreeStartsPlayingAsSoonAsTheFirstSongIsFound() async throws {
+        let candidates = (1...20).map { AIDJFixtures.candidate($0, plays: Int64(10_000 - $0)) }
+        let slow = SlowAfterFirstResolver(FakeSongResolver(candidates))
+        let host = FakeAIDJHost()
+        let planner = FakePlanner()
+        let popularity = FakePopularity(top: candidates.map { SongQuery(title: $0.title, artist: $0.artist) })
+        let session = makeSession(slow, host: host, planner: planner, popularity: popularity)
+        defer { slow.release(); session.stop(); host.autopilot.stop() }
+
+        session.start(AIDJSessionRequest(genre: .pop, mode: .handsFree))
+        // Wait until the second search is being held: by then the first song must already be queued.
+        for _ in 0..<200 where slow.heldCount == 0 { await Task.yield() }
+        XCTAssertGreaterThan(slow.heldCount, 0)
+        XCTAssertEqual(session.phase, .playing, "playing while the rest of the set is still being found")
+        XCTAssertEqual(host.queue.upcoming.first?.trackID, candidates[0].videoID, "the first song found")
+        XCTAssertTrue(host.autopilot.isEnabled, "Autopilot was started for it")
+        XCTAssertTrue(session.notes.contains { $0.text.contains("starting right away") })
+    }
+
+    func testTheRestOfTheSetFollowsOnceMoreSongsAreFound() async throws {
+        let candidates = (1...20).map { AIDJFixtures.candidate($0, plays: Int64(10_000 - $0)) }
+        let slow = SlowAfterFirstResolver(FakeSongResolver(candidates))
+        slow.releaseAll = true
+        let host = FakeAIDJHost()
+        let planner = FakePlanner()
+        let popularity = FakePopularity(top: candidates.map { SongQuery(title: $0.title, artist: $0.artist) })
+        let session = makeSession(slow, host: host, planner: planner, popularity: popularity)
+        defer { session.stop(); host.autopilot.stop() }
+
+        session.start(AIDJSessionRequest(genre: .pop, mode: .handsFree))
+        await session.settle()
+        XCTAssertEqual(host.queue.upcoming.count, 3, "three songs ahead once the pool has grown")
+        XCTAssertEqual(Set(host.queue.upcoming.map(\.trackID)).count, 3)
+        XCTAssertFalse(planner.nextContexts.isEmpty, "the AI planned the songs after the first")
     }
 }

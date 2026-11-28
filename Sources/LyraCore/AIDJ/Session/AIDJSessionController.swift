@@ -38,9 +38,12 @@ public final class AIDJSessionController: ObservableObject {
     public var lookahead: Int = 3
     /// Songs the pool is built to before the first pick, and the most songs the ranker narrows to for the model.
     public var poolTarget: Int = 40
-    /// Songs found before the first pick; the rest of the pool keeps growing in the background, so the
-    /// first song starts after about a dozen searches instead of forty.
-    public var firstPickPool: Int = 12
+    /// Songs found before the first song starts. 1: the set starts on the very first song found (picked by the
+    /// ranking alone, no AI round trip); the pool keeps growing and the AI plans the rest while it plays.
+    public var firstPickPool: Int = 1
+    /// true (default): the set starts on the first song found. false: it waits for a pool of `max(lookahead, 12)`
+    /// songs and lets the AI choose the first ones (the earlier behaviour, kept for comparison and tests).
+    public var startsOnFirstSong = true
     /// Seconds between automatic top-up retries when the upcoming AI songs run short (queue edited, empty result).
     public var topUpRetrySeconds: Double = 8
     /// Builds the planner and the advisor for a session around its token budget. nil = use `dependencies`.
@@ -386,8 +389,8 @@ public final class AIDJSessionController: ObservableObject {
         queries = Self.uniqueQueries(queries, seen: &queriedKeys)
 
         phase = .warmingUp("Finding songs")
-        let (found, consumed) = await resolve(queries, wanted: min(poolTarget, max(lookahead, firstPickPool)),
-                                              progress: true, gen: gen)
+        let firstWanted = startsOnFirstSong ? max(1, firstPickPool) : max(lookahead, 12)
+        let (found, consumed) = await resolve(queries, wanted: min(poolTarget, firstWanted), progress: true, gen: gen)
         if !isLive(gen) { return }
         pendingQueries = Array(queries.dropFirst(consumed))
 
@@ -399,10 +402,35 @@ public final class AIDJSessionController: ObservableObject {
             }
             return
         }
+        guard startsOnFirstSong else {
+            await startAfterPlanning(found, gen: gen)
+            return
+        }
+        // Start right away on the best song found so far: no waiting for popularity data or the AI's pick.
+        for candidate in found { pool[candidate.videoID] = candidate }
+        guard let context = rankingContext(queuedAhead: 0),
+              let best = dependencies.ranker.rank(found, context: context).first else {
+            fail("Lyra could not pick a first song. Try again in a moment.")
+            return
+        }
+        featuresByVideoID[best.candidate.videoID] = best.features
+        scoreByVideoID[best.candidate.videoID] = best.score
+        let first = AIDJProposal(candidate: best.candidate,
+                                 reason: "First song, starting right away while the rest of the set is found.",
+                                 transitionNote: nil, features: best.features, score: best.score)
+        phase = .playing
+        deliver([first])
+        updateTiming()
+        // The rest of the pool keeps growing; the AI plans the next songs while this one plays.
+        growPoolInBackground(gen: gen)
+        requestTopUp()
+    }
+
+    /// The earlier start: popularity for the found songs, then the AI picks the first `lookahead` songs.
+    private func startAfterPlanning(_ found: [TrackCandidate], gen: Int) async {
         phase = .warmingUp("Ranking \(found.count) songs")
         await addToPool(found, gen: gen)
         if !isLive(gen) { return }
-
         do {
             let picks = try await selectNextPicks(count: lookahead, gen: gen)
             if !isLive(gen) { return }

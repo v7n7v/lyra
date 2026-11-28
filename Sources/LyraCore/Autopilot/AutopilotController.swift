@@ -175,10 +175,18 @@ public final class AutopilotController: ObservableObject {
     // MARK: - Public API
 
     /// Turns autopilot on (starts playing the queue if nothing is playing).
-    public func start() {
+    /// - Parameter ignoringLoadedTracks: treat the tracks already on the decks as played, so the queue plays
+    ///   first (an AI DJ set starts with its own picks, not with whatever was left cued). Tracks loaded later
+    ///   still have priority.
+    public func start(ignoringLoadedTracks: Bool = false) {
         guard !isEnabled else { return }
         if oneShot != nil { cancelMixNow() }
         resetRuntimeState()
+        if ignoringLoadedTracks, let host {
+            for deck in DeckID.allCases {
+                if let item = host.loadedItem(deck) { consumedDeckTracks[deck] = item.trackID }
+            }
+        }
         phase = .waitingForTracks
         startTimer()
         if settings.smartOrderOnStart, let provider = analysis {

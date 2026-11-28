@@ -1825,6 +1825,20 @@ final class AutopilotUserPickTests: XCTestCase {
         XCTAssertEqual(rig.controller.nextItem?.id, a.id, "the queue follows the user's track")
     }
 
+    func testStartingIgnoringLoadedTracksPlaysTheQueueFirst() async {
+        let rig = Rig()
+        let a = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+        let leftover = userItem(rig, "Leftover")
+        rig.host.put(leftover, on: .b)
+        rig.controller.start(ignoringLoadedTracks: true)
+        await rig.pump()
+        await rig.step(0.1)
+        XCTAssertFalse(rig.host.isPlaying(.b), "the track left cued from before is not played")
+        let playing: DeckID? = rig.host.isPlaying(.a) ? .a : (rig.host.isPlaying(.b) ? .b : nil)
+        XCTAssertNotNil(playing)
+        XCTAssertEqual(playing.flatMap { rig.host.decks[$0]?.item?.id }, a.id, "the queue (the AI DJ's pick) plays first")
+    }
+
     func testAFinishedTrackOnTheIdleDeckIsNotAPick() async {
         let rig = Rig()
         _ = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
