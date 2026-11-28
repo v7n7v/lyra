@@ -6,8 +6,8 @@ import LyraCore
 // in that deck's colour, and clicking the letter flips the target. Touching any deck (its transport, tempo, cues,
 // effects, its mixer channel) aims the moves at it.
 //
-// The row observes `movesTarget` itself (a separate store), so it refreshes when the target changes and a knob turn
-// elsewhere costs nothing here. LIGHT RULE: a key lights (LED lens and lit legend) only while its move runs on the
+// The row observes `movesTarget` itself (a separate store) and also the view model, so it refreshes with the view
+// model as the old mixer did; a touch that does not change the target publishes nothing from the target store. LIGHT RULE: a key lights (LED lens and lit legend) only while its move runs on the
 // deck it aims at; the key face never takes a colour.
 
 struct MixerMovesRow: View {

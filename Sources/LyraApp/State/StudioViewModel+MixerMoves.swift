@@ -9,8 +9,8 @@ import LyraDSP
 // `movesTargetDeck`, `flipMovesTarget()`.
 //
 // The rules live in `MovesTargetState` (LyraCore, tested). The store is a separate `ObservableObject`: a view that
-// shows the target observes `movesTarget` itself (the mixer's moves row does), so a knob turn elsewhere never
-// redraws more than that row, and then only when the target really changes.
+// shows the target observes `movesTarget` itself (the mixer's moves row does); a touch that does not change the
+// target publishes nothing from this store.
 
 /// Last-touched deck bookkeeping (U1 adds members here, never in StudioViewModel.swift).
 @MainActor

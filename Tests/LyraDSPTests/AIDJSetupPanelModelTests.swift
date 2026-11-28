@@ -27,8 +27,7 @@ final class AIDJSetupPanelModelTests: XCTestCase {
         let clean = M.sanitized(messy)
         XCTAssertEqual(clean.vibe, "wedding after-party high energy")
         XCTAssertFalse(clean.vibe.contains("\n"))
-        XCTAssertEqual(clean.styleBias, 0.8, "the stored bias survives a genre switch")
-        XCTAssertEqual(M.startRequest(messy).styleBias, 0, "Traditional / Electronic applies to Ethiopian only")
+        XCTAssertEqual(clean.styleBias, 0, "Traditional / Electronic applies to Ethiopian only")
         XCTAssertEqual(clean.genre, .pop)
         XCTAssertEqual(clean.mode, .coPilot)
         XCTAssertEqual(clean.lengthMinutes, 90)
@@ -37,16 +36,35 @@ final class AIDJSetupPanelModelTests: XCTestCase {
 
         let ethiopian = M.sanitized(AIDJSessionRequest(genre: .ethiopian, styleBias: 0.6))
         XCTAssertEqual(ethiopian.styleBias, 0.6)
-        XCTAssertEqual(M.startRequest(ethiopian).styleBias, 0.6)
-        // Ethiopian -> Dance -> Ethiopian keeps the slider where the user left it.
-        var request = ethiopian
-        request.genre = .dance
-        let stored = M.sanitized(request)
-        XCTAssertEqual(stored.styleBias, 0.6)
-        XCTAssertEqual(M.startRequest(stored).styleBias, 0)
-        request = stored
-        request.genre = .ethiopian
-        XCTAssertEqual(M.startRequest(M.sanitized(request)).styleBias, 0.6)
+    }
+
+    func testTheStyleSliderPositionSurvivesAGenreSwitchInThePanel() {
+        let ethiopian = AIDJSessionRequest(genre: .ethiopian, styleBias: 0.6)
+        // Ethiopian -> Dance: the stored bias is 0, the panel remembers 0.6.
+        var dance = ethiopian
+        dance.genre = .dance
+        let away = M.carryingStyleBias(before: ethiopian, after: dance, remembered: nil)
+        XCTAssertEqual(away.request.styleBias, 0)
+        XCTAssertEqual(away.remembered, 0.6)
+        // Dance -> Ethiopian: it comes back.
+        var back = away.request
+        back.genre = .ethiopian
+        let home = M.carryingStyleBias(before: away.request, after: back, remembered: away.remembered)
+        XCTAssertEqual(home.request.styleBias, 0.6)
+        // Moving the slider is remembered.
+        var moved = home.request
+        moved.styleBias = -0.4
+        let set = M.carryingStyleBias(before: home.request, after: moved, remembered: home.remembered)
+        XCTAssertEqual(set.request.styleBias, -0.4)
+        XCTAssertEqual(set.remembered, -0.4)
+        // A fresh panel with nothing remembered keeps the stored value.
+        var fresh = ethiopian
+        fresh.genre = .pop
+        XCTAssertEqual(M.carryingStyleBias(before: ethiopian, after: fresh, remembered: nil).request.styleBias, 0)
+        var pop = AIDJSessionRequest(genre: .pop)
+        pop.genre = .ethiopian
+        XCTAssertEqual(M.carryingStyleBias(before: AIDJSessionRequest(genre: .pop), after: pop,
+                                           remembered: nil).request.styleBias, 0)
     }
 
     func testLongOrLineBrokenVibeTextIsCapped() {

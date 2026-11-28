@@ -309,7 +309,7 @@ extension StudioViewModel: AIDJHost {
         let setup = aiDJSetup
         switch setup.source {
         case .yourQueue: startQueueAIDJ()
-        case .pickForMe: startAIDJ(AIDJSetupPanelModel.startRequest(setup.request))
+        case .pickForMe: startAIDJ(setup.request)
         }
     }
 

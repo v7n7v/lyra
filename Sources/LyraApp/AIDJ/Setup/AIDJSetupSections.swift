@@ -83,17 +83,26 @@ struct AIDJWhatToPlaySection: View {
     @ObservedObject var viewModel: StudioViewModel
     @State private var vibeDraft = ""
     @State private var drafted = false
+    /// The Traditional / Electronic slider position, kept here while the genre is not Ethiopian (the stored request
+    /// holds 0 then), so switching genres and back does not lose it.
+    @State private var rememberedStyleBias: Double?
     @FocusState private var vibeFocused: Bool
 
     private var setup: AIDJSetup { viewModel.aiDJSetup }
 
-    /// Writes the request through the sanitiser (cleans the vibe, drops a bias that does not apply).
+    /// Writes the request through the sanitiser (cleans the vibe, stores a bias of 0 where it does not apply).
     func updateRequest(_ mutate: @escaping (inout AIDJSessionRequest) -> Void) {
+        let remembered = rememberedStyleBias
+        var newMemory = remembered
         viewModel.updateAIDJSetup { setup in
-            var request = setup.request
+            let before = setup.request
+            var request = before
             mutate(&request)
-            setup.request = AIDJSetupPanelModel.sanitized(request)
+            let result = AIDJSetupPanelModel.carryingStyleBias(before: before, after: request, remembered: remembered)
+            setup.request = result.request
+            newMemory = result.remembered
         }
+        if newMemory != remembered { rememberedStyleBias = newMemory }
     }
 
     /// Stores the vibe text (on Return, when the field loses focus, and before a start).

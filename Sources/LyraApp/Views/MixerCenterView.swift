@@ -209,7 +209,8 @@ public struct MixerCenterView: View {
     // MARK: - Crossfader, AI DJ and moves
 
     /// Fixed footprint: crossfader 44 + AI DJ row 48 + moves row 42 + hint 12 + three 10 pt gaps = 176 pt. The curve row,
-    /// the Autopilot row and the readout window are gone, so the card is no taller than before the AI DJ key.
+    /// the Autopilot row and the readout window are gone, but the channel strips are 14 pt shorter and this section is
+    /// 18 pt taller than before, so the whole mixer card is about 4 pt taller than it was (the crate dock absorbs it).
     private var crossfaderSection: some View {
         VStack(spacing: 10) {
             crossfader

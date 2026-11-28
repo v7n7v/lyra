@@ -54,25 +54,39 @@ public enum AIDJSetupPanelModel {
     /// The longest vibe text kept (the request type caps it too).
     public static let maxVibeLength = 200
 
-    /// A request as it is stored: the vibe is trimmed of line breaks and capped. The Traditional / Electronic bias is
-    /// kept as the user set it (switching genres and back must not lose it); `startRequest(_:)` drops it where it
-    /// does not apply, so it never steers a set invisibly.
+    /// A request as it is stored: the vibe is trimmed of line breaks and capped, and the Traditional / Electronic bias
+    /// is 0 for genres it does not apply to, so it never steers a set invisibly. (The panel keeps the slider position
+    /// in its own state, so switching genres and back does not lose it.)
     public static func sanitized(_ request: AIDJSessionRequest) -> AIDJSessionRequest {
         var vibe = request.vibe.unicodeScalars.map { $0.properties.isWhitespace ? " " : String($0) }.joined()
         vibe = vibe.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
         return AIDJSessionRequest(
             genre: request.genre, mode: request.mode, vibe: String(vibe.prefix(maxVibeLength)),
             lengthMinutes: request.lengthMinutes, eraBias: request.eraBias,
-            styleBias: request.styleBias, allowExplicit: request.allowExplicit
+            styleBias: showsStyleBias(for: request.genre) ? request.styleBias : 0,
+            allowExplicit: request.allowExplicit
         )
     }
 
-    /// The request handed to a session: cleaned, and with the Traditional / Electronic bias at 0 for genres it does
-    /// not apply to (the stored value stays, so it is back when the genre is).
-    public static func startRequest(_ request: AIDJSessionRequest) -> AIDJSessionRequest {
-        var clean = sanitized(request)
-        if !showsStyleBias(for: clean.genre) { clean.styleBias = 0 }
-        return clean
+    /// The bias a request shows after an edit: the slider position the panel remembers comes back when the genre
+    /// returns to Ethiopian, and the position the user just set is what is remembered.
+    /// - Parameters:
+    ///   - before: the stored request before the edit.
+    ///   - after: the request after the edit (before sanitising).
+    ///   - remembered: the panel's remembered slider position, if any.
+    /// - Returns: the request to store and the slider position to remember.
+    public static func carryingStyleBias(before: AIDJSessionRequest, after: AIDJSessionRequest,
+                                         remembered: Double?) -> (request: AIDJSessionRequest, remembered: Double?) {
+        var request = after
+        var memory = remembered
+        if after.styleBias != before.styleBias {
+            memory = after.styleBias
+        } else if before.genre == .ethiopian, after.genre != .ethiopian {
+            memory = before.styleBias
+        } else if after.genre == .ethiopian, before.genre != .ethiopian, let memory {
+            request.styleBias = memory
+        }
+        return (sanitized(request), memory)
     }
 
     // MARK: Mixing
