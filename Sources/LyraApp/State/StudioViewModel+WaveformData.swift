@@ -38,11 +38,17 @@ public final class WaveformLibraryModel: ObservableObject {
     /// A full-resolution learned waveform read ahead of the first playback tick, with the track it belongs to.
     var preloaded: [DeckID: (trackID: String, waveform: WaveformData)] = [:]
     var lastDrainAt: [DeckID: Date] = [:]
+    /// Where the next drained column goes on each deck's song timeline (batches are laid end to end).
+    var columnCursors: [DeckID: StreamLearningRules.ColumnCursor] = [:]
     var lastPublishedAt: [DeckID: Date] = [:]
     /// Bumped by every load and reset: a result that comes back for an older generation is dropped.
     var generation: [DeckID: Int] = [.a: 0, .b: 0]
     var analysisTasks: [DeckID: Task<Void, Never>] = [:]
     var preloadTasks: [DeckID: Task<Void, Never>] = [:]
+    /// The track whose stored waveform read finished on each deck (with or without a result).
+    var preloadFinished: [DeckID: String] = [:]
+    /// Learned-waveform files are read and written here, one at a time, never on the main actor.
+    let storeQueue = DispatchQueue(label: "lyra.learned-waveform-store", qos: .utility)
 
     public init() {}
 
@@ -62,8 +68,11 @@ enum WaveformLoading {
         return fresh
     }
 
-    static func learned(trackID: String, store: LearnedWaveformStore) async -> WaveformData? {
-        store.waveform(forTrackID: trackID)
+    /// Reads on the store's serial queue, so a read never overtakes a write that was handed off before it.
+    static func learned(trackID: String, store: LearnedWaveformStore, queue: DispatchQueue) async -> WaveformData? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: store.waveform(forTrackID: trackID)) }
+        }
     }
 }
 
@@ -81,7 +90,9 @@ extension StudioViewModel {
         _ = waveforms.learner(for: deck).finish()
         waveforms.pendingLegacy[deck] = nil
         waveforms.preloaded[deck] = nil
+        waveforms.preloadFinished[deck] = nil
         waveforms.lastDrainAt[deck] = nil
+        waveforms.columnCursors[deck] = nil
         waveforms.lastPublishedAt[deck] = nil
         engine.resetLiveWaveform(for: deck)
         if deckState(deck).waveform != nil {
@@ -99,15 +110,20 @@ extension StudioViewModel {
         guard let trackID = deckState(deck).track?.id, !trackID.isEmpty, !deckState(deck).isLocalMode else { return }
         let generation = waveforms.generation[deck] ?? 0
         let store = waveforms.learned
+        let queue = waveforms.storeQueue
+        waveforms.preloadFinished[deck] = nil
         waveforms.preloadTasks[deck]?.cancel()
         waveforms.preloadTasks[deck] = Task { [weak self] in
-            guard let loaded = await WaveformLoading.learned(trackID: trackID, store: store), !Task.isCancelled else { return }
-            self?.applyPreloadedLearnedWaveform(loaded, deck: deck, trackID: trackID, generation: generation)
+            let loaded = await WaveformLoading.learned(trackID: trackID, store: store, queue: queue)
+            guard !Task.isCancelled else { return }
+            self?.finishPreloadingLearnedWaveform(loaded, deck: deck, trackID: trackID, generation: generation)
         }
     }
 
-    private func applyPreloadedLearnedWaveform(_ waveform: WaveformData, deck: DeckID, trackID: String, generation: Int) {
+    private func finishPreloadingLearnedWaveform(_ waveform: WaveformData?, deck: DeckID, trackID: String, generation: Int) {
         guard waveforms.generation[deck] == generation, deckState(deck).track?.id == trackID else { return }
+        waveforms.preloadFinished[deck] = trackID
+        guard let waveform else { return }
         waveforms.preloaded[deck] = (trackID, waveform)
         // Once learning has started it owns `waveform`; before that, show the stored one from the first frame.
         if waveforms.learner(for: deck).activeTrackID == nil {
@@ -139,7 +155,7 @@ extension StudioViewModel {
     }
 
     /// Called on every telemetry tick while a stream plays: places the columns the tap measured since the last tick
-    /// on the song's timeline (ending at the playhead) and publishes the growing waveform every 2.5 s.
+    /// on the song's timeline (laid end to end from a cursor that anchors to the playhead) and publishes the growing waveform every 2.5 s.
     /// `slice` (the 3-band live meter value) is no longer used for learning.
     func recordLearnedWaveformSlice(for deck: DeckID, slice: WaveformSlice, now: Date) {
         let (reportedTime, duration) = telemetry.playhead(for: deck)
@@ -149,19 +165,28 @@ extension StudioViewModel {
             // Not learnable yet (length unknown): keep the ring empty so a later drain is not stale.
             _ = engine.drainLiveWaveform(for: deck)
             waveforms.lastDrainAt[deck] = nil
+            waveforms.columnCursors[deck] = nil
             return
         }
 
-        let learner = beginLearningIfNeeded(deck: deck, trackID: track.id, duration: duration)
+        guard let learner = beginLearningIfNeeded(deck: deck, trackID: track.id, duration: duration) else {
+            // The stored waveform is still being read: nothing is learned until it is known, so it is never overwritten.
+            _ = engine.drainLiveWaveform(for: deck)
+            waveforms.lastDrainAt[deck] = nil
+            waveforms.columnCursors[deck] = nil
+            return
+        }
         let columns = engine.drainLiveWaveform(for: deck)
         let previousDrain = waveforms.lastDrainAt[deck]
         waveforms.lastDrainAt[deck] = now
-        guard !columns.isEmpty,
-              let placement = StreamLearningRules.place(
-                pending: columns.count,
-                secondsSinceLastDrain: previousDrain.map { now.timeIntervalSince($0) },
-                playhead: playheadTime,
-                rate: telemetry.playbackRate(for: deck)) else { return }
+        var cursor = waveforms.columnCursors[deck] ?? StreamLearningRules.ColumnCursor()
+        let placement = cursor.place(
+            pending: columns.count,
+            secondsSinceLastDrain: previousDrain.map { now.timeIntervalSince($0) },
+            playhead: playheadTime,
+            rate: telemetry.playbackRate(for: deck))
+        waveforms.columnCursors[deck] = cursor
+        guard !columns.isEmpty, let placement else { return }
         learner.record(columns: Array(columns.suffix(placement.keepNewest)), startingAt: placement.startSeconds)
 
         if StreamLearningRules.publishIsDue(secondsSinceLastPublish: waveforms.lastPublishedAt[deck].map { now.timeIntervalSince($0) }) {
@@ -182,16 +207,22 @@ extension StudioViewModel {
 
     /// Starts the learner for `trackID` on top of what is already known: a stored full-resolution waveform, or the
     /// old 360-slice summary upsampled to full resolution.
-    private func beginLearningIfNeeded(deck: DeckID, trackID: String, duration: Double) -> WaveformStreamLearner {
+    /// Returns nil while the stored waveform is still being read in the background (the caller skips the tick).
+    private func beginLearningIfNeeded(deck: DeckID, trackID: String, duration: Double) -> WaveformStreamLearner? {
         let learner = waveforms.learner(for: deck)
         if learner.activeTrackID == trackID { return learner }
-        if learner.activeTrackID != nil { _ = learner.finish() }
         var existing: WaveformData?
         if let early = waveforms.preloaded[deck], early.trackID == trackID {
             existing = early.waveform
+        } else if waveforms.preloadFinished[deck] == trackID {
+            existing = nil   // the read finished: nothing is stored
+        } else if waveforms.preloadTasks[deck] != nil {
+            return nil       // the read is still running
         } else {
-            existing = waveforms.learned.waveform(forTrackID: trackID)
+            existing = waveforms.learned.waveform(forTrackID: trackID)   // no read was started for this load
         }
+        if learner.activeTrackID != nil { _ = learner.finish() }
+        waveforms.columnCursors[deck] = nil
         if existing == nil, let legacy = waveforms.pendingLegacy[deck], !legacy.isEmpty {
             existing = LearnedWaveformMigration.waveform(fromLegacySlices: legacy, duration: duration)
         }
@@ -219,7 +250,14 @@ extension StudioViewModel {
         guard learner.hasNewColumns, let trackID = learner.activeTrackID, !trackID.isEmpty,
               !deckState(deck).isLocalMode, let waveform = learner.current else { return }
         let track = deckState(deck).track?.id == trackID ? deckState(deck).track : nil
-        waveforms.learned.store(waveform, forTrackID: trackID)
+        // Serialising and writing the file (and trimming the folder) happens off the main actor; at quit it is done
+        // before returning so nothing is lost.
+        let store = waveforms.learned
+        if agentRecovery.isShuttingDown {
+            waveforms.storeQueue.sync { _ = store.store(waveform, forTrackID: trackID) }
+        } else {
+            waveforms.storeQueue.async { _ = store.store(waveform, forTrackID: trackID) }
+        }
         let summary = LearnedWaveformMigration.legacySlices(from: waveform)
         cueStore.setLearnedWaveform(trackID: trackID, title: track?.title ?? "", artist: track?.artist ?? "", slices: summary)
         learner.markPersisted()

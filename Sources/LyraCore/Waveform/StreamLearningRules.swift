@@ -35,6 +35,50 @@ public enum StreamLearningRules {
         return Placement(keepNewest: keep, startSeconds: max(0, playhead - Double(keep) / WaveformData.columnsPerSecond))
     }
 
+    /// A batch that would end further than this many columns (0.13 s) from the playhead means the playhead jumped
+    /// (a seek, a stall, a page that lost count): the batch holds audio from before the jump and is dropped, and the
+    /// cursor anchors to the playhead on the next batch.
+    public static let reanchorToleranceColumns: Int = 20
+
+    /// Lays drained batches end to end. The capture worker makes columns on its own clock, so a batch's length does
+    /// not follow how far the playhead moved; placing each batch against the playhead would overlap or leave holes.
+    /// The cursor is the song column the next drained column belongs to: it anchors to the playhead on the first
+    /// batch after a begin, a pause, a stale gap or a jump, and otherwise just follows the columns.
+    public struct ColumnCursor: Equatable, Sendable {
+        /// Song column index of the next column to place (nil: anchor to the playhead on the next batch).
+        public private(set) var next: Int?
+
+        public init() {}
+
+        /// Forget the position (a new track, a pause, a seek).
+        public mutating func reset() { next = nil }
+
+        /// Decides where `pending` freshly drained columns go. Returns nil when the batch must be dropped.
+        public mutating func place(pending: Int, secondsSinceLastDrain: Double?, playhead: Double, rate: Double) -> Placement? {
+            guard rate.isFinite, abs(rate - 1) <= StreamLearningRules.maximumRateError else { next = nil; return nil }
+            guard let gap = secondsSinceLastDrain, gap.isFinite, gap >= 0, gap <= StreamLearningRules.staleGapSeconds else {
+                next = nil
+                return nil
+            }
+            guard pending > 0, playhead.isFinite, playhead >= 0 else { return nil }
+            let columnsPerSecond = WaveformData.columnsPerSecond
+            let playheadColumn = playhead * columnsPerSecond
+            if let cursor = next {
+                if abs(Double(cursor + pending) - playheadColumn) > Double(StreamLearningRules.reanchorToleranceColumns) {
+                    next = nil
+                    return nil
+                }
+                next = cursor + pending
+                return Placement(keepNewest: pending, startSeconds: Double(cursor) / columnsPerSecond)
+            }
+            let keep = min(pending, Int(gap * columnsPerSecond) + 4)
+            guard keep > 0 else { return nil }
+            let start = max(0, Int(playheadColumn.rounded()) - keep)
+            next = start + keep
+            return Placement(keepNewest: keep, startSeconds: Double(start) / columnsPerSecond)
+        }
+    }
+
     /// The stream's playhead now: the last report (`time`, playing at `rate`) moved forward by `age` seconds.
     /// Falls back to `reported` (the telemetry store's value) when there is no report or it is too old.
     public static func extrapolatedPlayhead(reported: Double, stampTime: Double?, stampRate: Double?, age: Double?) -> Double {

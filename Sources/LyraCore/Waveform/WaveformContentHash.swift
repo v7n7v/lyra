@@ -19,6 +19,8 @@ public struct SHA256Hasher: Sendable {
     private var state: [UInt32] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
     private var pending: [UInt8] = []
+    /// The message schedule, kept between blocks so compressing a block allocates nothing.
+    private var schedule = [UInt32](repeating: 0, count: 64)
     private var totalBytes: UInt64 = 0
 
     public init() { pending.reserveCapacity(64) }
@@ -76,7 +78,9 @@ public struct SHA256Hasher: Sendable {
     public static func hex(of text: String) -> String { hex(of: Array(text.utf8)) }
 
     private mutating func compress(_ block: [UInt8], at offset: Int) {
-        var w = [UInt32](repeating: 0, count: 64)
+        var w = schedule
+        schedule = []   // keeps `w` the only reference, so the writes below do not copy
+        defer { schedule = w }
         for i in 0..<16 {
             let o = offset + i * 4
             w[i] = UInt32(block[o]) << 24 | UInt32(block[o + 1]) << 16 | UInt32(block[o + 2]) << 8 | UInt32(block[o + 3])
