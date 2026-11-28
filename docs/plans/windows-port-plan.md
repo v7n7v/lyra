@@ -63,7 +63,7 @@ Lines are approximate, at `6ac0b03`.
 | **LyraAgent** (the hidden YouTube Music player per streaming deck; its audio is captured and fed into the deck) | 2k | `AppKit`, `WebKit` | **Rewrite:** a small helper process per deck hosting **WebView2**, the same page scripts (`Sources/LyraCore/Streaming/ServicePageScripts.swift` and the YouTube script in the library drawer), and **per-process loopback capture** (`ActivateAudioInterfaceAsync` with `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS`, Windows 10 2004+) to tap that helper's audio into the deck. Keep the same IPC messages. |
 | **LyraApp** (the whole UI and the view model) | 22k | `SwiftUI`, `AppKit`, `QuartzCore`, `WebKit`, `CoreMIDI` | **Rebuild** the UI natively, to the new design. The view model logic (`StudioViewModel` and its extensions) is the behaviour reference; the parts that are pure logic should move into LyraCore (on the Mac side too) so both apps share them. |
 
-The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraAgent. Split out a **LyraCoreTests** target that runs on both systems: it is the guarantee that the AI DJ and Autopilot decide identically on Mac and Windows.
+The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraAgent. Split out a **LyraCoreTests** target that runs on both systems (it lives in `Core/` after the split in §4): it is the guarantee that the AI DJ and Autopilot decide identically on Mac and Windows.
 
 ## 4. The stack (decided 2026-11-28: shared Swift core)
 
@@ -72,6 +72,34 @@ The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraA
 - The Windows app is Swift too: UI in **WinUI 3** through `swift-winrt` (the approach The Browser Company used to ship Arc on Windows), with WASAPI and Media Foundation for audio, and WebView2 for the helper.
 - The deck and mixer controls are custom-drawn with Win2D or Direct2D composition, to get the keycaps, fader caps and waveforms at full refresh rate.
 - **Risk:** Swift on Windows tooling (WinUI bindings, debugging) is younger than C#.
+
+### Repository layout (decided 2026-11-28: one repository, three packages, strictly separate builds)
+
+The owner wants the Windows and macOS builds **strictly separate**. They stay in this one repository as three Swift packages:
+
+```
+lyra/
+├── Core/Package.swift      LyraCore (the engine: AI DJ, Autopilot brain, queue, rules) and LyraDSPCore (the portable audio code),
+│                           with their tests; builds on both systems
+├── Package.swift           the Mac app (LyraDSP's Mac engine and IO, LyraAgent, LyraApp); depends on .package(path: "Core"); macOS only
+└── Windows/Package.swift   the Windows app (LyraWin*); depends on .package(path: "../Core"); Windows only
+```
+
+- **The audio code is shared too** (owner, 2026-11-28). The platform-free part of LyraDSP moves into `Core/` as a `LyraDSPCore` target, so both apps mix, apply effects and analyse identically. That part is:
+  - the mixer parameters and the engine's master mix (`renderMaster` / `fillDeck`);
+  - the isolator EQ, DJ filter, deck FX, time-stretch and key lock;
+  - the SPSC ring buffer, the live analyzer, `TransitionScheduler`, the render half of `LocalDeckPlayer`, and `Analysis/*` (BPM, key, energy, loudness, the new waveform analysis).
+
+  Only the Mac's sound output, file reading and networking stay in the Mac package (AVAudioEngine, AVAudioFile, CoreAudio, Network, the Google Cast transport). The Windows session's P1 prototype already runs this code on Windows: 0 underruns at a 10 ms WASAPI period, and 399 LyraDSPTests pass there. It prepares the file-by-file list for the split.
+- **The root `Package.swift` has no Windows code** (no `#if os(Windows)` section), and `Windows/Package.swift` has no Mac code. Each system builds only its own package, plus `Core`.
+- **Folder ownership:**
+  - the Windows session works only in `Windows/`;
+  - the Mac session works only in the Mac files (the root `Package.swift`, `Sources/LyraDSP`, `Sources/LyraAgent`, `Sources/LyraApp`, `Tests/LyraDSPTests`, `Scripts`, `Assets`);
+  - neither edits the other's.
+- **`Core/` is the only shared folder.** A change there goes through a pull request and must pass LyraCoreTests on **both** machines before it merges: the Mac session runs them on the Mac, the Windows session on Windows. The Mac session keeps track of every such change.
+- **Timing:** the split happens **after the Mac console overhaul lands on `main`**, because the overhaul still rewrites large parts of LyraCore.
+  1. The Mac session moves LyraCore and its tests into `Core/`, points the Mac package at it, and checks that the Mac build and every test still pass.
+  2. The Windows session then rebuilds its P0 work as `Windows/Package.swift` on top of that. Pull request #1 (the `#if os(Windows)` section in the root manifest) is closed, not merged; its shims (`CombineCompat`, `FoundationCompat`, the Windows `ProcessTree` and `UnixSocketIPC` code) move into `Core/` in a new pull request.
 
 **Not chosen: a C# / WinUI 3 app.**
 - It has the most mature Windows tooling (NAudio or WASAPI directly, WebView2, Win2D), and Claude is strong in C#.
@@ -82,7 +110,7 @@ The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraA
 
 | Phase | Work | Done when |
 |---|---|---|
-| **P0 Toolchain and core** | Install the Swift for Windows toolchain and Visual Studio Build Tools. Make LyraCore compile on Windows with the shims above. Add a `#if os(Windows)` section in `Package.swift` with only the Windows targets, so the Mac build is unchanged. Split out LyraCoreTests. | LyraCore builds and LyraCoreTests pass on Windows; the Mac build and all 1,132 tests still pass |
+| **P0 Toolchain and core** | Install the Swift for Windows toolchain and Visual Studio Build Tools. Make LyraCore compile on Windows with the shims above. After the overhaul lands, the engine moves into `Core/` with LyraCoreTests (see the repository layout in §4) and the Windows app gets its own `Windows/Package.swift`; the root manifest stays Mac-only. | LyraCore builds and LyraCoreTests pass on Windows from `Core/`; `Windows/Package.swift` builds; the Mac build and all tests still pass |
 | **P1 Audio engine** | WASAPI output; Media Foundation decoding to 48 kHz stereo float; two decks; the mixer and isolator EQ; effects; tempo/key lock; meters; recording to WAV. Port the DSP maths with a vector shim. | Two local files mix with a crossfade, EQ and effects, glitch-free at a 10 ms buffer |
 | **P2 Streaming helper** | A WebView2 helper per deck; the page scripts; loopback capture of the helper process into the deck; the same IPC and recovery rules as LyraAgent. | A YouTube Music song plays on a deck and transitions via Autopilot |
 | **P3 UI to the new design** | The console from the overhaul plans and concept images: header, decks, mixer, hardware keycaps and faders, waveforms (RGB, tiles composited on the GPU), crate (one search, fit lights, mini waveforms, Up next, decks fold while browsing), AI DJ setup and live strip, Lite and Advanced. | It matches the concept images; smooth at the display rate |
@@ -99,10 +127,13 @@ Swift 6.4.3 on Windows: build with `swift build --build-system native` (likewise
 |---|---|
 | 2026-11-28 | Same repository for both apps; files byte-identical through `.gitattributes`. |
 | 2026-11-28 | **Windows stack: a shared Swift core with a native Windows shell** (owner). LyraCore stays one codebase for both apps; the Windows app is Swift with WinUI 3 through swift-winrt, WASAPI and Media Foundation for audio, WebView2 for the streaming helper. The C# route is not taken. |
+| 2026-11-28 | **Strictly separate builds in one repository** (owner): three packages, `Core/` (shared engine, tested on both systems), the root package (Mac only) and `Windows/` (Windows only). Folder ownership is strict, and `Core/` changes need LyraCoreTests passing on both machines. Done after the Mac overhaul lands; PR #1 is then closed and redone in this layout. Separate repositories were considered and not taken (an engine fix would need a version bump in each app). |
+| 2026-11-28 | **The portable audio code is shared in `Core/`** as `LyraDSPCore` (owner): mixing, EQ, filter, effects, key lock, transitions and analysis. Only the Mac's AVAudioEngine, file and network IO stay in the Mac package. A separate Windows copy was considered and not taken (the two apps' sound would drift). |
 
 ## 7. Working rules for the Windows session
 
-- **Work on branches named `windows/*`** and open pull requests; the Mac session is changing `main` at the same time. Keep Windows code in new folders (for example `Windows/` and `Sources/LyraWin*`), and touch shared files only for the core shims, keeping the Mac behaviour identical.
-- **Before changing anything in `Sources/LyraCore`,** run the Mac-equivalent tests that exist on Windows (LyraCoreTests), and say in the pull request what the Mac side must verify.
+- **Work on branches named `windows/*`** and open pull requests; the Mac session is changing `main` at the same time.
+- **Keep all Windows code under `Windows/`** (its own `Package.swift`, sources and tests). Never edit the root `Package.swift` or any Mac folder; if something there is in the way, ask the Mac session.
+- **The engine (`Core/` after the split, `Sources/LyraCore` until then)** is the only shared code. Change it only in its own pull request, run LyraCoreTests on Windows first, and say in the pull request what the Mac side must verify. It merges only after the Mac session has run the same tests on the Mac.
 - **Privacy:** never commit keys, tokens or the owner's personal details; the repository is public.
 - **Commit and push** only when the owner asks.
