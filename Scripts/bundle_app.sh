@@ -114,7 +114,7 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Lyra captures the audio of its own Deck A and Deck B YouTube Music players so it can run them through the mixer: EQ, filters, FX, crossfading and headphone cueing.</string>
+    <string>Lyra captures the audio of its own Deck A and Deck B streaming players so it can run them through the mixer: EQ, filters, FX, crossfading and headphone cueing.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Lyra only uses audio capture to route its own Deck A and Deck B audio through the mixer. It never records your microphone.</string>
     <key>NSLocalNetworkUsageDescription</key>

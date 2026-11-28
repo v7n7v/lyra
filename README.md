@@ -72,6 +72,8 @@ The [step-by-step guide with pictures](docs/tutorial/README.md) is generated fro
 
 Requirements: **macOS 26 (Tahoe) or later**, on Apple Silicon or Intel.
 
+To update, replace Lyra.app with the new one. If you use the AI DJ, macOS may then ask once to let Lyra use its saved keys: choose **Always Allow** (see [AI DJ](#ai-dj)).
+
 Each release ships with a `.sha256` file. To check your download:
 
 ```bash
@@ -100,6 +102,15 @@ Click **+** next to the Library tabs and add **Apple Music** or **Spotify**, the
 
 > Lyra is not affiliated with, endorsed by or sponsored by Apple or Spotify. Apple Music is a trademark of Apple Inc.; Spotify is a trademark of Spotify AB. Use them for personal mixing and follow their terms of service.
 
+## AI DJ
+
+The AI DJ is optional. To use it, open **Studio Settings ▸ AI DJ**, pick a provider (OpenRouter, OpenAI, Google Gemini, Groq, DeepSeek, Anthropic, a custom OpenAI-compatible address, or Ollama / LM Studio on your Mac) and save your own key. Then press the **AI DJ** keycap in the top bar.
+
+- Only song titles, artists, genres, play counts and similar song facts go to the provider. Never audio, files or sign-ins.
+- The AI DJ finds songs by searching YouTube Music with your sign-in, so its searches can appear in your YouTube search history.
+- Keys are saved in the macOS Keychain on your Mac, never in a file.
+- **After each update, macOS may ask once to let Lyra use a saved key.** Releases are ad-hoc signed, so macOS sees each new version as a different app. Choose **Always Allow**. Until you allow it, the AI DJ can't read the key and acts as if none is saved.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
@@ -113,7 +124,7 @@ Click **+** next to the Library tabs and add **Apple Music** or **Spotify**, the
 
 ## Privacy & security
 
-- **No accounts, analytics or telemetry.** Lyra talks only to the streaming services you use (YouTube / Google, Apple, Spotify) and to the Cast device you pick.
+- **No accounts, analytics or telemetry.** Lyra talks only to the streaming services you use (YouTube / Google, Apple, Spotify), the Cast device you pick, and, if you set up the AI DJ, the AI provider you chose plus Last.fm or the YouTube Data API when you add those keys.
 - **Hardened runtime** with a single entitlement (audio input, for the deck players' audio). App Transport Security stays on; plain HTTP is allowed only for the local-network Cast stream.
 - The app and its helper players talk over owner-only (`0600`) sockets in your private temp folder, and each end verifies the other process before sharing anything.
 - Helper players only load the allow-listed domains of the service they are playing (plus its sign-in pages), and they quit the moment Lyra quits or crashes. Only that service's session cookies are passed to them.
@@ -132,7 +143,7 @@ cd lyra
 open Lyra.app
 ```
 
-Run the tests with `swift test`. `./Scripts/package_release.sh <version>` builds the universal, ad-hoc signed zip that is published on the Releases page.
+Run the tests with `./Scripts/test.sh` (it runs `swift test` with Xcode's toolchain; extra arguments are passed through, for example `./Scripts/test.sh --filter LibraryBridgeTests`). `./Scripts/package_release.sh <version>` builds the universal, ad-hoc signed zip that is published on the Releases page.
 
 ### How it works
 

@@ -588,27 +588,30 @@ public final class SharedYTMusicWebStore: ObservableObject {
             // Only accept bridge messages from the YouTube Music page itself.
             let origin = message.frameInfo.securityOrigin
             guard message.name == "lyra",
-                  message.frameInfo.isMainFrame,
-                  origin.protocol == "https", origin.host == "music.youtube.com",
+                  LibraryBridge.isTrustedSender(
+                      service: .youtubeMusic, scheme: origin.protocol, host: origin.host,
+                      isMainFrame: message.frameInfo.isMainFrame
+                  ),
                   let body = message.body as? [String: Any],
                   let action = body["action"] as? String else { return }
 
             switch action {
             case "load":
-                guard let videoID = body["videoID"] as? String, !videoID.isEmpty else { return }
-                let deck: DeckID = (body["deck"] as? String) == "B" ? .b : .a
-                let autoPlay = body["autoPlay"] as? Bool
+                // Untrusted page data: video ID, text and artwork URL (https only) are validated in LyraCore.
+                guard case let .load(deck, videoID, title, artist, artworkURL, autoPlay)? =
+                        LibraryBridge.parseYouTubeLibraryLoad(body) else { return }
                 viewModel?.loadYouTubeTrack(
                     deck: deck,
                     videoID: videoID,
-                    title: body["title"] as? String ?? "YouTube Track",
-                    artist: body["artist"] as? String ?? "",
-                    artworkURL: (body["artworkURL"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    title: title,
+                    artist: artist,
+                    artworkURL: artworkURL,
                     autoPlay: autoPlay
                 )
 
             case "dragStart":
-                viewModel?.draggedTrackTitle = body["title"] as? String ?? "YouTube Track"
+                let title = QueueImportParser.clean(body["title"] as? String)
+                viewModel?.draggedTrackTitle = title.isEmpty ? "YouTube Track" : title
                 viewModel?.isDraggingYouTubeTrack = true
 
             case "dragEnd":
@@ -625,7 +628,8 @@ public final class SharedYTMusicWebStore: ObservableObject {
                 QueueIntake.add(items, from: QueueImportParser.clean(body["source"] as? String), to: viewModel)
 
             case "copyLink":
-                if let urlString = body["url"] as? String, !urlString.isEmpty {
+                // Only an https link on YouTube Music's own allow-list reaches the pasteboard.
+                if let urlString = LibraryBridge.safeCopyLinkURL(body["url"] as? String, service: .youtubeMusic) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(urlString, forType: .string)
                     viewModel?.statusMessage = "Copied YouTube Music link"
@@ -642,6 +646,15 @@ public final class SharedYTMusicWebStore: ObservableObject {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
+            // Pop-ups exist only for sign-in: at most two at once, and a concrete target must be on YouTube
+            // Music's allow-list or a single sign-on provider (same rules as the deck helpers and Library pages).
+            let target = navigationAction.request.url
+            guard LibraryBridge.allowsSignInPopup(service: .youtubeMusic, openPopups: popupWindows.count, target: target) else {
+                if let target, popupWindows.count < LibraryBridge.maxSignInPopups {
+                    viewModel?.statusMessage = "Blocked pop-up to \(target.host ?? "an unknown site") from YouTube Music"
+                }
+                return nil
+            }
             let rect = NSRect(x: 0, y: 0, width: 540, height: 680)
             let popup = WKWebView(frame: rect, configuration: configuration)
             popup.uiDelegate = self
@@ -664,6 +677,24 @@ public final class SharedYTMusicWebStore: ObservableObject {
 
             popupWindows[popup] = window
             return popup
+        }
+
+        /// Main-frame navigation stays on YouTube Music's allow-list. Sign-in pop-ups, the dedicated sign-in
+        /// window and a pane that is not on the player page may also reach the single sign-on providers.
+        /// Sub-frames (login iframes, captchas) are not restricted.
+        public func webView(
+            _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
+        ) async -> WKNavigationActionPolicy {
+            guard let url = navigationAction.request.url else { return .cancel }
+            if let target = navigationAction.targetFrame, !target.isMainFrame { return .allow }
+            let onPlayerPage: Bool = {
+                guard let current = webView.url, current.scheme == "https", let host = current.host else { return false }
+                return StreamingService.youtubeMusic.isPlayerOrigin(host: host)
+            }()
+            let inSignInContext = popupWindows[webView] != nil || webView === signInWebView || !onPlayerPage
+            if StreamingService.youtubeMusic.allowsNavigation(to: url, inSignInPopup: inSignInContext) { return .allow }
+            viewModel?.statusMessage = "Blocked navigation to \(url.host ?? "an unknown site") from YouTube Music"
+            return .cancel
         }
 
         public func webViewDidClose(_ webView: WKWebView) {
