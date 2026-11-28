@@ -38,6 +38,29 @@ final class AIDJLiveStripTests: XCTestCase {
         XCTAssertEqual(model(notes: []).headline, "Now playing: X")
     }
 
+    /// A queue-only run (My queue) has no AI picks and no co-pilot: the strip still reads sensibly.
+    @MainActor
+    func testAQueueOnlyRunReadsSensiblyWithNoAIPicks() {
+        let host = FakeAIDJHost()
+        let deps = AIDJDependencies(provider: { nil }, resolver: FakeSongResolver(), popularity: FakePopularity(),
+                                    ranker: FakeRanker(), planner: FakePlanner(), advisor: FakeAdvisor(), log: FakeDecisionLog(),
+                                    profile: { _ in SessionRig.profile() })
+        let session = AIDJSessionController(host: host, dependencies: deps)
+        session.automaticTicks = false
+        session.start(source: .yourQueue)
+        defer { session.stop() }
+        XCTAssertTrue(session.isActive, "the strip shows for every AI DJ run, queue-only included")
+        let strip = AIDJStripModel(phase: session.phase, statusLine: session.statusLine, notes: session.notes,
+                                   proposals: session.proposals, swappingVideoID: session.swappingVideoID,
+                                   swapOptions: session.swapOptions, coPilotCountdown: session.coPilotCountdown,
+                                   isCoPilot: session.isCoPilot)
+        XCTAssertEqual(strip.led, .playing)
+        XCTAssertTrue(strip.steeringEnabled)
+        XCTAssertEqual(strip.decision, .none)
+        XCTAssertFalse(strip.headline.isEmpty)
+        XCTAssertTrue(strip.headline.contains("queue") || strip.headline.contains("playbook") || strip.headline.contains("Mixing"))
+    }
+
     func testHeadlineIsTheStatusLineWhileWarmingUpOrFailed() {
         let notes = [AIDJNote(kind: .song, text: "A note")]
         XCTAssertEqual(model(phase: .warmingUp("Finding songs"), status: "Finding songs", notes: notes).headline, "Finding songs")

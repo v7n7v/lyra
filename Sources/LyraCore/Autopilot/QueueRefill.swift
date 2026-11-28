@@ -1,6 +1,7 @@
 import Foundation
 
-/// Never-dry queue (M5): picks the next few tracks when the queue is about to run out.
+/// Never-dry queue (M5): the repeat rules and the plain pick for the next few tracks. Since the AI DJ merge the
+/// app's continuation (`AIDJContinuationEngine`) does the picking when the queue ends.
 ///
 /// Pure and deterministic: the same inputs always give the same tracks in the same order (the "shuffle" is a
 /// keyed sort seeded by the current track's ID, not a random draw), so it is easy to test and a repeated call
@@ -72,29 +73,19 @@ public enum QueueRefill {
         return HistoryPlay(item: item, playedAt: entry.playedAt)
     }
 
-    /// Picks up to `limit` tracks to append after the current one.
-    ///
-    /// Rules:
-    /// - never anything already upcoming (unplayed in the queue) or playing now;
-    /// - never among the last `recentPlayCount` played (queue plays and history) or played in the last 45 minutes;
-    /// - prefer this session's played queue items and history, then the local library;
-    /// - the picks are ordered with `SetPlanner.smartOrder` relative to the current track when any analysis
-    ///   exists, else by a deterministic shuffle seeded by the current track's ID.
-    ///
-    /// - Parameters:
-    ///   - analysis: cached analysis for an item, when known.
-    ///   - isPlayable: last-moment filter (file still exists, ID valid); candidates it rejects are skipped.
-    /// - Returns: new items with fresh IDs, never pinned, at most `limit`.
-    public static func suggest(
-        _ context: Context,
-        limit: Int = maxAdded,
-        arc: EnergyArc = .steady,
-        analysis: (QueueItem) -> TrackAnalysis? = { _ in nil },
-        isPlayable: (QueueItem) -> Bool = { _ in true }
-    ) -> [QueueItem] {
-        let limit = max(0, limit)
-        guard limit > 0 else { return [] }
+    /// The songs a refill or the AI DJ's continuation may choose from, split by where they come from.
+    public struct Pools: Sendable, Equatable {
+        /// This session's plays (queue plays in set order, then history newest first), never repeated.
+        public var session: [QueueItem]
+        /// The local library, never repeated.
+        public var library: [QueueItem]
+        /// Stable track identities that are never offered (upcoming, playing now, the last plays).
+        public var excluded: Set<String>
+    }
 
+    /// Applies the repeat rules to a context. `suggest` and the continuation (`AIDJContinuationEngine`) both choose
+    /// from these pools, so "never repeat what just played" means the same thing everywhere.
+    public static func pools(_ context: Context) -> Pools {
         // Exclusions, by stable track identity.
         let playedSet = Set(context.playedIDs)
         let byID = Dictionary(context.queueItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -127,7 +118,37 @@ public enum QueueRefill {
         for play in newestFirst where seen.insert(play.item.trackID).inserted { session.append(play.item) }
         var library: [QueueItem] = []
         for item in context.library where seen.insert(item.trackID).inserted { library.append(item) }
+        return Pools(session: session, library: library, excluded: excluded)
+    }
 
+    /// Picks up to `limit` tracks to append after the current one.
+    ///
+    /// Rules:
+    /// - never anything already upcoming (unplayed in the queue) or playing now;
+    /// - never among the last `recentPlayCount` played (queue plays and history) or played in the last 45 minutes;
+    /// - prefer this session's played queue items and history, then the local library;
+    /// - the picks are ordered with `SetPlanner.smartOrder` relative to the current track when any analysis
+    ///   exists, else by a deterministic shuffle seeded by the current track's ID.
+    ///
+    /// The app no longer calls this: the AI DJ's continuation replaced the never-dry refill. It stays as the pure,
+    /// tested rule set the continuation's pools are built on, and as the plain pick.
+    ///
+    /// - Parameters:
+    ///   - analysis: cached analysis for an item, when known.
+    ///   - isPlayable: last-moment filter (file still exists, ID valid); candidates it rejects are skipped.
+    /// - Returns: new items with fresh IDs, never pinned, at most `limit`.
+    public static func suggest(
+        _ context: Context,
+        limit: Int = maxAdded,
+        arc: EnergyArc = .steady,
+        analysis: (QueueItem) -> TrackAnalysis? = { _ in nil },
+        isPlayable: (QueueItem) -> Bool = { _ in true }
+    ) -> [QueueItem] {
+        let limit = max(0, limit)
+        guard limit > 0 else { return [] }
+
+        let pools = pools(context)
+        let (session, library) = (pools.session, pools.library)
         let seed = context.current?.trackID ?? ""
         var picks: [QueueItem] = []
         for pool in [shuffled(session, seed: seed), shuffled(library, seed: seed)] {

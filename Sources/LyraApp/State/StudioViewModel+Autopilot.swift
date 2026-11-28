@@ -74,6 +74,24 @@ extension StudioViewModel {
             }
             .store(in: &autopilotCancellables)
 
+        // The AI DJ and the Autopilot are one switch (overhaul E1): turning the Autopilot on by any route starts the
+        // AI DJ session (My queue), turning it off ends the session; "When the queue ends" follows the settings.
+        controller.$phase
+            .map { $0 != .off }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] enabled in
+                MainActor.assumeIsolated { self?.autopilotEnabledChanged(enabled) }
+            }
+            .store(in: &autopilotCancellables)
+        $settings
+            .map(\.autopilot.continueWhenQueueEnds)
+            .removeDuplicates()
+            .sink { [weak self] keepGoing in
+                MainActor.assumeIsolated { self?.pushQueueEndBehaviorToSession(keepGoing) }
+            }
+            .store(in: &autopilotCancellables)
+
         // Key/BPM badges: pick up analyses that finish (or live grids that improve) in the background (every 2 s).
         // The same 2 Hz loop drives the queue refill, the dead-air guard and the live-loudness trim (M5/M6):
         // they only read published snapshots, so none of it touches the audio thread.

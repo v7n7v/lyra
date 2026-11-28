@@ -32,7 +32,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var favoriteFXSlots: [DeckFXMode]
     /// Draw the loaded track's album art on the platter (off = clean vinyl).
     public var platterShowsAlbumArt: Bool
-    /// Autopilot DJ options (style, energy arc, blend length, …). Older settings files without them decode to defaults.
+    /// Autopilot DJ options (style, energy arc, blend length, "When the queue ends", …). Since the AI DJ merge they are
+    /// the "Mixing" and "When the queue ends" part of the AI DJ setup (`AIDJSetup(settings:)`), stored here under the
+    /// same keys as before. Older settings files without them decode to defaults.
     public var autopilot: AutopilotSettings
     /// Streaming services with a Library tab and a deck player (Phase D). YouTube Music is always on;
     /// older settings files without the key decode to just YouTube Music.
@@ -141,6 +143,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female,
             waveform: waveform
         )
+        // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
+        // every way of decoding a settings file gives the migrated value.
+        self = AIDJSetupMigration.migrated(self)
     }
 
     /// De-duplicated, in order, with YouTube Music always present (first when it was missing).
