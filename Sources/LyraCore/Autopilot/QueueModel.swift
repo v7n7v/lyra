@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Combine)
 import Combine
+#endif
 
 /// The set list: an ordered queue of tracks the autopilot (or the user) plays through.
 ///
