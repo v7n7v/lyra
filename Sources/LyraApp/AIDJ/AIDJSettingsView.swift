@@ -187,6 +187,9 @@ struct AIDJSettingsView: View {
                           viewModel.checkAIDJConnection(force: true)
                       })
                 .id(provider.kind)
+            Text("After an update, macOS may ask once to let Lyra use the key: choose Always Allow.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

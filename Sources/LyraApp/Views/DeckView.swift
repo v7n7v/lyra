@@ -1202,7 +1202,7 @@ public struct DeckView: View {
         }
 
         if let rawURL = track.artworkURL, !rawURL.isEmpty {
-            let candidates = [Self.highResArtworkURL(from: rawURL), URL(string: rawURL)]
+            let candidates = [Self.highResArtworkURL(from: rawURL), LibraryBridge.safeArtworkURL(rawURL).flatMap(URL.init(string:))]
                 .compactMap { $0 }
                 .filter { $0.scheme == "https" }
             for url in candidates {
@@ -1267,8 +1267,11 @@ public struct DeckView: View {
         return context.createCGImage(blurred, from: targetRect)
     }
 
-    static func highResArtworkURL(from urlString: String?) -> URL? {
-        guard let urlString, !urlString.isEmpty else { return nil }
+    /// The artwork URL to fetch, or nil. Only https URLs without credentials (`LibraryBridge.safeArtworkURL`)
+    /// are ever fetched, so a crafted link can never make the deck send a plain-HTTP request (for example to
+    /// a device on the local network).
+    static func highResArtworkURL(from rawURL: String?) -> URL? {
+        guard let urlString = LibraryBridge.safeArtworkURL(rawURL) else { return nil }
         if (urlString.contains("googleusercontent.com") || urlString.contains("yt3.ggpht.com")),
            let lastSlash = urlString.lastIndex(of: "/"),
            let eqIndex = urlString[lastSlash...].firstIndex(of: "=") {

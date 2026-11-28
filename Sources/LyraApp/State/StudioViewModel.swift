@@ -1216,29 +1216,20 @@ public final class StudioViewModel: ObservableObject {
                 endStreamDrag()
                 return true
             }
-            if let components = URLComponents(string: candidate),
-               components.scheme?.lowercased() == "lyra" {
-                let items = components.queryItems ?? []
-                if let videoID = items.first(where: { $0.name == "v" })?.value, !videoID.isEmpty {
-                    let rawTitle = items.first(where: { $0.name == "title" })?.value ?? ""
-                    let title = rawTitle.isEmpty ? "YouTube Track" : rawTitle
-                    let artist = items.first(where: { $0.name == "artist" })?.value ?? ""
-                    let rawArt = items.first(where: { $0.name == "art" })?.value
-                    let artworkURL = (rawArt?.isEmpty == false)
-                        ? rawArt
-                        : "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
-                    loadYouTubeTrack(
-                        deck: deck,
-                        videoID: videoID,
-                        title: title,
-                        artist: artist,
-                        artworkURL: artworkURL,
-                        autoPlay: nil
-                    )
-                    isDraggingYouTubeTrack = false
-                    draggedTrackTitle = ""
-                    return true
-                }
+            // A YouTube `lyra://load?v=…` link. Validated in LyraCore: an unsafe `art` (not https) is dropped
+            // and the track still loads with YouTube's own thumbnail.
+            if let link = LibraryBridge.droppedYouTubeLink(from: candidate) {
+                loadYouTubeTrack(
+                    deck: deck,
+                    videoID: link.videoID,
+                    title: link.title,
+                    artist: link.artist,
+                    artworkURL: link.artworkURL,
+                    autoPlay: nil
+                )
+                isDraggingYouTubeTrack = false
+                draggedTrackTitle = ""
+                return true
             }
 
             if let videoID = Self.extractYouTubeVideoID(from: candidate) {

@@ -60,9 +60,7 @@ public enum LibraryBridge {
             return .dragEnd
 
         case "copyLink":
-            guard let text = body["url"] as? String, text.count <= 2048,
-                  let url = URL(string: text), service.allowsNavigation(to: url),
-                  url.scheme == "https" else { return nil }
+            guard let text = safeCopyLinkURL(body["url"] as? String, service: service) else { return nil }
             return .copyLink(url: text)
 
         default:
@@ -89,6 +87,75 @@ public enum LibraryBridge {
               let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil else { return nil }
         return text
+    }
+
+    /// A link a page asks Lyra to put on the pasteboard: https, bounded length, and on the service's own
+    /// navigation allow-list. Anything else is rejected.
+    public static func safeCopyLinkURL(_ text: String?, service: StreamingService) -> String? {
+        guard let text, !text.isEmpty, text.count <= 2048,
+              let url = URL(string: text), url.scheme == "https",
+              service.allowsNavigation(to: url) else { return nil }
+        return text
+    }
+
+    // MARK: Sign-in pop-ups
+
+    /// How many sign-in pop-up windows one web view may have open at once (the deck helpers use the same cap).
+    public static let maxSignInPopups = 2
+
+    /// Whether a page may open another sign-in pop-up: fewer than `maxSignInPopups` are open, and a concrete
+    /// target must be on the service's allow-list or a single sign-on provider. A missing target (WebKit often
+    /// reports none, or about:blank, at this point) is allowed; the navigation policy checks what loads next.
+    public static func allowsSignInPopup(service: StreamingService, openPopups: Int, target: URL?) -> Bool {
+        guard openPopups < maxSignInPopups else { return false }
+        guard let target else { return true }
+        return service.allowsNavigation(to: target, inSignInPopup: true)
+    }
+
+    // MARK: YouTube Music Library pane (legacy message shape)
+
+    /// The YouTube Music Library pane's `load` message: `videoID` (not `trackID`), and a missing or unknown
+    /// deck means deck A. Every field is validated the way `parse` validates the other services' pages.
+    public static func parseYouTubeLibraryLoad(_ body: [String: Any]) -> Message? {
+        guard let videoID = parseTrackID(body["videoID"], service: .youtubeMusic) else { return nil }
+        let title = QueueImportParser.clean(body["title"] as? String)
+        return .load(
+            deck: parseDeck(body["deck"]) ?? .a,
+            trackID: videoID,
+            title: title.isEmpty ? "YouTube Track" : title,
+            artist: QueueImportParser.clean(body["artist"] as? String),
+            artworkURL: safeArtworkURL(body["artworkURL"] as? String),
+            autoPlay: body["autoPlay"] as? Bool
+        )
+    }
+
+    /// A YouTube track from a dropped `lyra://load?v=…` link (the YouTube Music Library pane's drag payload).
+    public struct DroppedYouTubeLink: Equatable, Sendable {
+        public let videoID: String
+        public let title: String
+        public let artist: String
+        /// The link's `art` when it passes `safeArtworkURL`, else YouTube's own thumbnail for the video.
+        public let artworkURL: String
+    }
+
+    /// Parses a `lyra://load?v=<id>&title=…&artist=…&art=…` link. The video ID must be valid. An unsafe
+    /// `art` value (not https, credentials, too long) is dropped and the track still loads with YouTube's
+    /// thumbnail. A link naming another service returns nil (`droppedTrack` handles those).
+    public static func droppedYouTubeLink(from text: String) -> DroppedYouTubeLink? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "lyra" else { return nil }
+        let items = components.queryItems ?? []
+        func value(_ name: String) -> String? { items.first(where: { $0.name == name })?.value }
+        if let service = value("service"), service != StreamingService.youtubeMusic.rawValue { return nil }
+        guard let videoID = parseTrackID(value("v"), service: .youtubeMusic) else { return nil }
+        let title = QueueImportParser.clean(value("title"))
+        return DroppedYouTubeLink(
+            videoID: videoID,
+            title: title.isEmpty ? "YouTube Track" : title,
+            artist: QueueImportParser.clean(value("artist")),
+            artworkURL: safeArtworkURL(value("art")) ?? "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+        )
     }
 
     // MARK: Dropped links

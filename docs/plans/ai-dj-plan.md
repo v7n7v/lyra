@@ -1,6 +1,6 @@
 # AI DJ (M8): implementation plan
 
-Status: plan, 2026-11-27. Not started. To be built like the earlier rounds: frozen contracts first, then a builder swarm in isolated worktrees, an Opus critic on every package (up to two fix rounds), then integration and live checks.
+Status: built 2026-11-27 by a 6-package builder swarm in isolated worktrees, with a critic on every package. Merged and integrated. Live checks are still pending.
 
 ## 1. Goal
 
