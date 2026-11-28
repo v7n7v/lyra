@@ -117,9 +117,14 @@ struct LyraStudioApp: App {
             .animation(.easeOut(duration: 0.2), value: viewModel.needsInterfaceModeChoice)
             .frame(minWidth: 1320, minHeight: 820)
             .preferredColorScheme(.dark)
+                // Compact switches by itself on short windows (the header's ⋯ menu shows and overrides it).
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    viewModel.windowHeightChanged(Double(height))
+                }
                 .onAppear {
                     appDelegate.viewModel = viewModel
                     viewModel.start()
+                    viewModel.startHeaderStatus()
                 }
         }
         .windowStyle(.hiddenTitleBar)
