@@ -109,17 +109,49 @@ public enum WaveformStageMath {
         public var overviewGap: Double
         public var showsLanes: Bool
 
+        /// The whole-song overviews are drawn (the compact stage drops them when its lanes need the room).
+        public var showsOverviews: Bool { overviewHeight > 0 }
+
         /// Total height of the stage content.
         public var totalHeight: Double {
-            let overviews = overviewHeight * 2 + overviewGap
+            let overviews = showsOverviews ? overviewHeight * 2 + overviewGap : 0
             guard showsLanes else { return overviews }
-            return laneHeight * 2 + laneGap + sectionGap + overviews
+            return laneHeight * 2 + laneGap + (showsOverviews ? sectionGap + overviews : 0)
         }
+    }
+
+    /// The smallest lane the compact stage draws (below it the stage is not drawn).
+    public static let compactMinLaneHeight: Double = 14
+    /// The thin overviews come back once the lanes keep this height next to them.
+    public static let compactOverviewsFromLaneHeight: Double = 40
+    /// The thinnest overview the compact stage draws.
+    public static let compactMinOverviewHeight: Double = 8
+
+    /// The compact stage (short windows with the crate collapsed) in `height` points: both lanes first (never taller
+    /// than the standard lanes), the thin overviews once the lanes keep `compactOverviewsFromLaneHeight` next to them,
+    /// the standard stage once it fits. nil when not even `compactMinLaneHeight` lanes fit. Whole points, so the
+    /// stage never draws taller than `height`.
+    public static func compactMetrics(height: Double) -> Metrics? {
+        guard height.isFinite, height > 0 else { return nil }
+        let standard = metrics(for: .standard)
+        if height >= standard.totalHeight { return standard }
+        let overviewChrome = standard.laneGap + standard.sectionGap + standard.overviewGap
+        let lanesBesideThinOverviews = ((height - overviewChrome - 2 * compactMinOverviewHeight) / 2).rounded(.down)
+        if lanesBesideThinOverviews >= compactOverviewsFromLaneHeight {
+            let lane = min(standard.laneHeight, lanesBesideThinOverviews)
+            let overview = min(standard.overviewHeight, ((height - overviewChrome - 2 * lane) / 2).rounded(.down))
+            return Metrics(laneHeight: lane, overviewHeight: overview, laneGap: standard.laneGap,
+                           sectionGap: standard.sectionGap, overviewGap: standard.overviewGap, showsLanes: true)
+        }
+        let lane = min(standard.laneHeight, ((height - standard.laneGap) / 2).rounded(.down))
+        guard lane >= compactMinLaneHeight else { return nil }
+        return Metrics(laneHeight: lane, overviewHeight: 0, laneGap: standard.laneGap, sectionGap: 0, overviewGap: 0,
+                       showsLanes: true)
     }
 
     /// Heights for each layout. Standard is about what the old two-row stage took (headers and scrubbers are gone,
     /// the lanes take the height); expanded is the tall version for roomy windows; overviews-only is the crate's
-    /// Full height. All fit a 1320 x 840 window next to the decks (the console hides the stage below 920 pt).
+    /// Full height. Below 920 pt the collapsed console draws `compactMetrics` instead.
     public static func metrics(for size: Size) -> Metrics {
         switch size {
         case .standard:

@@ -61,6 +61,8 @@ public enum CrateBrowseRules {
         case .hidden: return 0
         case .overviewsOnly: return overviewStageHeight
         case .standard: return standardStageHeight
+        // Collapsed only (never above the open crate): at most the standard stage, sized to the room under the decks.
+        case .compact: return standardStageHeight
         case .expanded: return 230
         }
     }
@@ -87,8 +89,11 @@ public enum CrateBrowseRules {
 
 /// How the waveform stage is drawn above the crate (the view maps it onto `WaveformStageLayout`).
 public enum CrateStageChoice: Sendable, Equatable {
-    /// Not drawn (short window with the crate collapsed, or Compact mode).
+    /// Not drawn (Compact mode with the crate collapsed).
     case hidden
+    /// Short window with the crate collapsed: the two scrolling lanes (thin overviews when there is room), sized to
+    /// the room the decks, the mixer and the crate strip leave (`CrateShellLayout.compactPlan`).
+    case compact
     case standard
     case expanded
     /// Full: the lanes shrink to overviews.

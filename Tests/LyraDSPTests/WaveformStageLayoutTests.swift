@@ -218,6 +218,45 @@ final class WaveformStageLayoutTests: XCTestCase {
         XCTAssertEqual(standard.totalHeight, expectedStandard)
     }
 
+    func testCompactStageMetrics() {
+        let standard = WaveformStageMath.metrics(for: .standard)
+        // Too little room for two 14 pt lanes: not drawn.
+        XCTAssertNil(WaveformStageMath.compactMetrics(height: 30))
+        XCTAssertNil(WaveformStageMath.compactMetrics(height: 0))
+        XCTAssertNil(WaveformStageMath.compactMetrics(height: .nan))
+        // Lanes only, both on one time scale: no overviews below the threshold.
+        let short = WaveformStageMath.compactMetrics(height: 36)
+        XCTAssertEqual(short?.laneHeight, 16)
+        XCTAssertEqual(short?.showsOverviews, false)
+        XCTAssertEqual(short?.showsLanes, true)
+        XCTAssertEqual(short?.totalHeight, 35)
+        // The lanes never grow past the standard lanes while the overviews are dropped.
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: 104)?.laneHeight, standard.laneHeight)
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: 104)?.showsOverviews, false)
+        // Thin overviews come back once the lanes keep 40 pt next to them.
+        let thin = WaveformStageMath.compactMetrics(height: 108)
+        XCTAssertEqual(thin?.laneHeight, 40)
+        XCTAssertEqual(thin?.overviewHeight, 8)
+        // The standard stage from its own height up.
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: standard.totalHeight), standard)
+        XCTAssertEqual(WaveformStageMath.compactMetrics(height: 400), standard)
+        // Never taller than the room, and the lanes never shrink as the room grows within one arrangement.
+        var previousLane = 0.0
+        var previousOverviews = false
+        for height in stride(from: 31.0, through: 160, by: 0.5) {
+            guard let metrics = WaveformStageMath.compactMetrics(height: height) else {
+                return XCTFail("drawn at \(height)")
+            }
+            XCTAssertLessThanOrEqual(metrics.totalHeight, height, "fits \(height)")
+            XCTAssertGreaterThanOrEqual(metrics.laneHeight, WaveformStageMath.compactMinLaneHeight)
+            if metrics.showsOverviews == previousOverviews {
+                XCTAssertGreaterThanOrEqual(metrics.laneHeight, previousLane, "at \(height)")
+            }
+            previousLane = metrics.laneHeight
+            previousOverviews = metrics.showsOverviews
+        }
+    }
+
     // MARK: Mix window
 
     private let decks: [DeckID: MixDeckSnapshot] = [
