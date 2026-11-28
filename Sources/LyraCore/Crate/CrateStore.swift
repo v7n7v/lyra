@@ -11,10 +11,13 @@ import Combine
 //
 // Persistence: every change schedules one write (about 0.4 s later, so a burst of drops is one write) on a serial
 // utility queue; `flush()` writes at once and waits (called when the app quits). The file is the user's work, so a
-// file that cannot be read is copied to crates.json.bak before anything is written over it. Loading is
-// defensive: a bad crate or a bad song is dropped, text is capped by the initializers, sources are validated
-// (an absolute local path, an 11-character video ID, a service ID that passes `isValidTrackID`), and a file larger
-// than `maxFileBytes` is ignored.
+// file that was not loaded (it could not be decoded, could not be read, or is larger than `maxFileBytes`) is
+// copied to crates.json.bak before anything is written over it; if even that copy fails, writing is switched off
+// for the session (`writesSuspended`), so the user's file is never replaced by an empty list. Loading is
+// defensive: a bad crate or a bad song is dropped, text is capped by the initializers, and sources are validated
+// (an absolute local path, an 11-character video ID, a service ID that passes `isValidTrackID`). Writing never
+// produces a file the next launch would refuse: the data is compact and a save that would exceed `maxFileBytes`
+// is skipped (the file on disk stays as it was; `isOverSizeLimit` says so).
 
 @MainActor
 public final class CrateStore: ObservableObject, CrateStoring {
@@ -31,6 +34,10 @@ public final class CrateStore: ObservableObject, CrateStoring {
 
     private var saveTask: Task<Void, Never>?
     private var isLoading = false
+    /// True when a file exists that this store did not load and could not back up: nothing is written this session.
+    public private(set) var writesSuspended = false
+    /// True when the last save was skipped because the crates would not fit in `maxFileBytes`.
+    public private(set) var isOverSizeLimit = false
 
     public init(storageURL: URL? = nil) {
         self.storageURL = storageURL
@@ -129,13 +136,20 @@ public final class CrateStore: ObservableObject, CrateStoring {
     public func flush() {
         saveTask?.cancel()
         saveTask = nil
-        guard let storageURL, !isLoading else { return }
-        let data = Self.encode(crates)
+        guard let storageURL, !isLoading, !writesSuspended else { return }
+        let data = encodeForWrite()
         Self.ioQueue.sync { Self.write(data, to: storageURL) }
     }
 
+    /// The bytes to write, or nil when they would be larger than what a launch will read back.
+    private func encodeForWrite() -> Data? {
+        guard let data = Self.encode(crates) else { return nil }
+        isOverSizeLimit = data.count > Self.maxFileBytes
+        return isOverSizeLimit ? nil : data
+    }
+
     private func didChange() {
-        guard storageURL != nil, !isLoading else { return }
+        guard storageURL != nil, !isLoading, !writesSuspended else { return }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: Self.saveDelay)
@@ -146,8 +160,8 @@ public final class CrateStore: ObservableObject, CrateStoring {
 
     private func writeSnapshot() {
         saveTask = nil
-        guard let storageURL else { return }
-        let data = Self.encode(crates)
+        guard let storageURL, !writesSuspended else { return }
+        let data = encodeForWrite()
         Self.ioQueue.async { Self.write(data, to: storageURL) }
     }
 
@@ -171,7 +185,7 @@ public final class CrateStore: ObservableObject, CrateStoring {
     nonisolated static func encode(_ crates: [Crate]) -> Data? {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]   // compact: about half the size of a pretty-printed file
         return try? encoder.encode(File(version: currentVersion, crates: crates))
     }
 
@@ -181,15 +195,25 @@ public final class CrateStore: ObservableObject, CrateStoring {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return }
         let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        guard size <= Self.maxFileBytes, let data = try? Data(contentsOf: url) else { return }
-        guard let decoded = Self.decodeTolerantly(data) else {
-            // Unreadable: keep a copy so the next write cannot destroy what the user made.
-            let backup = url.appendingPathExtension("bak")
-            try? fm.removeItem(at: backup)
-            try? fm.copyItem(at: url, to: backup)
+        guard size <= Self.maxFileBytes, let data = try? Data(contentsOf: url),
+              let decoded = Self.decodeTolerantly(data) else {
+            // Too big, unreadable or not a crates file: keep a copy so the next write cannot destroy what the user
+            // made. If the copy cannot be made either, write nothing this session.
+            preserveUnloadedFile(at: url)
             return
         }
         crates = decoded
+    }
+
+    private func preserveUnloadedFile(at url: URL) {
+        let fm = FileManager.default
+        let backup = url.appendingPathExtension("bak")
+        try? fm.removeItem(at: backup)
+        do {
+            try fm.copyItem(at: url, to: backup)
+        } catch {
+            writesSuspended = true
+        }
     }
 
     /// Crates from a file's data: bad crates and bad songs are dropped, everything is capped and re-validated

@@ -11,9 +11,14 @@ private final class FakeWaveformCache: WaveformCaching, @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [WaveformCacheKey: WaveformData] = [:]
     private(set) var storeCount = 0
+    private(set) var storesOnMainThread = 0
     func waveform(for key: WaveformCacheKey) -> WaveformData? { lock.withLock { entries[key] } }
     func store(_ waveform: WaveformData, for key: WaveformCacheKey) {
-        lock.withLock { entries[key] = waveform; storeCount += 1 }
+        lock.withLock {
+            entries[key] = waveform
+            storeCount += 1
+            if Thread.isMainThread { storesOnMainThread += 1 }
+        }
     }
     func trim(toBytes bytes: Int64) {}
     var count: Int { lock.withLock { entries.count } }
@@ -176,6 +181,15 @@ final class LibraryImportAnalyzerTests: XCTestCase {
         XCTAssertEqual(reported, 4)
         XCTAssertEqual(waveformsSeen, 4, "cached results are still reported, so the index learns them")
         XCTAssertEqual(rig.cache.storeCount, 2)
+    }
+
+    func testTheCacheIsWrittenOffTheMainThread() async throws {
+        let rig = makeRig()
+        let urls = try (0..<3).map { _ in try writeWAV() }
+        rig.analyzer.enqueue(urls)
+        await settle(rig.analyzer)
+        XCTAssertEqual(rig.cache.storeCount, 3)
+        XCTAssertEqual(rig.cache.storesOnMainThread, 0, "the cache writes to disk: never on the main thread")
     }
 
     func testAnalyseAgainBypassesBothCachesAndReplacesWhatIsStored() async throws {

@@ -16,6 +16,7 @@ import LyraCore
 //    again (the cache is the app's one `WaveformCaching`). `analyzeAgain(_:)` bypasses both and overwrites.
 //  - Tags first: the titles, artists and genres of a whole batch are read quickly (no decoding) and reported through
 //    `onTagsRead`, so a big import shows real names long before its analysis is done.
+//  - Disk work stays off the main actor: the cache key, the cache lookup and the cache store all run detached.
 //  - Never blocks a load, never retries a failure (a file that cannot be analysed counts as done).
 
 @MainActor
@@ -279,7 +280,11 @@ public final class LibraryImportAnalyzer: LibraryImportAnalyzing {
         if waveform == nil, !Task.isCancelled {
             if let analyzed = try? await waveforms.analyze(fileURL: url, progress: { _ in }), !analyzed.isEmpty {
                 waveform = analyzed
-                if let k = lookup.0 { cache.store(analyzed, for: k) }
+                if let k = lookup.0 {
+                    // The cache writes to disk: never on the main actor (and before the report, so the next
+                    // request for this file finds it).
+                    await Task.detached(priority: .utility) { cache.store(analyzed, for: k) }.value
+                }
             }
         }
         if Task.isCancelled { return }

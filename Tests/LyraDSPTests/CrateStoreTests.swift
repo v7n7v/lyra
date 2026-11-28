@@ -235,11 +235,70 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(store.crates[1].tracks.count, 0)
     }
 
-    func testAnOversizeFileIsIgnored() throws {
+    func testAnOversizeFileIsIgnoredButSurvivesAWrite() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let filler = Data(repeating: 0x20, count: CrateStore.maxFileBytes + 1)
         try filler.write(to: fileURL)
-        XCTAssertTrue(CrateStore(storageURL: fileURL).crates.isEmpty)
+        let store = CrateStore(storageURL: fileURL)
+        XCTAssertTrue(store.crates.isEmpty)
+        XCTAssertFalse(store.writesSuspended, "the copy worked, so writing is fine")
+        store.create(name: "New")
+        store.flush()
+        let backup = fileURL.appendingPathExtension("bak")
+        XCTAssertEqual(try Data(contentsOf: backup), filler, "the original bytes are kept")
+        XCTAssertEqual(CrateStore(storageURL: fileURL).crates.map(\.name), ["New"])
+    }
+
+    func testAFileThatCannotBeReadIsNeverWrittenOver() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let original = Data(#"{"version": 1, "crates": [{"id": "\#(UUID())", "name": "Mine", "tracks": []}]}"#.utf8)
+        try original.write(to: fileURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fileURL.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path) }
+        guard (try? Data(contentsOf: fileURL)) == nil else { throw XCTSkip("this process can read a 000 file (running as root)") }
+
+        let store = CrateStore(storageURL: fileURL)
+        XCTAssertTrue(store.crates.isEmpty)
+        XCTAssertTrue(store.writesSuspended, "no copy could be made, so nothing may be written")
+        store.create(name: "New")
+        store.flush()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        XCTAssertEqual(try Data(contentsOf: fileURL), original, "the user's file is untouched")
+    }
+
+    func testAnUndecodableFileIsBackedUpBeforeTheFirstWrite() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let junk = Data("not json at all".utf8)
+        try junk.write(to: fileURL)
+        let store = CrateStore(storageURL: fileURL)
+        store.create(name: "New")
+        store.flush()
+        XCTAssertEqual(try Data(contentsOf: fileURL.appendingPathExtension("bak")), junk)
+    }
+
+    func testASaveThatWouldExceedTheReadCapIsSkippedAndTheFileStaysReadable() throws {
+        let store = CrateStore(storageURL: fileURL)
+        store.create(name: "Small")
+        store.flush()
+        let before = try Data(contentsOf: fileURL)
+        XCTAssertFalse(store.isOverSizeLimit)
+        // Long paths at the per-crate cap: far more than 32 MB once a few hundred crates hold them.
+        let longName = String(repeating: "p", count: 3_000)
+        var refs: [CrateTrackRef] = []
+        for i in 0..<Crate.maxTracks { refs.append(CrateTrackRef(source: .local(path: "/\(longName)\(i)"), title: "t", artist: "a")) }
+        var created = 0
+        while !store.isOverSizeLimit, created < CrateStore.maxCrates {
+            let crate = store.create(name: "c\(created)")
+            store.add(refs, to: crate.id, at: nil)
+            created += 1
+            store.flush()
+        }
+        store.flush()
+        XCTAssertTrue(store.isOverSizeLimit, "the cap was reached")
+        let after = try Data(contentsOf: fileURL)
+        XCTAssertLessThanOrEqual(after.count, CrateStore.maxFileBytes, "never larger than a launch will read")
+        XCTAssertNotNil(CrateStore.decodeTolerantly(after))
+        XCTAssertNotEqual(after, before, "earlier saves did go through")
     }
 
     func testTheCrateCapAppliesToFilesToo() throws {
