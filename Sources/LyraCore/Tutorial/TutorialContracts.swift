@@ -341,6 +341,10 @@ public final class TutorialSession: ObservableObject {
 
     public let lessons: [TutorialLesson]
     public weak var performer: TutorialActionPerformer?
+    /// Reads cards and captions aloud (the app's recorded voice). nil = silent, exactly as before.
+    public weak var narrator: (any TutorialNarrating)?
+    /// Seconds the narrator spent reading the last caption; the next `.wait` is shortened by it.
+    var narrationCredit: Double = 0
     /// The console on screen; lessons for the other console are offered with a switch.
     public var console: InterfaceMode = .advanced
     let defaults: UserDefaults

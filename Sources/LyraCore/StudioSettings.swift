@@ -46,6 +46,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var syncMode: SyncMode
     /// AI DJ (M8): provider, last request, budget. Keys are in the Keychain, never here.
     public var aiDJ: AIDJSettings
+    /// Learn Lyra narration voice (recorded, shipped in the app). Older files decode to the female voice.
+    public var tutorialVoice: TutorialVoice
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -67,7 +69,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         interfaceMode: InterfaceMode = .advanced,
         interfaceModeChosen: Bool = false,
         syncMode: SyncMode = .auto,
-        aiDJ: AIDJSettings = AIDJSettings()
+        aiDJ: AIDJSettings = AIDJSettings(),
+        tutorialVoice: TutorialVoice = .female
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -85,6 +88,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.interfaceModeChosen = interfaceModeChosen
         self.syncMode = syncMode
         self.aiDJ = aiDJ
+        self.tutorialVoice = tutorialVoice
     }
 
     public init(from decoder: Decoder) throws {
@@ -110,6 +114,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let modeChosen = (try? c.decodeIfPresent(Bool.self, forKey: .interfaceModeChosen)) ?? nil
         let syncName = (try? c.decodeIfPresent(String.self, forKey: .syncMode)) ?? nil
         let aiDJ = (try? c.decodeIfPresent(AIDJSettings.self, forKey: .aiDJ)) ?? AIDJSettings()
+        let voiceName = (try? c.decodeIfPresent(String.self, forKey: .tutorialVoice)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -127,7 +132,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             interfaceMode: mode,
             interfaceModeChosen: modeChosen ?? true,
             syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto,
-            aiDJ: aiDJ
+            aiDJ: aiDJ,
+            tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female
         )
     }
 

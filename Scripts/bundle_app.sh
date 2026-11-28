@@ -68,6 +68,18 @@ else
     echo "⚠️  No sample songs in Assets/Samples: Learn Lyra will have nothing to play (run Scripts/fetch_samples.sh)."
 fi
 
+# Learn Lyra narration (recorded voices, see Scripts/generate_narration.sh): Contents/Resources/Narration/<voice>/.
+NARRATION_SRC="$ROOT_DIR/Assets/Narration"
+if [[ -d "$NARRATION_SRC/female" || -d "$NARRATION_SRC/male" ]]; then
+    rm -rf "$APP_DIR/Contents/Resources/Narration"
+    mkdir -p "$APP_DIR/Contents/Resources/Narration"
+    for voice in female male; do
+        [[ -d "$NARRATION_SRC/$voice" ]] && cp -R "$NARRATION_SRC/$voice" "$APP_DIR/Contents/Resources/Narration/"
+    done
+else
+    echo "⚠️  No narration in Assets/Narration: the tutorial will be silent (run Scripts/generate_narration.sh)."
+fi
+
 # Bundle identifiers keep the app's original "com.glassdeck" prefix so existing
 # installs keep their macOS permissions and YouTube sign-in.
 cat > "$APP_DIR/Contents/Info.plist" << EOF

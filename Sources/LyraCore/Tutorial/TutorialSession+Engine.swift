@@ -49,6 +49,8 @@ extension TutorialSession {
         tourTask = nil
         isPerformingSetup = false
         performer?.cancelTutorialActions()
+        narrator?.stopSpeaking()
+        narrationCredit = 0
         caption = nil
     }
 
@@ -59,10 +61,27 @@ extension TutorialSession {
     /// The session handles captions and spotlights itself; everything else (waits included) goes to the performer.
     private func execute(_ action: TutorialAction) async {
         switch action {
-        case .caption(let text): caption = text
+        case .caption(let text):
+            caption = text
+            narrationCredit = await narrate(text)
         case .spotlight(let anchor): spotlight = anchor
-        default: await performer?.perform(action)
+        case .wait(let seconds) where narrationCredit > 0:
+            // The voice already used part of this pause reading the caption.
+            let remaining = seconds - narrationCredit
+            narrationCredit = 0
+            if remaining > 0.05 { await performer?.perform(.wait(seconds: remaining)) }
+        default:
+            narrationCredit = 0
+            await performer?.perform(action)
         }
+    }
+
+    /// Reads `text` with the narrator (if any) and returns the seconds it took.
+    private func narrate(_ text: String) async -> Double {
+        guard let narrator else { return 0 }
+        let started = Date()
+        await narrator.speak(text)
+        return Date().timeIntervalSince(started)
     }
 
     private func run(_ actions: [TutorialAction], gen: Int) async {
@@ -105,6 +124,11 @@ extension TutorialSession {
         state = .running(lessonID: lesson.id, stepIndex: stepIndex, demoPlaying: false, goalMet: false, tour: false)
         caption = nil
         spotlight = step.anchor
+        if let narrator {
+            // Read the card while the learner looks at it (Show me or the next step stops it).
+            let text = TutorialNarration.stepText(step)
+            Task { await narrator.speak(text) }
+        }
         guard !step.setup.isEmpty else { return }
         let gen = generation
         setupTask = Task { [weak self] in
@@ -255,13 +279,19 @@ extension TutorialSession {
                 caption = nil
                 spotlight = step.anchor
 
+                // The voice reads the card while the step's setup (songs loading, tabs opening) runs.
+                let reading: Task<Double, Never>? = narrator == nil ? nil : Task { [weak self] in
+                    await self?.narrate(TutorialNarration.stepText(step)) ?? 0
+                }
                 await runSetup(step, gen: gen)
+                let readSeconds = await reading?.value ?? 0
                 guard isCurrent(gen) else { return }
+                let narrated = readSeconds > 0.3
 
                 if step.demo.isEmpty {
-                    await pause(pacing.readingSeconds(forBody: step.body))
+                    await pause(narrated ? min(0.6, pacing.readingMin) : pacing.readingSeconds(forBody: step.body))
                 } else {
-                    await pause(pacing.beforeDemo)
+                    await pause(narrated ? min(0.4, pacing.beforeDemo) : pacing.beforeDemo)
                     guard isCurrent(gen) else { return }
                     updateRunning(demoPlaying: true)
                     await run(step.demo, gen: gen)

@@ -85,6 +85,7 @@ struct TutorialPickerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     tourRow
+                    voiceRow
 
                     section(title: current == .lite ? "LITE CONSOLE" : "ADVANCED CONSOLE") {
                         ForEach(currentLessons) { lesson in
@@ -142,6 +143,45 @@ struct TutorialPickerView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
+    }
+
+    /// Narration voice: the recorded voice that reads every card and caption (or none).
+    private var voiceRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "waveform")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(viewModel.settings.tutorialVoice == .off ? Color.white.opacity(0.4) : StudioPalette.ledBlue)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Narration")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("A voice reads every card and demo to you.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.white.opacity(0.62))
+            }
+            Spacer(minLength: 8)
+            FlatTabGroup {
+                ForEach(TutorialVoice.allCases) { voice in
+                    FlatTab(title: voice.displayName,
+                            symbol: voice == .off ? "speaker.slash" : nil,
+                            isOn: viewModel.settings.tutorialVoice == voice) {
+                        viewModel.updateSettings { $0.tutorialVoice = voice }
+                        if voice == .off {
+                            viewModel.tutorialNarrator.stopSpeaking()
+                        } else {
+                            viewModel.tutorialNarrator.preview(voice, text: Self.voicePreviewLine)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    /// A line the catalog already contains, so every voice has a recording of it.
+    static var voicePreviewLine: String {
+        TutorialCatalog.lessons.first?.steps.first.map(TutorialNarration.stepText) ?? ""
     }
 
     private var tourRow: some View {

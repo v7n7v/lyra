@@ -207,6 +207,10 @@ public final class StudioViewModel: ObservableObject {
     public let transitionVisual = TransitionVisualModel()
     /// Learn Lyra: lessons, "Show me" demos and progress. The view model performs its actions.
     public let tutorial = TutorialSession()
+    /// Reads Learn Lyra cards and captions with the recorded voice chosen in settings (the session holds it weakly).
+    private(set) lazy var tutorialNarrator = TutorialVoiceNarrator(voice: { [weak self] in
+        self?.settings.tutorialVoice ?? .off
+    })
     /// What the tutorial performer remembers between actions (glide generation, settings snapshot, hooks).
     let tutorialRuntime = TutorialRuntime()
     var transitionVisualRecipe: (recipe: TransitionRecipe, outgoing: DeckID)?
@@ -264,6 +268,10 @@ public final class StudioViewModel: ObservableObject {
         }
         #endif
         tutorial.performer = self
+        // The unattended showcase records pictures on a timer: it runs silent.
+        if ProcessInfo.processInfo.environment["LYRA_TUTORIAL_SHOWCASE"] == nil {
+            tutorial.narrator = tutorialNarrator
+        }
         installTutorialObservers()
         midiController.onControlChange = { [weak self] target, value in
             Task { @MainActor [weak self] in
