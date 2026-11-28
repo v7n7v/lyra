@@ -4,6 +4,9 @@ import QuartzCore
 import LyraCore
 import LyraDSP
 
+// Overhaul ownership: U1 (wave 2). See docs/plans/overhaul-ownership.md.
+// FROZEN (called by MainConsoleView, U5): `MixerCenterView(viewModel:)`.
+
 /// Hardware-style two-channel mixer (`412pt` wide, fixed height)
 /// with native 120Hz `CALayer` AppKit linear faders and haptic center detent crossfader.
 @MainActor

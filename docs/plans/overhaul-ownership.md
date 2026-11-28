@@ -1,6 +1,6 @@
 # Console overhaul: scaffold, frozen contracts and file ownership
 
-Status: scaffold (C0 / W0 / K0) committed on `overhaul/scaffold`, 2026-11-28. Plans: [AI DJ merge and clean console](ai-dj-merge-clean-console-plan.md) (C1–C6), [waveforms](waveforms-plan.md) (C7, W1–W6), [crate](crate-plan.md) (C8, K1–K6). Visual targets: `docs/mockups/*.png`. Before-pictures: `docs/timeline/2026-11-28/`.
+Status: scaffold (C0 / W0 / K0) committed on `overhaul/scaffold`, 2026-11-28; contract fixes after the critic's review on `overhaul/scaffold-fix1` (crate-core hooks, Space preview parked, seams in section 2.7). Plans: [AI DJ merge and clean console](ai-dj-merge-clean-console-plan.md) (C1–C6), [waveforms](waveforms-plan.md) (C7, W1–W6), [crate](crate-plan.md) (C8, K1–K6). Visual targets: `docs/mockups/*.png`. Before-pictures: `docs/timeline/2026-11-28/`.
 
 The scaffold changes nothing the user can see or hear. It only:
 
@@ -13,7 +13,7 @@ The scaffold changes nothing the user can see or hear. It only:
 
 - Work only in the files your package **owns in the current wave** (section 4) and in new files inside **your folders** (section 3). Everything else is read-only. If you need a change in a file you do not own, stop and report it as a deviation; do not edit it.
 - **Frozen** means: the name, the signature and the meaning stay. You may fill in a placeholder body you own. You may add new members to types you own. You may not change a frozen signature, even in your own file. Frozen signatures are marked `FROZEN` in the file header comment.
-- Never edit: `Package.swift`, `Sources/LyraApp/State/StudioViewModel.swift`, `Sources/LyraCore/Overhaul/*`, `Sources/LyraApp/Overhaul/*`, `Sources/LyraCore/Waveform/WaveformData.swift`, `Tests/LyraDSPTests/OverhaulScaffoldTests.swift`, `.gitattributes`. These are the architect's.
+- Never edit: `Package.swift`, `Sources/LyraApp/State/StudioViewModel.swift`, `Sources/LyraApp/State/StudioViewModel+CratePreview.swift` (parked P1), `Sources/LyraCore/Overhaul/*`, `Sources/LyraApp/Overhaul/*`, `Sources/LyraCore/Waveform/WaveformData.swift`, `Tests/LyraDSPTests/OverhaulScaffoldTests.swift`, `.gitattributes`. These are the architect's.
 - **Moved, never lost:** behaviour the plans move must stay reachable (one click or long-press away). Keep every `.tutorialAnchor(...)` on the control it marks, or on the control that replaces it; tag new controls with the new anchors (section 2.6). L1 rewrites the lessons in wave 3.
 - **Keep user settings:** decode old files field by field; never drop a stored value. Public API that views in another package call must stay source-compatible (forward the old name to the new one).
 - Design bar, light rule, performance rules, audio-thread rules, privacy and security rules from the task brief apply to everything. Layouts must fit 1320×840 and look right at 1600×1000.
@@ -60,12 +60,14 @@ The scaffold changes nothing the user can see or hear. It only:
 | `MixFitTrack`, `MixFitResult`, `TempoFitLight` (2 % / 3 %), `KeyFitLight`, `MixFit.evaluate(_:against:)` | Shared fit scoring; the AI DJ ranker must use it | E2 | E1 (ranker), U5, U6 |
 | `Crate`, `CrateTrackRef`, `CrateStoring`, `CrateStore(storageURL:)` | User crates (playlists) as JSON references | E2 | U5 (sidebar), U6 (context menu) |
 | `ImportAnalysisProgress`, `LibraryImportAnalyzing`, `LibraryImportAnalyzer` (LyraDSP) | Analysis on import | E2 | U5 (collapsed strip progress) |
-| `StreamingSearchResolving`, `YouTubeMusicCrateSearch` (app) | Streaming results in the one search | E2 | E2 |
-| `CrateBrowseState` (`collapsed`, `browse`, `full`), `CrateBrowseRules` | The three heights | U5 | U3, U4, U6, L1 |
+| `StreamingSearchResolving`, `YouTubeMusicCrateSearch` (app) | Streaming results in the one search. The frozen no-argument init stays; E2 may add `init(resolver:)` (or an accessor) to reach the app's one `YouTubeMusicResolver` (section 2.7) | E2 | E2 |
+| `CrateBrowseState` (`collapsed`, `browse`, `full`), `CrateBrowseRules` | The three heights. Storage stays `isLibraryExpanded` (browse) / `showFullLibrarySheet` (full): the menu commands and the lessons write those flags directly (section 2.7) | U5 | U3, U4, U6, L1 |
 | `CrateSource` | Sidebar selection | U5 | U6, L1 |
 | `SongTableColumn`, `SongTableRow`, `SongTableRow.make(result:position:loadedOn:isPlayed:)` | Ready-to-draw rows | U6 | U5, L1 |
 | `CrateDropTarget`, `CrateTrackDrag` (validated "lyra-track:" text), app `CrateDragItem.provider(for:)` / `.read(_:handler:)` | Drag a row onto a lane, a folded deck line or Up next | architect (done) | U6 writes; U4, U3, U5 read |
 | VM: store `trackLibrary: TrackLibraryModel` (`index`, `crates`, `importProgress`), `searchTracks(_:)`, `mixFitReference(for:)`, `loadCrateTrack(_:on:)`, `queueCrateTrack(_:at:)`, `playCrateTrackNext(_:)`, `addToCrate(_:crate:)` | Crate core wiring | E2 (wave 1), then U6 (wave 2) | U4, U5, U6 |
+| VM hooks (FROZEN call sites in `StudioViewModel.swift`; placeholder bodies in `StudioViewModel+CrateCore.swift`): `crateCoreDidStart()` (end of `start()`), `crateCoreDidAddLocalFiles(_ urls: [URL])` (end of `addLocalFiles(_:)`, only the newly added files, never empty), `crateCoreDeckLoadWillBegin(_ deck: DeckID)` (`resetDeckForLocalLoad`, start of `loadYouTubeTrack` / `loadStreamTrack`), `crateCoreDeckLoadDidFinish(_ deck: DeckID)` (when `decodeAndPublishLocal` returns, on every outcome; after the hand-off to the helper for streams), `crateCoreWillShutdown()` (in `shutdown()`) | Feed the index at start and on import, analysis on import, pause while a deck loads, flush on quit. Each `WillBegin` is balanced by exactly one `DidFinish` for the same deck, but loads can overlap (a superseded decode finishes after the newer load began): count in-flight loads, don't toggle a flag | E2 (wave 1), then U6 (wave 2) | — |
+| VM: `canPreviewCrateTracks`, `previewCrateTrack(_:)`, `stopCratePreview()` in `State/StudioViewModel+CratePreview.swift` (frozen; placeholder: unavailable / no-op) | Space headphone preview on the cue output | P1 (parked, section 3) | U6 (binds Space behind `canPreviewCrateTracks`) |
 | VM: store `crateShell: CrateShellModel` (`source`, `searchText`, `filters`, `sort`), `crateBrowseState` (get/set; scaffold maps to `isLibraryExpanded` / `showFullLibrarySheet`), `openCrateSearch()`, `collapseCrate()` | Shell state | U5 | U3, U4, U6, L1 |
 
 ### 2.4 Console (C3, C4, C4b) — `Sources/LyraCore/Overhaul/ConsoleContracts.swift`
@@ -90,12 +92,29 @@ The scaffold changes nothing the user can see or hear. It only:
 | `SongTableView(viewModel:rows:sort:showsWaveform:showsEnergy:)` | `Views/Crate/Table/SongTableView.swift` | U6 | U5, L1 |
 | `CrateCollapsedStrip(viewModel:)`, `CrateSourcesSidebar(viewModel:)`, `UpNextColumn(viewModel:)` | `Views/Crate/CrateShellParts.swift` | U5 | L1 |
 | `WaveformSettingsSection(viewModel:)` (already placed in Settings → General) | `Views/Settings/WaveformSettingsSection.swift` | U4 | — |
+| `ConsoleTopBar(viewModel:isNarrow:)`, `DeckView(deck:viewModel:)`, `MixerCenterView(viewModel:)` | `Views/Header/ConsoleTopBar.swift`, `Views/DeckView.swift`, `Views/MixerCenterView.swift` | U2, U3, U1 | U5 (`MainConsoleView` calls them) |
 | VM store `waveformStage: WaveformStageModel` (`zoom`, `hoverReadout`), `waveformSettings`, `updateWaveformSettings(_:)`, `setWaveformZoom(_:)` | `State/StudioViewModel+WaveformStage.swift` | U4 | U5 |
 | VM store `waveforms: WaveformLibraryModel`; hooks `resetWaveformLearning(for:)`, `restoreLearnedWaveformBuffer(for:saved:)`, `recordLearnedWaveformSlice(for:slice:now:)`, `persistLearnedWaveformIfNeeded(for:)`, `waveformDidLoadLocalTrack(deck:url:overview:)` (called from `StudioViewModel.swift`) | `State/StudioViewModel+WaveformData.swift` | E3 | — |
 
 ### 2.6 New Learn Lyra anchors (additive, in `TutorialContracts.swift`)
 
 `aiDJKey`, `aiDJSkip`, `aiDJHeaderKey`, `aiDJSetup`, `headerMenu`, `headerStatusStrip`, `deckEffectKey(DeckID)`, `waveformLanes`, `waveformOverview(DeckID)`, `waveformMixWindow`, `crateCollapsedStrip`, `crateSources`, `crateSongTable`, `crateUpNext`, `crateWhenQueueEnds`, `foldedDecks`. Wave-2 builders tag their new controls with them; nothing carries them yet. L1 points lessons at them.
+
+### 2.7 Seams every brief carries
+
+These are not new contracts; they are constraints the frozen files put on the builders. Each package's brief in section 3 repeats the ones that concern it.
+
+| Seam | Package | What to do |
+|---|---|---|
+| Menu and lesson writes to the crate flags | U5 | `LyraStudioApp.swift` (Show Library / Full Library commands, U2) and `StudioViewModel+Tutorial.swift` (frozen until L1) write `isLibraryExpanded`, `showFullLibrarySheet` and `crateHasRoom` directly. U5 keeps those two flags as the storage behind `crateBrowseState` (as the placeholder does), so the menu and the lessons keep working without edits outside U5's files. |
+| `CrateStore(storageURL: nil)` is memory-only | E2 | The frozen `OverhaulScaffoldTests` call `CrateStore()`. A nil URL stays in memory forever and never falls back to Application Support/Lyra/crates.json; the app passes the real URL explicitly from `TrackLibraryModel`. Tests use a temp directory. |
+| Frozen tests pin placeholder details | E1, E3 | E3: `LearnedWaveformMigration` maps `slice.mid` to the mid band's RMS (`encode(0.5)` at column 0 for the test's slices). E1: `AIDJSetupMigration.migrated(s)` returns `s` unchanged and `AIDJSetup(settings:).applied(to:)` round-trips for a settings value built in code, so any version stamp E1 adds must already be current in `StudioSettings()`; `settings.autopilot.continueWhenQueueEnds` stays the readable source of truth for "When the queue ends" (old files with `false` decode to stop). |
+| `DeckUIState.waveform` is cleared by E3 | E3 | `StudioViewModel.swift`'s load paths only set `learnedWaveform = nil`. E3 clears `waveform` in `resetWaveformLearning(for:)` (called from all three load paths before the new track). "The lane keeps the old waveform until the new one arrives" applies inside one track's re-analysis, never across tracks. |
+| One hidden YouTube Music page | E2 | `YouTubeMusicCrateSearch()` has a frozen no-argument init and no route to the app's `YouTubeMusicResolver` (created in E1's `StudioViewModel+AIDJ.swift`). E2 adds `init(resolver:)` or an accessor on its own types (it owns `YouTubeMusicResolver.swift` and `LyraApp/Crate/*`) and never builds a second hidden web view. If reaching the instance needs a change in E1's file, report it to the architect. |
+| The ranker stays E2's | E1 | `CandidateRanker` / `RankerFeatureMath` are E2's in wave 1. E1's continuation uses the existing ranker API as it is ("the same ranker as a set"). A new ranker entry point is a cross-package change: ask the architect. |
+| Auto-Compact on short windows | U2 | `ConsoleTopBar(viewModel:isNarrow:)` gets only a width flag and the `GeometryReader` is in `MainConsoleView` (U5). U2 measures the height itself at the window root in `LyraStudioApp.swift` (its own file) and stores the result where its header reads it. The `ConsoleTopBar`, `DeckView` and `MixerCenterView` initializers are frozen (section 2.5) so wave 2 cannot break U5's call sites. |
+| Crate-core hooks | E2, U6 | Fill the bodies in `StudioViewModel+CrateCore.swift`; never move the call sites. Hooks run on the main actor: start work there, run indexing and analysis off it, and never block a load. |
+| Space preview is parked | U6 | Bind Space to `previewCrateTrack` / `stopCratePreview` only when `canPreviewCrateTracks` is true (false until P1). Until then Space does nothing and no hint, tooltip or menu item advertises it. |
 
 ## 3. Packages
 
@@ -108,13 +127,15 @@ Folders a package may create files in are its own; inside a shared folder only t
 - **Creates in:** `LyraCore/AIDJ/Merge/`, `LyraCore/AIDJ/Continuation/`.
 - **Implements:** 2.2 (all). **Consumes:** `MixFit` (E2, after merge; in wave 1 call it through the frozen signature), `QueueIntake.maxQueueSize` / `filenameParts` (read only).
 - **Acceptance:** session `.yourQueue` adds nothing while the queue or a loaded song has something to play (§3 Engine); continuation replaces `QueueRefill` when the queue runs dry, with genre inference (AI + gate with a key; tags, artists, Ethiopic script without), the same pool / ranker / gate as a set, and a DJ note naming the inferred genre (§3, §8 risk); with a key the transition advisor runs for every transition including queue songs; priority loaded → queue → AI picks; "Keep playing" becomes "When the queue ends" (keep going default, stop option) and old files migrate (both values of the old key, missing key → keep going) without dropping anything; `AutopilotSettings` live in the AI DJ setup storage (still readable by old code paths); `AutopilotSettings.continueWhenQueueEnds` and other public names stay source-compatible for views owned by others; the mixer and header keys drive one session (`toggleAIDJ`); `aiDJKeyStatus` reads like "Ethiopian · mix in 1:25 · echo out"; no network in tests (inject transports).
+- **Seams (2.7):** frozen tests pin `AIDJSetupMigration.migrated` (identity for a current value), the `AIDJSetup` round trip and `continueWhenQueueEnds` as the source of truth; stay on the existing ranker API (E2 owns it in wave 1).
 - **Tests (new):** `AIDJContinuationTests.swift`, `AIDJSetupMigrationTests.swift`, `AIDJGenreInferenceTests.swift`, `AIDJSourceModeTests.swift`. **Existing tests it may update:** `QueueRefillTests.swift`, `StudioSettingsAutopilotTests.swift`, `AIDJSessionTests.swift`, `AIDJPlannerTests.swift`, `TransitionAdviceTests.swift`, `AutopilotControllerTests.swift`, `AutopilotPlannerTests.swift`, `AIDJFakes.swift`, `AIDJDecisionLogTests.swift`, `AIDJGenreHarnessTests.swift`, `GenreProfileTests.swift`, `PopularityTests.swift`, `AIProviderTests.swift`, `AIDJLiveStripTests.swift`.
 
 #### E2 crate-core (crate plan K1 + K2)
 - **Owns:** `LyraCore/Crate/{TrackIndex,MixFit,CrateStore}.swift` (and new files in `LyraCore/Crate/` except U5's and U6's), `LyraCore/AIDJ/Ranking/*`, `LyraCore/AIDJ/Popularity/{ResolverRules,ResolverText,SearchRow}.swift`, `LyraDSP/Crate/*`, `LyraDSP/Analysis/AnalysisService.swift`, `LyraApp/Crate/*`, `LyraApp/AIDJ/{YouTubeMusicResolver,YouTubeMusicSearchScript}.swift`, `LyraApp/State/StudioViewModel+CrateCore.swift`.
 - **Creates in:** `LyraCore/Crate/`, `LyraDSP/Crate/`, `LyraApp/Crate/`.
-- **Implements:** `TrackIndex`, `MixFit`, `CrateStore` (JSON at Application Support/Lyra/crates.json, atomic, tolerant, capped), `LibraryImportAnalyzer`, `YouTubeMusicCrateSearch`, the E2 VM API in 2.3. **Consumes:** `WaveformAnalyzing` / `WaveformCaching` (E3; frozen signatures), `CrateTrackDrag`.
+- **Implements:** `TrackIndex`, `MixFit`, `CrateStore` (JSON at Application Support/Lyra/crates.json, atomic, tolerant, capped; a nil `storageURL` stays memory-only), `LibraryImportAnalyzer`, `YouTubeMusicCrateSearch`, the E2 VM API in 2.3, and the crate-core hook bodies (`crateCoreDidStart`, `crateCoreDidAddLocalFiles`, `crateCoreDeckLoadWillBegin` / `DidFinish`, `crateCoreWillShutdown`). **Consumes:** `WaveformAnalyzing` / `WaveformCaching` (E3; frozen signatures), `CrateTrackDrag`.
 - **Acceptance:** one index over local files (BPM, key, length, energy, waveform flag), history (`CueStore` memories), crates and streaming results; fuzzy title/artist match; filters (fits deck A/B, BPM range ±4 % default, genre, energy, source); best-fit sort; under 10 ms for 10,000 songs (test); `MixFit` reproduces the ranker's tempo, key and energy terms and `CandidateRanker` calls it (ranker tests still pass); analysis on import at low priority, pausing while a deck loads, cached, with progress; YouTube Music results through the resolver (debounced by the caller, validated IDs, capped text, "unavailable" on failure); `queueCrateTrack(_:at:)` honours the index (`QueueModel.insert(_:at:)`), `playCrateTrackNext` uses `playNextIndex`.
+- **Seams (2.7):** `CrateStore(storageURL: nil)` never touches the disk; reach the existing `YouTubeMusicResolver` through `init(resolver:)` or an accessor, no second hidden web view; count overlapping deck loads.
 - **Tests (new):** `TrackIndexTests.swift`, `MixFitTests.swift`, `CrateStoreTests.swift`, `LibraryImportAnalyzerTests.swift`, `StreamingCrateSearchTests.swift`. **Existing:** `CandidateRankerTests.swift`, `ResolverParsingTests.swift`, `AnalysisServiceTests.swift`.
 
 #### E3 wave-data (waveform plan W1 + W2)
@@ -122,6 +143,7 @@ Folders a package may create files in are its own; inside a shared folder only t
 - **Creates in:** `LyraCore/Waveform/` (not `Render/`), `LyraDSP/Waveform/`.
 - **Implements:** `WaveformAnalyzer`, `WaveformDiskCache`, `WaveformStreamLearner`, `LearnedWaveformMigration`, fills `DeckUIState.waveform`. **Consumes:** `WaveformData`.
 - **Acceptance:** LR4 crossovers at 250 Hz / 2.5 kHz shared with the isolator; peak + RMS per band at 150 columns/s; `UInt8` storage through `WaveformData`; mip levels; background pass in chunks on 4 cores with the vDSP biquad, under 1 s for a 4-minute song on an M1 (benchmark test, skip or relax on CI load); the lane keeps the old waveform until the new one arrives; cache per file in Application Support (key: hash + size + mtime + version), LRU past 500 MB (tested in a temp dir); streams learned at full resolution from the tap (capture path: no locks, allocations or ObjC; lock-free hand-off), stored in the new format with an upsampling migration from the 360-slice `learnedWaveform` (nothing lost; `CueStore` decodes old files); never writes streamed audio to disk (only the analysis columns).
+- **Seams (2.7):** clear `DeckUIState.waveform` in `resetWaveformLearning(for:)`; the frozen migration test pins `slice.mid` → mid RMS.
 - **Tests (new):** `WaveformAnalyzerTests.swift` (synthetic kicks, hats and pads land in the right band), `WaveformCacheTests.swift`, `WaveformStreamLearningTests.swift`, `WaveformAnalysisBenchmarkTests.swift`. **Existing:** `LiveAnalysisTests.swift`, `LocalLoadingAuditTests.swift`, `DSPHygieneAuditTests.swift`, `LyraDSPTests.swift`.
 
 #### E4 wave-render (waveform plan W3)
@@ -145,13 +167,14 @@ Folders a package may create files in are its own; inside a shared folder only t
 - **Creates in:** `LyraApp/Views/Mixer/`, `LyraApp/AIDJ/Setup/`, `LyraCore/Mixer/`.
 - **Implements:** `AIDJSetupPanel`, `MovesTargetRules`, the moves VM API. **Consumes:** 2.2 VM API (E1), keycaps (E5), `HardwareLinearFader`.
 - **Acceptance:** the setup panel (What to play: My queue / Pick for me with genre, vibe, length, era, mode; Mixing: style, blend length, tempo handling, glide; When the queue ends; the connection line) — plan §3 Controls; the mixer's AUTO / Style / Bars / Glide / Steady row replaced by one AI DJ key (green light, one-line status) + Skip (clean-mixer image); the live strip shows for every AI DJ run, including queue-only; crossfader right-click curve menu (Blend / Power / Cut) and the curve also in Settings; the readout line moves into the AI DJ key's status and tooltip; the separate A/B key goes: moves aim at the last-touched deck, the label in that deck's colour, clicking the letter flips it; knobs, channel faders, meter, crossfader and one moves row stay; the Settings "Autopilot" tab becomes the AI DJ mixing setup (nothing lost); fits 1320×840; anchors `aiDJKey`, `aiDJSkip`, `aiDJSetup` tagged; `crossfaderCurve` anchor moves to the crossfader.
-- **Tests (new):** `MovesTargetTests.swift`, `AIDJSetupPanelModelTests.swift` (any pure panel logic placed in `LyraCore/Mixer/`).
+- **Tests (new):** `MovesTargetTests.swift`, `AIDJSetupPanelModelTests.swift` (any pure panel logic placed in `LyraCore/Mixer/`). **Existing:** `CrossfadeAndMixNowTests.swift`, `AIDJLiveStripTests.swift` (it owns `AIDJStripModel.swift` in wave 2).
 
 #### U2 header (plan C4b)
 - **Owns:** `LyraApp/Views/Header/*`, `LyraApp/Views/{InterfaceModeChoiceView,AudioRoutingPopover,GoogleCastPopover}.swift`, `LyraApp/LyraStudioApp.swift`, `LyraApp/State/StudioViewModel+Header.swift`, `LyraCore/Header/*`.
 - **Creates in:** `LyraApp/Views/Header/`, `LyraCore/Header/`.
 - **Implements:** 2.4 header contracts. **Consumes:** `aiDJKeyStatus`, `toggleAIDJ` (E1), `AIDJSetupPanel` (U1), keycaps (E5).
 - **Acceptance:** 7 items (header image): Lyra; one wide AI DJ key (light + what it does next; opens the setup; the same session as the mixer key); the centre strip `A <title> ▸ <title> B` with mix progress and transient messages for a few seconds; one compact master block (meter, volume, percent); Record as a keycap with a red LED dot lit while recording; Cast as one icon lit while casting; the ⋯ menu with View (Lite / Advanced, ⌘1 / ⌘2), Routing, Compact, Settings, Learn; Compact also switches by itself on short windows; Lite's header (`LiteTopBar`) follows; anchors `modeSwitch`, `routingButton`, `settingsButton`, `learnButton` move to the ⋯ menu (or the closest surviving control), new `aiDJHeaderKey`, `headerMenu`, `headerStatusStrip` tagged; fits 1320×840.
+- **Seams (2.7):** measure the window height for auto-Compact at the root in `LyraStudioApp.swift`; `ConsoleTopBar(viewModel:isNarrow:)` stays as it is; keep the Show Library / Full Library commands writing the existing flags.
 - **Tests (new):** `HeaderModelTests.swift`.
 
 #### U3 deck (plan C4 + the folded line)
@@ -173,13 +196,15 @@ Folders a package may create files in are its own; inside a shared folder only t
 - **Creates in:** `LyraApp/Views/Crate/` (not `Table/`), `LyraCore/Crate/Shell/`.
 - **Implements:** `CrateBrowseState` behaviour, `CrateBrowseRules`, `CrateCollapsedStrip`, `CrateSourcesSidebar`, `UpNextColumn`, the shell VM API. **Consumes:** `FoldedDecksBar` (U3), `WaveformStageHost(layout:)` (U4), `SongTableView` (U6), `searchTracks` / `trackLibrary` (E2), `aiDJKeyStatus` / `aiDJSetup` (E1), `CrateDragItem.read` (drops on Up next → `queueCrateTrack(_:at:)`).
 - **Acceptance:** crate image: collapsed (one 40 pt line: search ⌘K, Up next with name, BPM, key and fit light, the AI DJ countdown, counts, a quiet import-progress line), Browse (default when opened; the crate fills the deck area, the waveforms stay on top, the decks fold into one line, play / sync / crossfader in reach), Full (lanes shrink to overviews; automatic below 900 pt or when Browse cannot show 8 rows); the fold animates with layer transforms at 120 Hz; sources sidebar (Find, My music with crates and folders, Streaming) with an LED dot on the selection; crates UI (new, rename, delete, reorder, drag to add); streaming sites inside their source in the centre column with the crate CSS hiding the site's own player bar and sidebars ("Queue Playlist" and "Load to A/B" stay; allow-lists and bridge origin checks intact); Up next column always visible (AI DJ card with light, countdown and planned transition; queue rows with BPM, key and fit light, pin; drop zone; "When it ends: keep going · <genre>"), collapsing to a rail on narrow windows; ⌘K opens Browse with the cursor in the field, Esc collapses; the "make the window taller" bar is gone at 1600×1000; fits 1320×840 with both lanes and ≥ 8 rows; anchors `crate`, `crateSearch`, `queueList`, `keepPlaying` (→ When it ends), new `crateCollapsedStrip`, `crateSources`, `crateUpNext`, `crateWhenQueueEnds`.
+- **Seams (2.7):** `isLibraryExpanded` / `showFullLibrarySheet` stay the storage behind `crateBrowseState` (the menu commands and the lessons write them); call `ConsoleTopBar`, `DeckView` and `MixerCenterView` only through their frozen initializers.
 - **Tests (new):** `CrateBrowseRulesTests.swift`, `CrateSourcesTests.swift`. **Existing:** `CrateCSSTests.swift`, `LibraryBridgeTests.swift`, `LibraryCrateLayoutTests.swift`.
 
 #### U6 crate-table (crate plan K4)
 - **Owns:** `LyraApp/Views/Crate/Table/*`, `LyraApp/Views/Crate/CrateLibraryLists.swift`, `LyraCore/Crate/SongTableRowBuilder.swift`, `LyraApp/State/StudioViewModel+CrateCore.swift` (wave 2).
 - **Creates in:** `LyraApp/Views/Crate/Table/`, `LyraCore/Crate/Table/`.
-- **Implements:** `SongTableView`, `SongTableRow.make`, row actions through the crate-core VM API. **Consumes:** `TrackIndex` results (E2), `MixFit` lights, `WaveformTileRendering` for mini waveforms (E4), `CrateDragItem.provider` (writes drags), keycaps `.small` (E5).
-- **Acceptance:** `NSTableView` wrapped for SwiftUI with reused row views; columns #, Track (artwork, title, artist, ON A / ON B tag, deck-coloured edge), Waveform (mini RGB overview, cached `CGImage`s from the overview mip level, made on a background queue), BPM with difference (green ≤ 2 %, amber ≤ 3 %, grey; "÷2"), Key with fit LED, Time, Energy (5 segments), Source tag; sort by any column, best fit default while a deck plays; played rows dimmed; flat, slightly lighter selected row (no tinted rows, no glow); row keycaps A / B / + on hover / selection; double-click loads the deck that is not playing (never the live deck); drag onto a lane, a folded line or Up next; keys 1 / 2, Return, ⇧Return, Space (headphone preview only with a cue output), context menu (load, queue, play next, add to crate, show in Finder / open on the service, analyse again); 10,000 rows scroll at 120 Hz; anchors `localFiles`, `historyList` move onto the table (or its Library / History sources), new `crateSongTable`.
+- **Implements:** `SongTableView`, `SongTableRow.make`, row actions through the crate-core VM API (and the crate-core hook bodies, which it inherits from E2 in wave 2). **Consumes:** `TrackIndex` results (E2), `MixFit` lights, `WaveformTileRendering` for mini waveforms (E4), `CrateDragItem.provider` (writes drags), keycaps `.small` (E5).
+- **Acceptance:** `NSTableView` wrapped for SwiftUI with reused row views; columns #, Track (artwork, title, artist, ON A / ON B tag, deck-coloured edge), Waveform (mini RGB overview, cached `CGImage`s from the overview mip level, made on a background queue), BPM with difference (green ≤ 2 %, amber ≤ 3 %, grey; "÷2"), Key with fit LED, Time, Energy (5 segments), Source tag; sort by any column, best fit default while a deck plays; played rows dimmed; flat, slightly lighter selected row (no tinted rows, no glow); row keycaps A / B / + on hover / selection; double-click loads the deck that is not playing (never the live deck); drag onto a lane, a folded line or Up next; keys 1 / 2, Return, ⇧Return, Space bound to `previewCrateTrack` / `stopCratePreview` behind `canPreviewCrateTracks` (false until the parked P1 lands, so Space stays inert and unadvertised; the preview itself is not U6's acceptance), context menu (load, queue, play next, add to crate, show in Finder / open on the service, analyse again); 10,000 rows scroll at 120 Hz; anchors `localFiles`, `historyList` move onto the table (or its Library / History sources), new `crateSongTable`.
+- **Seams (2.7):** Space preview is parked (bind it behind `canPreviewCrateTracks` only); fill the crate-core hooks in place, never move their call sites.
 - **Tests (new):** `SongTableRowTests.swift`.
 
 ### Wave 3
@@ -191,13 +216,25 @@ Folders a package may create files in are its own; inside a shared folder only t
 - **Acceptance:** Lite "Let Lyra DJ" (Meet Autopilot, Keep playing, Autopilot does it for you) and the ×2 step become AI DJ lessons; Advanced "Autopilot and Mix now", "Autopilot follows them", "Autopilot, advanced", the effects rack and tempo-fix steps rewritten; new Advanced card "Reading the waveforms"; Lite waveform caption; crate lessons ("Find music", queue, ⌘K, fit lights, dragging onto a lane) and the Lite "Up next" step; spotlight anchors on the new controls; "Show me" demos use the new paths; `generate_narration.sh` re-records only the changed lines (owner's server; live); showcase pictures regenerated (live).
 - **Tests (new):** `TutorialOverhaulLessonsTests.swift`. **Existing:** `TutorialCatalogTests.swift`, `TutorialSessionTests.swift`, `TutorialLayoutTests.swift`, `TutorialNarrationTests.swift`, `TutorialGlideTests.swift`, `InterfaceModeTests.swift`.
 
+### Parked (after wave 3; not in this overhaul's waves)
+
+#### P1 cue-preview (Space headphone preview)
+- **Owns (when scheduled):** `LyraApp/State/StudioViewModel+CratePreview.swift`, plus the engine files it needs then (a third player routed to the cue bus in `DualDeckAudioEngine` / `LocalDeckPlayer`; a hidden player for streams), agreed with the architect.
+- **Implements:** `canPreviewCrateTracks` (true only with a cue output), `previewCrateTrack(_:)`, `stopCratePreview()`.
+- **Acceptance:** Space previews the selected row on the cue output only, never the master or a deck; it stops on Space again, Esc or a load; audio-thread rules apply; local files first, streams only once a hidden player exists. When it lands, U6's Space binding lights up with no U6 edits.
+
+#### Windows port notes (shared-core Windows build; not this overhaul)
+- `CrateTrackDrag.init?(dragText:)` (frozen, `LyraCore/Overhaul/CrateContracts.swift`) accepts only POSIX absolute paths (`path.hasPrefix("/")`). The Windows build needs drive-letter (`C:\...`) and UNC (`\\server\share\...`) handling in that validator; change it through the architect, with tests.
+- `CrateDragItem` uses AppKit's `NSItemProvider`; the Windows shell needs its own drag adapter over the same `CrateTrackDrag` text.
+- The scaffold files contain no CR characters (Sources, Tests, docs/plans and Package.swift checked).
+
 ## 4. File ownership by wave
 
 Every source file, its owner in each wave (`—` = frozen in that wave: nobody edits it). Files not listed under a package are frozen in every wave.
 
 | File | Wave 1 | Wave 2 | Wave 3 |
 |---|---|---|---|
-| `Package.swift`, `LyraApp/State/StudioViewModel.swift`, `LyraCore/Overhaul/*`, `LyraApp/Overhaul/*`, `LyraCore/Waveform/WaveformData.swift`, `Tests/LyraDSPTests/OverhaulScaffoldTests.swift` | — | — | — |
+| `Package.swift`, `LyraApp/State/StudioViewModel.swift`, `LyraApp/State/StudioViewModel+CratePreview.swift` (P1 later), `LyraCore/Overhaul/*`, `LyraApp/Overhaul/*`, `LyraCore/Waveform/WaveformData.swift`, `Tests/LyraDSPTests/OverhaulScaffoldTests.swift` | — | — | — |
 | `LyraCore/AIDJ/AIDJContracts.swift`, `AIDJ/Session/{AIDJSessionController,AIDJSessionController+Source,AIDJSessionModels,AIDJGenreGate}.swift`, `AIDJ/Planning/*`, `AIDJ/Genres/*`, `AIDJ/Log/*`, `AIDJ/Providers/*`, `AIDJ/Merge/*` | E1 | — | — |
 | `LyraCore/AIDJ/Session/AIDJStripModel.swift` | E1 | U1 | — |
 | `LyraCore/AIDJ/Popularity/{AIDJCache,LastFMClient,PlayCountParser,PopularityHTTP,PopularityService,YouTubeDataAPIClient}.swift` | E1 | — | — |
@@ -258,7 +295,7 @@ Each package creates its own new test files (listed in section 3) and may update
 | E3 | `WaveformAnalyzerTests`, `WaveformCacheTests`, `WaveformStreamLearningTests`, `WaveformAnalysisBenchmarkTests` | `LiveAnalysisTests`, `LocalLoadingAuditTests`, `DSPHygieneAuditTests`, `LyraDSPTests` |
 | E4 | `WaveformColorTests`, `WaveformTileBenchmarkTests` | — |
 | E5 | `HardwareFeelGeometryTests` | — |
-| U1 | `MovesTargetTests`, `AIDJSetupPanelModelTests` | `CrossfadeAndMixNowTests` |
+| U1 | `MovesTargetTests`, `AIDJSetupPanelModelTests` | `CrossfadeAndMixNowTests`, `AIDJLiveStripTests` |
 | U2 | `HeaderModelTests` | — |
 | U3 | `DeckChromeTests` | `DeckControlsTests`, `TempoFixTests` |
 | U4 | `WaveformStageLayoutTests` | `SongRangeAndTempoModeTests` |

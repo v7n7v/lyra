@@ -4,6 +4,8 @@ import LyraCore
 import LyraDSP
 
 // Overhaul ownership: U2 (wave 2). The Advanced console header. See docs/plans/overhaul-ownership.md.
+// FROZEN (called by MainConsoleView, U5): `ConsoleTopBar(viewModel:isNarrow:)`. Auto-Compact on short windows is
+// measured by U2 itself (e.g. at the window root in LyraStudioApp.swift), not through a new initializer argument.
 
 /// The Advanced console's top bar (50 pt): Lyra mark, AI DJ key, status, mode switch, master, cast, routing,
 /// record, compact, settings and Learn Lyra. Moved out of `MainConsoleView` in the overhaul scaffold (C0).

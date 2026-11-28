@@ -8,7 +8,11 @@ import LyraDSP
 // FROZEN (consumed by U4, U5, U6, L1): `TrackLibraryModel` and its published `index`, `crates`, `importProgress`;
 // `searchTracks(_:)`, `mixFitReference(for:)`, `loadCrateTrack(_:on:)`, `queueCrateTrack(_:at:)`,
 // `playCrateTrackNext(_:)`, `addToCrate(_:crate:)`.
-// Scaffold placeholders: the index is empty until E2 feeds it; loading and queueing forward to today's loaders.
+// FROZEN hooks (called from StudioViewModel.swift, which nobody else edits; E2 fills the bodies in wave 1, U6 may in
+// wave 2): `crateCoreDidStart()`, `crateCoreDidAddLocalFiles(_:)`, `crateCoreDeckLoadWillBegin(_:)`,
+// `crateCoreDeckLoadDidFinish(_:)`, `crateCoreWillShutdown()`.
+// Scaffold placeholders: the index is empty until E2 feeds it; loading and queueing forward to today's loaders; the
+// hooks do nothing.
 
 /// Track index, crates and import analysis (E2 adds members here, never in StudioViewModel.swift).
 @MainActor
@@ -22,6 +26,36 @@ public final class TrackLibraryModel: ObservableObject {
 }
 
 extension StudioViewModel {
+    // MARK: Lifecycle, import and deck-load hooks (FROZEN call sites in StudioViewModel.swift)
+
+    /// Called once, at the end of `start()`: the engine runs, `history` is loaded and the autopilot is configured.
+    /// E2: subscribe to `$history` and `$localLibraryFiles`, seed `trackLibrary.index`, open the crates file.
+    /// Placeholder: nothing.
+    func crateCoreDidStart() {}
+
+    /// Called at the end of `addLocalFiles(_:)` with only the files that call added (never empty; already in
+    /// `localLibraryFiles`, in discovery order). Also reached by the tutorial's sample files.
+    /// E2: index them and queue analysis on import. Placeholder: nothing.
+    func crateCoreDidAddLocalFiles(_ urls: [URL]) {}
+
+    /// A deck load begins: local files (manual and autopilot) in `resetDeckForLocalLoad`; YouTube / streaming
+    /// services at the start of `loadYouTubeTrack` / `loadStreamTrack` (after their ID checks).
+    /// Every call is balanced by exactly one `crateCoreDeckLoadDidFinish(_:)` for the same deck, but loads can
+    /// overlap (a newer load may begin on a deck before the older decode returns as superseded): count, don't toggle.
+    /// E2: pause analysis on import while any load is in flight. Placeholder: nothing.
+    func crateCoreDeckLoadWillBegin(_ deck: DeckID) {}
+
+    /// A deck load ended: local files when `decodeAndPublishLocal` returns (loaded, superseded or failed); streams
+    /// right after the load is handed to the deck helper (the helper's own buffering is not tracked).
+    /// E2: resume analysis when nothing is in flight. Placeholder: nothing.
+    func crateCoreDeckLoadDidFinish(_ deck: DeckID) {}
+
+    /// Called from `shutdown()` before the engine stops. E2: flush a pending crates write, cancel import analysis.
+    /// Placeholder: nothing.
+    func crateCoreWillShutdown() {}
+
+    // MARK: Search, load and queue
+
     /// Searches everything (library, history, crates; streaming results arrive through E2's resolvers).
     public func searchTracks(_ query: TrackSearchQuery) -> [TrackSearchResult] {
         trackLibrary.index.search(query, reference: mixFitReference(for: nil))

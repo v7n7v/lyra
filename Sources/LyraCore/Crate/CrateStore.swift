@@ -5,6 +5,9 @@ import Combine
 // FROZEN: `CrateStore(storageURL:)`, the `CrateStoring` conformance and `@Published crates`. E2 adds JSON
 // persistence (atomic writes, tolerant decoding, caps). The placeholder keeps everything in memory and never
 // touches the disk.
+// FROZEN meaning: `storageURL == nil` (the default) is memory-only forever. It must never fall back to
+// Application Support/Lyra/crates.json: the frozen OverhaulScaffoldTests call `CrateStore()` and would otherwise
+// write to the user's real folder. The app passes the real URL explicitly (TrackLibraryModel).
 
 @MainActor
 public final class CrateStore: ObservableObject, CrateStoring {

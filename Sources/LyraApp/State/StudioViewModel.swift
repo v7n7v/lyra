@@ -501,6 +501,7 @@ public final class StudioViewModel: ObservableObject {
             }
         }
         #endif
+        crateCoreDidStart()   // crate core (E2): seed the track index, open the crates file (+CrateCore)
     }
 
     public func shutdown() {
@@ -512,6 +513,7 @@ public final class StudioViewModel: ObservableObject {
         queue.flush()
         persistLearnedWaveformIfNeeded(for: .a)
         persistLearnedWaveformIfNeeded(for: .b)
+        crateCoreWillShutdown()   // crate core (E2): flush the crates file, stop import analysis (+CrateCore)
         castManager.stopCasting()
         castManager.stopDiscovery()
         isAutoTransitioning = false
@@ -1099,6 +1101,9 @@ public final class StudioViewModel: ObservableObject {
                              autoPlay: autoPlay, startAt: startAt)
             return
         }
+        // Crate core (E2): brackets the hand-off to the deck helper (+CrateCore).
+        crateCoreDeckLoadWillBegin(deck)
+        defer { crateCoreDeckLoadDidFinish(deck) }
 
         // Protected streams are never recorded: close a running recording before this track's audio arrives.
         if isRecording, !service.allowsMixRecording {
@@ -1175,6 +1180,9 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Ignored an invalid YouTube video ID"
             return
         }
+        // Crate core (E2): brackets the hand-off to the deck helper (+CrateCore).
+        crateCoreDeckLoadWillBegin(deck)
+        defer { crateCoreDeckLoadDidFinish(deck) }
         deckAdapterStatus[deck] = nil
         persistLearnedWaveformIfNeeded(for: deck)
         resetWaveformLearning(for: deck)
@@ -1390,6 +1398,8 @@ public final class StudioViewModel: ObservableObject {
     /// installs it on the engine and publishes the deck. A stale decode is dropped without touching the engine.
     func decodeAndPublishLocal(deck: DeckID, url: URL, generation: Int,
                                autoPlay: Bool?, startAt: Double?) async -> LocalLoadOutcome {
+        // Crate core (E2): ends the load `resetDeckForLocalLoad` began, on every outcome (+CrateCore).
+        defer { crateCoreDeckLoadDidFinish(deck) }
         let engine = self.engine
         let decoded: Result<PreparedLocalTrack, any Error> = await Task.detached(priority: .userInitiated) {
             do {
@@ -1453,6 +1463,8 @@ public final class StudioViewModel: ObservableObject {
 
     /// State reset shared by every local load (manual and autopilot) before the file is decoded.
     func resetDeckForLocalLoad(_ deck: DeckID) {
+        // Crate core (E2): a local load begins; `decodeAndPublishLocal` (which always follows) ends it (+CrateCore).
+        crateCoreDeckLoadWillBegin(deck)
         // Audit #1: a stream left on this deck must not keep playing unseen behind the local track (for Apple
         // Music / Spotify the hidden helper would also keep holding the account's single stream).
         let previous = deckState(deck)
@@ -1554,10 +1566,14 @@ public final class StudioViewModel: ObservableObject {
             }
         }
 
+        var added: [URL] = []
         for url in discovered where !localLibraryFiles.contains(url) {
             localLibraryFiles.append(url)
+            added.append(url)
         }
         localLibraryFiles.sort { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+        // Crate core (E2): index and analyse the new files (+CrateCore).
+        if !added.isEmpty { crateCoreDidAddLocalFiles(added) }
     }
 
     // MARK: Agents

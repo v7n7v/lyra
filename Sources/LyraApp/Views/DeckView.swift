@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 import LyraCore
 import LyraDSP
 
+// Overhaul ownership: U3 (wave 2). See docs/plans/overhaul-ownership.md.
+// FROZEN (called by MainConsoleView, U5): `DeckView(deck:viewModel:)`.
+
 /// Proportional hardware-style DJ deck card with a 206pt
 /// out-of-process WindowServer platter, gallery-grade Now Playing showcase,
 /// 3D hardware buttons, and a switchable FX / XY Touch Pad lower strip.
