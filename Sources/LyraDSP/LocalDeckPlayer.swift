@@ -78,8 +78,8 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     }
 
     /// Longest local file a deck accepts (audit #4). Decoded PCM costs ~23 MB per minute at 48 kHz stereo,
-    /// so this bounds one deck at ~4.1 GB.
-    public static let maximumTrackDuration: Double = 3 * 3600
+    /// so this bounds one deck at ~2.8 GB (a 2-hour recorded mix still loads; longer files are refused).
+    public static let maximumTrackDuration: Double = 2 * 3600
 
     public let targetSampleRate: Double
 

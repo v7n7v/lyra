@@ -201,7 +201,7 @@ final class LocalLoadingAuditTests: XCTestCase {
             guard case .tooLong = error else { return XCTFail("\(error)") }
         }
 
-        XCTAssertEqual(LocalDeckPlayer.maximumTrackDuration, 3 * 3600)
+        XCTAssertEqual(LocalDeckPlayer.maximumTrackDuration, 2 * 3600)
         XCTAssertEqual(LocalDeckPlayer.LoadError.tooLong(fileName: "mix.wav", seconds: 4 * 3600, limitSeconds: 3 * 3600)
                         .localizedDescription,
                        "mix.wav is 4 hours long; local tracks can be at most 3 hours.")
