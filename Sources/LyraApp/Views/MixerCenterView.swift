@@ -455,48 +455,49 @@ public struct MixerCenterView: View {
 
     private var performanceBar: some View {
         let activeStunt = viewModel.activeStuntLabel ?? ""
+        let target = effectiveStuntDeck
+        let targetColor = theme.accent(for: target)
         return HStack(spacing: 6) {
             Button {
-                selectedStuntDeck = effectiveStuntDeck == .a ? .b : .a
+                selectedStuntDeck = target == .a ? .b : .a
             } label: {
-                Text(effectiveStuntDeck.rawValue)
+                Text(target.rawValue)
                     .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(effectiveStuntDeck == .a ? StudioPalette.ledBlue : StudioPalette.ledAmber)
+                    .foregroundStyle(targetColor)
                     .frame(width: 32, height: 40)
             }
             .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(
-                ledColor: effectiveStuntDeck == .a ? StudioPalette.ledBlue : StudioPalette.ledAmber,
-                isActive: true,
-                cornerRadius: 10
-            )
+            .hardware3DKeycap(ledColor: targetColor, isActive: true, cornerRadius: 10)
             .help("Target Deck for Performance Moves (click to toggle A/B)")
 
             performanceButton(
                 "Drop",
                 systemImage: "arrow.down.to.line",
-                ledColor: StudioPalette.ledRed,
-                isActive: activeStunt.contains("DROP")
+                target: target,
+                activeStunt: activeStunt,
+                marker: "DROP"
             ) {
-                viewModel.triggerBassDrop(effectiveStuntDeck)
+                viewModel.triggerBassDrop(target)
             }
 
             performanceButton(
                 "Echo",
                 systemImage: "waveform.path",
-                ledColor: StudioPalette.ledBlue,
-                isActive: activeStunt.contains("ECHO")
+                target: target,
+                activeStunt: activeStunt,
+                marker: "ECHO"
             ) {
-                viewModel.triggerEchoFreeze(effectiveStuntDeck)
+                viewModel.triggerEchoFreeze(target)
             }
 
             performanceButton(
                 "Brake",
                 systemImage: "record.circle",
-                ledColor: StudioPalette.ledAmber,
-                isActive: activeStunt.contains("BRAKE")
+                target: target,
+                activeStunt: activeStunt,
+                marker: "BRAKE"
             ) {
-                viewModel.triggerVinylBrake(effectiveStuntDeck)
+                viewModel.triggerVinylBrake(target)
             }
 
             Button {
@@ -530,27 +531,43 @@ public struct MixerCenterView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// A stunt keycap: "Drop A" / "Echo B" ... The deck letter and the LED carry the target deck's accent colour,
+    /// so the target is clear without looking at the A/B key. The legend, colour, accessibility text and help always
+    /// name `target`, the deck a tap will hit. The keycap lights only while the running move is on that deck; a move
+    /// still running on the other deck is shown in the top-bar stunt banner.
     private func performanceButton(
         _ title: String,
         systemImage: String,
-        ledColor: Color,
-        isActive: Bool,
+        target: DeckID,
+        activeStunt: String,
+        marker: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let runningDeck: DeckID? = activeStunt.hasSuffix("DECK B") ? .b : (activeStunt.hasSuffix("DECK A") ? .a : nil)
+        let isActive = activeStunt.contains(marker) && runningDeck == target
+        let deck = target
+        let deckColor = theme.accent(for: deck)
+        return Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: systemImage)
                     .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .ledLegend(deckColor, isOn: isActive)
+                HStack(spacing: 3) {
+                    Text(title)
+                        .ledLegend(deckColor, isOn: isActive, offColor: .primary)
+                    Text(deck.rawValue)
+                        .foregroundStyle(deckColor)
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(isActive ? ledColor : .primary)
             .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
         }
         .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: ledColor, isActive: isActive, cornerRadius: 11)
+        .hardware3DKeycap(ledColor: deckColor, isActive: isActive, cornerRadius: 11)
+        .accessibilityLabel("\(title) on deck \(deck.rawValue)")
+        .help("\(title) on Deck \(deck.rawValue)")
     }
 }
 
