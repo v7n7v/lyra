@@ -54,6 +54,10 @@ struct AIDJTopBarButton: View {
         .popover(isPresented: $showPopover, arrowEdge: .top) {
             AIDJPopoverContent(viewModel: viewModel, session: session, dismiss: { showPopover = false })
         }
+        // The Live Strip's "Panel" button asks for the same popover (only while a set runs).
+        .onReceive(NotificationCenter.default.publisher(for: .lyraOpenAIDJPanel)) { _ in
+            if session.isActive { showPopover = true }
+        }
     }
 
     private func helpText(_ status: AIDJConnectionStatus) -> String {
