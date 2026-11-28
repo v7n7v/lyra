@@ -63,6 +63,24 @@ public enum WaveformStageMath {
         return min(max(0, target), upper)
     }
 
+    /// Where a stream drag lands when you let go. A stream's lane keeps scrolling with the live playhead while you
+    /// drag (the only seek happens on release), so the offset is taken from the playhead as it is at release, never
+    /// from where it was at mouse-down: the time that played during the gesture is already in `currentTime`.
+    public static func releaseTarget(currentTime: Double, dx: Double, width: Double, visibleSongSeconds: Double,
+                                     duration: Double) -> Double {
+        dragTarget(startTime: currentTime, dx: dx, width: width, visibleSongSeconds: visibleSongSeconds, duration: duration)
+    }
+
+    /// Where the playhead must be so the song time you grabbed stays under the pointer at `x`. Independent of how
+    /// much has played since the grab, so a local deck that keeps playing while it is dragged does not drift.
+    public static func grabTarget(grabbedTime: Double, x: Double, width: Double, playheadFraction: Double = 0.5,
+                                  visibleSongSeconds: Double, duration: Double) -> Double {
+        guard width > 0 else { return grabbedTime }
+        let target = grabbedTime - (x - playheadFraction * width) / width * visibleSongSeconds
+        let upper = duration.isFinite && duration > 0 ? duration : .greatestFiniteMagnitude
+        return min(max(0, target), upper)
+    }
+
     // MARK: Text
 
     /// "1:42" (m:ss, rounded down). "0:00" for anything unusable.

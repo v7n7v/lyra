@@ -174,6 +174,24 @@ final class WaveformStageLayoutTests: XCTestCase {
         XCTAssertEqual(WaveformStageMath.dragTarget(startTime: 195, dx: -900, width: 1000, visibleSongSeconds: 20, duration: 200), 200)
     }
 
+    func testStreamDragTargetUsesThePlayheadAtRelease() {
+        // Mouse-down at 50 s; 2 s of the stream played during the gesture; dragged left a quarter of the lane (5 s).
+        // The target is relative to the live playhead (52 s): 57 s, not 55 s.
+        XCTAssertEqual(WaveformStageMath.releaseTarget(currentTime: 52, dx: -250, width: 1000, visibleSongSeconds: 20, duration: 200), 57, accuracy: 1e-9)
+        XCTAssertEqual(WaveformStageMath.releaseTarget(currentTime: 52, dx: 250, width: 1000, visibleSongSeconds: 20, duration: 200), 47, accuracy: 1e-9)
+        XCTAssertEqual(WaveformStageMath.releaseTarget(currentTime: 199, dx: -900, width: 1000, visibleSongSeconds: 20, duration: 200), 200)
+    }
+
+    func testLocalGrabKeepsTheGrabbedTimeUnderThePointer() {
+        // Grabbed 60 s at the centre: with the pointer still at the centre the playhead is at 60 s, whatever played.
+        XCTAssertEqual(WaveformStageMath.grabTarget(grabbedTime: 60, x: 500, width: 1000, visibleSongSeconds: 20, duration: 200), 60, accuracy: 1e-9)
+        // Pointer moved right a quarter lane: earlier music comes under the playhead (60 - 5).
+        XCTAssertEqual(WaveformStageMath.grabTarget(grabbedTime: 60, x: 750, width: 1000, visibleSongSeconds: 20, duration: 200), 55, accuracy: 1e-9)
+        XCTAssertEqual(WaveformStageMath.grabTarget(grabbedTime: 60, x: 250, width: 1000, visibleSongSeconds: 20, duration: 200), 65, accuracy: 1e-9)
+        XCTAssertEqual(WaveformStageMath.grabTarget(grabbedTime: 2, x: 1000, width: 1000, visibleSongSeconds: 20, duration: 200), 0)
+        XCTAssertEqual(WaveformStageMath.grabTarget(grabbedTime: 199, x: 0, width: 1000, visibleSongSeconds: 20, duration: 200), 200)
+    }
+
     func testHoverReadout() {
         XCTAssertEqual(WaveformStageMath.hoverReadout(seconds: 102.4, grid: nil), "1:42")
         // At 120 BPM bar 1 starts at 1.0 s and a bar lasts 2 s: 102.4 s is in bar 51.

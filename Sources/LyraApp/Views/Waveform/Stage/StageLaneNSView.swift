@@ -195,7 +195,7 @@ final class StageLaneNSView: NSView {
 
     // Interaction state (see StageLaneNSView+Interaction.swift).
     enum DragMode {
-        case lane(startX: CGFloat, startTime: Double, lastSend: CFTimeInterval, lastTarget: Double, moved: Bool)
+        case lane(startX: CGFloat, grabbedTime: Double, lastSend: CFTimeInterval, lastTarget: Double, moved: Bool)
         case edge(role: LaneMixWindow.Role, seconds: Double)
     }
     var drag: DragMode?
@@ -380,6 +380,8 @@ final class StageLaneNSView: NSView {
             container.position = CGPoint(x: tileLayout.stripOrigin(atTime: time, base: base), y: 0)
             // Without a full-resolution waveform (the old live lane is showing) the time axis differs: markings wait.
             container.isHidden = !input.hasUsableWaveform
+            playheadLine.isHidden = !input.hasUsableWaveform
+            playheadTriangle.isHidden = !input.hasUsableWaveform
             updatePinned(time: time)
         }
     }
@@ -768,7 +770,7 @@ final class StageLaneNSView: NSView {
             drag = .edge(role: entry.role, seconds: startSeconds(of: entry))
             NSCursor.resizeLeftRight.set()
         } else {
-            drag = .lane(startX: point.x, startTime: lastTime, lastSend: 0, lastTarget: lastTime, moved: false)
+            drag = .lane(startX: point.x, grabbedTime: time(atX: point.x), lastSend: 0, lastTarget: lastTime, moved: false)
             NSCursor.closedHand.set()
         }
     }
@@ -776,19 +778,33 @@ final class StageLaneNSView: NSView {
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         switch drag {
-        case .lane(let startX, let startTime, let lastSend, _, let moved)?:
+        case .lane(let startX, let grabbedTime, let lastSend, let lastTarget, let moved)?:
             let dx = point.x - startX
             guard moved || abs(dx) > 2 else { return }
-            let target = WaveformStageMath.dragTarget(startTime: startTime, dx: Double(dx), width: Double(bounds.width),
-                                                      visibleSongSeconds: input.visibleSongSeconds, duration: input.duration)
+            let width = Double(bounds.width)
+            let visible = input.visibleSongSeconds
+            var target = lastTarget
             var sent = lastSend
-            let now = CACurrentMediaTime()
-            // A local deck follows the drag (about 30 times a second); a stream seeks once, when you let go.
-            if input.isLocal, now - lastSend >= 1.0 / 30 {
-                actions.seek(target)
-                sent = now
+            var grabbed = grabbedTime
+            if input.isLocal {
+                // The song moves with the pointer: the time under it stays under it however long you held still or
+                // how much played meanwhile. On the first move past the threshold the grab is re-taken at the pointer
+                // now, so a long hold does not make the first seek jump back.
+                if !moved { grabbed = time(atX: point.x) }
+                target = WaveformStageMath.grabTarget(grabbedTime: grabbed, x: Double(point.x), width: width,
+                                                      visibleSongSeconds: visible, duration: input.duration)
+                // A local deck follows the drag (about 30 times a second).
+                let now = CACurrentMediaTime()
+                if now - lastSend >= 1.0 / 30 {
+                    actions.seek(target)
+                    sent = now
+                }
+            } else {
+                // A stream seeks once, when you let go, from the live playhead at that moment.
+                target = WaveformStageMath.releaseTarget(currentTime: lastTime, dx: Double(dx), width: width,
+                                                         visibleSongSeconds: visible, duration: input.duration)
             }
-            drag = .lane(startX: startX, startTime: startTime, lastSend: sent, lastTarget: target, moved: true)
+            drag = .lane(startX: startX, grabbedTime: grabbed, lastSend: sent, lastTarget: target, moved: true)
             showDragReadout(input.isLocal ? WaveformStageMath.clock(target) : "→ " + WaveformStageMath.clock(target), atX: point.x)
         case .edge(let role, _)?:
             let snapped = MixWindowPlanner.snappedEdge(seconds: time(atX: point.x), grid: input.grid, duration: input.duration,
@@ -806,8 +822,17 @@ final class StageLaneNSView: NSView {
         drag = nil
         clearDragReadout()
         switch finished {
-        case .lane(_, _, _, let target, let moved)?:
-            if moved { actions.seek(target) }
+        case .lane(let startX, _, _, let target, let moved)?:
+            if moved {
+                if input.isLocal {
+                    actions.seek(target)
+                } else {
+                    let dx = convert(event.locationInWindow, from: nil).x - startX
+                    actions.seek(WaveformStageMath.releaseTarget(currentTime: lastTime, dx: Double(dx), width: Double(bounds.width),
+                                                                 visibleSongSeconds: input.visibleSongSeconds,
+                                                                 duration: input.duration))
+                }
+            }
         case .edge(let role, let seconds)?:
             if let entry = mixEntries[role], abs(seconds - entry.window.startSeconds) > 0.01 {
                 actions.setMixPoint(role, seconds)

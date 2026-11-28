@@ -12,8 +12,9 @@ import LyraDSP
 public final class WaveformStageModel: ObservableObject {
     /// Current lane zoom (both lanes). nil = the default zoom from Settings.
     @Published public internal(set) var zoom: WaveformZoom?
-    /// "1:42 · bar 57" under the pointer, nil when not hovering.
-    @Published public internal(set) var hoverReadout: String?
+    /// "1:42 · bar 57" under the pointer, nil when not hovering. Not @Published: the lane draws its own hover tag, and
+    /// publishing every text change would rebuild the whole stage body.
+    public internal(set) var hoverReadout: String?
     /// The mix window the Autopilot / AI DJ has planned, per deck (empty when nothing is planned). Changes a few times
     /// per transition, never per frame.
     @Published public internal(set) var planWindows: [DeckID: LaneMixWindow] = [:]
