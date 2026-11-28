@@ -275,7 +275,8 @@ private struct LiteDeckCard: View {
                 fallbackTime: state.currentTime,
                 fallbackDuration: state.duration,
                 isPlaying: state.isPlaying,
-                accent: accent
+                accent: accent,
+                onSeek: { [weak viewModel] seconds in viewModel?.seek(deck, to: seconds) }
             )
             .frame(height: 28)
 
@@ -380,6 +381,8 @@ private struct LiteProgressHost: View {
     let fallbackDuration: Double
     let isPlaying: Bool
     let accent: Color
+    /// Click or drag on the bar to jump to a point in the song.
+    var onSeek: ((Double) -> Void)? = nil
 
     var body: some View {
         if isPlaying {
@@ -406,6 +409,7 @@ private struct LiteProgressHost: View {
                 }
             }
             .frame(height: 5)
+            .deckSeekable(duration: onSeek == nil ? 0 : duration, accent: accent) { onSeek?($0) }
 
             HStack {
                 Text(duration > 0 ? LiteClock.format(current) : "--:--")

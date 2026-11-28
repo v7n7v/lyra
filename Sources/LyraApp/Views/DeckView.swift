@@ -532,7 +532,8 @@ public struct DeckView: View {
                 fallbackDuration: state.duration,
                 isPlaying: state.isPlaying,
                 accent: accent,
-                songRange: state.songRange
+                songRange: state.songRange,
+                onSeek: { [weak viewModel] seconds in viewModel?.seek(deck, to: seconds) }
             )
             .frame(height: 10)
             .contextMenu { mixPointItems }
@@ -1369,6 +1370,8 @@ private struct DeckProgressBarHost: View {
     let accent: Color
     /// The user's mix points (M7): thin IN / OUT ticks on the bar, static (they move only when edited).
     var songRange: SongRange? = nil
+    /// Click or drag on the bar to jump to a point in the song (nil = display only).
+    var onSeek: ((Double) -> Void)? = nil
 
     var body: some View {
         if isPlaying {
@@ -1412,6 +1415,7 @@ private struct DeckProgressBarHost: View {
                 }
             }
             .frame(height: 4)
+            .deckSeekable(duration: onSeek == nil ? 0 : duration, accent: accent) { onSeek?($0) }
 
             Text(duration > 0 ? DeckView.format(duration) : "--:--")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
