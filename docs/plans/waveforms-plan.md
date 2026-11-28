@@ -23,7 +23,7 @@ Concept image: [waveforms](../mockups/waveforms.png).
 - Each column's colour mixes three band colours by energy: **bass red** `#FF3A2A`, **mids green** `#2EE270`, **highs blue** `#4092FF`. When all three are strong, the column turns **white**: a full-range hit.
 - Brightness follows loudness, so quiet passages fade and drops look bright.
 - This is the frequency-coloured convention DJs already know from Mixxx, Serato and rekordbox (RGB view), so it needs no learning.
-- **Styles** in Settings: *RGB* (default), *3-band layered* (bass, mids and highs drawn as stacked envelopes, the classic "filtered" look), and *Simple* (one colour per deck: blue for A, orange for B, for people who find RGB busy).
+- **Styles** in Settings (decided by the owner, 2026-11-28: RGB is the default, the others are options): *RGB* (default), *3-band layered* (bass, mids and highs drawn as stacked envelopes, the classic "filtered" look), and *Simple* (one colour per deck: blue for A, orange for B, for people who find RGB busy).
 
 ### Shape
 

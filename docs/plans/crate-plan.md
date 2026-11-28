@@ -34,7 +34,7 @@ Concept image: [crate](../mockups/crate.png).
 | State | What you see |
 |---|---|
 | **Collapsed** (one 40 pt line) | The search field (⌘K), **Up next** with the next song's name, BPM, key and key-fit light, the AI DJ countdown ("mix in 1:25"), and the counts |
-| **Browse** (the default when opened) | The crate fills the deck area. **The waveforms stay on top** and the decks **fold into one line** each: play, name, time, BPM and key, SYNC, with a mini crossfader between them. You can still mix: play, sync and the crossfader stay within reach, and everything else is one click (close the crate) away. |
+| **Browse** (the default when opened; the deck fold was confirmed by the owner, 2026-11-28) | The crate fills the deck area. **The waveforms stay on top** and the decks **fold into one line** each: play, name, time, BPM and key, SYNC, with a mini crossfader between them. You can still mix: play, sync and the crossfader stay within reach, and everything else is one click (close the crate) away. |
 | **Full** | Browse plus the waveform lanes shrink to overviews only, for small screens (switches by itself below 900 pt) |
 
 Opening and closing animates the deck fold on the render server (layer transforms only), at 120 Hz.

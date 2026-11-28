@@ -19,6 +19,8 @@ Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mocku
 | Feel | Mixxx-style construction (key walls, top-left light, latched keys sit lower, embossed legends, gripped fader caps, slot tick scales), LED-only light. |
 | Light | **Stays inside the LED and the lit legend**: no bloom past the lens, no wash on the key face, no halo around letters, icons or meter segments (owner, 2026-11-28; already applied to the current app). |
 | When the queue ends | **Keep going** with songs similar to what was playing (owner, 2026-11-28); a setting lets you stop instead. |
+| Waveform colours | **RGB frequency colours by default**; the Simple deck colours (blue A, orange B) and the 3-band style are options in Settings (owner, 2026-11-28). |
+| Browsing the crate | **The decks fold into one line** and the waveforms stay on top while the crate is open (owner, 2026-11-28). |
 
 ## 3. The merged AI DJ
 
