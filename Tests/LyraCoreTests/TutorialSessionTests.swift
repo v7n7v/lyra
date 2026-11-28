@@ -47,7 +47,9 @@ final class TutorialSessionTests: XCTestCase {
     private var cancellables: Set<AnyCancellable> = []
 
     override func setUp() async throws {
+        #if !os(Windows)
         try await super.setUp()
+        #endif
         suiteName = "lyra.tests.tutorial.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
         performer = FakeTutorialPerformer()
@@ -58,7 +60,9 @@ final class TutorialSessionTests: XCTestCase {
         defaults.removePersistentDomain(forName: suiteName)
         defaults = nil
         performer = nil
+        #if !os(Windows)
         try await super.tearDown()
+        #endif
     }
 
     // MARK: Fixtures

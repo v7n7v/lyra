@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import LyraCore
 
 /// B2: play-count parsing, the resolver/popularity cache, the YouTube Data API and Last.fm clients,

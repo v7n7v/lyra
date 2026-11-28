@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import LyraCore
 
 /// B1: AI providers (OpenAI-compatible + Anthropic), error mapping, URL validation, factory. No network:
