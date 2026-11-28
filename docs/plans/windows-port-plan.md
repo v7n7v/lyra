@@ -89,6 +89,10 @@ The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraA
 | **P4 Platform services** | Secrets in Credential Manager; settings and caches in `%APPDATA%\Lyra`; MIDI with Windows MIDI Services; Google Cast; drag and drop of files; Learn Lyra (reuses the narration files in `Assets/Narration`). | Feature parity with the Mac list in §1 |
 | **P5 Packaging** | An MSIX package or installer, code signing, an auto-update plan, a release zip alongside the Mac one. | An installable build on GitHub Releases |
 
+### Toolchain note (from the Windows session, 2026-11-28)
+
+Swift 6.4.3 on Windows: build with `swift build --build-system native` (likewise `swift test`). The default build system fails with "'vcruntime.h' file not found". Load the vcvars64.bat environment (VS 2022 Build Tools, C++ x64 tools plus Windows 11 SDK 10.0.22621) and the SDKROOT user env var set by the Swift installer into the shell first.
+
 ## 6. Decisions log
 
 | Date | Decision |
