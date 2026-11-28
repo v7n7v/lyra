@@ -20,17 +20,32 @@ public enum ProcessTree {
 
         let parentByPID = snapshot().parents
         guard !parentByPID.isEmpty else { return [rootPID] }
+        return descendants(of: rootPID, parents: parentByPID, creationTimes: creationTimes(of: Array(parentByPID.keys)))
+    }
 
-        // Invert into parent -> sorted children.
+    /// Pure core of `descendantPIDs(of:)` over an injected snapshot.
+    ///
+    /// Toolhelp's parent PID is the creator's PID at creation time and is never
+    /// updated, and Windows reuses PIDs. A recorded edge is therefore kept only
+    /// when both creation times are known and the child was created at or after
+    /// its parent; otherwise the parent PID has been reused by an unrelated
+    /// younger process (or the edge cannot be verified) and the edge is dropped.
+    static func descendants(of rootPID: Int32, parents parentByPID: [Int32: Int32], creationTimes: [Int32: UInt64]) -> [Int32] {
+        guard rootPID > 0 else { return [] }
+
+        // Invert into parent -> sorted children, keeping only verified edges.
         var childrenByParent: [Int32: [Int32]] = [:]
         for (pid, parent) in parentByPID where pid != parent {
+            guard let childStart = creationTimes[pid],
+                  let parentStart = creationTimes[parent],
+                  childStart >= parentStart else { continue }
             childrenByParent[parent, default: []].append(pid)
         }
         for parent in childrenByParent.keys {
             childrenByParent[parent]?.sort()
         }
 
-        // Breadth-first walk; `visited` guards against PID-reuse cycles in the snapshot.
+        // Breadth-first walk; `visited` guards against cycles in the snapshot.
         var result: [Int32] = [rootPID]
         var visited: Set<Int32> = [rootPID]
         var queue: [Int32] = [rootPID]
@@ -45,6 +60,17 @@ public enum ProcessTree {
             }
         }
         return result
+    }
+
+    /// Creation times (FILETIME ticks) for the given PIDs; processes that cannot be opened are omitted.
+    private static func creationTimes(of pids: [Int32]) -> [Int32: UInt64] {
+        var times: [Int32: UInt64] = [:]
+        for pid in pids {
+            guard let handle = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(pid)) else { continue }
+            defer { CloseHandle(handle) }
+            if let time = creationTime(of: handle) { times[pid] = time }
+        }
+        return times
     }
 
     /// Whether a process with `pid` currently exists.
