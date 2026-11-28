@@ -103,6 +103,8 @@ struct QueuePanelView: View {
     @State private var isOrdering = false
     @State private var showClearConfirm = false
     @State private var analysisCache: [UUID: TrackAnalysis] = [:]
+    /// Key of the song that is playing (cached analysis), for the row key-fit LEDs. Refreshed with the cache.
+    @State private var onAirKey: MusicalKey?
     /// Mirror of `settings.autopilot.continueWhenQueueEnds` ("Keep playing when the queue ends").
     @State private var keepPlaying: Bool
 
@@ -166,6 +168,7 @@ struct QueuePanelView: View {
         .tutorialAnchor(.queueList)
         .onReceive(viewModel.$settings.map(\.autopilot.continueWhenQueueEnds).removeDuplicates()) { keepPlaying = $0 }
         .task(id: queue.items.map(\.id)) { refreshAnalysis() }
+        .task(id: "\(nowPlayingA ?? "")|\(nowPlayingB ?? "")") { refreshAnalysis() }
         .task {
             // Analysis can land after a row appears (autopilot prep, live beat tracking): keep badges fresh.
             while !Task.isCancelled {
@@ -305,11 +308,14 @@ struct QueuePanelView: View {
         guard let analysis = analysisCache[item.id] else { return QueueRow.Badges() }
         return QueueRow.Badges(
             key: analysis.key.map { $0.camelot },
-            bpm: analysis.grid.map { $0.bpm }
+            bpm: analysis.grid.map { $0.bpm },
+            keyFit: analysis.key.map { HarmonicBadge.compatibility(onAir: onAirKey, candidate: $0) }
         )
     }
 
     private func refreshAnalysis() {
+        let key = viewModel.onAirDeckForKeys.flatMap { viewModel.deckAnalysis[$0]?.key }
+        if key != onAirKey { onAirKey = key }
         var next = analysisCache
         var changed = false
         let ids = Set(queue.items.map(\.id))
@@ -383,6 +389,8 @@ private struct QueueRow: View {
     struct Badges: Equatable {
         var key: String?
         var bpm: Double?
+        /// How the key sits against the playing song (nil when the key is unknown).
+        var keyFit: HarmonicBadge?
     }
 
     let item: QueueItem
@@ -444,7 +452,20 @@ private struct QueueRow: View {
                 FlatTag(text: "Deck \(deck.rawValue)", tint: theme.accent(for: deck))
             }
 
-            if let key = badges.key { badge(key) }
+            if let key = badges.key {
+                // No fit dot on the playing song's own row, nor while the fit is unknown.
+                let fit: HarmonicBadge? = {
+                    guard playingDeck == nil, let fit = badges.keyFit, fit != .unknown else { return nil }
+                    return fit
+                }()
+                HStack(spacing: 4) {
+                    if let fit { HarmonicKeyLED(verdict: fit, size: 5) }
+                    badge(key)
+                }
+                // The tooltip lives on the whole dot + key badge (the 5 pt LED alone is not hoverable).
+                .contentShape(Rectangle())
+                .help(fit.map { "\($0.text) (key \(key))" } ?? "Key \(key)")
+            }
             if let bpm = badges.bpm { badge(String(format: "%.0f BPM", bpm)) }
 
             Text(item.durationSeconds.map(Self.formatDuration) ?? "–:––")
