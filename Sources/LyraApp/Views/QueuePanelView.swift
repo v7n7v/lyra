@@ -453,14 +453,18 @@ private struct QueueRow: View {
             }
 
             if let key = badges.key {
+                // No fit dot on the playing song's own row, nor while the fit is unknown.
+                let fit: HarmonicBadge? = {
+                    guard playingDeck == nil, let fit = badges.keyFit, fit != .unknown else { return nil }
+                    return fit
+                }()
                 HStack(spacing: 4) {
-                    // Tiny key-fit LED; no dot at all while the fit is unknown.
-                    if let fit = badges.keyFit, fit != .unknown {
-                        HarmonicKeyLED(verdict: fit, size: 5)
-                            .help(fit.text)
-                    }
+                    if let fit { HarmonicKeyLED(verdict: fit, size: 5) }
                     badge(key)
                 }
+                // The tooltip lives on the whole dot + key badge (the 5 pt LED alone is not hoverable).
+                .contentShape(Rectangle())
+                .help(fit.map { "\($0.text) (key \(key))" } ?? "Key \(key)")
             }
             if let bpm = badges.bpm { badge(String(format: "%.0f BPM", bpm)) }
 
