@@ -63,19 +63,47 @@ public enum ServicePageScripts {
 
     /// Crate page script snippet (no template literals, no backslashes: it is spliced into both a Swift
     /// string and a raw string). Capture-phase listeners on `document` track which media elements are
-    /// playing; media events do not bubble but do reach a capture listener on `document`. Event driven, no
-    /// timers.
+    /// playing (media events do not bubble but do reach a capture listener on `document`); the page also
+    /// counts as audible when `navigator.mediaSession.playbackState` is 'playing' or Spotify's now-playing
+    /// bar shows a pause button, which covers players that keep a detached media element. The class is
+    /// removed only after a short silent delay (one event-driven timeout, no polling).
     public static let crateAudibleJS = """
         /* \(crateHideMarker) audible tracker */
         {
           const AUDIBLE_CLASS = '\(crateAudibleClass)';
+          const HIDE_DELAY_MS = 2000;
           const playing = new Set();
+          let hideTimer = 0;
+          // Two signals: media elements seen by the capture listeners below (attached to the document only),
+          // and the service's own playing state, for players that keep a detached media element.
+          const audibleNow = () => {
+            for (const m of Array.from(playing)) {
+              if (!m.isConnected || m.paused || m.ended) playing.delete(m);
+            }
+            if (playing.size > 0) return true;
+            try {
+              if (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') return true;
+            } catch (e) {}
+            try {
+              if (document.querySelector('[data-testid="now-playing-bar"] [data-testid="control-button-pause"], [data-testid="now-playing-bar"] [data-testid="control-button-playpause"][aria-label*="ause"]')) return true;
+            } catch (e) {}
+            return false;
+          };
+          // The class turns on at once; it turns off only after the page has stayed silent for HIDE_DELAY_MS
+          // (one event-driven timeout, not a poll), so pausing or a track change does not make the bar and
+          // the list jump.
           const sync = () => {
             try {
-              for (const m of Array.from(playing)) {
-                if (!m.isConnected || m.paused || m.ended) playing.delete(m);
+              const root = document.documentElement;
+              if (audibleNow()) {
+                if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+                root.classList.add(AUDIBLE_CLASS);
+              } else if (root.classList.contains(AUDIBLE_CLASS) && !hideTimer) {
+                hideTimer = setTimeout(() => {
+                  hideTimer = 0;
+                  try { if (!audibleNow()) document.documentElement.classList.remove(AUDIBLE_CLASS); } catch (e) {}
+                }, HIDE_DELAY_MS);
               }
-              document.documentElement.classList.toggle(AUDIBLE_CLASS, playing.size > 0);
             } catch (e) {}
           };
           const onEvent = (e) => {
@@ -89,6 +117,9 @@ public enum ServicePageScripts {
           for (const type of ['playing', 'pause', 'ended', 'emptied']) {
             document.addEventListener(type, onEvent, true);
           }
+          // The Spotify / Apple Music scripts call this from their throttled MutationObserver scan.
+          window.__lyraCrateAudibleSync = sync;
+          sync();
         }
         """
 
@@ -118,9 +149,13 @@ public enum ServicePageScripts {
         }
         """
 
-    /// Apple Music: hide the player chrome (artwork, transport controls, scrubber).
+    /// Apple Music: hide the floating player bar (`div.player-bar[data-testid="player-bar"]`, holding the
+    /// `chrome-player` with transport controls and volume) together with its 20 px margin. Sign-in lives
+    /// outside the bar. `amp-chrome-player` stays as a fallback for older builds.
     public static let appleMusicCrateHidePlayerBarCSS = """
         /* \(crateHideMarker) */
+        \(crateSilentSelector) [data-testid="player-bar"],
+        \(crateSilentSelector) .player-bar.player-bar__floating-player,
         \(crateSilentSelector) amp-chrome-player {
           display: none !important;
         }
@@ -393,6 +428,7 @@ public enum ServicePageScripts {
 
       function scan() {
         try { document.querySelectorAll(ROW_SELECTOR).forEach(decorate); } catch (e) {}
+        try { if (window.__lyraCrateAudibleSync) window.__lyraCrateAudibleSync(); } catch (e) {}
       }
 
       // Throttled (not debounced): both players mutate their DOM constantly (progress bars), so a

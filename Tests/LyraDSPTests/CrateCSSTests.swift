@@ -59,7 +59,9 @@ final class CrateCSSTests: XCTestCase {
 
         let apple = try XCTUnwrap(ServicePageScripts.libraryScript(for: .appleMusic))
         XCTAssertTrue(apple.contains(marker))
-        XCTAssertTrue(apple.contains("amp-chrome-player"))
+        XCTAssertTrue(apple.contains("[data-testid=\"player-bar\"]"), "the live outer bar")
+        XCTAssertTrue(apple.contains(".player-bar.player-bar__floating-player"))
+        XCTAssertTrue(apple.contains("amp-chrome-player"), "fallback for older builds")
         XCTAssertTrue(apple.contains("display: none !important"))
         XCTAssertTrue(apple.contains("CRATE_HIDE_CSS"))
         XCTAssertFalse(apple.contains("\\#("), "script must be fully interpolated")
@@ -136,8 +138,15 @@ final class CrateCSSTests: XCTestCase {
             XCTAssertTrue(js.contains(event), "listens for \(event)")
         }
         XCTAssertTrue(js.contains("document.addEventListener(type, onEvent, true)"), "capture phase on document")
-        XCTAssertTrue(js.contains("document.documentElement.classList.toggle"))
-        XCTAssertFalse(js.contains("setInterval") || js.contains("setTimeout"), "event driven, no timers")
+        XCTAssertTrue(js.contains("document.documentElement"))
+        XCTAssertFalse(js.contains("setInterval"), "event driven, no polling timer")
+        // Only the removal of the class is delayed: one setTimeout, cancelled when playback resumes.
+        XCTAssertTrue(js.contains("const HIDE_DELAY_MS = 2000"), "hide delay constant")
+        XCTAssertEqual(js.components(separatedBy: "setTimeout(").count - 1, 1, "a single hide timeout")
+        XCTAssertTrue(js.contains("clearTimeout(hideTimer)"), "playing cancels the pending hide")
+        XCTAssertTrue(js.contains("classList.add(AUDIBLE_CLASS)"), "the class is added immediately")
+        XCTAssertFalse(js.contains("classList.toggle"), "no immediate toggle off")
+        XCTAssertTrue(js.contains("classList.remove(AUDIBLE_CLASS)"))
         XCTAssertFalse(js.contains("\\") || js.contains("`") || js.contains("${"),
                        "snippet is spliced into a Swift string and a raw string")
 
@@ -149,6 +158,21 @@ final class CrateCSSTests: XCTestCase {
         let src = try source("Sources/LyraApp/Views/LibraryDrawerView.swift")
         XCTAssertTrue(src.contains("ServicePageScripts.crateAudibleJS"))
         XCTAssertTrue(src.contains("ServicePageScripts.youtubeMusicCrateHidePlayerBarCSS"))
+    }
+
+    func testAudibleDetectionAlsoUsesServicePlayingState() throws {
+        let js = ServicePageScripts.crateAudibleJS
+        XCTAssertTrue(js.contains("navigator.mediaSession.playbackState === 'playing'"),
+                      "detached media elements: use the Media Session playing state")
+        XCTAssertTrue(js.contains("[data-testid=\"now-playing-bar\"] [data-testid=\"control-button-pause\"]"),
+                      "Spotify: a visible pause button means playing")
+        XCTAssertTrue(js.contains("aria-label*=\"ause\""))
+        XCTAssertTrue(js.contains("window.__lyraCrateAudibleSync = sync"))
+        // Spotify / Apple Music re-run the check from their throttled MutationObserver scan.
+        for service in [StreamingService.spotify, .appleMusic] {
+            let script = try XCTUnwrap(ServicePageScripts.libraryScript(for: service))
+            XCTAssertTrue(script.contains("window.__lyraCrateAudibleSync()"), "\(service) scan re-runs sync")
+        }
     }
 
     func testAgentAndResolverSourcesHaveNeitherHideRulesNorAudibleToggle() throws {
