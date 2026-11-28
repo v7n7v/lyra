@@ -81,14 +81,15 @@ public final class HardwareLinearFaderNSView: NSView {
     private var lastDetentSide: Int = 0
     private var scrollFinalizeTimer: Timer?
 
-    private let ticksLayer = CAShapeLayer()
+    // Slot tick scales are the separate `SlotTickScale` view (placed beside the fader by the mixer and deck);
+    // nothing here draws ticks, so a fader never carries two scales.
     private let centerNotchLayer = CALayer()
     private let slotLayer = CALayer()
+    private let slotLipLayer = CALayer()
     private let fillLayerA = CALayer()
     private let fillLayerB = CALayer()
-    private let capShadowLayer = CALayer()
-    private let capLayer = CAGradientLayer()
-    private let stripeLayer = CALayer()
+    /// The Mixxx-style cap: static layers, rasterized; only its position changes.
+    private let capLayer = HardwareFaderCapLayer()
 
     private static let ledBlueCG = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 1.0).cgColor
     private static let ledAmberCG = NSColor(srgbRed: 1.0, green: 0.56, blue: 0.12, alpha: 1.0).cgColor
@@ -129,7 +130,7 @@ public final class HardwareLinearFaderNSView: NSView {
     private func updateBackingScale() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         layer?.contentsScale = scale
-        for sub in [ticksLayer, centerNotchLayer, slotLayer, fillLayerA, fillLayerB, capShadowLayer, capLayer, stripeLayer] {
+        for sub in [centerNotchLayer, slotLayer, slotLipLayer, fillLayerA, fillLayerB] {
             sub.contentsScale = scale
         }
     }
@@ -138,16 +139,14 @@ public final class HardwareLinearFaderNSView: NSView {
         guard let root = layer else { return }
         root.masksToBounds = false
 
-        ticksLayer.fillColor = nil
-        ticksLayer.strokeColor = NSColor.white.withAlphaComponent(0.24).cgColor
-        ticksLayer.lineWidth = 1.0
-        root.addSublayer(ticksLayer)
-
-        centerNotchLayer.backgroundColor = NSColor.white.withAlphaComponent(0.62).cgColor
+        centerNotchLayer.backgroundColor = NSColor.white.withAlphaComponent(0.5).cgColor
         root.addSublayer(centerNotchLayer)
 
-        slotLayer.backgroundColor = NSColor.black.withAlphaComponent(0.68).cgColor
-        slotLayer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        // The slot: a black groove; its lower-right lip catches the panel light.
+        slotLipLayer.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        root.addSublayer(slotLipLayer)
+        slotLayer.backgroundColor = NSColor.black.withAlphaComponent(0.88).cgColor
+        slotLayer.borderColor = NSColor.black.cgColor
         slotLayer.borderWidth = 0.75
         root.addSublayer(slotLayer)
 
@@ -157,25 +156,7 @@ public final class HardwareLinearFaderNSView: NSView {
         fillLayerB.backgroundColor = Self.ledAmberCG
         root.addSublayer(fillLayerB)
 
-        capShadowLayer.backgroundColor = NSColor.clear.cgColor
-        capShadowLayer.shadowColor = NSColor.black.cgColor
-        capShadowLayer.shadowOpacity = 0.62
-        capShadowLayer.shadowRadius = 4.0
-        capShadowLayer.shadowOffset = CGSize(width: 0, height: -2)
-        root.addSublayer(capShadowLayer)
-
-        capLayer.colors = [
-            NSColor(srgbRed: 0.24, green: 0.26, blue: 0.31, alpha: 1.0).cgColor,
-            NSColor(srgbRed: 0.13, green: 0.14, blue: 0.18, alpha: 1.0).cgColor,
-            NSColor(srgbRed: 0.19, green: 0.21, blue: 0.26, alpha: 1.0).cgColor
-        ]
-        capLayer.borderColor = NSColor.white.withAlphaComponent(0.32).cgColor
-        capLayer.borderWidth = 0.85
-        capLayer.masksToBounds = true
         root.addSublayer(capLayer)
-
-        stripeLayer.backgroundColor = Self.ledAmberCG
-        capLayer.addSublayer(stripeLayer)
 
         updateBackingScale()
     }
@@ -206,59 +187,52 @@ public final class HardwareLinearFaderNSView: NSView {
         CATransaction.commit()
     }
 
+    /// Cap size per fader kind. Unchanged from before the rebuild, so layouts do not move.
+    private var capSize: CGSize {
+        switch orientation {
+        case .vertical: return CGSize(width: 34, height: 20)
+        case .horizontal: return CGSize(width: isLevelStyle ? 20 : 28, height: min(36, max(1, bounds.height)))
+        }
+    }
+
+    /// Length of the track along the travel axis and of the cap along it.
+    private var travelAxis: (track: Double, cap: Double) {
+        switch orientation {
+        case .vertical: return (Double(bounds.height), Double(capSize.height))
+        case .horizontal: return (Double(bounds.width), Double(capSize.width))
+        }
+    }
+
     private func layoutStaticTrack() {
         let b = bounds
         guard b.width > 1, b.height > 1 else { return }
+        let scale = layer?.contentsScale ?? 2
+        let px = 1 / scale
 
         switch orientation {
         case .vertical:
-            let capH: CGFloat = 20
-            let halfCap = capH * 0.5
-            let path = CGMutablePath()
-            for i in 0..<11 {
-                let t = CGFloat(i) / 10.0
-                let y = halfCap + t * max(1, b.height - capH)
-                let tickW: CGFloat = (i == 5) ? 9 : 6
-                path.move(to: CGPoint(x: 3, y: y))
-                path.addLine(to: CGPoint(x: 3 + tickW, y: y))
-                path.move(to: CGPoint(x: b.width - 3 - tickW, y: y))
-                path.addLine(to: CGPoint(x: b.width - 3, y: y))
-            }
-            ticksLayer.frame = b
-            ticksLayer.path = path
             centerNotchLayer.isHidden = true
 
             let slotW: CGFloat = 8
             slotLayer.frame = CGRect(x: (b.width - slotW) * 0.5, y: 0, width: slotW, height: b.height)
             slotLayer.cornerRadius = slotW * 0.5
+            slotLipLayer.frame = slotLayer.frame.offsetBy(dx: px, dy: -px)
+            slotLipLayer.cornerRadius = slotW * 0.5
 
             fillLayerA.opacity = 1.0
             fillLayerB.isHidden = true
 
-            capLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-            capLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-            capLayer.cornerRadius = 5
+            capLayer.configure(size: capSize, style: .channel, scale: scale)
 
         case .horizontal:
-            let capW: CGFloat = 28
-            let halfCap = capW * 0.5
-            let path = CGMutablePath()
-            for i in 0..<9 {
-                if i == 4 { continue }
-                let t = CGFloat(i) / 8.0
-                let x = halfCap + t * max(1, b.width - capW)
-                path.move(to: CGPoint(x: x, y: b.midY - 9))
-                path.addLine(to: CGPoint(x: x, y: b.midY + 9))
-            }
-            ticksLayer.frame = b
-            ticksLayer.path = path
-
             centerNotchLayer.isHidden = !enableCenterDetent
-            centerNotchLayer.frame = CGRect(x: b.midX - 0.75, y: b.midY - 12, width: 1.5, height: 24)
+            centerNotchLayer.frame = CGRect(x: b.midX - 0.5, y: b.midY - 8, width: 1, height: 16)
 
             let slotH: CGFloat = 10
             slotLayer.frame = CGRect(x: 0, y: b.midY - slotH * 0.5, width: b.width, height: slotH)
             slotLayer.cornerRadius = slotH * 0.5
+            slotLipLayer.frame = slotLayer.frame.offsetBy(dx: px, dy: -px)
+            slotLipLayer.cornerRadius = slotH * 0.5
 
             if isLevelStyle {
                 // Level fader (e.g. master volume): one LED fill from zero to the cap.
@@ -266,9 +240,7 @@ public final class HardwareLinearFaderNSView: NSView {
                 fillLayerA.opacity = 0.9
                 fillLayerA.backgroundColor = Self.ledGreenCG
                 fillLayerB.isHidden = true
-                capLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
-                capLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
-                capLayer.cornerRadius = 5
+                capLayer.configure(size: capSize, style: .level, scale: scale)
                 return
             }
 
@@ -284,9 +256,7 @@ public final class HardwareLinearFaderNSView: NSView {
             fillLayerB.frame = CGRect(x: b.midX, y: b.midY - guideH * 0.5, width: halfTrackW, height: guideH)
             fillLayerB.cornerRadius = guideH * 0.5
 
-            capLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
-            capLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
-            capLayer.cornerRadius = 6
+            capLayer.configure(size: capSize, style: .crossfader, scale: scale)
         }
     }
 
@@ -294,46 +264,28 @@ public final class HardwareLinearFaderNSView: NSView {
         let b = bounds
         guard b.width > 1, b.height > 1 else { return }
         let span = max(0.0001, range.upperBound - range.lowerBound)
-        let norm = CGFloat(min(1, max(0, (currentValue - range.lowerBound) / span)))
+        let norm = Double(min(1, max(0, (currentValue - range.lowerBound) / span)))
+        let axis = travelAxis
+        let origin = CGFloat(FaderTravel.capOrigin(norm: norm, trackLength: axis.track, capLength: axis.cap))
+        let size = capSize
 
         switch orientation {
         case .vertical:
-            let capW: CGFloat = 34
-            let capH: CGFloat = 20
-            let travel = max(1, b.height - capH)
-            let capY = norm * travel
-            let capRect = CGRect(x: (b.width - capW) * 0.5, y: capY, width: capW, height: capH)
-
             let barW: CGFloat = 3.5
-            let barH = max(4, b.height * norm)
+            let barH = max(4, b.height * CGFloat(norm))
             fillLayerA.isHidden = false
             fillLayerA.frame = CGRect(x: (b.width - barW) * 0.5, y: 0, width: barW, height: barH)
             fillLayerA.cornerRadius = barW * 0.5
 
-            capShadowLayer.frame = capRect
-            capShadowLayer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: capRect.size), cornerWidth: 5, cornerHeight: 5, transform: nil)
-            capLayer.frame = capRect
-            stripeLayer.frame = CGRect(x: (capW - 24) * 0.5, y: (capH - 2.5) * 0.5, width: 24, height: 2.5)
-            stripeLayer.cornerRadius = 1.25
+            capLayer.position = CGPoint(x: b.midX, y: origin + size.height * 0.5)
 
         case .horizontal:
-            let capW: CGFloat = isLevelStyle ? 20 : 28
-            let capH: CGFloat = min(36, b.height)
-            let travel = max(1, b.width - capW)
-            let capX = norm * travel
-            let capRect = CGRect(x: capX, y: (b.height - capH) * 0.5, width: capW, height: capH)
             if isLevelStyle {
                 let guideH: CGFloat = 4
-                fillLayerA.frame = CGRect(x: 4, y: b.midY - guideH * 0.5, width: max(0, capX + capW * 0.5 - 4), height: guideH)
+                fillLayerA.frame = CGRect(x: 4, y: b.midY - guideH * 0.5, width: max(0, origin + size.width * 0.5 - 4), height: guideH)
                 fillLayerA.cornerRadius = guideH * 0.5
             }
-
-            capShadowLayer.frame = capRect
-            capShadowLayer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: capRect.size), cornerWidth: 6, cornerHeight: 6, transform: nil)
-            capLayer.frame = capRect
-            let stripeH = min(22, capH - 10)
-            stripeLayer.frame = CGRect(x: (capW - 2.5) * 0.5, y: (capH - stripeH) * 0.5, width: 2.5, height: stripeH)
-            stripeLayer.cornerRadius = 1.25
+            capLayer.position = CGPoint(x: origin + size.width * 0.5, y: b.midY)
         }
     }
 
@@ -387,17 +339,9 @@ public final class HardwareLinearFaderNSView: NSView {
 
     private func applyPointerEvent(_ event: NSEvent, isFinal: Bool) {
         let loc = convert(event.locationInWindow, from: nil)
-        let norm: Float
-        switch orientation {
-        case .vertical:
-            let capH: CGFloat = 20
-            let travel = max(1, bounds.height - capH)
-            norm = Float(min(1, max(0, (loc.y - capH * 0.5) / travel)))
-        case .horizontal:
-            let capW: CGFloat = 28
-            let travel = max(1, bounds.width - capW)
-            norm = Float(min(1, max(0, (loc.x - capW * 0.5) / travel)))
-        }
+        let axis = travelAxis
+        let pointer = orientation == .vertical ? Double(loc.y) : Double(loc.x)
+        let norm = Float(FaderTravel.norm(forPointer: pointer, trackLength: axis.track, capLength: axis.cap))
         let span = max(0.0001, range.upperBound - range.lowerBound)
         let rawVal = range.lowerBound + norm * span
         applyInteractiveValue(rawVal, isFinal: isFinal, forceHaptic: false)

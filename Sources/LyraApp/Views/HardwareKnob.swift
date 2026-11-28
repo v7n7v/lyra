@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuartzCore
+import LyraCore
 
 @MainActor
 public struct HardwareKnob: View {
@@ -198,9 +199,11 @@ private final class HardwareKnobNSView: NSView {
     private var trackingAreaRef: NSTrackingArea?
 
     // Cached CALayer hierarchy (0.0 ms updates, explicit shadowPath, zero SwiftUI hover pills).
+    // The value ring is an LED strip: the lit arc plus a thin white-hot core inside it. Both stay inside the lens
+    // (no bloom, no glow layer behind it).
     private let socketLayer = CALayer()
-    private let arcGlowLayer = CAShapeLayer()
     private let arcLayer = CAShapeLayer()
+    private let arcCoreLayer = CAShapeLayer()
     private let capShadowLayer = CALayer()
     private let capBodyLayer = CALayer()
     private let pointerPivotLayer = CALayer()
@@ -235,19 +238,20 @@ private final class HardwareKnobNSView: NSView {
 
         root.addSublayer(socketLayer)
 
-        arcGlowLayer.fillColor = nil
-        arcGlowLayer.lineCap = .round
-        root.addSublayer(arcGlowLayer)
-
         arcLayer.fillColor = nil
         arcLayer.lineCap = .round
         root.addSublayer(arcLayer)
 
+        arcCoreLayer.fillColor = nil
+        arcCoreLayer.lineCap = .butt
+        root.addSublayer(arcCoreLayer)
+
+        // Contact shadow from a fixed shadowPath (set with the static layers): the cap sits on its skirt.
         capShadowLayer.backgroundColor = NSColor.clear.cgColor
         capShadowLayer.shadowColor = NSColor.black.cgColor
-        capShadowLayer.shadowOpacity = 0.72
-        capShadowLayer.shadowRadius = 4.5
-        capShadowLayer.shadowOffset = CGSize(width: 0, height: 3)
+        capShadowLayer.shadowOpacity = 0.62
+        capShadowLayer.shadowRadius = 3.5
+        capShadowLayer.shadowOffset = CGSize(width: 0, height: 2.5)
         root.addSublayer(capShadowLayer)
 
         root.addSublayer(capBodyLayer)
@@ -498,20 +502,20 @@ private final class HardwareKnobNSView: NSView {
         arcPath.addArc(
             center: center,
             radius: arcRadius,
-            startAngle: 135.0 * .pi / 180.0,
-            endAngle: 405.0 * .pi / 180.0,
+            startAngle: KnobRingGeometry.startDegrees * .pi / 180.0,
+            endAngle: (KnobRingGeometry.startDegrees + KnobRingGeometry.sweepDegrees) * .pi / 180.0,
             clockwise: false
         )
-
-        arcGlowLayer.frame = bounds
-        arcGlowLayer.path = arcPath
-        arcGlowLayer.lineWidth = 6.2
-        arcGlowLayer.strokeColor = rgb.withAlphaComponent(isKilled ? 0.36 : 0.24).cgColor
 
         arcLayer.frame = bounds
         arcLayer.path = arcPath
         arcLayer.lineWidth = 3.1
         arcLayer.strokeColor = rgb.cgColor
+
+        arcCoreLayer.frame = bounds
+        arcCoreLayer.path = arcPath
+        arcCoreLayer.lineWidth = 1.0
+        arcCoreLayer.strokeColor = NSColor.white.withAlphaComponent(isKilled ? 0.25 : 0.38).cgColor
 
         capShadowLayer.frame = bounds
         capShadowLayer.shadowPath = CGPath(ellipseIn: capRect, transform: nil)
@@ -523,54 +527,36 @@ private final class HardwareKnobNSView: NSView {
         pointerPivotLayer.bounds = CGRect(x: 0, y: 0, width: capSize, height: capSize)
         pointerPivotLayer.position = center
 
-        let needleW: CGFloat = 2.4
-        let needleH: CGFloat = capSize * 0.35
+        // The pointer is a stamped line: bright core, a hairline of dark around it, no glow.
+        let needleW: CGFloat = 2.2
+        let needleH: CGFloat = capSize * 0.30
         pointerBarLayer.frame = CGRect(
             x: (capSize - needleW) * 0.5,
-            y: capSize * 0.08,
+            y: capSize * 0.12,
             width: needleW,
             height: needleH
         )
-        pointerBarLayer.backgroundColor = (isKilled ? NSColor(StudioPalette.ledRed) : NSColor.white).cgColor
-        pointerBarLayer.shadowColor = rgb.cgColor
-        pointerBarLayer.shadowOpacity = 0.85
-        pointerBarLayer.shadowRadius = 2.5
-        pointerBarLayer.shadowOffset = .zero
-        pointerBarLayer.shadowPath = CGPath(
-            roundedRect: pointerBarLayer.bounds,
-            cornerWidth: 1.2,
-            cornerHeight: 1.2,
-            transform: nil
-        )
+        pointerBarLayer.backgroundColor = (isKilled ? NSColor(StudioPalette.ledRed) : NSColor.white.withAlphaComponent(0.94)).cgColor
+        pointerBarLayer.borderColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        pointerBarLayer.borderWidth = 0.5
+        pointerBarLayer.shadowOpacity = 0
 
         CATransaction.commit()
     }
 
     private func updateDynamicLayers() {
-        let norm = CGFloat(normalized)
-        let startFrac: CGFloat
-        let endFrac: CGFloat
-        if isBipolar {
-            if norm >= 0.5 {
-                startFrac = 0.5
-                endFrac = max(norm, 0.503)
-            } else {
-                startFrac = min(norm, 0.497)
-                endFrac = 0.5
-            }
-        } else {
-            startFrac = 0.0
-            endFrac = max(norm, 0.004)
-        }
+        let lit = KnobRingGeometry.litRange(normalized: normalized, isBipolar: isBipolar)
+        let startFrac = CGFloat(lit.start)
+        let endFrac = CGFloat(lit.end)
 
-        let angleRad = CGFloat((-135.0 + normalized * 270.0) * .pi / 180.0)
+        let angleRad = CGFloat(KnobRingGeometry.pointerDegrees(normalized: normalized) * .pi / 180.0)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        arcGlowLayer.strokeStart = startFrac
-        arcGlowLayer.strokeEnd = endFrac
         arcLayer.strokeStart = startFrac
         arcLayer.strokeEnd = endFrac
+        arcCoreLayer.strokeStart = startFrac
+        arcCoreLayer.strokeEnd = endFrac
         pointerPivotLayer.transform = CATransform3DMakeRotation(angleRad, 0, 0, 1)
         CATransaction.commit()
     }
@@ -591,6 +577,7 @@ private final class HardwareKnobNSView: NSView {
         ctx.translateBy(x: 0, y: CGFloat(ph))
         ctx.scaleBy(x: scale, y: -scale)
 
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
         let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
         let socketRadius = knobSize * 0.5 + 2.0
         let socketRect = CGRect(
@@ -599,46 +586,58 @@ private final class HardwareKnobNSView: NSView {
             width: socketRadius * 2,
             height: socketRadius * 2
         )
+        let rgb = accentColor.usingColorSpace(.sRGB) ?? accentColor
 
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.62).cgColor)
+        // The socket is a well cut into the panel: dark floor.
+        ctx.setFillColor(NSColor(srgbRed: 0.016, green: 0.018, blue: 0.022, alpha: 0.9).cgColor)
         ctx.fillEllipse(in: socketRect)
 
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
-        ctx.setLineWidth(0.9)
-        ctx.strokeEllipse(in: socketRect.insetBy(dx: 0.5, dy: 0.5))
+        // Its rim: the top-left wall is in shade, the bottom-right lip catches the panel light.
+        ctx.saveGState()
+        ctx.addEllipse(in: socketRect)
+        ctx.addEllipse(in: socketRect.insetBy(dx: 1.0, dy: 1.0))
+        ctx.clip(using: .evenOdd)
+        if let rim = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [NSColor.black.withAlphaComponent(0.9).cgColor, NSColor.white.withAlphaComponent(0.04).cgColor, NSColor.white.withAlphaComponent(0.16).cgColor] as CFArray,
+            locations: [0.0, 0.5, 1.0]
+        ) {
+            ctx.drawLinearGradient(rim, start: CGPoint(x: socketRect.minX, y: socketRect.minY), end: CGPoint(x: socketRect.maxX, y: socketRect.maxY), options: [])
+        }
+        ctx.restoreGState()
 
+        // Scale marks around the ring.
         let tickRadius = knobSize * 0.5 + 1.5
-        for step in 0..<11 {
-            let frac = Double(step) / 10.0
-            let deg = 135.0 + frac * 270.0
-            let rad = CGFloat(deg * .pi / 180.0)
-            let isMajor = step == 0 || step == 5 || step == 10
-            let len: CGFloat = isMajor ? 3.8 : 2.4
+        for tick in KnobRingGeometry.tickAngles() {
+            let rad = CGFloat(tick.degrees * .pi / 180.0)
+            let len: CGFloat = tick.isMajor ? 3.8 : 2.4
             let r0 = tickRadius - len * 0.5
             let r1 = tickRadius + len * 0.5
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(isMajor ? 0.42 : 0.18).cgColor)
-            ctx.setLineWidth(isMajor ? 1.3 : 0.9)
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(tick.isMajor ? 0.42 : 0.18).cgColor)
+            ctx.setLineWidth(tick.isMajor ? 1.3 : 0.9)
             ctx.setLineCap(.round)
             ctx.move(to: CGPoint(x: center.x + cos(rad) * r0, y: center.y + sin(rad) * r0))
             ctx.addLine(to: CGPoint(x: center.x + cos(rad) * r1, y: center.y + sin(rad) * r1))
             ctx.strokePath()
         }
 
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.12).cgColor)
-        ctx.setLineWidth(3.0)
+        // The unlit LED ring: a dark groove with the lens tint of this knob's colour.
+        let startRad = KnobRingGeometry.startDegrees * .pi / 180.0
+        let endRad = (KnobRingGeometry.startDegrees + KnobRingGeometry.sweepDegrees) * .pi / 180.0
         ctx.setLineCap(.round)
-        ctx.addArc(
-            center: center,
-            radius: knobSize * 0.5,
-            startAngle: 135.0 * .pi / 180.0,
-            endAngle: 405.0 * .pi / 180.0,
-            clockwise: false
-        )
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.6).cgColor)
+        ctx.setLineWidth(4.6)
+        ctx.addArc(center: center, radius: knobSize * 0.5, startAngle: startRad, endAngle: endRad, clockwise: false)
+        ctx.strokePath()
+        ctx.setStrokeColor(rgb.withAlphaComponent(0.17).cgColor)
+        ctx.setLineWidth(3.1)
+        ctx.addArc(center: center, radius: knobSize * 0.5, startAngle: startRad, endAngle: endRad, clockwise: false)
         ctx.strokePath()
 
         if isBipolar {
             ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
             ctx.setLineWidth(2.0)
+            ctx.setLineCap(.butt)
             let topY = center.y - knobSize * 0.5
             ctx.move(to: CGPoint(x: center.x, y: topY - 2.2))
             ctx.addLine(to: CGPoint(x: center.x, y: topY + 2.2))
@@ -665,6 +664,8 @@ private final class HardwareKnobNSView: NSView {
         return ctx.makeImage()
     }
 
+    /// The cap: a chamfered skirt (light on the top-left edge, dark on the bottom-right) and a domed face lit
+    /// from the top-left, with its own thin chamfer. Rendered once into a CGImage; the pointer layer turns above it.
     private func renderCapImage(diameter: CGFloat, scale: CGFloat) -> CGImage? {
         let px = max(1, Int((diameter * scale).rounded()))
         guard let ctx = CGContext(
@@ -683,7 +684,10 @@ private final class HardwareKnobNSView: NSView {
         let fullRect = CGRect(x: 0, y: 0, width: diameter, height: diameter)
         let center = CGPoint(x: diameter * 0.5, y: diameter * 0.5)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let topLeft = CGPoint(x: diameter * 0.15, y: diameter * 0.15)
+        let bottomRight = CGPoint(x: diameter * 0.85, y: diameter * 0.85)
 
+        // Skirt chamfer ring: top-left edge light, bottom-right edge dark.
         ctx.saveGState()
         ctx.addEllipse(in: fullRect)
         ctx.clip()
@@ -692,29 +696,42 @@ private final class HardwareKnobNSView: NSView {
             colors: [
                 NSColor.white.withAlphaComponent(0.36).cgColor,
                 NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1.0).cgColor,
-                NSColor.black.withAlphaComponent(0.80).cgColor
+                NSColor.black.withAlphaComponent(0.85).cgColor
             ] as CFArray,
-            locations: [0.0, 0.52, 1.0]
+            locations: [0.0, 0.5, 1.0]
         ) {
-            ctx.drawLinearGradient(
-                chamferGrad,
-                start: CGPoint(x: 0, y: 0),
-                end: CGPoint(x: diameter, y: diameter),
-                options: []
-            )
+            ctx.drawLinearGradient(chamferGrad, start: topLeft, end: bottomRight, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
         ctx.restoreGState()
 
-        let innerRect = fullRect.insetBy(dx: 1.4, dy: 1.4)
+        // Skirt body, one chamfer inside.
+        let skirtRect = fullRect.insetBy(dx: 1.4, dy: 1.4)
         ctx.saveGState()
-        ctx.addEllipse(in: innerRect)
+        ctx.addEllipse(in: skirtRect)
+        ctx.clip()
+        if let skirtGrad = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [
+                NSColor(srgbRed: 0.20, green: 0.21, blue: 0.25, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.095, green: 0.10, blue: 0.125, alpha: 1.0).cgColor
+            ] as CFArray,
+            locations: [0.0, 1.0]
+        ) {
+            ctx.drawLinearGradient(skirtGrad, start: topLeft, end: bottomRight, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        ctx.restoreGState()
+
+        // The raised face on the skirt, lit from the top-left.
+        let faceRect = fullRect.insetBy(dx: 3.6, dy: 3.6)
+        ctx.saveGState()
+        ctx.addEllipse(in: faceRect)
         ctx.clip()
         if let bodyGrad = CGGradient(
             colorsSpace: colorSpace,
             colors: [
-                NSColor(srgbRed: 0.27, green: 0.29, blue: 0.35, alpha: 1.0).cgColor,
-                NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 1.0).cgColor,
-                NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1.0).cgColor
+                NSColor(srgbRed: 0.30, green: 0.31, blue: 0.37, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.17, green: 0.18, blue: 0.22, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.095, green: 0.10, blue: 0.125, alpha: 1.0).cgColor
             ] as CFArray,
             locations: [0.0, 0.55, 1.0]
         ) {
@@ -723,19 +740,29 @@ private final class HardwareKnobNSView: NSView {
                 startCenter: CGPoint(x: diameter * 0.36, y: diameter * 0.32),
                 startRadius: 1,
                 endCenter: center,
-                endRadius: diameter * 0.55,
+                endRadius: diameter * 0.52,
                 options: [.drawsAfterEndLocation]
             )
         }
         ctx.restoreGState()
 
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.34).cgColor)
-        ctx.setLineWidth(0.8)
-        ctx.strokeEllipse(in: innerRect.insetBy(dx: 0.4, dy: 0.4))
-
-        let dimpleR: CGFloat = 2.0
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.55).cgColor)
-        ctx.fillEllipse(in: CGRect(x: center.x - dimpleR, y: center.y - dimpleR, width: dimpleR * 2, height: dimpleR * 2))
+        // The face's own chamfer: a light edge to the top-left fading to a dark one at the bottom-right.
+        ctx.saveGState()
+        ctx.addEllipse(in: faceRect)
+        ctx.addEllipse(in: faceRect.insetBy(dx: 0.9, dy: 0.9))
+        ctx.clip(using: .evenOdd)
+        if let edge = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [
+                NSColor.white.withAlphaComponent(0.34).cgColor,
+                NSColor.white.withAlphaComponent(0.05).cgColor,
+                NSColor.black.withAlphaComponent(0.55).cgColor
+            ] as CFArray,
+            locations: [0.0, 0.5, 1.0]
+        ) {
+            ctx.drawLinearGradient(edge, start: CGPoint(x: faceRect.minX, y: faceRect.minY), end: CGPoint(x: faceRect.maxX, y: faceRect.maxY), options: [])
+        }
+        ctx.restoreGState()
 
         return ctx.makeImage()
     }
