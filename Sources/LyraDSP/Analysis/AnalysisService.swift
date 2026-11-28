@@ -112,9 +112,18 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         corrected(await analyzeRaw(item), for: item)
     }
 
+    /// "Analyse again" (crate plan §4): ignores the stored and the remembered analysis, decodes the file afresh (in
+    /// the same one-at-a-time queue) and replaces what was stored. A stored analysis stays when the file cannot be
+    /// decoded. Streams are not decoded (they re-learn while they play): nil for anything but a local file.
+    public func analyzeAgain(_ item: QueueItem) async -> TrackAnalysis? {
+        corrected(await analyzeRaw(item, force: true), for: item)
+    }
+
     /// Raw (uncorrected) analysis: the stored one, or a fresh decode shared by concurrent callers.
-    private func analyzeRaw(_ item: QueueItem) async -> TrackAnalysis? {
-        if let cached = storedAnalysis(trackID: item.trackID) { return cached }
+    /// `force` skips the stored result (and the twin check below) and always decodes unless a decode of the same
+    /// file is already running, whose result is fresh by definition.
+    private func analyzeRaw(_ item: QueueItem, force: Bool = false) async -> TrackAnalysis? {
+        if !force, let cached = storedAnalysis(trackID: item.trackID) { return cached }
         guard case .local(let path) = item.source else { return nil }
         let trackID = item.trackID
         if let running = inFlight[trackID] { return await running.value }
@@ -125,7 +134,7 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         let task = Task<TrackAnalysis?, Never> { [weak self] in
             _ = await previous?.value
             // A twin request for the same file may have finished while this one queued.
-            if let self, let done = self.storedAnalysis(trackID: trackID) {
+            if !force, let self, let done = self.storedAnalysis(trackID: trackID) {
                 self.inFlight[trackID] = nil
                 return done
             }
