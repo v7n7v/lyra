@@ -17,6 +17,10 @@ final class AIDJAppState {
     /// Whether key lock had ever been set before the set: if not, the decks go back to their defaults
     /// (local varispeed, streams on WebKit's pitch-preserving default) rather than to an explicit "off".
     var keyLockWasSetBeforeSet = true
+    /// Connection check bookkeeping: stale results are dropped, and a ready result is reused for 10 minutes.
+    var connectionGeneration = 0
+    var lastConnectionCheck: Date?
+    var lastConnectionConfig: AIProviderConfig?
     /// The session behind the flag, so the refill pause can follow the co-pilot's "nothing queued, nothing
     /// proposed" state (the music must never go dry).
     weak var session: AIDJSessionController?
@@ -26,6 +30,17 @@ final class AIDJAppState {
 extension AIDJDecisionLog: AIDJSessionLogging {}
 
 private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
+
+/// Whether the AI provider answers. Drives the AI DJ keycap's LED and the start card's connection line.
+enum AIDJConnectionStatus: Equatable {
+    /// No key saved (and the provider needs one): the AI DJ runs on the ranking alone.
+    case notConfigured
+    case checking
+    case ready(provider: String, model: String)
+    case failed(String)
+
+    var isReady: Bool { if case .ready = self { return true } else { return false } }
+}
 
 extension StudioViewModel: AIDJHost {
     var aiDJState: AIDJAppState {
@@ -83,6 +98,53 @@ extension StudioViewModel: AIDJHost {
         }
         session.onSessionEnded = { [weak self] in self?.aiDJSessionDidEnd() }
         return session
+    }
+
+    /// Sends the provider a tiny test request and publishes the result (`aiDJConnection`). Without `force`, a
+    /// ready result for the same provider and model is reused for 10 minutes and a running check is not repeated.
+    func checkAIDJConnection(force: Bool = false) {
+        let state = aiDJState
+        let config = settings.aiDJ.provider
+        guard aiDJProviderConfigured else {
+            state.connectionGeneration += 1
+            state.lastConnectionConfig = nil
+            aiDJConnection = .notConfigured
+            return
+        }
+        if !force, state.lastConnectionConfig == config {
+            switch aiDJConnection {
+            case .checking: return
+            case .ready:
+                if let last = state.lastConnectionCheck, Date().timeIntervalSince(last) < 600 { return }
+            default: break
+            }
+        }
+        state.connectionGeneration += 1
+        let generation = state.connectionGeneration
+        state.lastConnectionConfig = config
+        aiDJConnection = .checking
+        let secrets = aiSecrets
+        Task { [weak self] in
+            let result = await AIProviderFactory.testConnection(config: config, secrets: secrets)
+            guard let self, self.aiDJState.connectionGeneration == generation else { return }
+            self.recordAIDJConnection(result, config: config)
+        }
+    }
+
+    /// Publishes a connection test result (also used by the Test button in Settings ▸ AI DJ).
+    func recordAIDJConnection(_ result: Result<String, AIProviderError>, config: AIProviderConfig) {
+        guard config == settings.aiDJ.provider else { return }
+        let state = aiDJState
+        state.connectionGeneration += 1
+        state.lastConnectionConfig = config
+        state.lastConnectionCheck = Date()
+        switch result {
+        case .success(let model):
+            let shown = !model.isEmpty ? model : (!config.model.isEmpty ? config.model : (config.kind == .anthropic ? config.kind.modelHint : ""))
+            aiDJConnection = .ready(provider: config.kind.displayName, model: shown)
+        case .failure(let error):
+            aiDJConnection = .failed(error.userMessage)
+        }
     }
 
     /// Whether an AI provider is ready (a key in the Keychain, or a local server that needs none).

@@ -4,24 +4,155 @@ import LyraCore
 // AI DJ (M8): the start card (genre, vibe, length, mode) and the top-bar entry button.
 // Flat controls only: text and icons on soft fills, no blur, no glow.
 
-/// The top-bar "AI DJ" button. It opens the start card while no set runs and the live panel while one does,
-/// in a popover anchored to the button, so the console layout never changes.
+/// The top-bar "AI DJ" keycap, Lyra's headline feature: it sits next to the Lyra name, says "AI DJ", and carries a
+/// status LED (green: the AI answers and is ready; amber: checking; red: the provider refused; off: no key yet, the
+/// set would run on the ranking alone). It opens the start card while no set runs and the live panel while one
+/// does, in a popover anchored to the keycap, so the console layout never changes.
 struct AIDJTopBarButton: View {
     @ObservedObject var viewModel: StudioViewModel
     @ObservedObject var session: AIDJSessionController
+    /// Narrow windows show the icon and the LED only.
+    var compact: Bool
     @State private var showPopover = false
 
-    init(viewModel: StudioViewModel) {
+    init(viewModel: StudioViewModel, compact: Bool = false) {
         self.viewModel = viewModel
         self.session = viewModel.aiDJSession
+        self.compact = compact
     }
 
     var body: some View {
-        FlatIconButton(symbol: "sparkles", help: "AI DJ: let Lyra pick and mix a set", isOn: session.isActive) {
+        let status = viewModel.aiDJConnection
+        let led = AIDJStatusLED.color(for: status)
+        let lit = AIDJStatusLED.isLit(status) || session.isActive
+        Button {
             showPopover.toggle()
+            if showPopover { viewModel.checkAIDJConnection() }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 13, weight: .semibold))
+                if !compact {
+                    Text(session.isActive ? "AI DJ · Live" : "AI DJ")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .tracking(0.3)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                AIDJStatusLED(color: session.isActive ? StudioPalette.ledGreen : led, lit: lit, size: 7)
+            }
+            .ledLegend(session.isActive ? StudioPalette.ledGreen : led, isOn: lit && (status.isReady || session.isActive))
+            .padding(.horizontal, compact ? 10 : 13)
+            .frame(height: 36)
         }
+        .buttonStyle(Hardware3DButtonStyle())
+        .hardware3DKeycap(ledColor: session.isActive ? StudioPalette.ledGreen : led, isActive: lit, cornerRadius: 11)
+        .help(helpText(status))
+        .accessibilityLabel("AI DJ")
+        .accessibilityValue(AIDJConnectionLine.headline(status, active: session.isActive))
+        .task { viewModel.checkAIDJConnection() }
         .popover(isPresented: $showPopover, arrowEdge: .top) {
             AIDJPopoverContent(viewModel: viewModel, session: session, dismiss: { showPopover = false })
+        }
+    }
+
+    private func helpText(_ status: AIDJConnectionStatus) -> String {
+        if session.isActive { return "AI DJ is playing a set: open the live panel" }
+        switch status {
+        case .ready(let provider, _): return "AI DJ: connected to \(provider) and ready. Let Lyra pick and mix a set"
+        case .checking: return "AI DJ: checking the connection to your AI provider"
+        case .failed(let message): return "AI DJ: the AI provider did not answer (\(message))"
+        case .notConfigured: return "AI DJ: let Lyra pick and mix a set. Add an AI key in Settings ▸ AI DJ for smarter sets"
+        }
+    }
+}
+
+/// A small round status LED (the console's HardwareLED lens): lit in its colour with bloom, or dark when off.
+struct AIDJStatusLED: View {
+    let color: Color
+    let lit: Bool
+    var size: CGFloat = 8
+
+    var body: some View {
+        // The console's own LED lens (bloom, spill), round at this size; the bloom draws outside the layout box.
+        HardwareLED(color: color, isOn: lit, width: size, height: size)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
+    static func color(for status: AIDJConnectionStatus) -> Color {
+        switch status {
+        case .ready: return StudioPalette.ledGreen
+        case .checking: return StudioPalette.ledAmber
+        case .failed: return StudioPalette.ledRed
+        case .notConfigured: return StudioPalette.ledGreen
+        }
+    }
+
+    static func isLit(_ status: AIDJConnectionStatus) -> Bool {
+        if case .notConfigured = status { return false }
+        return true
+    }
+}
+
+/// The start card's connection line: an LED and what it means, with Retry / Open Settings when something is wrong.
+struct AIDJConnectionLine: View {
+    @ObservedObject var viewModel: StudioViewModel
+    let openSettings: () -> Void
+
+    var body: some View {
+        let status = viewModel.aiDJConnection
+        HStack(alignment: .center, spacing: 9) {
+            AIDJStatusLED(color: AIDJStatusLED.color(for: status), lit: AIDJStatusLED.isLit(status), size: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.headline(status, active: false))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(status.isReady ? StudioPalette.ledGreen : Color.white.opacity(0.88))
+                if let detail = Self.detail(status) {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.58))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 6)
+            switch status {
+            case .failed:
+                FlatTextButton(title: "Retry", symbol: "arrow.clockwise", help: "Test the connection again") {
+                    viewModel.checkAIDJConnection(force: true)
+                }
+                FlatTextButton(title: "Settings", symbol: "gearshape", help: "Open Settings ▸ AI DJ", action: openSettings)
+            case .notConfigured:
+                FlatTextButton(title: "Open Settings", symbol: "gearshape", help: "Open Settings ▸ AI DJ", action: openSettings)
+            case .checking, .ready:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.045)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(status.isReady ? StudioPalette.ledGreen.opacity(0.35) : Color.white.opacity(0.06), lineWidth: 0.8)
+        )
+    }
+
+    static func headline(_ status: AIDJConnectionStatus, active: Bool) -> String {
+        if active { return "Playing a set" }
+        switch status {
+        case .ready(let provider, _): return "AI connected · \(provider) · Ready"
+        case .checking: return "Checking the AI connection…"
+        case .failed: return "AI not connected"
+        case .notConfigured: return "No AI key yet"
+        }
+    }
+
+    static func detail(_ status: AIDJConnectionStatus) -> String? {
+        switch status {
+        case .ready(_, let model): return model.isEmpty ? "The AI DJ will plan your set and choose each transition." : "Model: \(model). The AI DJ will plan your set and choose each transition."
+        case .checking: return nil
+        case .failed(let message): return message + " The set can still run on the ranking alone."
+        case .notConfigured: return "Runs on the ranking only. Add an AI key in Settings ▸ AI DJ for smarter sets."
         }
     }
 }
@@ -69,7 +200,6 @@ struct AIDJSheetView: View {
     @State private var eraBias: Double
     @State private var styleBias: Double
     @State private var allowExplicit: Bool
-    @State private var hasProvider = true
 
     static let lengths: [(minutes: Int, label: String)] = [(30, "30 min"), (60, "60 min"), (90, "90 min"), (120, "120 min"), (0, "Endless")]
 
@@ -162,8 +292,9 @@ struct AIDJSheetView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Color.white.opacity(0.78))
 
-            if !hasProvider {
-                providerNote
+            AIDJConnectionLine(viewModel: viewModel) {
+                dismiss()
+                viewModel.showSettings = true
             }
 
             HStack {
@@ -183,23 +314,6 @@ struct AIDJSheetView: View {
             }
         }
         .padding(16)
-        .onAppear { hasProvider = viewModel.aiDJProviderConfigured }
-    }
-
-    private var providerNote: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("Runs on the ranking only. Add an AI key in Settings ▸ AI DJ for smarter sets")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.white.opacity(0.6))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            FlatTextButton(title: "Open Settings", symbol: "gearshape", help: "Open Studio Settings") {
-                dismiss()
-                viewModel.showSettings = true
-            }
-        }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.045)))
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

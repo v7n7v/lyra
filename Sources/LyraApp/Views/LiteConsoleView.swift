@@ -108,6 +108,9 @@ public struct LiteConsoleView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Lyra")
 
+            // AI DJ (M8), the headline feature: a lit keycap right beside the Lyra name, with a status LED.
+            AIDJTopBarButton(viewModel: viewModel, compact: isNarrow)
+
             Text(viewModel.statusMessage)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -139,8 +142,6 @@ public struct LiteConsoleView: View {
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
             .help("Studio Settings (Cmd+,)")
             .tutorialAnchor(.settingsButton)
-
-            AIDJTopBarButton(viewModel: viewModel)
 
             FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
                 TutorialEntry.openPicker(viewModel)

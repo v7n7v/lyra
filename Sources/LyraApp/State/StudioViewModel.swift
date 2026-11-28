@@ -185,6 +185,8 @@ public final class StudioViewModel: ObservableObject {
     // AI DJ (M8). The session is built on first use (StudioViewModel+AIDJ.swift, B5); keys live in the Keychain (B1).
     let aiSecrets = KeychainStore()
     public private(set) lazy var aiDJSession: AIDJSessionController = makeAIDJSession()
+    /// AI DJ connection: a tiny test request runs when a key is saved, the provider changes, and at launch.
+    @Published var aiDJConnection: AIDJConnectionStatus = .notConfigured
     /// Key lock on both decks (StudioViewModel+KeyLock.swift, B6).
     @Published public internal(set) var keyLockEnabled: Bool = false
 

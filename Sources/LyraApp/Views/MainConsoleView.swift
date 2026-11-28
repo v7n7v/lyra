@@ -91,6 +91,9 @@ public struct MainConsoleView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Lyra")
 
+            // AI DJ (M8), the headline feature: a lit keycap right beside the Lyra name, with a status LED.
+            AIDJTopBarButton(viewModel: viewModel, compact: isNarrow)
+
             if let stunt = viewModel.activeStuntLabel {
                 Text(stunt)
                     .font(.system(size: 12, weight: .semibold))
@@ -190,9 +193,6 @@ public struct MainConsoleView: View {
             .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
             .help("Studio Settings (Cmd+,)")
             .tutorialAnchor(.settingsButton)
-
-            // AI DJ (M8): flat, icon-only; its popover hangs off the button, so the layout never changes.
-            AIDJTopBarButton(viewModel: viewModel)
 
             // Learn Lyra: flat, icon-only, so it costs 26 pt and fits at every width.
             FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {

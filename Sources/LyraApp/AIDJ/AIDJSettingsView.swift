@@ -50,6 +50,7 @@ struct AIDJSettingsView: View {
         .onAppear(perform: loadDrafts)
         .onDisappear(perform: commitDrafts)
         .onChange(of: focus) { _, _ in commitDrafts() }
+        .onChange(of: viewModel.settings.aiDJ.provider) { _, _ in viewModel.checkAIDJConnection(force: true) }
     }
 
     // MARK: Provider
@@ -180,7 +181,11 @@ struct AIDJSettingsView: View {
         section("Key", keyNote) {
             SecretRow(store: viewModel.aiSecrets, account: .aiProvider(provider.kind),
                       placeholder: provider.kind.requiresKey ? "Paste your \(provider.kind.displayName) key" : "Key (optional for this server)",
-                      onChange: { test = .idle })
+                      onChange: {
+                          test = .idle
+                          // A saved (or removed) key is checked right away, so the AI DJ keycap shows it.
+                          viewModel.checkAIDJConnection(force: true)
+                      })
                 .id(provider.kind)
         }
     }
@@ -326,6 +331,7 @@ struct AIDJSettingsView: View {
         test = .running
         Task {
             let result = await AIProviderFactory.testConnection(config: config, secrets: secrets)
+            viewModel.recordAIDJConnection(result, config: config)
             switch result {
             case .success(let model): test = .ok(model)
             case .failure(let error): test = .failed(error.userMessage)
