@@ -1778,3 +1778,61 @@ extension AutopilotControllerTests {
         XCTAssertTrue(provider.analyzeCalls.isEmpty, "streaming items are never analyzed offline")
     }
 }
+
+// MARK: - The user's loaded deck has priority over the queue
+
+@MainActor
+final class AutopilotUserPickTests: XCTestCase {
+    private func userItem(_ rig: Rig, _ title: String, firstPhrase: Int = 32) -> QueueItem {
+        let item = QueueItem(source: .local(path: "/music/\(title).wav"), title: title, artist: "Me", durationSeconds: 200)
+        rig.provider.cache[item.trackID] = makeAnalysis(bpm: 127, key: "8A", firstBeat: 0.25, firstPhrase: firstPhrase)
+        return item
+    }
+
+    func testATrackTheUserLoadsOnTheIdleDeckIsMixedIntoBeforeTheQueue() async throws {
+        let rig = Rig()
+        let a = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+        let b = rig.add("Bravo", analysis: makeAnalysis(bpm: 126, key: "9A", firstPhrase: 32))
+        await rig.startAndPlayFirst()
+        XCTAssertEqual(rig.host.decks[.a]?.item?.id, a.id)
+
+        let mine = userItem(rig, "Mine")
+        rig.host.put(mine, on: .b)
+        await rig.step(0.1)
+        XCTAssertEqual(rig.controller.nextItem?.id, mine.id, "the loaded track is next, not the queue's")
+
+        rig.host.decks[.a]?.position = 140
+        let done = await rig.run(timeout: 200) { rig.host.log.contains("scheduler finished") }
+        XCTAssertTrue(done, "a real transition into the user's track (log: \(rig.host.log.suffix(6)))")
+        await rig.step(0.1)
+        XCTAssertFalse(rig.host.log.contains { $0.hasPrefix("load Bravo on B") }, "the queue never overwrote the user's deck")
+        XCTAssertTrue(rig.host.isPlaying(.b))
+        XCTAssertEqual(rig.host.decks[.b]?.item?.id, mine.id)
+        XCTAssertFalse(rig.fakeQueue.played.contains(b.id), "the queue song is still waiting")
+        XCTAssertEqual(rig.controller.nextItem?.id, b.id, "then the queue continues, on the other deck")
+    }
+
+    func testWithNothingPlayingTheUsersLoadedTrackStartsBeforeTheQueue() async {
+        let rig = Rig()
+        let a = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+        let mine = userItem(rig, "Mine")
+        rig.host.put(mine, on: .b)
+        await rig.startAndPlayFirst()
+        XCTAssertTrue(rig.host.isPlaying(.b), "the user's track plays")
+        XCTAssertFalse(rig.host.isPlaying(.a))
+        XCTAssertFalse(rig.host.log.contains { $0.hasPrefix("load Alpha") }, "nothing from the queue was loaded first")
+        await rig.step(0.1)
+        XCTAssertEqual(rig.controller.nextItem?.id, a.id, "the queue follows the user's track")
+    }
+
+    func testAFinishedTrackOnTheIdleDeckIsNotAPick() async {
+        let rig = Rig()
+        _ = rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+        let b = rig.add("Bravo", analysis: makeAnalysis(bpm: 126, key: "9A", firstPhrase: 32))
+        await rig.startAndPlayFirst()
+        let old = userItem(rig, "Old")
+        rig.host.put(old, on: .b, position: 195, duration: 200)
+        await rig.step(0.1)
+        XCTAssertEqual(rig.controller.nextItem?.id, b.id, "a track sitting at its end is not something to play next")
+    }
+}

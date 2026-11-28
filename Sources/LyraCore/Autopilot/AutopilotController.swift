@@ -142,6 +142,11 @@ public final class AutopilotController: ObservableObject {
     private var appliedTrim: [DeckID: Float] = [:]
     private var holdOffUntil: Double = 0
     private var history: [TransitionSignature] = []
+    /// Track IDs the Autopilot has already played or loaded itself, per deck. A loaded track that is not here
+    /// was put there by the user, and it plays before anything from the queue (the user's pick has priority).
+    private var consumedDeckTracks: [DeckID: String] = [:]
+    /// The user's pick on the idle deck, reused while the same track stays loaded (a stable item ID keeps the plan).
+    private var userPickItem: (deck: DeckID, item: QueueItem)?
     private var failedAttempts: [UUID: Int] = [:]
     private var recovering: (text: String, until: Double)?
     private var tail: (deck: DeckID, until: Double)?
@@ -596,6 +601,8 @@ public final class AutopilotController: ObservableObject {
         recovering = nil
         tail = nil
         appliedTrim.removeAll()
+        consumedDeckTracks.removeAll()
+        userPickItem = nil
     }
 
     private func spawn(_ work: @escaping @MainActor (AutopilotController) async -> Void) {
@@ -656,6 +663,8 @@ public final class AutopilotController: ObservableObject {
     private func adopt(_ deck: DeckID, host: AutopilotDeckHost) {
         wasPlaying = true
         let item = host.loadedItem(deck)
+        if let item { consumedDeckTracks[deck] = item.trackID }
+        if userPickItem?.deck == deck { userPickItem = nil }
         if currentDeck != deck || (item != nil && currentItem?.id != item?.id) {
             let changedDeck = currentDeck != deck
             currentDeck = deck
@@ -666,6 +675,22 @@ public final class AutopilotController: ObservableObject {
             }
             if let it = item { markPlayed(it.id) }
         }
+    }
+
+    /// A track the user loaded on `deck` (paused, not one the Autopilot played or loaded, and not finished):
+    /// it plays next, before the queue.
+    private func userPick(on deck: DeckID, host: AutopilotDeckHost) -> QueueItem? {
+        // While the Autopilot is loading a deck itself, what that deck reports is its own load, not a pick.
+        guard !loading, !firstLoading, host.isLoaded(deck), !host.isPlaying(deck), let item = host.loadedItem(deck),
+              item.trackID != consumedDeckTracks[deck] else {
+            if userPickItem?.deck == deck { userPickItem = nil }
+            return nil
+        }
+        let pos = host.position(deck)
+        guard pos.duration <= 0 || pos.current < pos.duration - 10 else { return nil }
+        if let cached = userPickItem, cached.deck == deck, cached.item.trackID == item.trackID { return cached.item }
+        userPickItem = (deck, item)
+        return item
     }
 
     private func syntheticItem(for deck: DeckID, host: AutopilotDeckHost) -> QueueItem {
@@ -697,6 +722,13 @@ public final class AutopilotController: ObservableObject {
         if let p = prep, let l = loaded, l.itemID == p.incomingItem.id, host.isLoaded(l.deck) {
             startPrepared(host, prep: p, loaded: l, now: now)
             return
+        }
+        // A track the user loaded plays before the queue.
+        for deck in DeckID.allCases {
+            if let pick = userPick(on: deck, host: host) {
+                startUserPick(pick, on: deck, host: host, now: now)
+                return
+            }
         }
         guard let next = queueAccess.nextUnplayed() else {
             setNext(nil)
@@ -742,6 +774,24 @@ public final class AutopilotController: ObservableObject {
         recover("outgoing ended before the mix: starting the next track", now: now)
     }
 
+    /// Starts the user's loaded track where it is (nothing was playing).
+    private func startUserPick(_ item: QueueItem, on deck: DeckID, host: AutopilotDeckHost, now: Double) {
+        prep = nil
+        loaded = nil
+        setSummary(nil)
+        host.setRate(deck, 1.0)
+        host.prepareForTransition(outgoing: deck)
+        host.restoreAfterTransition()
+        host.setPlaying(deck, true)
+        consumedDeckTracks[deck] = item.trackID
+        userPickItem = nil
+        markPlayed(item.id)
+        currentDeck = deck
+        currentItem = item
+        wasPlaying = true
+        publish(.playing(secondsToMix: nil), now: now)
+    }
+
     private func loadFirst(_ item: QueueItem, on deck: DeckID, host: AutopilotDeckHost, now: Double) {
         firstLoading = true
         let gen = generation
@@ -778,6 +828,7 @@ public final class AutopilotController: ObservableObject {
             host.prepareForTransition(outgoing: deck)
             host.restoreAfterTransition()
             host.setPlaying(deck, true)
+            me.consumedDeckTracks[deck] = item.trackID
             me.markPlayed(item.id)
             me.currentDeck = deck
             me.currentItem = item
@@ -835,6 +886,13 @@ public final class AutopilotController: ObservableObject {
         let next: QueueItem
         if let shot = oneShot {
             next = shot.incomingItem   // Mix now: the track on the idle deck, not the queue's next
+        } else if let pick = userPick(on: idle, host: host) {
+            // The user loaded the idle deck: mix into that track (already loaded, so no queue load happens).
+            next = pick
+            setNext(pick)
+            if loaded?.itemID != pick.id || loaded?.deck != idle {
+                loaded = LoadedIncoming(itemID: pick.id, deck: idle, startAt: host.position(idle).current)
+            }
         } else {
             guard let queued = queueAccess.nextUnplayed() else {
                 setNext(nil)
@@ -1291,6 +1349,7 @@ public final class AutopilotController: ObservableObject {
             me.loadingItem = nil
             let t = Double(host.engineFrame) / max(1, host.sampleRate)
             if ok {
+                me.consumedDeckTracks[deck] = item.trackID
                 me.loaded = LoadedIncoming(itemID: item.id, deck: deck, startAt: startAt)
                 me.appliedTrim[deck] = nil
                 me.applyTrim(host, deck: deck, analysis: me.currentAnalysis(for: item, on: deck, host: host))

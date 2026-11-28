@@ -52,6 +52,11 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private let youTube = YouTubeAdapter()
     /// The loaded track's ID on `currentService` (non-YouTube; YouTube reports the page's `v=` parameter).
     private var loadedTrackID: String?
+    /// YouTube: the video Lyra loaded, and how far it had played. YouTube Music's own autoplay ("Up next")
+    /// must never start another song on this deck: a DJ deck stops at the end of its track.
+    private var youtubeExpectedVideoID: String?
+    private var youtubeLastTime: Double = 0
+    private var youtubeLastDuration: Double = 0
     /// Bumped by every load / sign-in so late async work (seek, self-test, metadata) can tell it is stale.
     private var loadToken = 0
     /// A non-YouTube navigation is under way: run `pendingAfterLoadScript` and the post-load steps at didFinish.
@@ -353,6 +358,19 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private func pollYouTubeState() {
         let script = """
         (() => {
+          // Hold every song a fraction before its end, so YouTube Music's autoplay never starts the next one
+          // on this deck (installed once per page; the page is a single-page app, so it survives song changes).
+          if (!window.__lyraEndHold) {
+            window.__lyraEndHold = setInterval(() => {
+              const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+              if (!v || v.paused || !isFinite(v.duration) || v.duration < 5) return;
+              if (v.duration - v.currentTime < 0.3) {
+                try { v.pause(); } catch (_) {}
+                const p = document.getElementById('movie_player');
+                if (p && typeof p.pauseVideo === 'function') { try { p.pauseVideo(); } catch (_) {} }
+              }
+            }, 100);
+          }
           const mp = document.getElementById('movie_player');
           const v = document.querySelector('#movie_player video, video.html5-main-video, video')
             || (window.__lyraActiveMedia && window.__lyraActiveMedia());
@@ -406,6 +424,24 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 let artist = (info["artist"] as? String) ?? ""
                 let artworkURL = info["artworkURL"] as? String
                 let videoID = info["videoID"] as? String
+
+                // Backstop for YouTube's autoplay: the page moved on to another song by itself right after the
+                // loaded one ended. Pause it and keep reporting nothing new; the deck stays on its finished song.
+                if let expected = self.youtubeExpectedVideoID, let videoID, !videoID.isEmpty, videoID != expected,
+                   Date() >= self.cuePauseGuardUntil {
+                    let endedJustBefore = self.youtubeLastDuration > 0
+                        && self.youtubeLastTime >= self.youtubeLastDuration - 4
+                    if endedJustBefore {
+                        if !paused { self.webView.evaluateJavaScript(self.youTube.pauseScript, completionHandler: nil) }
+                        return
+                    }
+                    // Not at an end: YouTube swapped in its own ID for the same song (song vs. video); adopt it.
+                    self.youtubeExpectedVideoID = videoID
+                }
+                if videoID == self.youtubeExpectedVideoID {
+                    self.youtubeLastTime = currentTime
+                    if duration > 0 { self.youtubeLastDuration = duration }
+                }
 
                 var reportedPaused = paused
                 var reportedTime = currentTime
@@ -603,6 +639,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             pendingStartSeconds = max(0, startSeconds)
             hasAppliedInitialSeek = false
             cuePauseGuardUntil = autoPlay ? .distantPast : Date().addingTimeInterval(4.5)
+            youtubeExpectedVideoID = Self.isValidVideoID(videoID) ? videoID : nil
+            youtubeLastTime = 0
+            youtubeLastDuration = 0
 
             let target: URL?
             if Self.isValidVideoID(videoID) {
