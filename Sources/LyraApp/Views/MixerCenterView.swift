@@ -532,8 +532,9 @@ public struct MixerCenterView: View {
     }
 
     /// A stunt keycap: "Drop A" / "Echo B" ... The deck letter and the LED carry the target deck's accent colour,
-    /// so the target is clear without looking at the A/B key. While the move runs, the LED and legend show the
-    /// deck it is running on (which can differ from the current target).
+    /// so the target is clear without looking at the A/B key. The legend, colour, accessibility text and help always
+    /// name `target`, the deck a tap will hit. The keycap lights only while the running move is on that deck; a move
+    /// still running on the other deck is shown in the top-bar stunt banner.
     private func performanceButton(
         _ title: String,
         systemImage: String,
@@ -542,9 +543,9 @@ public struct MixerCenterView: View {
         marker: String,
         action: @escaping () -> Void
     ) -> some View {
-        let isActive = activeStunt.contains(marker)
-        let runningDeck: DeckID = activeStunt.hasSuffix("DECK B") ? .b : (activeStunt.hasSuffix("DECK A") ? .a : target)
-        let deck = isActive ? runningDeck : target
+        let runningDeck: DeckID? = activeStunt.hasSuffix("DECK B") ? .b : (activeStunt.hasSuffix("DECK A") ? .a : nil)
+        let isActive = activeStunt.contains(marker) && runningDeck == target
+        let deck = target
         let deckColor = theme.accent(for: deck)
         return Button(action: action) {
             HStack(spacing: 4) {
