@@ -39,6 +39,48 @@ public enum ServicePageScripts {
         }
     }
 
+    // MARK: Crate player-bar hiding (crate web views only)
+
+    /// The crate (Library) web views are for browsing: they never play audio (the LyraAgent deck helpers
+    /// do), so the services' own bottom player bars only cost a laptop screen 60-110 pt of rows. These
+    /// rules are CSS only, scoped, and harmless when a selector stops matching; nothing is removed from
+    /// the DOM and no browse, search, sign-in or consent control is hidden. They are injected only by the
+    /// crate's page scripts (YouTube Music: LibraryDrawerView, Spotify / Apple Music: `libraryScript`),
+    /// never by the deck helpers or the AI DJ's hidden search page. Each block carries `crateHideMarker`
+    /// so tests can tell the crate scripts from the others.
+    public static let crateHideMarker = "lyra-crate-hide-player-bar"
+
+    /// YouTube Music: hide the player bar and the background plate behind it, and zero the bar-height
+    /// variable the layout uses to reserve bottom space (list padding, side-nav height).
+    public static let youtubeMusicCrateHidePlayerBarCSS = """
+        /* \(crateHideMarker) */
+        ytmusic-player-bar,
+        ytmusic-app-layout > [slot="player-bar"],
+        #player-bar-background {
+          display: none !important;
+        }
+        html, ytmusic-app, ytmusic-app-layout, #layout {
+          --ytmusic-player-bar-height: 0px !important;
+        }
+        """
+
+    /// Spotify: hide the now-playing bar. The page grid's bottom row is `auto`, so it collapses with it.
+    public static let spotifyCrateHidePlayerBarCSS = """
+        /* \(crateHideMarker) */
+        [data-testid="now-playing-bar"],
+        .Root__now-playing-bar {
+          display: none !important;
+        }
+        """
+
+    /// Apple Music: hide the player chrome (artwork, transport controls, scrubber).
+    public static let appleMusicCrateHidePlayerBarCSS = """
+        /* \(crateHideMarker) */
+        amp-chrome-player {
+          display: none !important;
+        }
+        """
+
     private static func assemble(config: String) -> String {
         "(() => {\n  'use strict';\n  if (window.__lyraLibraryInstalled) return;\n  window.__lyraLibraryInstalled = true;\n"
             + config + sharedBody + "\n})();\n"
@@ -55,6 +97,7 @@ public enum ServicePageScripts {
       const HOST = 'music.apple.com';
       const ID_RE = /[?&]i=(\d{1,12}|i\.[A-Za-z0-9]{6,40})(?![A-Za-z0-9.])|\/song\/(?:[^\/?#]+\/)?(\d{1,12})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '.songs-list-row, [data-testid="track-list-item"]';
+      const CRATE_HIDE_CSS = `\#(appleMusicCrateHidePlayerBarCSS)`;
 
       function rowID(row) {
         const links = row.querySelectorAll('a[href]');
@@ -129,6 +172,7 @@ public enum ServicePageScripts {
       const HOST = 'open.spotify.com';
       const ID_RE = /\/track\/([A-Za-z0-9]{22})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '[data-testid="tracklist-row"]';
+      const CRATE_HIDE_CSS = `\#(spotifyCrateHidePlayerBarCSS)`;
 
       function rowID(row) {
         const links = row.querySelectorAll('a[href*="/track/"]');
@@ -221,7 +265,7 @@ public enum ServicePageScripts {
         .lyra-svc-btn:hover { transform: scale(1.06); }
         .lyra-svc-a { border-color: rgba(122, 184, 250, 0.55); background: rgba(122, 184, 250, 0.26); }
         .lyra-svc-b { border-color: rgba(235, 184, 122, 0.55); background: rgba(235, 184, 122, 0.26); }
-      `;
+      ` + '\n' + CRATE_HIDE_CSS;
       (document.head || document.documentElement).appendChild(style);
 
       // ---- row actions ------------------------------------------------------------
