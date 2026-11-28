@@ -1,0 +1,105 @@
+# Lyra on Windows: handoff and port plan
+
+Status: plan, 2026-11-28. Written on the Mac for the Claude session that continues the work on Windows. **Read this first**: that session has none of the Mac conversation, so everything it needs is here or linked.
+
+## 1. Where things stand
+
+- **Lyra** is a macOS DJ app in Swift 6 (SwiftPM). There are two decks (local files and streaming decks that play YouTube Music through a hidden helper app), a mixer, effects, Autopilot (automatic beat-matched transitions), the **AI DJ** (picks and mixes songs with any AI provider key), casting, recording, Learn Lyra (a guided tour with recorded narration) and Lite/Advanced modes.
+- **Owner:** the repository owner (GitHub `v7n7v`), a data-science student who is bullish on AI. They test by ear and eye and decide the product direction. The AI DJ and Autopilot matter most to them.
+- **The Mac console overhaul is being built right now**, on side branches (`overhaul/*`) by a builder swarm. It covers:
+  - the AI DJ / Autopilot merge;
+  - a clean mixer, deck and header;
+  - the hardware feel;
+  - new waveforms;
+  - a new crate.
+
+  The plans are the spec for the Windows UI too:
+  - [ai-dj-merge-clean-console-plan.md](ai-dj-merge-clean-console-plan.md)
+  - [waveforms-plan.md](waveforms-plan.md)
+  - [crate-plan.md](crate-plan.md)
+  - the concept images in [../mockups](../mockups/)
+- **Build the Windows UI straight to the new design.** Do not copy today's Mac UI.
+
+### Owner's design rules (apply on Windows too)
+
+- **Hardware keycaps on the deck and mixer:**
+  - visible key walls;
+  - a top-left chamfer;
+  - latched keys sit lower;
+  - embossed legends;
+  - Mixxx-style fader caps with slot ticks.
+- **Flat, simple controls everywhere else.**
+- **Light comes only from LEDs and stays inside them:** no glow, no bloom, no halo, no lit key faces.
+- **Waveforms:** RGB frequency colours by default (bass red, mids green, highs blue, white for full-range hits). Simple deck colours and 3-band are options in Settings.
+- **While browsing the crate,** the decks fold into one line and the waveforms stay on top.
+- **Performance:** smooth at the display's refresh rate, with no per-frame CPU redraw (GPU composition, cached bitmaps).
+
+## 2. Getting the project onto Windows (byte for byte)
+
+1. Install Git for Windows. Then:
+   ```bash
+   git clone https://github.com/v7n7v/lyra.git
+   ```
+2. The repository has a `.gitattributes` with `* -text`, so Git never converts line endings. Every file is checked out exactly as on the Mac.
+3. **Check it:**
+   - `git status` must be clean;
+   - `git rev-parse HEAD` must match the Mac (`git log -1` on both);
+   - a clean status at the same commit means every tracked file is byte-identical.
+4. **Not in Git, on purpose:**
+   - **The AI key:** it is in the Mac Keychain; the owner enters it again in the Windows app (store it in Windows Credential Manager).
+   - **SSH to the owner's VPS:** the narration voices run in a Supertonic TTS container there, used by `Scripts/generate_narration.sh`. Make a new key on Windows (`ssh-keygen -t ed25519`) and ask the owner to add it; never copy the Mac's private key. The ssh host alias the script expects is `hostinger`. Ask the owner for the host details; they are not in the repository.
+   - **A few local documents** (an external audit and roadmap notes) were deliberately not committed, because the repository is public.
+   - **Build output** (`.build/`, `Lyra.app`).
+5. **Pull often:** the Mac side keeps landing the overhaul on `main`.
+
+## 3. What can be shared, what must be rebuilt
+
+Lines are approximate, at `6ac0b03`.
+
+| Module | Size | Mac-only dependencies | On Windows |
+|---|---|---|---|
+| **LyraCore** (AI DJ, Autopilot brain, queue, harmonic rules, genres, ranking, tutorial engine, models, cue store, IPC) | 18k | Almost none: `Combine` in 3 files (`AutopilotController`, `QueueModel`, `AIDJSessionController`), `Darwin` in 2 (`ProcessTree`, `UnixSocketIPC`), `CoreGraphics` in 1 (`TutorialLayout`) | **Share it.** Compile with Swift for Windows after small shims: replace the Combine publishers with a tiny observer type (or `Observation`), put `ProcessTree`/`UnixSocketIPC` behind `#if os(macOS)` with Windows versions (`CreateToolhelp32Snapshot`; named pipes or AF_UNIX), and use plain structs instead of CGRect in `TutorialLayout`. The Mac must behave identically after each change. |
+| **LyraDSP** (audio engine, decks, isolator EQ, effects, analysis, beat tracking, loudness, recording, Google Cast) | 11k | `AVFoundation`, `AudioToolbox`, `CoreAudio`, `Accelerate` (vDSP), `Network`, `Security` | **Split it:** the DSP maths (biquads, isolator, effects, beat and key analysis, loudness) is portable once vDSP calls go through a small vector-maths shim. The engine and IO are rewritten: **WASAPI** for output (low-latency shared mode, exclusive optional), **Media Foundation** for decoding (MP3, AAC/M4A, FLAC, WAV, AIFF), the render thread under MMCSS "Pro Audio". The Google Cast client is portable over Foundation sockets. |
+| **LyraAgent** (the hidden YouTube Music player per streaming deck; its audio is captured and fed into the deck) | 2k | `AppKit`, `WebKit` | **Rewrite:** a small helper process per deck hosting **WebView2**, the same page scripts (`Sources/LyraCore/Streaming/ServicePageScripts.swift` and the YouTube script in the library drawer), and **per-process loopback capture** (`ActivateAudioInterfaceAsync` with `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS`, Windows 10 2004+) to tap that helper's audio into the deck. Keep the same IPC messages. |
+| **LyraApp** (the whole UI and the view model) | 22k | `SwiftUI`, `AppKit`, `QuartzCore`, `WebKit`, `CoreMIDI` | **Rebuild** the UI natively, to the new design. The view model logic (`StudioViewModel` and its extensions) is the behaviour reference; the parts that are pure logic should move into LyraCore (on the Mac side too) so both apps share them. |
+
+The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraAgent. Split out a **LyraCoreTests** target that runs on both systems: it is the guarantee that the AI DJ and Autopilot decide identically on Mac and Windows.
+
+## 4. The stack (the owner decides this first)
+
+**Recommended: a shared Swift core with a native Windows shell.**
+- LyraCore stays one codebase for both apps (same decisions, same tests).
+- The Windows app is Swift too: UI in **WinUI 3** through `swift-winrt` (the approach The Browser Company used to ship Arc on Windows), with WASAPI and Media Foundation for audio, and WebView2 for the helper.
+- The deck and mixer controls are custom-drawn with Win2D or Direct2D composition, to get the keycaps, fader caps and waveforms at full refresh rate.
+- **Risk:** Swift on Windows tooling (WinUI bindings, debugging) is younger than C#.
+
+**Alternative: a C# / WinUI 3 app.**
+- It has the most mature Windows tooling (NAudio or WASAPI directly, WebView2, Win2D), and Claude is strong in C#.
+- The cost is that LyraCore is ported to C# and the two apps drift apart over time. Behaviour parity then needs shared JSON test fixtures that both test suites run.
+
+Whichever is chosen, put it in `docs/plans/windows-port-plan.md` §6 as a decision with the date.
+
+## 5. Phases
+
+| Phase | Work | Done when |
+|---|---|---|
+| **P0 Toolchain and core** | Install the Swift for Windows toolchain (or .NET 9 + Windows App SDK for the C# route) and Visual Studio Build Tools. Make LyraCore compile on Windows with the shims above. Add a `#if os(Windows)` section in `Package.swift` with only the Windows targets, so the Mac build is unchanged. Split out LyraCoreTests. | LyraCore builds and LyraCoreTests pass on Windows; the Mac build and all 1,132 tests still pass |
+| **P1 Audio engine** | WASAPI output; Media Foundation decoding to 48 kHz stereo float; two decks; the mixer and isolator EQ; effects; tempo/key lock; meters; recording to WAV. Port the DSP maths with a vector shim. | Two local files mix with a crossfade, EQ and effects, glitch-free at a 10 ms buffer |
+| **P2 Streaming helper** | A WebView2 helper per deck; the page scripts; loopback capture of the helper process into the deck; the same IPC and recovery rules as LyraAgent. | A YouTube Music song plays on a deck and transitions via Autopilot |
+| **P3 UI to the new design** | The console from the overhaul plans and concept images: header, decks, mixer, hardware keycaps and faders, waveforms (RGB, tiles composited on the GPU), crate (one search, fit lights, mini waveforms, Up next, decks fold while browsing), AI DJ setup and live strip, Lite and Advanced. | It matches the concept images; smooth at the display rate |
+| **P4 Platform services** | Secrets in Credential Manager; settings and caches in `%APPDATA%\Lyra`; MIDI with Windows MIDI Services; Google Cast; drag and drop of files; Learn Lyra (reuses the narration files in `Assets/Narration`). | Feature parity with the Mac list in §1 |
+| **P5 Packaging** | An MSIX package or installer, code signing, an auto-update plan, a release zip alongside the Mac one. | An installable build on GitHub Releases |
+
+## 6. Decisions log
+
+| Date | Decision |
+|---|---|
+| 2026-11-28 | Same repository for both apps; files byte-identical through `.gitattributes`. |
+| – | Windows stack: *to be decided by the owner (§4)*. |
+
+## 7. Working rules for the Windows session
+
+- **Work on branches named `windows/*`** and open pull requests; the Mac session is changing `main` at the same time. Keep Windows code in new folders (for example `Windows/` and `Sources/LyraWin*`), and touch shared files only for the core shims, keeping the Mac behaviour identical.
+- **Before changing anything in `Sources/LyraCore`,** run the Mac-equivalent tests that exist on Windows (LyraCoreTests), and say in the pull request what the Mac side must verify.
+- **Privacy:** never commit keys, tokens or the owner's personal details; the repository is public.
+- **Commit and push** only when the owner asks.
