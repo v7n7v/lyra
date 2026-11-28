@@ -292,34 +292,28 @@ extension StudioViewModel {
     /// The same search inside one sidebar source: the library, history (newest first), a crate (its own order),
     /// Up next, the AI DJ's picks, a watched folder. A streaming source has no local songs (its site is shown).
     public func searchTracks(_ query: TrackSearchQuery, in source: CrateSource) -> [TrackSearchResult] {
+        crateListJob(query: query, source: source).results()
+    }
+
+    /// Everything one build of a song list needs, copied as values (the index is copy-on-write), so the search and
+    /// the row build can run off the main actor (`CrateListJob.rows()`).
+    public func crateListJob(query: TrackSearchQuery, source: CrateSource, now: Date = Date()) -> CrateListJob {
         let library = trackLibrary
-        let index = library.index
-        let reference = mixFitReference(for: query.filters.fitsDeck)
-        let ids: [String]?
+        var job = CrateListJob(index: library.index, source: source, query: query,
+                               reference: mixFitReference(for: query.filters.fitsDeck), context: crateTableContext(now: now))
         switch source {
-        case .searchEverything:
-            ids = nil
-        case .library:
-            ids = index.records.filter { $0.origin == .library && !library.referencedOnlyIDs.contains($0.id) }.map(\.id)
-        case .history:
-            ids = index.records.filter { $0.lastPlayedAt != nil }
-                .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }.map(\.id)
+        case .library, .folder:
+            job.referencedOnly = library.referencedOnlyIDs
         case .upNext:
-            ids = queue.upcoming.map(\.trackID)
+            job.upcomingIDs = queue.upcoming.map(\.trackID)
         case .aiDJPicks:
-            ids = queue.upcoming.filter { queue.isAutoAdded($0.id) }.map(\.trackID)
+            job.autoAddedIDs = queue.upcoming.filter { queue.isAutoAdded($0.id) }.map(\.trackID)
         case .crate(let id):
-            ids = library.crates.crate(withID: id)?.tracks.map { $0.source.trackID } ?? []
-        case .folder(let path):
-            let prefix = path.hasSuffix("/") ? path : path + "/"
-            ids = index.records.filter { record in
-                if case .local(let p) = record.source { return p.hasPrefix(prefix) && !library.referencedOnlyIDs.contains(record.id) }
-                return false
-            }.map(\.id)
-        case .streaming:
-            return []
+            job.crateTrackIDs = library.crates.crate(withID: id)?.tracks.map { $0.source.trackID } ?? []
+        case .searchEverything, .history, .streaming:
+            break
         }
-        return index.search(query, reference: reference, within: ids)
+        return job
     }
 
     /// Streaming results for the one search (U5 calls it; the caller debounces and cancels stale calls). Goes
@@ -485,5 +479,45 @@ extension StudioViewModel {
         let crate = trackLibrary.crates.create(name: name)
         if !tracks.isEmpty { addToCrate(tracks, crate: crate.id) }
         return crate
+    }
+}
+
+// MARK: - Song table support (U6)
+
+extension StudioViewModel {
+    /// The deck a double-click or Return on a song table row loads: the deck that is not playing, never the live one
+    /// (`SongTableDeckChoice`).
+    public func crateDeckToLoad() -> DeckID {
+        let (gainA, gainB) = CrossfaderMath.gains(position: masterParams.crossfader, curve: masterParams.crossfaderCurve)
+        let a = deckState(.a), b = deckState(.b)
+        return SongTableDeckChoice.deckToLoad(
+            playingA: a.isPlaying, playingB: b.isPlaying, loadedA: a.track != nil, loadedB: b.track != nil,
+            gainA: Double(gainA * a.params.channelFader), gainB: Double(gainB * b.params.channelFader)
+        )
+    }
+
+    /// Which songs are on the decks and which were already played from the queue (the table's ON A / ON B tags,
+    /// deck edges and dimmed rows).
+    public func crateTableContext(now: Date = Date()) -> SongTableContext {
+        var loaded: [DeckID: String] = [:]
+        for deck in DeckID.allCases {
+            if let id = deckState(deck).track?.id, !id.isEmpty { loaded[deck] = id }
+        }
+        var played = Set<String>()
+        for item in queue.items where queue.isPlayed(item.id) { played.insert(item.trackID) }
+        return SongTableContext(loadedDecks: loaded, playedTrackIDs: played, now: now)
+    }
+
+    /// What changes the table's rows besides the index: the songs on the decks, what was played, and the playing
+    /// song's tempo, key and energy. `CrateListRefreshPolicy` rebuilds at once for the first three and waits for the
+    /// tempo to settle for the last.
+    public func crateListSignature() -> CrateListSignature {
+        var hasher = Hasher()
+        for deck in DeckID.allCases {
+            hasher.combine(deckState(deck).track?.id)
+        }
+        hasher.combine(queue.items.reduce(0) { $0 + (queue.isPlayed($1.id) ? 1 : 0) })
+        hasher.combine(history.first?.id)
+        return CrateListSignature(structure: hasher.finalize(), reference: mixFitReference(for: nil))
     }
 }
