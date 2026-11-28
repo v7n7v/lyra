@@ -1257,14 +1257,42 @@ public struct LibraryDrawerView: View {
                         Spacer()
                         Text(entry.playedAt, style: .time)
                             .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        rowActions(onLoad: { reload(entry, to: $0) })
+                        rowActions(onQueue: queueAction(for: entry), onLoad: { reload(entry, to: $0) })
                     }
                     .listRowBackground(Color.white.opacity(0.03))
+                    .contextMenu {
+                        if let queue = queueAction(for: entry) { Button("Add to Queue", action: queue) }
+                        Button("Load on Deck A") { reload(entry, to: .a) }
+                        Button("Load on Deck B") { reload(entry, to: .b) }
+                    }
                 }
                 .scrollContentBackground(.hidden)
             }
         }
         .tutorialAnchor(.historyList)
+    }
+
+    /// Adds a song you played before to the end of the queue (nil when the entry has nothing to play).
+    private func queueAction(for entry: MixHistoryEntry) -> (() -> Void)? {
+        let track = entry.track
+        let source: QueueSource
+        switch track.source {
+        case .youtubeMusic(let videoID, _):
+            guard !videoID.isEmpty else { return nil }
+            source = .youtube(videoID: videoID)
+        case .localFile(let path):
+            source = .local(path: path)
+        case .stream(let service, let trackID, _):
+            source = .streaming(service, trackID: trackID)
+        case .empty:
+            return nil
+        }
+        return {
+            let item = QueueItem(source: source, title: track.title.isEmpty ? "Unknown Track" : track.title,
+                                 artist: track.artist, durationSeconds: track.duration > 0 ? track.duration : nil,
+                                 artworkURL: track.artworkURL)
+            QueueIntake.add([item], from: "History", to: viewModel)
+        }
     }
 
     private func reload(_ entry: MixHistoryEntry, to deck: DeckID) {
