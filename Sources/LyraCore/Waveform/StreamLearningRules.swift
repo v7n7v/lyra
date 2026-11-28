@@ -8,6 +8,10 @@ public enum StreamLearningRules {
     public static let staleGapSeconds: Double = 0.75
     /// Playback rates further than this from 1 would put the columns at the wrong song time: nothing is learned.
     public static let maximumRateError: Double = 0.03
+    /// True when `rate` is close enough to 1 to learn at (a hair of slack: 1.03 - 1 is 0.030000000000000027 in floating point).
+    public static func rateIsLearnable(_ rate: Double) -> Bool {
+        rate.isFinite && abs(rate - 1) <= maximumRateError + 1e-9
+    }
     /// Seconds between publishing the learning waveform to the deck state (the lane redraws on each).
     public static let publishIntervalSeconds: Double = 2.5
     /// The page's last playhead report is moved forward by its age up to this long; after that it is not trusted.
@@ -21,6 +25,25 @@ public enum StreamLearningRules {
         public var keepNewest: Int
         /// Song time of the first kept column.
         public var startSeconds: Double
+        /// How many song columns the kept columns cover. Equal to `keepNewest` at rate 1; at another rate each tap
+        /// column covers `rate` song columns, so the batch is stretched (or squeezed) to this length with
+        /// `StreamLearningRules.resample` and consecutive batches meet exactly.
+        public var spanColumns: Int
+
+        public init(keepNewest: Int, startSeconds: Double, spanColumns: Int? = nil) {
+            self.keepNewest = keepNewest
+            self.startSeconds = startSeconds
+            self.spanColumns = spanColumns ?? keepNewest
+        }
+    }
+
+    /// `columns` stretched or squeezed (nearest column) to exactly `count` columns, so a batch measured at a playback
+    /// rate other than 1 fills its stretch of the song with no silent column in between.
+    public static func resample(_ columns: [WaveformColumn], to count: Int) -> [WaveformColumn] {
+        guard count > 0, !columns.isEmpty else { return [] }
+        if count == columns.count { return columns }
+        let n = columns.count
+        return (0..<count).map { columns[min(n - 1, $0 * n / count)] }
     }
 
     /// Decides what to do with `pending` columns drained `secondsSinceLastDrain` after the previous drain
@@ -29,7 +52,7 @@ public enum StreamLearningRules {
     public static func place(pending: Int, secondsSinceLastDrain: Double?, playhead: Double, rate: Double) -> Placement? {
         guard pending > 0, playhead.isFinite, playhead >= 0, rate.isFinite else { return nil }
         guard let gap = secondsSinceLastDrain, gap.isFinite, gap >= 0, gap <= staleGapSeconds else { return nil }
-        guard abs(rate - 1) <= maximumRateError else { return nil }
+        guard rateIsLearnable(rate) else { return nil }
         let keep = min(pending, Int(gap * WaveformData.columnsPerSecond) + 4)
         guard keep > 0 else { return nil }
         return Placement(keepNewest: keep, startSeconds: max(0, playhead - Double(keep) / WaveformData.columnsPerSecond))
@@ -42,11 +65,14 @@ public enum StreamLearningRules {
 
     /// Lays drained batches end to end. The capture worker makes columns on its own clock, so a batch's length does
     /// not follow how far the playhead moved; placing each batch against the playhead would overlap or leave holes.
-    /// The cursor is the song column the next drained column belongs to: it anchors to the playhead on the first
-    /// batch after a begin, a pause, a stale gap or a jump, and otherwise just follows the columns.
+    /// The cursor is a position in song columns (fractional): the song column the next drained column belongs to.
+    /// It anchors to the playhead on the first batch after a begin, a pause, a stale gap or a jump, and otherwise
+    /// moves forward by what the batch covers of the song: each tap column is 1/150 s of audio that was played at
+    /// `rate`, so it covers `rate` song columns. A steady rate never drifts against the playhead; only a real jump
+    /// re-anchors.
     public struct ColumnCursor: Equatable, Sendable {
-        /// Song column index of the next column to place (nil: anchor to the playhead on the next batch).
-        public private(set) var next: Int?
+        /// Song column position (fractional) of the next column to place (nil: anchor to the playhead on the next batch).
+        public private(set) var next: Double?
 
         public init() {}
 
@@ -55,7 +81,7 @@ public enum StreamLearningRules {
 
         /// Decides where `pending` freshly drained columns go. Returns nil when the batch must be dropped.
         public mutating func place(pending: Int, secondsSinceLastDrain: Double?, playhead: Double, rate: Double) -> Placement? {
-            guard rate.isFinite, abs(rate - 1) <= StreamLearningRules.maximumRateError else { next = nil; return nil }
+            guard rate.isFinite, StreamLearningRules.rateIsLearnable(rate) else { next = nil; return nil }
             guard let gap = secondsSinceLastDrain, gap.isFinite, gap >= 0, gap <= StreamLearningRules.staleGapSeconds else {
                 next = nil
                 return nil
@@ -64,18 +90,23 @@ public enum StreamLearningRules {
             let columnsPerSecond = WaveformData.columnsPerSecond
             let playheadColumn = playhead * columnsPerSecond
             if let cursor = next {
-                if abs(Double(cursor + pending) - playheadColumn) > Double(StreamLearningRules.reanchorToleranceColumns) {
+                let end = cursor + Double(pending) * rate
+                if abs(end - playheadColumn) > Double(StreamLearningRules.reanchorToleranceColumns) {
                     next = nil
                     return nil
                 }
-                next = cursor + pending
-                return Placement(keepNewest: pending, startSeconds: Double(cursor) / columnsPerSecond)
+                next = end
+                // Whole columns, so one batch ends exactly where the next begins (never a silent column between).
+                let first = cursor.rounded(), last = end.rounded()
+                return Placement(keepNewest: pending, startSeconds: first / columnsPerSecond, spanColumns: Int(last - first))
             }
             let keep = min(pending, Int(gap * columnsPerSecond) + 4)
             guard keep > 0 else { return nil }
-            let start = max(0, Int(playheadColumn.rounded()) - keep)
-            next = start + keep
-            return Placement(keepNewest: keep, startSeconds: Double(start) / columnsPerSecond)
+            let span = max(1, Int((Double(keep) * rate).rounded()))
+            let end = playheadColumn.rounded()
+            let start = max(0, end - Double(span))
+            next = start + Double(span)
+            return Placement(keepNewest: keep, startSeconds: start / columnsPerSecond, spanColumns: span)
         }
     }
 

@@ -123,6 +123,7 @@ extension StudioViewModel {
     private func finishPreloadingLearnedWaveform(_ waveform: WaveformData?, deck: DeckID, trackID: String, generation: Int) {
         guard waveforms.generation[deck] == generation, deckState(deck).track?.id == trackID else { return }
         waveforms.preloadFinished[deck] = trackID
+        waveforms.preloadTasks[deck] = nil
         guard let waveform else { return }
         waveforms.preloaded[deck] = (trackID, waveform)
         // Once learning has started it owns `waveform`; before that, show the stored one from the first frame.
@@ -187,7 +188,8 @@ extension StudioViewModel {
             rate: telemetry.playbackRate(for: deck))
         waveforms.columnCursors[deck] = cursor
         guard !columns.isEmpty, let placement else { return }
-        learner.record(columns: Array(columns.suffix(placement.keepNewest)), startingAt: placement.startSeconds)
+        let kept = StreamLearningRules.resample(Array(columns.suffix(placement.keepNewest)), to: placement.spanColumns)
+        learner.record(columns: kept, startingAt: placement.startSeconds)
 
         if StreamLearningRules.publishIsDue(secondsSinceLastPublish: waveforms.lastPublishedAt[deck].map { now.timeIntervalSince($0) }) {
             waveforms.lastPublishedAt[deck] = now
@@ -246,6 +248,8 @@ extension StudioViewModel {
     /// waveform goes to the learned store, a 360-slice summary to the library file (which keeps
     /// `TrackMemory.hasLearnedWaveform` true and the old overview working).
     func persistLearnedWaveformIfNeeded(for deck: DeckID) {
+        // At quit, a full-resolution write queued a moment ago (on a pause) must also be on disk before returning.
+        if agentRecovery.isShuttingDown { waveforms.storeQueue.sync {} }
         let learner = waveforms.learner(for: deck)
         guard learner.hasNewColumns, let trackID = learner.activeTrackID, !trackID.isEmpty,
               !deckState(deck).isLocalMode, let waveform = learner.current else { return }
