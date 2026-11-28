@@ -52,7 +52,11 @@ struct CrateSearchField: View {
             .strokeBorder(focused ? Color.white.opacity(0.24) : Color.clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
-        .onChange(of: focused) { _, now in if now { onFocus?() } }
+        .onChange(of: focused) { _, now in
+            if now { onFocus?() }
+            if isActive { CrateSearchFocus.isFocused = now }
+        }
+        .onDisappear { if isActive, focused { CrateSearchFocus.isFocused = false } }
         .onChange(of: focusRequest) { _, wanted in takeFocus(wanted) }
         .onAppear { takeFocus(focusRequest) }
     }
@@ -62,6 +66,12 @@ struct CrateSearchField: View {
         focused = true
         focusRequest = false
     }
+}
+
+/// Whether the open crate's search field has the keyboard (Esc clears a non-empty search instead of collapsing the crate).
+@MainActor
+enum CrateSearchFocus {
+    static var isFocused = false
 }
 
 // MARK: - Header
@@ -273,7 +283,7 @@ struct CrateSearchHeader: View {
             }
             .disabled(layout.isForcedFull)
             FlatIconButton(symbol: "chevron.down", help: "Collapse the crate (Esc)") {
-                withAnimation(.easeInOut(duration: 0.22)) { viewModel.collapseCrate() }
+                withoutCrateAnimation { viewModel.collapseCrate() }
             }
         }
     }

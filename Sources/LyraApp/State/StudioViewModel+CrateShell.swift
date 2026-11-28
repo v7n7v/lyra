@@ -13,6 +13,16 @@ import LyraDSP
 // the menu commands and the lessons write them directly, so they keep working. The state the console SHOWS is
 // `CrateBrowseRules.effectiveState` (Browse becomes Full on a short window); the request itself is never rewritten.
 
+/// Runs `body` with animations off. Every crate height change and the Up next fold / unfold go through this: the
+/// song table (an NSTableView) and the stage below must never be laid out frame by frame; motion lives only in the
+/// opacity / scale transitions of the swapped regions (render-server layer properties).
+@MainActor
+func withoutCrateAnimation(_ body: () -> Void) {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction, body)
+}
+
 /// Crate shell state (U5 adds members here, never in StudioViewModel.swift).
 @MainActor
 public final class CrateShellModel: ObservableObject {
@@ -43,6 +53,40 @@ public final class CrateShellModel: ObservableObject {
     public init() {}
 
     private var cachedFitInputs: AnyPublisher<Void, Never>?
+    private var cachedTabChanges: AnyPublisher<LibraryTab, Never>?
+    private var cachedSettingsChanges: AnyPublisher<Void, Never>?
+    private var cachedThemeChanges: AnyPublisher<Void, Never>?
+    private var cachedQueueChanges: AnyPublisher<Void, Never>?
+
+    /// Shared change publishers for views that re-read on a change (`onReceive` in a view body must not build a new
+    /// publisher on every redraw; the console redraws at the deck publish rate). Each drops the replayed first value.
+    func tabChanges(for viewModel: StudioViewModel) -> AnyPublisher<LibraryTab, Never> {
+        if let cachedTabChanges { return cachedTabChanges }
+        let shared = viewModel.$selectedLibraryTab.dropFirst().share().eraseToAnyPublisher()
+        cachedTabChanges = shared
+        return shared
+    }
+
+    func settingsChanges(for viewModel: StudioViewModel) -> AnyPublisher<Void, Never> {
+        if let cachedSettingsChanges { return cachedSettingsChanges }
+        let shared = viewModel.$settings.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
+        cachedSettingsChanges = shared
+        return shared
+    }
+
+    func themeChanges(for viewModel: StudioViewModel) -> AnyPublisher<Void, Never> {
+        if let cachedThemeChanges { return cachedThemeChanges }
+        let shared = viewModel.$colorTheme.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
+        cachedThemeChanges = shared
+        return shared
+    }
+
+    func queueChanges(for viewModel: StudioViewModel) -> AnyPublisher<Void, Never> {
+        if let cachedQueueChanges { return cachedQueueChanges }
+        let shared = viewModel.queue.$items.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
+        cachedQueueChanges = shared
+        return shared
+    }
 
     /// The shared "fit inputs changed" publisher (see `StudioViewModel.crateFitInputs`).
     func fitInputs(for viewModel: StudioViewModel) -> AnyPublisher<Void, Never> {
@@ -139,10 +183,8 @@ extension StudioViewModel {
     /// Opens or changes the crate's height with no animation (a switch between Browse and Full must not resize the
     /// table frame by frame).
     func setCrateHeight(_ state: CrateBrowseState) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
         if state == .full { crateShell.fullRequestedFromShell = true }
-        withTransaction(transaction) { crateBrowseState = state }
+        withoutCrateAnimation { crateBrowseState = state }
     }
 
     /// The deck a song loaded from the crate lands on: the one that is not playing (never the live deck), the empty
@@ -163,6 +205,10 @@ extension StudioViewModel {
     /// tempo and key, the library index. Views refresh their rows from it, never from the decks' 30 Hz publishers.
     /// One shared publisher (`onReceive` in a view body must not get a new one on every redraw).
     var crateFitInputs: AnyPublisher<Void, Never> { crateShell.fitInputs(for: self) }
+    var crateTabChanges: AnyPublisher<LibraryTab, Never> { crateShell.tabChanges(for: self) }
+    var crateSettingsChanges: AnyPublisher<Void, Never> { crateShell.settingsChanges(for: self) }
+    var crateThemeChanges: AnyPublisher<Void, Never> { crateShell.themeChanges(for: self) }
+    var crateQueueChanges: AnyPublisher<Void, Never> { crateShell.queueChanges(for: self) }
 
     /// Builds the fit-inputs publisher (`CrateShellModel` keeps the one shared instance).
     func makeCrateFitInputs() -> AnyPublisher<Void, Never> {

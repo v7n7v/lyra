@@ -95,11 +95,11 @@ struct CrateCollapsedStrip: View {
         .tutorialAnchor(.crateCollapsedStrip)
         .onReceive(viewModel.crateFitInputs) { _ in fitTick &+= 1 }
         .onReceive(viewModel.$localLibraryFiles.map(\.count).removeDuplicates()) { libraryCount = $0 }
-        .onReceive(queue.$items.dropFirst()) { _ in fitTick &+= 1 }
+        .onReceive(viewModel.crateQueueChanges) { _ in fitTick &+= 1 }
     }
 
     private func open(_ source: CrateSource?) {
-        withAnimation(.easeInOut(duration: 0.22)) {
+        withoutCrateAnimation {
             if let source { viewModel.selectCrateSource(source) } else { viewModel.crateBrowseState = .browse }
         }
     }
@@ -385,7 +385,7 @@ private struct SidebarRow: View {
                     .frame(width: 6, height: 6)
                 Text(row.title)
                     .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? CrateStyle.primaryText : CrateStyle.secondaryText.opacity(1.15))
+                    .foregroundStyle(isSelected ? CrateStyle.primaryText : CrateStyle.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)

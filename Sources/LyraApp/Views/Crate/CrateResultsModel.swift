@@ -144,10 +144,14 @@ final class CrateResultsModel: ObservableObject {
             if record.origin == .library, !referenced.contains(record.id) { libraryCount += 1 }
             if record.lastPlayedAt != nil { historyCount += 1 }
         }
-        // Folders change only when files are added: the file count is a cheap key.
+        // Folders change only when files are added or removed: the key is a hash of the paths (a count would miss
+        // removing one file and adding another).
         let paths = viewModel.localLibraryFiles.map(\.path)
-        if paths.count != folderKey {
-            folderKey = paths.count
+        var hasher = Hasher()
+        for path in paths { hasher.combine(path) }
+        let pathsKey = hasher.finalize()
+        if pathsKey != folderKey {
+            folderKey = pathsKey
             let found = CrateFolderGrouping.folders(paths: paths)
             folders = found.map(\.path)
             folderCounts = Dictionary(uniqueKeysWithValues: found.map { ($0.path, $0.count) })
@@ -194,7 +198,12 @@ final class CrateResultsModel: ObservableObject {
             try? await Task.sleep(for: CrateSearchRules.streamingDebounce)
             guard !Task.isCancelled else { return }
             let found = await viewModel.searchStreamingTracks(trimmed, limit: CrateSearchRules.streamingLimit)
-            guard !Task.isCancelled, let self, self.streamingText == trimmed else { return }
+            guard let self else { return }
+            guard !Task.isCancelled, self.streamingText == trimmed else {
+                // A cancelled older search can finish after the newer one set "searching" and leave the status idle.
+                if !self.streamingText.isEmpty { viewModel.trackLibrary.streamingStatus = .searching }
+                return
+            }
             self.streamingResults = found
             let shell = viewModel.crateShell
             self.publishRows(source: shell.source,

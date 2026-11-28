@@ -35,7 +35,9 @@ extension StudioViewModel {
 struct UpNextColumn: View {
     let viewModel: StudioViewModel
     @ObservedObject private var queue: QueueModel
-    @ObservedObject private var aiDJ: AIDJMergeState
+    /// Not observed here: the AI DJ card and the When it ends row observe it themselves, so the key status
+    /// (about twice a second) does not rebuild up to 200 queue rows.
+    private let aiDJ: AIDJMergeState
     @ObservedObject private var shell: CrateShellModel
 
     @State private var fitTick = 0
@@ -75,8 +77,8 @@ struct UpNextColumn: View {
         .padding(.leading, 14)
         .tutorialAnchor(.crateUpNext)
         .onReceive(viewModel.crateFitInputs) { _ in fitTick &+= 1 }
-        .onReceive(viewModel.$settings.dropFirst()) { _ in settingsTick &+= 1 }
-        .onReceive(viewModel.$colorTheme.dropFirst()) { _ in settingsTick &+= 1 }
+        .onReceive(viewModel.crateSettingsChanges) { _ in settingsTick &+= 1 }
+        .onReceive(viewModel.crateThemeChanges) { _ in settingsTick &+= 1 }
         .confirmationDialog("Clear the whole queue?", isPresented: $showClearConfirm) {
             Button("Clear Queue", role: .destructive) {
                 queue.clear()
@@ -104,7 +106,7 @@ struct UpNextColumn: View {
                     .disabled(isOrdering || queue.upcoming.count < 2)
                 moreMenu
                 FlatIconButton(symbol: "sidebar.right", help: "Fold Up next into a rail") {
-                    withAnimation(.easeInOut(duration: 0.2)) { shell.upNextFolded = true }
+                    withoutCrateAnimation { shell.upNextFolded = true }
                 }
             }
             .tutorialAnchor(.smartOrder)
@@ -338,7 +340,7 @@ private struct WhenItEndsRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .onReceive(viewModel.$settings.dropFirst()) { _ in settingsTick &+= 1 }
+        .onReceive(viewModel.crateSettingsChanges) { _ in settingsTick &+= 1 }
         .help(WhenItEndsLine.help(behavior))
         .accessibilityLabel("When the queue ends")
         .accessibilityValue(behavior == .keepGoing ? "Keep going" : "Stop")
@@ -463,7 +465,7 @@ struct UpNextRail: View {
         VStack(spacing: 10) {
             if !isForced {
                 FlatIconButton(symbol: "sidebar.right", help: "Open Up next") {
-                    withAnimation(.easeInOut(duration: 0.2)) { shell.upNextFolded = false }
+                    withoutCrateAnimation { shell.upNextFolded = false }
                 }
             }
             Text("\(queue.upcoming.count)")

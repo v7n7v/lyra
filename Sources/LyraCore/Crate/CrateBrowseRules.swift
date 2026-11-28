@@ -43,7 +43,8 @@ public enum CrateBrowseRules {
 
     // MARK: Widths
 
-    /// Below this window width the Up next column folds into a rail.
+    /// Below this window width the Up next column folds into a rail. The Advanced console's minimum width is
+    /// 1320, so today the rail is reached by the fold button; the automatic rail applies to a narrower host.
     public static let upNextRailBelowWidth: Double = 1180
     /// The sources sidebar becomes narrower below this width.
     public static let compactSidebarBelowWidth: Double = 1280

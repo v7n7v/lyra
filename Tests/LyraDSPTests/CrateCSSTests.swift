@@ -191,4 +191,82 @@ final class CrateCSSTests: XCTestCase {
             XCTAssertFalse(src.contains("html:not(."), path)
         }
     }
+
+    // MARK: Site sidebars (U5 fix: the crate hides each site's own navigation column too)
+
+    private var sidebarCSS: [(StreamingService, String)] {
+        [(.youtubeMusic, ServicePageScripts.youtubeMusicCrateHideSidebarCSS),
+         (.spotify, ServicePageScripts.spotifyCrateHideSidebarCSS),
+         (.appleMusic, ServicePageScripts.appleMusicCrateHideSidebarCSS)]
+    }
+
+    func testSidebarRulesPinEachServicesNavigationSelectors() {
+        let yt = ServicePageScripts.youtubeMusicCrateHideSidebarCSS
+        for sel in ["ytmusic-guide-renderer", "#guide-wrapper", "#mini-guide", "tp-yt-app-drawer#guide"] {
+            XCTAssertTrue(yt.contains(sel), "YT Music guide: \(sel)")
+        }
+        XCTAssertTrue(yt.contains("--ytmusic-guide-width: 0px !important"))
+        let sp = ServicePageScripts.spotifyCrateHideSidebarCSS
+        XCTAssertTrue(sp.contains(".Root__nav-bar"))
+        XCTAssertTrue(sp.contains("[data-testid=\"left-sidebar\"]"))
+        XCTAssertTrue(sp.contains("--left-sidebar-width: 0px !important"))
+        let am = ServicePageScripts.appleMusicCrateHideSidebarCSS
+        XCTAssertTrue(am.contains("[data-testid=\"navigation\"]") || am.contains("[data-testid=\"sidebar\"]"))
+        for (_, css) in sidebarCSS {
+            XCTAssertTrue(css.contains(marker))
+            XCTAssertTrue(css.contains("display: none !important"))
+            XCTAssertFalse(css.contains("\\("), "CSS must be fully interpolated")
+            XCTAssertFalse(css.contains("`") || css.contains("${"), "CSS goes inside a JS template literal")
+            XCTAssertFalse(css.contains("remove()"), "CSS only, no DOM removal")
+        }
+    }
+
+    func testSidebarRulesNeverHideSearchSignInConsentOrContent() {
+        for (service, css) in sidebarCSS {
+            let list = selectors(of: css).joined(separator: " ").lowercased()
+            for needle in ["search", "sign", "login", "consent", "dialog", "header", "main", "footer", "body"] {
+                XCTAssertFalse(list.contains(needle), "\(service) sidebar rule must not touch '\(needle)'")
+            }
+        }
+    }
+
+    func testCrateHideCSSCombinesPlayerBarAndSidebarForEveryService() {
+        XCTAssertEqual(ServicePageScripts.crateHideCSS(for: .youtubeMusic),
+                       ServicePageScripts.youtubeMusicCrateHidePlayerBarCSS + "\n" + ServicePageScripts.youtubeMusicCrateHideSidebarCSS)
+        for (service, sidebar) in sidebarCSS {
+            let all = ServicePageScripts.crateHideCSS(for: service)
+            XCTAssertTrue(all.contains(sidebar), "\(service)")
+            XCTAssertTrue(all.contains(ServicePageScripts.crateSilentSelector), "\(service) keeps the silent-only player bar rules")
+        }
+    }
+
+    func testSpotifyAndAppleMusicCrateScriptsInjectTheSidebarRules() throws {
+        let spotify = try XCTUnwrap(ServicePageScripts.libraryScript(for: .spotify))
+        XCTAssertTrue(spotify.contains(".Root__nav-bar"))
+        XCTAssertTrue(spotify.contains("--left-sidebar-width: 0px !important"))
+        let apple = try XCTUnwrap(ServicePageScripts.libraryScript(for: .appleMusic))
+        XCTAssertTrue(apple.contains("amp-sidebar"))
+        XCTAssertFalse(spotify.contains("\\#("))
+        XCTAssertFalse(apple.contains("\\#("))
+    }
+
+    func testYouTubeMusicCrateScriptInjectsSidebarRulesAndOnlyThere() throws {
+        let src = try source("Sources/LyraApp/Views/Crate/SharedYTMusicWebStore.swift")
+        XCTAssertTrue(src.contains("ServicePageScripts.youtubeMusicCrateHideSidebarCSS"))
+        let others = ["Sources/LyraAgent/YouTubeAdapter.swift",
+                      "Sources/LyraAgent/SpotifyAdapter.swift",
+                      "Sources/LyraAgent/AppleMusicAdapter.swift",
+                      "Sources/LyraAgent/ServiceAdapter.swift",
+                      "Sources/LyraAgent/main.swift",
+                      "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
+                      "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
+        for path in others {
+            let text = try source(path)
+            XCTAssertFalse(text.contains("CrateHideSidebarCSS"), path)
+            XCTAssertFalse(text.contains("crateHideCSS"), path)
+            XCTAssertFalse(text.contains("--left-sidebar-width"), path)
+            XCTAssertFalse(text.contains("--ytmusic-guide-width"), path)
+            XCTAssertFalse(text.contains("ytmusic-guide-renderer"), path)
+        }
+    }
 }

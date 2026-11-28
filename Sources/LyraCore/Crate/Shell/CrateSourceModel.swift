@@ -5,7 +5,8 @@ import Foundation
 // selected source gets an LED dot, nothing else. The view draws what `CrateSidebarBuilder` returns.
 
 extension CrateSource {
-    /// A stable text form for the selection (kept across launches by the view layer).
+    /// A stable text form for the selection (a crate by ID, a folder by absolute path). The selection itself is not
+    /// persisted across launches. Folder IDs assume "/" absolute paths (revisit for the Windows port).
     public var storageID: String {
         switch self {
         case .searchEverything: return "search"

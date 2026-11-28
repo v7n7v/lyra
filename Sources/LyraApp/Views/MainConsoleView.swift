@@ -62,9 +62,11 @@ public struct MainConsoleView: View {
                     ZStack(alignment: .top) {
                         if layout.showsDecks {
                             collapsedRegion
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
                                 .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                         } else {
                             openRegion(layout, windowWidth: proxy.size.width)
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
                                 .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                         }
                     }
@@ -85,7 +87,7 @@ public struct MainConsoleView: View {
         .tutorialOverlay(viewModel: viewModel)
         .onAppear(perform: applyLaunchState)
         // A write to the old tab from outside (the menu's Show Queue, a lesson, adding a service) moves the crate.
-        .onReceive(viewModel.$selectedLibraryTab.dropFirst()) { viewModel.crateShellFollowsLibraryTab($0) }
+        .onReceive(viewModel.crateTabChanges) { viewModel.crateShellFollowsLibraryTab($0) }
         // The "YouTube Music Sign-In Studio" menu command opens the full crate on the site it names.
         .onChange(of: viewModel.showFullLibrarySheet) { _, isFull in
             guard isFull else { return }

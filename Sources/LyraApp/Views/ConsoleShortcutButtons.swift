@@ -71,11 +71,13 @@ struct ConsoleShortcutButtons: View {
                 .keyboardShortcut("r", modifiers: [.command])
                 Button("") {
                     guard viewModel.isActionAllowed(.library) else { return }
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        if blocksTransportInFull {
+                    if blocksTransportInFull {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                             viewModel.isLibraryExpanded.toggle()
-                        } else {
-                            // Advanced: ⌘L opens the crate (Browse) or collapses it from any height.
+                        }
+                    } else {
+                        // Advanced: ⌘L opens the crate (Browse) or collapses it from any height, never animating layout.
+                        withoutCrateAnimation {
                             viewModel.crateBrowseState = viewModel.crateBrowseState == .collapsed ? .browse : .collapsed
                         }
                     }
@@ -85,12 +87,12 @@ struct ConsoleShortcutButtons: View {
                 if !blocksTransportInFull {
                     Button("") {
                         guard viewModel.isActionAllowed(.library) else { return }
-                        withAnimation(.easeInOut(duration: 0.22)) { viewModel.openCrateSearch() }
+                        withoutCrateAnimation { viewModel.openCrateSearch() }
                     }
                     .keyboardShortcut("k", modifiers: [.command])
                     Button("") {
                         guard viewModel.isActionAllowed(.library) else { return }
-                        withAnimation(.easeInOut(duration: 0.22)) { viewModel.openCrateSearch() }
+                        withoutCrateAnimation { viewModel.openCrateSearch() }
                     }
                     .keyboardShortcut("f", modifiers: [.command])
                 }
@@ -120,9 +122,12 @@ struct ConsoleShortcutButtons: View {
                                 viewModel.showFullLibrarySheet = false
                             }
                         }
+                    } else if CrateSearchFocus.isFocused, !viewModel.crateShell.searchText.isEmpty {
+                        // The search field has the keyboard and text in it: Esc clears the search first.
+                        viewModel.crateShell.searchText = ""
                     } else if viewModel.crateBrowseState != .collapsed, !Self.isWebViewFocused {
                         // Advanced: Esc collapses the crate (a streaming page that has the keyboard keeps its own Esc).
-                        withAnimation(.easeInOut(duration: 0.22)) { viewModel.collapseCrate() }
+                        withoutCrateAnimation { viewModel.collapseCrate() }
                     }
                 }
                 .keyboardShortcut(.escape, modifiers: [])
