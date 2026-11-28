@@ -232,9 +232,11 @@ public final class StudioViewModel: ObservableObject {
 
     private var serverA: DeckIPCServer?
     private var serverB: DeckIPCServer?
-    private var agentProcessA: Process?
-    private var agentProcessB: Process?
+    var agentProcessA: Process?
+    var agentProcessB: Process?
     var agentPIDs: [DeckID: Int32] = [:]
+    /// Crash recovery for the deck helpers (see StudioViewModel+AgentRecovery.swift).
+    let agentRecovery = AgentRecoveryState()
 
     private var telemetryTask: Task<Void, Never>?
     private var stuntTask: Task<Void, Never>?
@@ -483,6 +485,8 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func shutdown() {
+        // First: helpers about to be terminated below must never be respawned.
+        stopAgentRecovery()
         autopilot.stop()
         queue.flush()
         persistLearnedWaveformIfNeeded(for: .a)
@@ -542,11 +546,17 @@ public final class StudioViewModel: ObservableObject {
 
     private func startIPCServer(for deck: DeckID) {
         guard server(for: deck) == nil else { return }
-        let server = DeckIPCServer(socketPath: deck.socketPath) { [weak self] event in
+        // A (re)started studio may respawn helpers again.
+        agentRecovery.isShuttingDown = false
+        let server = DeckIPCServer(socketPath: deck.socketPath, onEvent: { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.handleAgentEvent(event)
             }
-        }
+        }, onDisconnect: { [weak self] pid in
+            Task { @MainActor [weak self] in
+                self?.handleAgentDisconnect(deck: deck, pid: pid)
+            }
+        })
         do {
             try server.start()
         } catch {
@@ -555,10 +565,16 @@ public final class StudioViewModel: ObservableObject {
         if deck == .a { serverA = server } else { serverB = server }
     }
 
-    private func spawnAgent(for deck: DeckID) {
-        if let existing = deck == .a ? agentProcessA : agentProcessB, existing.isRunning {
+    func spawnAgent(for deck: DeckID) {
+        guard !agentRecovery.isShuttingDown else { return }
+        let existing = deck == .a ? agentProcessA : agentProcessB
+        // The replaced helper's exit is ignored by the recovery code (its PID is no longer current).
+        if deck == .a { agentProcessA = nil } else { agentProcessB = nil }
+        if let existing, existing.isRunning {
             existing.terminate()
         }
+        // Nobody may connect until the new helper's PID is known.
+        server(for: deck)?.expectPeer(pid: nil)
         guard let executable = agentExecutableURL(for: deck) else {
             statusMessage = "LyraAgent\(deck.rawValue) helper not found — build the app bundle"
             return
@@ -568,12 +584,21 @@ public final class StudioViewModel: ObservableObject {
         process.arguments = ["--deck", deck.rawValue]
         process.standardOutput = FileHandle.standardOutput
         process.standardError = FileHandle.standardError
+        // Called on a background thread; recovery runs on the main actor.
+        process.terminationHandler = { [weak self] exited in
+            let pid = exited.processIdentifier
+            Task { @MainActor [weak self] in
+                self?.handleAgentTermination(deck: deck, pid: pid)
+            }
+        }
         do {
             try process.run()
             server(for: deck)?.expectPeer(pid: process.processIdentifier)
             if deck == .a { agentProcessA = process } else { agentProcessB = process }
+            agentRecovery.spawnedAt[deck] = Date()
         } catch {
             statusMessage = "Failed to launch Deck \(deck.rawValue) agent: \(error.localizedDescription)"
+            scheduleAgentRespawn(deck, afterUptime: 0)
         }
     }
 
@@ -613,6 +638,8 @@ public final class StudioViewModel: ObservableObject {
             }
             // A fresh helper knows nothing about key lock (does nothing until key lock has been set).
             reapplyKeyLockToDecks()
+            // A respawned helper starts empty: tell the user a loaded streaming track needs loading again.
+            noteAgentReady(deck)
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
                             let playbackRate, let title, let artist, let artworkURL, let videoID, let reportedService):
