@@ -35,7 +35,7 @@ struct HarmonicKeyLED: View {
                 Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
             }
         }
-        // The LED's bloom overflows its lens; pin the layout size so the badge keeps its width.
+        // Pin the layout size so the badge keeps its width.
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }

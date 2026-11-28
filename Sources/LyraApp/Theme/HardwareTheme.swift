@@ -190,15 +190,17 @@ public struct StudioBackdrop: View {
     }
 }
 
-/// Physical keycap press: the legend sinks 1 pt and dims slightly, like a real
-/// rubber cap bottoming out (no scale tricks).
+/// Physical keycap press. The button style only reports the pressed state (up the view tree, to the keycap
+/// built around the button by `hardware3DKeycap` / `hardwareKeycap`), which sinks the face and its legend
+/// together, with an inner shadow; the legend also dims a touch while the key bottoms out. Without a keycap
+/// around it, the legend still dims.
 public struct Hardware3DButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .offset(y: configuration.isPressed ? 1.0 : 0)
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .preference(key: KeycapPressedKey.self, value: configuration.isPressed)
             .animation(.easeOut(duration: 0.05), value: configuration.isPressed)
     }
 }
@@ -246,65 +248,7 @@ public struct HardwareLED: View {
     }
 }
 
-private struct HardwareKeycapModifier: ViewModifier {
-    var ledColor: Color?
-    var isActive: Bool
-    var cornerRadius: CGFloat
-
-    func body(content: Content) -> some View {
-        let well = RoundedRectangle(cornerRadius: cornerRadius + 2, style: .continuous)
-        let cap = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
-        content
-            .background {
-                GeometryReader { _ in
-                    ZStack {
-                        // Recess cut into the panel: dark floor, light catching its lower lip.
-                        well
-                            .fill(HardwareSurface.well)
-                            .overlay {
-                                well.strokeBorder(
-                                    LinearGradient(colors: [Color.black.opacity(0.8), Color.white.opacity(0.11)], startPoint: .top, endPoint: .bottom),
-                                    lineWidth: 1
-                                )
-                            }
-                            .padding(-2.5)
-
-                        // Cap's contact shadow on the recess floor.
-                        cap
-                            .fill(Color.black.opacity(0.65))
-                            .offset(y: 1.6)
-
-                        // Matte rubber cap with a gently convex face.
-                        cap
-                            .fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capMid, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
-                            .overlay {
-                                cap.fill(LinearGradient(colors: [Color.white.opacity(0.075), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55)))
-                            }
-                            .overlay {
-                                cap.strokeBorder(
-                                    LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.05), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom),
-                                    lineWidth: 0.85
-                                )
-                            }
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                if let ledColor {
-                    GeometryReader { proxy in
-                        let w = proxy.size.width
-                        let ledW = min(30, max(10, w * 0.32))
-                        HardwareLED(color: ledColor, isOn: isActive, width: ledW, height: proxy.size.height >= 44 ? 3 : 2.5)
-                            .position(x: w * 0.5, y: proxy.size.height - (proxy.size.height >= 44 ? 6 : 4.5))
-                    }
-                }
-            }
-    }
-}
-
-/// Backlit legend: the label is tinted by the LED and emits a faint halo when on.
+/// Backlit legend: the label is tinted by the LED when on (no halo around the letters).
 private struct LEDLegendModifier: ViewModifier {
     var color: Color
     var isOn: Bool
@@ -343,7 +287,6 @@ public struct HardwareSegmented<Value: Hashable>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, 8)
-                        .offset(y: -1.5)
                         .frame(maxWidth: .infinity)
                         .frame(height: height)
                         .contentShape(Rectangle())
@@ -409,14 +352,21 @@ public extension View {
         }
     }
 
-    /// Physical keycap in a recessed well with an LED light pipe. The cap never
-    /// floods with colour; only the LED (and the light it casts) changes.
+    /// Physical keycap in a recessed well: a visible wall under the face, a top-left chamfer, embossed legend
+    /// and an LED light pipe. `isActive` latches the key (the face sits lower and the LED is on). The face never
+    /// floods with colour; only the LED lens and a lit legend change. The wall is drawn inside the frame, so the
+    /// key keeps its layout size. New code uses `hardwareKeycap(led:pose:metrics:)`.
     func hardware3DKeycap(
         ledColor: Color? = nil,
         isActive: Bool = false,
         cornerRadius: CGFloat = 12
     ) -> some View {
-        modifier(HardwareKeycapModifier(ledColor: ledColor, isActive: isActive, cornerRadius: cornerRadius))
+        modifier(HardwareKeycapBody(
+            led: ledColor,
+            ledOn: isActive,
+            pose: isActive ? .latched : .rest,
+            metrics: .legacy(cornerRadius: cornerRadius)
+        ))
     }
 
     /// Tints a button legend with its LED colour when on (backlit, with no halo around the letters).

@@ -41,11 +41,14 @@ struct HardwarePitchSlider: NSViewRepresentable {
 
 @MainActor
 final class HardwarePitchSliderNSView: NSView {
+    // No tick scale here: the tempo fader's `SlotTickScale` is placed beside it by the deck. The centre mark is
+    // the 1.000x detent, not a scale.
     private let trackLayer = CALayer()
+    private let trackLipLayer = CALayer()
     private let centerTickLayer = CALayer()
     private let fillLayer = CALayer()
-    private let thumbLayer = CAGradientLayer()
-    private let thumbStripeLayer = CALayer()
+    /// The Mixxx-style cap (static layers, rasterized); only its position changes.
+    private let thumbLayer = HardwareFaderCapLayer()
 
     private var value: Double = 1.0
     private var range: ClosedRange<Double> = 0.85...1.15
@@ -108,48 +111,39 @@ final class HardwarePitchSliderNSView: NSView {
     private func setupLayers() {
         guard let root = layer else { return }
 
-        trackLayer.backgroundColor = NSColor.black.withAlphaComponent(0.58).cgColor
+        trackLipLayer.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        root.addSublayer(trackLipLayer)
+
+        trackLayer.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
         trackLayer.borderWidth = 0.75
-        trackLayer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        trackLayer.borderColor = NSColor.black.cgColor
         root.addSublayer(trackLayer)
 
-        centerTickLayer.backgroundColor = NSColor.white.withAlphaComponent(0.45).cgColor
+        centerTickLayer.backgroundColor = NSColor.white.withAlphaComponent(0.42).cgColor
         root.addSublayer(centerTickLayer)
 
         fillLayer.backgroundColor = accentColor.withAlphaComponent(0.85).cgColor
         root.addSublayer(fillLayer)
 
-        thumbLayer.colors = [
-            NSColor(calibratedRed: 0.32, green: 0.34, blue: 0.40, alpha: 1.0).cgColor,
-            NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.20, alpha: 1.0).cgColor
-        ]
-        thumbLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        thumbLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        thumbLayer.cornerRadius = 4.0
-        thumbLayer.borderWidth = 0.8
-        thumbLayer.borderColor = NSColor.white.withAlphaComponent(0.42).cgColor
-        thumbLayer.shadowColor = NSColor.black.cgColor
-        thumbLayer.shadowOpacity = 0.55
-        thumbLayer.shadowRadius = 3.0
-        thumbLayer.shadowOffset = CGSize(width: 0, height: -1.5)
         root.addSublayer(thumbLayer)
-
-        thumbStripeLayer.backgroundColor = NSColor(calibratedRed: 1.0, green: 0.56, blue: 0.12, alpha: 1.0).cgColor
-        thumbLayer.addSublayer(thumbStripeLayer)
     }
 
     private func layoutSliderLayers() {
         let w = max(24, bounds.width)
         let h = max(14, bounds.height)
-        let thumbW: CGFloat = 14
+        let thumbW = Self.thumbWidth
         let thumbH: CGFloat = min(h - 2, 16)
         let trackH: CGFloat = 5
         let pad = thumbW * 0.5
         let usableW = max(1, w - thumbW)
         let cy = h * 0.5
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let px = 1 / scale
 
         trackLayer.frame = CGRect(x: pad, y: cy - trackH * 0.5, width: usableW, height: trackH)
         trackLayer.cornerRadius = trackH * 0.5
+        trackLipLayer.frame = trackLayer.frame.offsetBy(dx: px, dy: -px)
+        trackLipLayer.cornerRadius = trackH * 0.5
 
         let span = max(0.0001, range.upperBound - range.lowerBound)
         let centerNorm = CGFloat((defaultValue - range.lowerBound) / span)
@@ -157,19 +151,18 @@ final class HardwarePitchSliderNSView: NSView {
         let centerX = pad + centerNorm * usableW
         let thumbX = pad + valNorm * usableW
 
-        centerTickLayer.frame = CGRect(x: centerX - 0.75, y: cy - 6.5, width: 1.5, height: 13)
+        centerTickLayer.frame = CGRect(x: centerX - 0.5, y: cy - 6.5, width: 1, height: 13)
 
         let fillMinX = min(centerX, thumbX)
         let fillW = abs(thumbX - centerX)
         fillLayer.frame = CGRect(x: fillMinX, y: cy - 1.5, width: max(0, fillW), height: 3.0)
         fillLayer.cornerRadius = 1.5
 
-        thumbLayer.bounds = CGRect(x: 0, y: 0, width: thumbW, height: thumbH)
+        thumbLayer.configure(size: CGSize(width: thumbW, height: thumbH), style: .tempo, scale: scale)
         thumbLayer.position = CGPoint(x: thumbX, y: cy)
-        thumbLayer.shadowPath = CGPath(roundedRect: thumbLayer.bounds, cornerWidth: 4, cornerHeight: 4, transform: nil)
-        thumbStripeLayer.frame = CGRect(x: thumbW * 0.5 - 1.0, y: 3, width: 2.0, height: thumbH - 6)
-        thumbStripeLayer.cornerRadius = 1.0
     }
+
+    private static let thumbWidth: CGFloat = 14
 
     private func sideOfCenter(for v: Double) -> Int {
         if v < defaultValue - 0.002 { return -1 }
@@ -199,10 +192,7 @@ final class HardwarePitchSliderNSView: NSView {
     }
 
     private func valueFromPoint(_ point: NSPoint) -> Double {
-        let thumbW: CGFloat = 14
-        let pad = thumbW * 0.5
-        let usableW = max(1, bounds.width - thumbW)
-        let norm = min(1, max(0, Double((point.x - pad) / usableW)))
+        let norm = FaderTravel.norm(forPointer: Double(point.x), trackLength: Double(bounds.width), capLength: Double(Self.thumbWidth))
         return range.lowerBound + norm * (range.upperBound - range.lowerBound)
     }
 
