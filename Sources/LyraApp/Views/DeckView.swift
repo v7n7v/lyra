@@ -391,18 +391,25 @@ public struct DeckView: View {
         .accessibilityLabel("Next up")
     }
 
+    /// Key verdict against the playing song, for the idle deck only (nil on the on-air deck or when
+    /// nothing is playing). Reads cached state, never triggers analysis.
+    private func idleKeyVerdict(_ key: MusicalKey) -> HarmonicBadge? {
+        guard let reference = viewModel.onAirDeckForKeys, reference != deck else { return nil }
+        return HarmonicBadge.compatibility(onAir: viewModel.deckAnalysis[reference]?.key, candidate: key)
+    }
+
     /// Camelot key and analyzed tempo from the cached analysis (hidden until a track is analyzed).
     @ViewBuilder
     private var analysisBadges: some View {
         if analysis?.key != nil || analysis?.grid != nil {
             HStack(spacing: 4) {
                 if let key = analysis?.key {
-                    let sure = key.confidence >= 0.5
+                    let sure = key.confidence >= HarmonicBadge.minimumKeyConfidence
+                    // Idle deck only: how this key sits against the song that is playing. The on-air deck
+                    // (or nothing playing) stays neutral.
+                    let verdict = idleKeyVerdict(key)
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(sure ? StudioPalette.ledGreen : StudioPalette.ledAmber)
-                            .frame(width: 4.5, height: 4.5)
-                            .opacity(sure ? 0.95 : 0.8)
+                        HarmonicKeyLED(verdict: verdict)
                         Text(key.camelot)
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color.white.opacity(sure ? 0.92 : 0.6))
@@ -411,7 +418,8 @@ public struct DeckView: View {
                     .padding(.horizontal, 6)
                     .frame(height: 16)
                     .hardwarePill(tint: nil, interactive: false)
-                    .help("Key \(key.camelot) (\(key.displayName))" + (sure ? "" : " · low confidence"))
+                    .help(verdict.map { "\($0.text) (key \(key.camelot), \(key.displayName))" }
+                          ?? "Key \(key.camelot) (\(key.displayName))" + (sure ? "" : " · low confidence"))
                 }
                 if let grid = analysis?.grid {
                     let sure = grid.confidence >= BeatGrid.minimumConfidenceForBeatmatch
@@ -1817,5 +1825,42 @@ private extension View {
     /// `.tutorialAnchor(_:)` for one of several identical views (e.g. only Deck A's): publishes nothing otherwise.
     func tutorialAnchorIf(_ condition: Bool, _ anchor: TutorialAnchor) -> some View {
         transformAnchorPreference(key: TutorialAnchorFramesKey.self, value: .bounds) { if condition { $0[anchor] = $1 } }
+    }
+}
+
+// MARK: - Key compatibility LED (plain-language key badge)
+
+extension StudioViewModel {
+    /// The deck whose key the others are compared against: the one playing (the louder one mid-transition).
+    var onAirDeckForKeys: DeckID? {
+        let (gainA, gainB) = CrossfaderMath.gains(position: masterParams.crossfader, curve: masterParams.crossfaderCurve)
+        let a = deckState(.a), b = deckState(.b)
+        return HarmonicBadge.onAirDeck(
+            playingA: a.isPlaying, playingB: b.isPlaying,
+            gainA: gainA * a.params.channelFader, gainB: gainB * b.params.channelFader
+        )
+    }
+}
+
+/// A tiny console LED for a key verdict: green fits, amber energy lift, unlit dim lens for a key clash,
+/// hollow ring when unknown or not compared. Only the LED emits; the badge face stays matte.
+struct HarmonicKeyLED: View {
+    /// Nil = not compared (on-air deck / nothing playing).
+    let verdict: HarmonicBadge?
+    var size: CGFloat = 6
+
+    var body: some View {
+        Group {
+            switch verdict {
+            case .match: HardwareLED(color: StudioPalette.ledGreen, isOn: true, width: size, height: size)
+            case .boost: HardwareLED(color: StudioPalette.ledAmber, isOn: true, width: size, height: size)
+            case .clash: HardwareLED(color: Color.white, isOn: false, width: size, height: size)
+            case .unknown, .none:
+                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+            }
+        }
+        // The LED's bloom overflows its lens; pin the layout size so the badge keeps its width.
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
