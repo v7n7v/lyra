@@ -333,17 +333,30 @@ final class LibraryImportAnalyzerTests: XCTestCase {
         XCTAssertEqual(rig.service.decodeCount, 3, "each file is tried once; nothing is retried")
     }
 
-    func testThePlaceholderWaveformAnalyzerDoesNotStopTheImport() async throws {
+    /// Integration (wave 1): E3's real `WaveformAnalyzer` behind the import. The import gets the analysis and the
+    /// full-resolution waveform, and the waveform lands in the shared cache under the real content key, so a deck
+    /// load of the same file (`WaveformLoading`, same `WaveformAnalyzer.cacheKey`) finds it instead of analysing again.
+    func testTheRealWaveformAnalyzerFeedsTheImportAndTheSharedCache() async throws {
         let (service, _) = makeService()
-        let analyzer = LibraryImportAnalyzer(analysis: service, waveforms: WaveformAnalyzer(), cache: FakeWaveformCache(),
+        let cache = FakeWaveformCache()
+        let analyzer = LibraryImportAnalyzer(analysis: service, waveforms: WaveformAnalyzer(), cache: cache,
                                              tagReader: { _ in LocalTrackTags() }, breather: .zero)
         var analysed = 0
+        var columns = 0
         analyzer.onRecordAnalyzed = { _, analysis, waveform in
-            if analysis != nil, waveform == nil { analysed += 1 }
+            if analysis != nil, let waveform {
+                analysed += 1
+                columns = waveform.levels.first?.columnCount ?? 0
+            }
         }
-        analyzer.enqueue([try writeWAV()])
+        let url = try writeWAV()
+        analyzer.enqueue([url])
         await settle(analyzer)
         XCTAssertEqual(analysed, 1)
+        XCTAssertEqual(columns, 900, accuracy: 2, "6 s at 150 columns per second")
+        let key = try XCTUnwrap(WaveformAnalyzer.cacheKey(for: url))
+        XCTAssertNotNil(cache.waveform(for: key), "stored under the key the deck load reads")
+        XCTAssertEqual(cache.storeCount, 1)
     }
 
     func testCancelAllForgetsTheQueueAndDropsLateResults() async throws {
