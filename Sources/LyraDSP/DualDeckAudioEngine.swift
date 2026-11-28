@@ -353,9 +353,31 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
     // MARK: - Local files
 
-    /// Loads a local track into a deck and switches that deck to local mode.
+    /// Loads a local track into a deck and switches that deck to local mode. Synchronous: blocks for the whole
+    /// decode. The app uses `decodeLocalTrack(url:)` off the main actor + `installLocalTrack(_:deck:)`.
     public func loadLocalTrack(deck: DeckID, url: URL) throws -> LocalTrackOverview {
         let overview = try chain(for: deck).localPlayer.load(url: url)
+        markDeckLocal(deck, overview: overview)
+        return overview
+    }
+
+    /// Decodes a local file for this engine's decks without touching any deck. Slow (full decode, resample
+    /// and overview scan): call it from a detached task. Throws `LocalDeckPlayer.LoadError.tooLong` for a file
+    /// over `LocalDeckPlayer.maximumTrackDuration`.
+    public func decodeLocalTrack(url: URL) async throws -> PreparedLocalTrack {
+        try await LocalDeckPlayer.decode(url: url, targetSampleRate: Self.sampleRate)
+    }
+
+    /// Installs a track decoded by `decodeLocalTrack(url:)` on a deck (stopped, at 0) and switches that deck to
+    /// local mode. Cheap: a pointer swap; the previous track's memory is released in the background.
+    @discardableResult
+    public func installLocalTrack(_ prepared: PreparedLocalTrack, deck: DeckID) -> LocalTrackOverview {
+        chain(for: deck).localPlayer.install(prepared)
+        markDeckLocal(deck, overview: prepared.overview)
+        return prepared.overview
+    }
+
+    private func markDeckLocal(_ deck: DeckID, overview: LocalTrackOverview) {
         stateLock.lock()
         if deck == .a {
             deckAIsLocal = true
@@ -365,7 +387,6 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             if overview.estimatedBPM > 0 { bpmB = overview.estimatedBPM }
         }
         stateLock.unlock()
-        return overview
     }
 
     public func localPlayer(for deck: DeckID) -> LocalDeckPlayer {

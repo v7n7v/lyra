@@ -398,29 +398,20 @@ extension StudioViewModel: AutopilotDeckHost {
             statusMessage = "Autopilot: can't read \(url.lastPathComponent)"
             return false
         }
-        // A stream left on this deck must not keep playing silently behind the local track.
-        let previous = deckState(deck)
-        if !previous.isLocalMode, previous.track != nil {
-            transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
-            server(for: deck)?.send(.pause)
-            modifyDeck(deck) { $0.isPlaying = false }
-        }
+        // resetDeckForLocalLoad also pauses a stream left on this deck, so it can't keep playing behind the local track.
         resetDeckForLocalLoad(deck)
         updateDeckParams(deck) { $0.trimDB = 0 }
         let generation = deckLoadGeneration[deck] ?? 0
 
-        // The decode takes a while: keep it off the main thread so the UI and telemetry stay live.
-        let engine = self.engine
-        let decoded: Result<LocalTrackOverview, any Error> = await Task.detached(priority: .userInitiated) {
-            Result { try engine.loadLocalTrack(deck: deck, url: url) }
-        }.value
-
-        guard deckLoadGeneration[deck] == generation else { return false }   // superseded by another load
-        switch decoded {
-        case .success(let overview):
-            finishLocalLoad(deck: deck, url: url, overview: overview, autoPlay: autoPlay, startAt: startAt)
+        // The decode takes a while: it runs off the main thread so the UI and telemetry stay live, and a decode
+        // superseded by another load is dropped without touching the deck.
+        switch await decodeAndPublishLocal(deck: deck, url: url, generation: generation,
+                                           autoPlay: autoPlay, startAt: startAt) {
+        case .loaded:
             return true
-        case .failure(let error):
+        case .superseded:
+            return false
+        case .failed(let error):
             statusMessage = "Autopilot: failed to load \(url.lastPathComponent): \(error.localizedDescription)"
             return false
         }

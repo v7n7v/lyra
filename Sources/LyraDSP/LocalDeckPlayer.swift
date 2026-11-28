@@ -1,7 +1,51 @@
 import Foundation
 import AVFoundation
+import AudioToolbox
 import Synchronization
 import LyraCore
+
+/// Immutable decoded audio: interleaved stereo Float32 at the player's rate.
+///
+/// Ownership (audit #5): a player holds one +1 reference to its current buffer in `LocalDeckPlayer.currentBits`
+/// and the render thread never touches the reference count, so the last release (and this `deinit`, a free of
+/// up to a few GB) can never run on the CoreAudio thread. A buffer the player lets go of is parked on its retire
+/// list and released by a background queue once no render is reading it.
+final class LocalDecodedBuffer: @unchecked Sendable {
+    /// `frameCount * 2` initialised floats (interleaved L/R). Capacity may be larger; the tail is never read.
+    let samples: UnsafeMutablePointer<Float>
+    let frameCount: Int
+    let capacityFrames: Int
+
+    /// Takes ownership of `samples` (allocated with `UnsafeMutablePointer<Float>.allocate`).
+    init(owning samples: UnsafeMutablePointer<Float>, capacityFrames: Int, frameCount: Int) {
+        self.samples = samples
+        self.capacityFrames = capacityFrames
+        self.frameCount = frameCount
+    }
+
+    deinit {
+        samples.deallocate()
+        LocalDeckPlayer.noteBufferDeinit()
+    }
+}
+
+/// A decoded local track, ready to be installed on a deck (`LocalDeckPlayer.install(_:)`). Decoding is the slow
+/// part and has no side effects, so it can run on any thread and a stale result can simply be dropped.
+public final class PreparedLocalTrack: Sendable {
+    public let overview: LocalTrackOverview
+    /// The sample rate the PCM was resampled to; it must match the player it is installed on.
+    public let sampleRate: Double
+    let buffer: LocalDecodedBuffer
+
+    init(overview: LocalTrackOverview, sampleRate: Double, buffer: LocalDecodedBuffer) {
+        self.overview = overview
+        self.sampleRate = sampleRate
+        self.buffer = buffer
+    }
+
+    /// Decoded length in frames at `sampleRate`.
+    public var frameCount: Int { buffer.frameCount }
+}
 
 /// Real-time safe player for local audio files.
 ///
@@ -12,26 +56,47 @@ import LyraCore
 /// looping with zero disk or decode latency on the audio thread.
 public final class LocalDeckPlayer: @unchecked Sendable {
 
-    /// Immutable decoded audio. The render callback retains the box for the
-    /// duration of a render, so `load`/`unload` can swap boxes freely; the
-    /// old buffer is freed only when the last in-flight render releases it.
-    private final class DecodedBuffer: @unchecked Sendable {
-        let samples: UnsafeMutableBufferPointer<Float> // interleaved stereo
-        let frameCount: Int
+    /// Why a local file was refused.
+    public enum LoadError: LocalizedError, Equatable {
+        /// The file is longer than `limitSeconds` (decoding it would take too much memory).
+        case tooLong(fileName: String, seconds: Double, limitSeconds: Double)
 
-        init(frameCount: Int) {
-            self.frameCount = frameCount
-            self.samples = UnsafeMutableBufferPointer<Float>.allocate(capacity: max(1, frameCount * 2))
-            samples.initialize(repeating: 0)
+        public var errorDescription: String? {
+            switch self {
+            case .tooLong(let fileName, let seconds, let limit):
+                return "\(fileName) is \(LoadError.format(seconds)) long; local tracks can be at most \(LoadError.format(limit))."
+            }
         }
 
-        deinit { samples.deallocate() }
+        static func format(_ seconds: Double) -> String {
+            let total = max(0, Int(seconds.rounded()))
+            let hours = total / 3600, minutes = (total % 3600) / 60
+            if total > 0, total % 3600 == 0 { return hours == 1 ? "1 hour" : "\(hours) hours" }
+            return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, total % 60)
+                             : String(format: "%d:%02d", minutes, total % 60)
+        }
     }
+
+    /// Longest local file a deck accepts (audit #4). Decoded PCM costs ~23 MB per minute at 48 kHz stereo,
+    /// so this bounds one deck at ~4.1 GB.
+    public static let maximumTrackDuration: Double = 3 * 3600
 
     public let targetSampleRate: Double
 
-    private let boxLock = NSLock()
-    private var decoded: DecodedBuffer?
+    /// The installed buffer as `Unmanaged<LocalDecodedBuffer>` bits that own one +1 reference (0 = none).
+    /// Swapped with `exchange` by `install`/`unload`; read lock-free by `render`.
+    private let currentBits = Atomic<UInt>(0)
+    /// Hazard pointer: the buffer bits the render thread is reading right now (0 = none). The reclaimer never
+    /// releases a retired buffer while it is published here.
+    private let hazardBits = Atomic<UInt>(0)
+    /// Buffers taken out of `currentBits`, still owning their +1, waiting for a background release.
+    private let retired = Mutex<[UInt]>([])
+    private let releasedCount = Atomic<Int>(0)
+    private static let reclaimQueue = DispatchQueue(label: "lyra.localdeck.reclaim", qos: .utility)
+    /// Delay before a retired buffer is released; far longer than any render block. The hazard pointer is what
+    /// makes the release safe; the delay keeps the reclaimer from racing a render that is mid-block.
+    static let reclaimGrace: DispatchTimeInterval = .milliseconds(250)
+
     private let durationValue = Atomic<Double>(0)
     private let loadedFlag = Atomic<Bool>(false)
     private let playingFlag = Atomic<Bool>(false)
@@ -74,20 +139,81 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     }
 
     deinit {
+        // No render can be running here: a render holds a reference to the player.
+        Self.release(currentBits.exchange(0, ordering: .sequentiallyConsistent))
+        for bits in retired.withLock({ list -> [UInt] in defer { list.removeAll() }; return list }) {
+            Self.release(bits)
+        }
         fadeL.deallocate()
         fadeR.deallocate()
     }
 
     // MARK: - Loading
 
-    /// Decodes, resamples and scans `url`, returning its waveform overview.
+    /// Decodes, resamples and scans `url`, installs it and returns its waveform overview. Synchronous: blocks
+    /// for the whole decode. The app decodes with `decode(url:targetSampleRate:)` off the main actor instead.
     ///
-    /// - Throws: whatever `AVAudioFile` / `AVAudioConverter` throw for an
-    ///   unreadable or undecodable file, or an `NSOSStatusErrorDomain` error
+    /// - Throws: `LoadError.tooLong` for a file longer than `maxDuration`, whatever `AVAudioFile` /
+    ///   `AVAudioConverter` throw for an unreadable or undecodable file, or an `NSOSStatusErrorDomain` error
     ///   for an empty file.
-    public func load(url: URL) throws -> LocalTrackOverview {
+    public func load(url: URL, maxDuration: Double = LocalDeckPlayer.maximumTrackDuration) throws -> LocalTrackOverview {
+        let pcm = try Self.decodePCM(url: url, targetSampleRate: targetSampleRate, maxDuration: maxDuration)
+        let prepared = Self.makePrepared(url: url, buffer: pcm, sampleRate: targetSampleRate,
+                                         tags: Self.readMetadataSync(url: url))
+        install(prepared)
+        return prepared.overview
+    }
+
+    /// Decodes, resamples and scans `url` without touching any player, so it is safe from any thread and a
+    /// result that is no longer wanted can simply be dropped. Install it with `install(_:)`.
+    ///
+    /// The decode runs on the calling task's executor: call it from a detached task to keep it off the main
+    /// actor. Tags (title/artist) are read concurrently, asynchronously, bounded by a 5 s wait.
+    ///
+    /// - Throws: as `load(url:maxDuration:)`.
+    public static func decode(
+        url: URL,
+        targetSampleRate: Double,
+        maxDuration: Double = LocalDeckPlayer.maximumTrackDuration
+    ) async throws -> PreparedLocalTrack {
+        async let tags = readMetadata(url: url)
+        let pcm = try decodePCM(url: url, targetSampleRate: targetSampleRate, maxDuration: maxDuration)
+        return makePrepared(url: url, buffer: pcm, sampleRate: targetSampleRate, tags: await tags)
+    }
+
+    /// Installs a decoded track: stops playback, swaps the audio in (lock-free for the render thread) and rewinds.
+    /// The previous buffer is released later on a background queue, never on the render thread.
+    public func install(_ prepared: PreparedLocalTrack) {
+        precondition(prepared.sampleRate == targetSampleRate,
+                     "LocalDeckPlayer: a track decoded at \(prepared.sampleRate) Hz needs a \(prepared.sampleRate) Hz player")
+        let bits = UInt(bitPattern: Unmanaged.passRetained(prepared.buffer).toOpaque())
+        playingFlag.store(false, ordering: .relaxed)
+        retire(currentBits.exchange(bits, ordering: .sequentiallyConsistent))
+        durationValue.store(prepared.overview.duration, ordering: .relaxed)
+        playheadFrames.store(0, ordering: .relaxed)
+        markDiscontinuity()
+        loadedFlag.store(true, ordering: .relaxed)
+    }
+
+    public func unload() {
+        playingFlag.store(false, ordering: .relaxed)
+        retire(currentBits.exchange(0, ordering: .sequentiallyConsistent))
+        durationValue.store(0, ordering: .relaxed)
+        playheadFrames.store(0, ordering: .relaxed)
+        markDiscontinuity()
+        loadedFlag.store(false, ordering: .relaxed)
+    }
+
+    /// Decodes and resamples the whole file straight into one pre-sized buffer (audit #4: the PCM exists once,
+    /// not as an array plus a copy). Refuses files longer than `maxDuration`.
+    static func decodePCM(url: URL, targetSampleRate: Double, maxDuration: Double) throws -> LocalDecodedBuffer {
         let file = try AVAudioFile(forReading: url)
         let sourceFormat = file.processingFormat
+        let totalFrames = file.length
+        let sourceSeconds = sourceFormat.sampleRate > 0 ? Double(totalFrames) / sourceFormat.sampleRate : 0
+        if sourceSeconds > maxDuration {
+            throw LoadError.tooLong(fileName: url.lastPathComponent, seconds: sourceSeconds, limitSeconds: maxDuration)
+        }
         guard let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: targetSampleRate,
@@ -102,23 +228,42 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         // Decode + resample the whole file in chunks.
         let sourceChunkFrames: AVAudioFrameCount = 8192
         let ratio = targetSampleRate / sourceFormat.sampleRate
-        var interleaved: [Float] = []
-        interleaved.reserveCapacity(Int(Double(file.length) * ratio) * 2 + 8192)
-
+        let outputChunkFrames = AVAudioFrameCount((Double(sourceChunkFrames) * ratio).rounded(.up)) + 2048
         guard let sourceBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: sourceChunkFrames),
-              let outputBuffer = AVAudioPCMBuffer(
-                  pcmFormat: targetFormat,
-                  frameCapacity: AVAudioFrameCount((Double(sourceChunkFrames) * ratio).rounded(.up)) + 2048
-              ) else {
+              let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outputChunkFrames) else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioFormatUnsupportedDataFormatError), userInfo: [
                 NSLocalizedDescriptionKey: "LocalDeckPlayer: cannot allocate decode buffers"
             ])
         }
 
-        func appendOutput() {
-            if let channel = outputBuffer.floatChannelData?[0], outputBuffer.frameLength > 0 {
-                interleaved.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(outputBuffer.frameLength) * 2))
+        // Sized from the file length at the target rate plus room for the resampler tail; the real frame count
+        // is recorded at the end. A file whose length was under-reported grows the buffer (rare), up to the cap.
+        let chunk = Int(outputChunkFrames)
+        let maxFrames = Int((maxDuration * targetSampleRate).rounded(.up)) + chunk
+        var capacity = min(maxFrames, Int((Double(totalFrames) * ratio).rounded(.up)) + chunk + 4096)
+        var storage = UnsafeMutablePointer<Float>.allocate(capacity: capacity * 2)
+        var written = 0
+        var handedOff = false
+        defer { if !handedOff { storage.deallocate() } }
+
+        func appendOutput() throws {
+            let frames = Int(outputBuffer.frameLength)
+            guard frames > 0, let channel = outputBuffer.floatChannelData?[0] else { return }
+            if written + frames > capacity {
+                guard written + frames <= maxFrames else {
+                    throw LoadError.tooLong(fileName: url.lastPathComponent,
+                                            seconds: Double(written + frames) / targetSampleRate,
+                                            limitSeconds: maxDuration)
+                }
+                let grown = min(maxFrames, max(written + frames, capacity + capacity / 4))
+                let bigger = UnsafeMutablePointer<Float>.allocate(capacity: grown * 2)
+                bigger.initialize(from: storage, count: written * 2)
+                storage.deallocate()
+                storage = bigger
+                capacity = grown
             }
+            (storage + written * 2).initialize(from: channel, count: frames * 2)
+            written += frames
         }
 
         // Feed the converter one chunk per call. Between chunks the input block
@@ -126,7 +271,6 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         // converter's end state and silently drop every later chunk when
         // resampling, e.g. 44.1 kHz MP3s). Reads are bounded by the file length
         // because `AVAudioFile.read` throws when asked to read at EOF.
-        let totalFrames = file.length
         while file.framePosition < totalFrames {
             let remaining = totalFrames - file.framePosition
             try file.read(into: sourceBuffer, frameCount: AVAudioFrameCount(min(Int64(sourceChunkFrames), remaining)))
@@ -144,7 +288,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
                 return sourceBuffer
             }
             if status == .error, let conversionError { throw conversionError }
-            appendOutput()
+            try appendOutput()
         }
 
         // Drain the resampler tail.
@@ -155,62 +299,100 @@ public final class LocalDeckPlayer: @unchecked Sendable {
                 return nil
             }
             if status == .error, let conversionError { throw conversionError }
-            appendOutput()
+            try appendOutput()
             if status == .endOfStream || outputBuffer.frameLength == 0 { break }
         }
 
-        let frameCount = interleaved.count / 2
-        guard frameCount > 0 else {
+        guard written > 0 else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioFileStreamError_UnsupportedFileType), userInfo: [
                 NSLocalizedDescriptionKey: "LocalDeckPlayer: decoded zero frames from \(url.lastPathComponent)"
             ])
         }
-        let durationSeconds = Double(frameCount) / targetSampleRate
-
-        // Overview: ~600 three-band columns + rough BPM, from the mono mix.
-        let overview = Self.analyze(
-            interleaved: interleaved,
-            frameCount: frameCount,
-            sampleRate: targetSampleRate,
-            columnCount: 600
-        )
-
-        let metadata = Self.readMetadata(url: url)
-        let box = DecodedBuffer(frameCount: frameCount)
-        interleaved.withUnsafeBufferPointer { source in
-            if let sourceBase = source.baseAddress, let destBase = box.samples.baseAddress {
-                destBase.update(from: sourceBase, count: frameCount * 2)
-            }
-        }
-
-        playingFlag.store(false, ordering: .relaxed)
-        boxLock.lock()
-        decoded = box
-        boxLock.unlock()
-        durationValue.store(durationSeconds, ordering: .relaxed)
-        playheadFrames.store(0, ordering: .relaxed)
-        markDiscontinuity()
-        loadedFlag.store(true, ordering: .relaxed)
-
-        return LocalTrackOverview(
-            path: url.path,
-            title: metadata.title,
-            artist: metadata.artist,
-            duration: durationSeconds,
-            slices: overview.slices,
-            estimatedBPM: overview.bpm
-        )
+        handedOff = true
+        return LocalDecodedBuffer(owning: storage, capacityFrames: capacity, frameCount: written)
     }
 
-    public func unload() {
-        playingFlag.store(false, ordering: .relaxed)
-        boxLock.lock()
-        decoded = nil
-        boxLock.unlock()
-        durationValue.store(0, ordering: .relaxed)
-        playheadFrames.store(0, ordering: .relaxed)
-        markDiscontinuity()
-        loadedFlag.store(false, ordering: .relaxed)
+    private static func makePrepared(url: URL, buffer: LocalDecodedBuffer, sampleRate: Double,
+                                     tags: MetadataTags) -> PreparedLocalTrack {
+        let frameCount = buffer.frameCount
+        let durationSeconds = Double(frameCount) / sampleRate
+        // Overview: ~600 three-band columns + rough BPM, from the mono mix.
+        let analysis = analyze(
+            interleaved: UnsafeBufferPointer(start: buffer.samples, count: frameCount * 2),
+            frameCount: frameCount,
+            sampleRate: sampleRate,
+            columnCount: 600
+        )
+        let overview = LocalTrackOverview(
+            path: url.path,
+            title: tags.title.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingPathExtension().lastPathComponent,
+            artist: tags.artist ?? "",
+            duration: durationSeconds,
+            slices: analysis.slices,
+            estimatedBPM: analysis.bpm
+        )
+        return PreparedLocalTrack(overview: overview, sampleRate: sampleRate, buffer: buffer)
+    }
+
+    // MARK: - Buffer reclamation (control threads and the reclaim queue; never the render thread)
+
+    private static func release(_ bits: UInt) {
+        guard bits != 0, let raw = UnsafeRawPointer(bitPattern: bits) else { return }
+        Unmanaged<LocalDecodedBuffer>.fromOpaque(raw).release()
+    }
+
+    private func retire(_ bits: UInt) {
+        guard bits != 0 else { return }
+        retired.withLock { $0.append(bits) }
+        scheduleReclaim()
+    }
+
+    private func scheduleReclaim() {
+        Self.reclaimQueue.asyncAfter(deadline: .now() + Self.reclaimGrace) { [weak self] in
+            self?.reclaimRetired()
+        }
+    }
+
+    /// Releases every retired buffer the render thread is not reading and reschedules itself for one it is.
+    /// Runs on the reclaim queue (tests also call it directly).
+    func reclaimRetired() {
+        // Snapshot first, THEN read the hazard: every buffer in the snapshot left `currentBits` before the
+        // snapshot was taken, so a render still reading one has it published in `hazardBits` (see `render`).
+        let snapshot = retired.withLock { list -> [UInt] in defer { list.removeAll() }; return list }
+        guard !snapshot.isEmpty else { return }
+        let hazard = hazardBits.load(ordering: .sequentiallyConsistent)
+        var kept: [UInt] = []
+        for bits in snapshot {
+            if bits == hazard {
+                kept.append(bits)
+            } else {
+                Self.release(bits)
+                releasedCount.add(1, ordering: .relaxed)
+            }
+        }
+        if !kept.isEmpty {
+            retired.withLock { $0.append(contentsOf: kept) }
+            scheduleReclaim()
+        }
+    }
+
+    /// Test hooks: buffers waiting for their release, and buffers this player has released so far.
+    var retiredBufferCount: Int { retired.withLock { $0.count } }
+    var releasedBufferCount: Int { releasedCount.load(ordering: .relaxed) }
+
+    /// Test hook: called whenever a decoded buffer is deallocated (on the thread that deallocates it).
+    static let bufferDeinitObserver = Mutex<(@Sendable () -> Void)?>(nil)
+
+    static func noteBufferDeinit() {
+        if let observer = bufferDeinitObserver.withLock({ $0 }) { observer() }
+    }
+
+    /// Test hook: a copy of the installed PCM (interleaved stereo). Not for use while another thread installs.
+    func debugDecodedSamples() -> [Float] {
+        let bits = currentBits.load(ordering: .sequentiallyConsistent)
+        guard bits != 0, let raw = UnsafeRawPointer(bitPattern: bits) else { return [] }
+        let buffer = Unmanaged<LocalDecodedBuffer>.fromOpaque(raw).takeUnretainedValue()
+        return Array(UnsafeBufferPointer(start: buffer.samples, count: buffer.frameCount * 2))
     }
 
     // MARK: - Transport state
@@ -260,21 +442,32 @@ public final class LocalDeckPlayer: @unchecked Sendable {
 
     /// Renders `frameCount` stereo frames into `left`/`right`.
     ///
-    /// Lock-free apart from briefly retaining the current decoded buffer;
-    /// output is silence when unloaded, paused, or past the end (which also
-    /// clears `isPlaying`). Position advances by `playbackRate` per frame
-    /// with linear interpolation between source samples.
+    /// Lock-free, allocation-free and free of reference counting: the current
+    /// buffer is pinned with a hazard pointer, so a concurrent `install` or
+    /// `unload` can never make this thread free it. Output is silence when
+    /// unloaded, paused, or past the end (which also clears `isPlaying`).
+    /// Position advances by `playbackRate` per frame with linear
+    /// interpolation between source samples.
     public func render(
         left: UnsafeMutablePointer<Float>,
         right: UnsafeMutablePointer<Float>,
         frameCount: Int
     ) {
         guard frameCount > 0 else { return }
-        boxLock.lock()
-        let box = decoded
-        boxLock.unlock()
+        let bits = pinCurrentBuffer()
+        defer { unpinBuffer() }
 
-        guard let box, box.frameCount > 0, playingFlag.load(ordering: .relaxed) else {
+        var samplesPointer: UnsafeMutablePointer<Float>?
+        var bufferFrames = 0
+        if bits != 0, let raw = UnsafeRawPointer(bitPattern: bits) {
+            // `_withUnsafeGuaranteedRef`: no retain/release, so no chance of a last release on this thread.
+            Unmanaged<LocalDecodedBuffer>.fromOpaque(raw)._withUnsafeGuaranteedRef { buffer in
+                samplesPointer = buffer.samples
+                bufferFrames = buffer.frameCount
+            }
+        }
+
+        guard let samples = samplesPointer, bufferFrames > 0, playingFlag.load(ordering: .relaxed) else {
             modeValid = false
             rateValid = false
             fadeRemaining = 0
@@ -283,13 +476,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
             return
         }
 
-        guard let samples = box.samples.baseAddress else {
-            fillZero(left, frameCount: frameCount)
-            fillZero(right, frameCount: frameCount)
-            return
-        }
-
-        let totalFrames = box.frameCount
+        let totalFrames = bufferFrames
         let rate = rateValue.load(ordering: .relaxed)
         let startPosition = playheadFrames.load(ordering: .relaxed)
         var position = startPosition
@@ -394,6 +581,32 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         playheadFrames.store(position, ordering: .relaxed)
     }
 
+    /// Pins the current buffer for the render thread (audit #5) and returns its bits (0 = none): publishes it
+    /// as the hazard, then confirms it is still current. A swap after the confirmation leaves it on the retire
+    /// list, where the reclaimer skips it until `unpinBuffer()`. Lock-free; loops only while a swap races it.
+    @inline(__always)
+    private func pinCurrentBuffer() -> UInt {
+        var bits = currentBits.load(ordering: .sequentiallyConsistent)
+        while true {
+            hazardBits.store(bits, ordering: .sequentiallyConsistent)
+            let confirmed = currentBits.load(ordering: .sequentiallyConsistent)
+            if confirmed == bits { return bits }
+            bits = confirmed
+        }
+    }
+
+    @inline(__always)
+    private func unpinBuffer() {
+        hazardBits.store(0, ordering: .releasing)
+    }
+
+    /// Test hook: runs `body` with the current buffer pinned exactly as `render` pins it.
+    func debugWhileRenderPinned(_ body: () -> Void) {
+        _ = pinCurrentBuffer()
+        defer { unpinBuffer() }
+        body()
+    }
+
     /// Linear-interpolation varispeed read. Returns frames produced; fewer than `frameCount` only at the end.
     private func renderVarispeed(
         samples: UnsafeMutablePointer<Float>,
@@ -430,7 +643,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     /// Band split is deliberately approximate: a one-pole low-pass at
     /// ~200 Hz gives `low`, a second at ~4 kHz separates `mid` from `high`.
     private static func analyze(
-        interleaved: [Float],
+        interleaved: UnsafeBufferPointer<Float>,
         frameCount: Int,
         sampleRate: Double,
         columnCount: Int
@@ -503,6 +716,12 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     /// then folded into the usual DJ range (85–175 BPM). Returns 0 when the
     /// track is too short or has no periodic onsets.
     static func estimateTempo(interleaved: [Float], frameCount: Int, sampleRate: Double) -> Double {
+        interleaved.withUnsafeBufferPointer {
+            estimateTempo(interleaved: $0, frameCount: frameCount, sampleRate: sampleRate)
+        }
+    }
+
+    static func estimateTempo(interleaved: UnsafeBufferPointer<Float>, frameCount: Int, sampleRate: Double) -> Double {
         let hop = 512
         let hops = frameCount / hop
         guard hops > 256, sampleRate > 0 else { return 0 }
@@ -560,33 +779,104 @@ public final class LocalDeckPlayer: @unchecked Sendable {
 
     // MARK: - Metadata
 
-    /// Title/artist from AVAsset common metadata (ID3 etc.), bounded by a
-    /// 5 s wait; falls back to the file name when tags are absent.
-    private static func readMetadata(url: URL) -> (title: String, artist: String) {
-        let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        let asset = AVURLAsset(url: url)
-        let semaphore = DispatchSemaphore(value: 0)
-        // Written inside the task, read after the semaphore; the semaphore
-        // provides the happens-before edge.
-        final class Box: @unchecked Sendable { var title: String?; var artist: String? }
-        let box = Box()
-        Task {
-            if let items = try? await asset.load(.commonMetadata) {
-                for item in items {
-                    guard let key = item.commonKey else { continue }
-                    if key == .commonKeyTitle {
-                        box.title = try? await item.load(.stringValue)
-                    } else if key == .commonKeyArtist {
-                        box.artist = try? await item.load(.stringValue)
-                    }
+    /// Title/artist tags; nil when absent (callers fall back to the file name and an empty artist).
+    struct MetadataTags: Sendable, Equatable {
+        var title: String?
+        var artist: String?
+    }
+
+    /// Title/artist from AVAsset common metadata (ID3, iTunes, ...), loaded asynchronously and bounded by
+    /// `timeout`. Never blocks a thread: no semaphore, the wait is a suspension. Empty tags on timeout or
+    /// cancellation (the asset load itself is left to finish in the background, as before).
+    static func readMetadata(url: URL, timeout: Duration = .seconds(5)) async -> MetadataTags {
+        let gate = TagGate()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<MetadataTags, Never>) in
+                guard gate.wait(continuation) else { return }   // already cancelled: resumed with empty tags
+                let timer = Task {
+                    try? await Task.sleep(for: timeout)
+                    gate.finish(MetadataTags())
+                }
+                Task {
+                    let tags = await loadCommonTags(url: url)
+                    timer.cancel()
+                    gate.finish(tags)
                 }
             }
-            semaphore.signal()
+        } onCancel: {
+            gate.finish(MetadataTags())
         }
-        _ = semaphore.wait(timeout: .now() + 5)
-        return (
-            title: box.title.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle,
-            artist: box.artist ?? ""
-        )
+    }
+
+    private static func loadCommonTags(url: URL) async -> MetadataTags {
+        var tags = MetadataTags()
+        let asset = AVURLAsset(url: url)
+        guard let items = try? await asset.load(.commonMetadata) else { return tags }
+        for item in items {
+            guard let key = item.commonKey else { continue }
+            if key == .commonKeyTitle {
+                tags.title = try? await item.load(.stringValue)
+            } else if key == .commonKeyArtist {
+                tags.artist = try? await item.load(.stringValue)
+            }
+        }
+        return tags
+    }
+
+    /// Synchronous title/artist for the synchronous `load(url:)`: AudioToolbox's info dictionary (ID3 and the
+    /// container's own tags), which reads the file directly instead of waiting on a task.
+    static func readMetadataSync(url: URL) -> MetadataTags {
+        var fileID: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &fileID) == noErr, let fileID else { return MetadataTags() }
+        defer { AudioFileClose(fileID) }
+        var info: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFDictionary>?>.size)
+        guard AudioFileGetProperty(fileID, kAudioFilePropertyInfoDictionary, &size, &info) == noErr,
+              let dictionary = info?.takeRetainedValue() as? [String: Any] else { return MetadataTags() }
+        return MetadataTags(title: dictionary[kAFInfoDictionary_Title] as? String,
+                            artist: dictionary[kAFInfoDictionary_Artist] as? String)
+    }
+
+    /// One-shot hand-off of the tags to a continuation: the first `finish` wins, whether it comes before or
+    /// after the continuation is installed.
+    private final class TagGate: Sendable {
+        private enum State {
+            case idle(MetadataTags?)
+            case waiting(CheckedContinuation<MetadataTags, Never>)
+            case done
+        }
+        private let state = Mutex<State>(.idle(nil))
+
+        /// Installs the continuation; resumes it at once (and returns false) when a result is already in.
+        func wait(_ continuation: CheckedContinuation<MetadataTags, Never>) -> Bool {
+            let early: MetadataTags? = state.withLock { state in
+                guard case .idle(let result) = state else { return nil }
+                if let result {
+                    state = .done
+                    return result
+                }
+                state = .waiting(continuation)
+                return nil
+            }
+            guard let early else { return true }
+            continuation.resume(returning: early)
+            return false
+        }
+
+        func finish(_ tags: MetadataTags) {
+            let continuation: CheckedContinuation<MetadataTags, Never>? = state.withLock { state in
+                switch state {
+                case .idle(nil):
+                    state = .idle(tags)
+                    return nil
+                case .waiting(let continuation):
+                    state = .done
+                    return continuation
+                case .idle, .done:
+                    return nil
+                }
+            }
+            continuation?.resume(returning: tags)
+        }
     }
 }
