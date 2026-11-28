@@ -182,6 +182,11 @@ struct CratePaneHeader: View {
     let enabled: [StreamingService]
     let onService: (StreamingService) -> Void
     let onPage: (CratePage) -> Void
+    /// Extra control before the ⋯ menu (the crate's "one pane / two panes" switch).
+    var accessory: AnyView? = nil
+    /// The crate's own search field carries the `crateSearch` lesson anchor; the pane tabs keep it only where
+    /// there is no such field (the Lite drawer).
+    var tagsSearchAnchor = true
 
     @State private var searchText = ""
 
@@ -226,6 +231,7 @@ struct CratePaneHeader: View {
                            help: "Add the open \(slot.service.displayName) playlist or album to the queue") {
                 CratePaneBridge.queuePlaylist(slot, viewModel)
             }
+            if let accessory { accessory }
             moreMenu
         }
         .frame(height: 28)
@@ -319,7 +325,7 @@ struct CratePaneHeader: View {
             }
         }
         .help("Show \(slot.service.displayName)'s library or its search")
-        .tutorialAnchor(.crateSearch)
+        .modifier(OptionalSearchAnchor(isOn: tagsSearchAnchor))
     }
 
     // MARK: More
@@ -382,5 +388,14 @@ struct CratePaneHeader: View {
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { return }
         CratePaneBridge.load(url, in: slot, viewModel)
+    }
+}
+
+/// `.tutorialAnchor(.crateSearch)` on the pane tabs only where nothing else in the crate carries it.
+private struct OptionalSearchAnchor: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn { content.tutorialAnchor(.crateSearch) } else { content }
     }
 }
