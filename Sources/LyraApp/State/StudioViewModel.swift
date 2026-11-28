@@ -2002,6 +2002,7 @@ public final class StudioViewModel: ObservableObject {
     private func refreshTelemetry() {
         let snapshot = engine.telemetrySnapshot()
         telemetry.update(from: snapshot, isPlayingA: deckA.isPlaying, isPlayingB: deckB.isPlaying)
+        handleRecordingFailureIfNeeded()
         if isRecording != snapshot.isRecording {
             isRecording = snapshot.isRecording
         }
