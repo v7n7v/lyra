@@ -153,6 +153,86 @@ private func encodeFrame<T: Encodable>(_ value: T) -> Data? {
     return data
 }
 
+// MARK: - Line framing
+
+/// Splits a byte stream into newline-delimited frames with a hard cap on how
+/// long a single unterminated line may grow.
+///
+/// Both read loops use it: without the cap a peer that never sends a newline
+/// could make the other side buffer without limit. Only the bytes appended
+/// since the last call are scanned, so a long partial line costs O(n), not O(n^2).
+struct IPCLineFramer {
+    /// Largest unterminated line either side buffers before dropping the peer.
+    static let defaultMaxLineBytes = 8 * 1024 * 1024
+
+    let maxLineBytes: Int
+    private var buffer: [UInt8] = []
+    /// Bytes of `buffer` already known to contain no newline.
+    private var scanned = 0
+
+    init(maxLineBytes: Int = IPCLineFramer.defaultMaxLineBytes) {
+        self.maxLineBytes = maxLineBytes
+    }
+
+    /// Bytes currently buffered (the pending partial line).
+    var pendingByteCount: Int { buffer.count }
+
+    /// Appends `count` bytes of `chunk` and returns every complete, non-empty
+    /// line (a trailing `\r` is dropped). `overflow` is true when the pending
+    /// partial line is now longer than `maxLineBytes`: the caller must drop the peer.
+    mutating func append(_ chunk: [UInt8], count: Int) -> (lines: [Data], overflow: Bool) {
+        buffer.append(contentsOf: chunk[0..<count])
+        var lines: [Data] = []
+        var lineStart = 0
+        var searchFrom = scanned
+        while searchFrom < buffer.count,
+              let newline = buffer[searchFrom...].firstIndex(of: 0x0A) {
+            var end = newline
+            if end > lineStart, buffer[end - 1] == 0x0D { end -= 1 } // tolerate "\r\n"
+            if end > lineStart { lines.append(Data(buffer[lineStart..<end])) }
+            lineStart = newline + 1
+            searchFrom = lineStart
+        }
+        if lineStart > 0 { buffer.removeFirst(lineStart) }
+        scanned = buffer.count
+        return (lines, buffer.count > maxLineBytes)
+    }
+}
+
+// MARK: - Helper restart backoff
+
+/// Delay schedule for respawning a crashed deck helper: 1 s, 2 s, 4 s ... capped
+/// at 30 s. A helper that stayed up for at least a minute before dying counts
+/// as healthy, so the schedule starts over at 1 s.
+public struct HelperRestartBackoff: Sendable, Equatable {
+    public let initialDelay: TimeInterval
+    public let maxDelay: TimeInterval
+    /// Uptime after which the next failure starts the schedule over.
+    public let stableUptime: TimeInterval
+    /// Respawns since the helper last ran stably.
+    public private(set) var consecutiveFailures = 0
+
+    public init(initialDelay: TimeInterval = 1, maxDelay: TimeInterval = 30, stableUptime: TimeInterval = 60) {
+        self.initialDelay = initialDelay
+        self.maxDelay = maxDelay
+        self.stableUptime = stableUptime
+    }
+
+    /// Records a helper exit after `uptime` seconds alive and returns how long to
+    /// wait before respawning it.
+    public mutating func nextDelay(afterUptime uptime: TimeInterval) -> TimeInterval {
+        if uptime >= stableUptime { consecutiveFailures = 0 }
+        let exponent = Double(min(consecutiveFailures, 30))
+        consecutiveFailures += 1
+        return min(maxDelay, initialDelay * pow(2, exponent))
+    }
+
+    /// Starts the schedule over.
+    public mutating func reset() {
+        consecutiveFailures = 0
+    }
+}
+
 // MARK: - Server
 
 /// Newline-delimited JSON IPC server over a Unix domain socket.
@@ -165,19 +245,35 @@ private func encodeFrame<T: Encodable>(_ value: T) -> Data? {
 public final class DeckIPCServer: @unchecked Sendable {
     private let socketPath: String
     private let onEvent: @Sendable (AgentEvent) -> Void
+    private let onDisconnect: (@Sendable (pid_t) -> Void)?
 
     private let fdLock = NSLock()
     private let writeLock = NSLock()
     private var serverFD: Int32 = -1
     private var clientFD: Int32 = -1
+    /// PID of the connected client (verified at accept), -1 when none.
+    private var clientPID: pid_t = -1
     private var isRunning = false
-    private var expectedPeerPID: pid_t?
+    /// The only PID allowed to connect. Non-positive rejects everyone, which is
+    /// the state until the app has spawned a helper and called `expectPeer(pid:)`.
+    private var expectedPeerPID: pid_t = -1
 
     private let queue = DispatchQueue(label: "app.lyra.ipc.server", attributes: .concurrent)
 
-    public init(socketPath: String, onEvent: @escaping @Sendable (AgentEvent) -> Void) {
+    /// - Parameters:
+    ///   - onEvent: Called (on a background queue) for every decoded `AgentEvent`.
+    ///   - onDisconnect: Called (on a background queue) with the client's PID when
+    ///     the connected client goes away: it closed the socket, a read or write
+    ///     failed, or it sent an over-long line. Not called for `stop()` or when a
+    ///     newer client replaces it.
+    public init(
+        socketPath: String,
+        onEvent: @escaping @Sendable (AgentEvent) -> Void,
+        onDisconnect: (@Sendable (pid_t) -> Void)? = nil
+    ) {
         self.socketPath = socketPath
         self.onEvent = onEvent
+        self.onDisconnect = onDisconnect
     }
 
     deinit {
@@ -185,10 +281,11 @@ public final class DeckIPCServer: @unchecked Sendable {
     }
 
     /// Restricts connections to the agent process with this PID (the helper
-    /// the app just spawned). `nil` accepts any process of the same user.
+    /// the app just spawned). `nil` (or a non-positive PID) rejects every
+    /// connection until a real helper PID is set.
     public func expectPeer(pid: Int32?) {
         fdLock.lock()
-        expectedPeerPID = pid
+        expectedPeerPID = pid.flatMap { $0 > 0 ? $0 : nil } ?? -1
         fdLock.unlock()
     }
 
@@ -269,6 +366,7 @@ public final class DeckIPCServer: @unchecked Sendable {
         let client = clientFD
         serverFD = -1
         clientFD = -1
+        clientPID = -1
         fdLock.unlock()
 
         if client >= 0 {
@@ -314,12 +412,14 @@ public final class DeckIPCServer: @unchecked Sendable {
             }
             setNoSigPipe(accepted)
 
-            // Only our own user's agent may connect: the channel carries session cookies.
+            // Only the helper the app spawned may connect: the channel carries
+            // session cookies. No expected PID yet means nobody is accepted.
             fdLock.lock()
             let expectedPID = expectedPeerPID
             fdLock.unlock()
-            guard IPCSecurity.peerUID(accepted) == getuid(),
-                  expectedPID == nil || IPCSecurity.peerPID(accepted) == expectedPID else {
+            guard expectedPID > 0,
+                  IPCSecurity.peerUID(accepted) == getuid(),
+                  IPCSecurity.peerPID(accepted) == expectedPID else {
                 Darwin.close(accepted)
                 continue
             }
@@ -328,6 +428,7 @@ public final class DeckIPCServer: @unchecked Sendable {
             fdLock.lock()
             let previous = clientFD
             clientFD = accepted
+            clientPID = expectedPID
             fdLock.unlock()
             if previous >= 0, previous != accepted {
                 Darwin.shutdown(previous, SHUT_RDWR)
@@ -341,24 +442,21 @@ public final class DeckIPCServer: @unchecked Sendable {
     }
 
     private func clientReadLoop(clientFD fd: Int32) {
-        var buffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 4096)
+        var framer = IPCLineFramer()
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
 
-        while true {
+        readLoop: while true {
             let received = Darwin.recv(fd, &chunk, chunk.count, 0)
             if received > 0 {
-                buffer.append(chunk, count: received)
-                // Drain every complete newline-delimited frame.
-                while let newlineIndex = buffer.firstIndex(of: 0x0A) {
-                    var line = buffer.subdata(in: buffer.startIndex..<newlineIndex)
-                    buffer.removeSubrange(buffer.startIndex...newlineIndex)
-                    if line.last == 0x0D { line.removeLast() } // tolerate "\r\n"
-                    guard !line.isEmpty else { continue }
+                let (lines, overflow) = framer.append(chunk, count: received)
+                for line in lines {
                     if let event = try? JSONDecoder().decode(AgentEvent.self, from: line) {
                         onEvent(event)
                     }
                     // Malformed lines are dropped; one bad frame must not kill the link.
                 }
+                // A line this long is not a real frame: drop the peer rather than buffer forever.
+                if overflow { break readLoop }
             } else if received < 0, errno == EINTR {
                 continue
             } else {
@@ -368,15 +466,21 @@ public final class DeckIPCServer: @unchecked Sendable {
         closeClient(fd: fd)
     }
 
-    /// Closes `fd` only if it is still the current client, so a newer client is never torn down.
+    /// Closes `fd` only if it is still the current client, so a newer client is
+    /// never torn down, and reports the lost client through `onDisconnect`.
     private func closeClient(fd: Int32) {
         fdLock.lock()
         let isCurrent = (clientFD == fd)
-        if isCurrent { clientFD = -1 }
+        let pid = clientPID
+        if isCurrent {
+            clientFD = -1
+            clientPID = -1
+        }
         fdLock.unlock()
         if isCurrent {
             Darwin.shutdown(fd, SHUT_RDWR)
             Darwin.close(fd)
+            onDisconnect?(pid)
         }
     }
 }
@@ -502,23 +606,21 @@ public final class DeckIPCClient: @unchecked Sendable {
     }
 
     private func readLoop(clientFD fd: Int32) {
-        var buffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 4096)
+        var framer = IPCLineFramer()
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
 
-        while true {
+        readLoop: while true {
             let received = Darwin.recv(fd, &chunk, chunk.count, 0)
             if received > 0 {
-                buffer.append(chunk, count: received)
-                while let newlineIndex = buffer.firstIndex(of: 0x0A) {
-                    var line = buffer.subdata(in: buffer.startIndex..<newlineIndex)
-                    buffer.removeSubrange(buffer.startIndex...newlineIndex)
-                    if line.last == 0x0D { line.removeLast() } // tolerate "\r\n"
-                    guard !line.isEmpty else { continue }
+                let (lines, overflow) = framer.append(chunk, count: received)
+                for line in lines {
                     if let command = try? JSONDecoder().decode(AgentCommand.self, from: line) {
                         onCommand(command)
                     }
                     // Malformed lines are dropped; one bad frame must not kill the link.
                 }
+                // A line this long is not a real frame: drop the link rather than buffer forever.
+                if overflow { break readLoop }
             } else if received < 0, errno == EINTR {
                 continue
             } else {
