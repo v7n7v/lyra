@@ -6,6 +6,7 @@ import LyraDSP
 // Overhaul ownership: U5 (wave 2). Console keyboard shortcuts. See docs/plans/overhaul-ownership.md.
 // U6 adds no global keys: table keys live in the table. Space, Shift+Space, [ and ] yield to the song table while it
 // has focus (`CrateTableKeyFocus.route`, frozen in Overhaul/OverhaulAppContracts.swift); U5 keeps that yield.
+// ⌘K and ⌘F open the crate in Browse with the cursor in the search field; Esc collapses it.
 
 /// Hidden keyboard-shortcut buttons shared by both consoles (text fields / web views keep their keys; the song
 /// table takes Space, Shift+Space, [ and ] while it has focus).
@@ -13,6 +14,9 @@ import LyraDSP
 @MainActor
 struct ConsoleShortcutButtons: View {
     @ObservedObject var viewModel: StudioViewModel
+    /// The Lite console shows the full crate as a sheet that hides the decks, so the transport keys stay off while it
+    /// is open. The Advanced console keeps the decks (folded) and its transport keys in the open crate.
+    var blocksTransportInFull = true
 
     static var isTypingInTextInput: Bool {
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
@@ -21,11 +25,19 @@ struct ConsoleShortcutButtons: View {
         return className.contains("WKWebView") || className.contains("WKContentView")
     }
 
+    /// A streaming site's page has the keyboard: its own keys (Esc closes its dialogs) are not the console's.
+    static var isWebViewFocused: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        let className = NSStringFromClass(type(of: responder))
+        return className.contains("WKWebView") || className.contains("WKContentView")
+    }
+
     var body: some View {
         // The first-launch choice owns the keyboard until the user picks a mode.
         let locked = viewModel.needsInterfaceModeChoice
+        let transportOn = !(blocksTransportInFull && viewModel.showFullLibrarySheet)
         Group {
-            if !viewModel.showFullLibrarySheet && !locked {
+            if transportOn && !locked {
                 Button("") {
                     guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.space),
                           viewModel.isActionAllowed(.playPause) else { return }
@@ -59,11 +71,31 @@ struct ConsoleShortcutButtons: View {
                 .keyboardShortcut("r", modifiers: [.command])
                 Button("") {
                     guard viewModel.isActionAllowed(.library) else { return }
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        viewModel.isLibraryExpanded.toggle()
+                    if blocksTransportInFull {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                            viewModel.isLibraryExpanded.toggle()
+                        }
+                    } else {
+                        // Advanced: ⌘L opens the crate (Browse) or collapses it from any height, never animating layout.
+                        withCrateRegionSwap {
+                            viewModel.crateBrowseState = viewModel.crateBrowseState == .collapsed ? .browse : .collapsed
+                        }
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command])
+                // ⌘K and ⌘F: the one search field, with the cursor in it (the Advanced console's crate).
+                if !blocksTransportInFull {
+                    Button("") {
+                        guard viewModel.isActionAllowed(.library) else { return }
+                        withCrateRegionSwap { viewModel.openCrateSearch() }
+                    }
+                    .keyboardShortcut("k", modifiers: [.command])
+                    Button("") {
+                        guard viewModel.isActionAllowed(.library) else { return }
+                        withCrateRegionSwap { viewModel.openCrateSearch() }
+                    }
+                    .keyboardShortcut("f", modifiers: [.command])
+                }
                 Button("") {
                     guard viewModel.isActionAllowed(.mixNow) else { return }
                     viewModel.mixNow()
@@ -83,10 +115,22 @@ struct ConsoleShortcutButtons: View {
                     case .idle, .picker:
                         break
                     }
-                    if viewModel.showFullLibrarySheet {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                            viewModel.showFullLibrarySheet = false
+                    if blocksTransportInFull {
+                        // Lite: Esc closes the full crate sheet, as it always did.
+                        if viewModel.showFullLibrarySheet {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                                viewModel.showFullLibrarySheet = false
+                            }
                         }
+                    } else if CrateSearchFocus.isNaming {
+                        // A crate name is being typed in the sidebar: Esc cancels that, not the crate.
+                        CrateSearchFocus.cancelNamingRequests.send()
+                    } else if CrateSearchFocus.isFocused, !viewModel.crateShell.searchText.isEmpty {
+                        // The search field has the keyboard and text in it: Esc clears the search first.
+                        viewModel.crateShell.searchText = ""
+                    } else if viewModel.crateBrowseState != .collapsed, !Self.isWebViewFocused {
+                        // Advanced: Esc collapses the crate (a streaming page that has the keyboard keeps its own Esc).
+                        withCrateRegionSwap { viewModel.collapseCrate() }
                     }
                 }
                 .keyboardShortcut(.escape, modifiers: [])

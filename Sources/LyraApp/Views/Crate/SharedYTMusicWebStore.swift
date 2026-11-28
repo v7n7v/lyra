@@ -204,6 +204,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
               margin: 4px 6px;
             }
             \(ServicePageScripts.youtubeMusicCrateHidePlayerBarCSS)
+            \(ServicePageScripts.youtubeMusicCrateHideSidebarCSS)
           `;
           (document.head || document.documentElement).appendChild(style);
 

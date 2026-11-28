@@ -1,10 +1,21 @@
 import SwiftUI
 import AppKit
+import Combine
 import LyraCore
 import LyraDSP
 
-/// Root DJ console: top bar, waveform stage,
-/// proportional decks + 404pt mixer, slim bottom crate dock, and full-height YT Music Sign-In sheet.
+// Overhaul ownership: U5 (wave 2). The Advanced console's layout (crate plan §3 "Three heights"):
+//  - Collapsed: the waveform stage (when the window is tall enough), the two decks with the mixer between them, and
+//    the crate's one 40 pt strip.
+//  - Browse (the default when the crate opens): the waveforms stay on top, the decks fold into the one-line bar, the
+//    crate fills the rest.
+//  - Full: Browse with the lanes shrunk to overviews. A requested Browse turns into Full by itself on a short window
+//    (`CrateBrowseRules`).
+// `CrateShellLayout` decides; this view draws. The crate's height stays stored in `isLibraryExpanded` /
+// `showFullLibrarySheet` (the menu and the lessons write them).
+
+/// Root DJ console: top bar, waveform stage, then either the two decks with the mixer and the crate strip, or the
+/// folded decks and the open crate.
 @MainActor
 public struct MainConsoleView: View {
     @ObservedObject public var viewModel: StudioViewModel
@@ -13,8 +24,14 @@ public struct MainConsoleView: View {
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
+    /// The console starts with the crate collapsed (the decks are the instrument); applied once per launch.
+    private static var appliedLaunchState = false
+
     public var body: some View {
         GeometryReader { proxy in
+            let layout = CrateShellLayout.make(
+                requested: viewModel.crateBrowseState, width: proxy.size.width, height: proxy.size.height,
+                isCompactMode: viewModel.isCompactMode)
             ZStack {
                 AmbientBackdropHost(
                     telemetry: viewModel.telemetry,
@@ -28,55 +45,122 @@ public struct MainConsoleView: View {
                     ConsoleTopBar(viewModel: viewModel, isNarrow: proxy.size.width < 1480)
                         .layoutPriority(2)
 
-                    // Short windows drop the waveform strip (like Compact mode) so the
-                    // decks, mixer and library dock always fit without overlapping.
-                    if !viewModel.isCompactMode && proxy.size.height >= 920 {
+                    // The waveforms stay on top while the crate is open. Short windows with the crate collapsed drop
+                    // the stage (like Compact mode) so the decks, mixer and strip always fit.
+                    if layout.stage != .hidden {
                         WaveformStageHost(
                             telemetry: viewModel.telemetry,
                             viewModel: viewModel,
-                            expandedMode: !viewModel.isLibraryExpanded && proxy.size.height >= 1060
+                            expandedMode: layout.stage == .expanded,
+                            layout: Self.stageLayout(layout.stage)
                         )
                         .layoutPriority(2)
+                        // The stage's height change is a cut, never an animated relayout.
+                        .transaction { $0.animation = nil }
                     }
 
-                    HStack(alignment: .top, spacing: 14) {
-                        DeckView(deck: .a, viewModel: viewModel)
-                            .frame(maxWidth: .infinity)
-                        MixerCenterView(viewModel: viewModel)
-                            .frame(width: 412)
-                            .fixedSize(horizontal: false, vertical: true)
-                        DeckView(deck: .b, viewModel: viewModel)
-                            .frame(maxWidth: .infinity)
+                    // Every branch fills this region, so a change of height swaps views (opacity and a small scale on
+                    // the render server) and never animates the table's frame.
+                    ZStack(alignment: .top) {
+                        if layout.showsDecks {
+                            collapsedRegion
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        } else {
+                            openRegion(layout, windowWidth: proxy.size.width)
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        }
                     }
-                    .layoutPriority(1)
-
-                    // The AI DJ Live Strip (only while a set is active) takes its height from the crate's flexible
-                    // space: collapsed, from the gap above the dock; open, from the crate itself (AIDJStripDock).
-                    if !viewModel.isLibraryExpanded {
-                        AIDJCollapsedStripSlot(session: viewModel.aiDJSession)
-                    }
-
-                    AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: viewModel.isLibraryExpanded) {
-                        LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
-                    }
-                    .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
+                    // Only the insert / remove transitions animate (render-server opacity and scale). The animation sits
+                    // inside the frame and the nil transaction outside it, so the frame itself is never animated.
+                    .animation(.easeInOut(duration: 0.22), value: layout.showsDecks)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transaction { $0.animation = nil }
                 }
                 .padding(.top, 26)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-
-                if viewModel.showFullLibrarySheet {
-                    FullLibraryOverlay(viewModel: viewModel, size: proxy.size)
-                }
             }
         }
         .frame(minWidth: 1320, minHeight: 840)
-        .background(ConsoleShortcutButtons(viewModel: viewModel))
+        .background(ConsoleShortcutButtons(viewModel: viewModel, blocksTransportInFull: false))
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
         .tutorialOverlay(viewModel: viewModel)
+        .onAppear(perform: applyLaunchState)
+        // A write to the old tab from outside (the menu's Show Queue, a lesson, adding a service) moves the crate.
+        // The menu's "Hide Library" only writes `isLibraryExpanded`: in Full that has to collapse the crate too.
+        .onChange(of: viewModel.isLibraryExpanded) { _, expanded in
+            if !expanded, viewModel.showFullLibrarySheet { withCrateRegionSwap { viewModel.collapseCrate() } }
+        }
+        .onReceive(viewModel.crateTabChanges) { viewModel.crateShellFollowsLibraryTab($0) }
+        // The "YouTube Music Sign-In Studio" menu command opens the full crate on the site it names.
+        .onChange(of: viewModel.showFullLibrarySheet) { _, isFull in
+            guard isFull else { return }
+            let shell = viewModel.crateShell
+            if shell.fullRequestedFromShell {
+                shell.fullRequestedFromShell = false
+            } else if let service = viewModel.selectedLibraryTab.streamingService, shell.source.streamingService == nil {
+                shell.select(.streaming(service))
+            }
+        }
+    }
+
+    // MARK: Regions
+
+    /// The two decks with the mixer between them, and the crate's strip below.
+    private var collapsedRegion: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 14) {
+                DeckView(deck: .a, viewModel: viewModel)
+                    .frame(maxWidth: .infinity)
+                MixerCenterView(viewModel: viewModel)
+                    .frame(width: 412)
+                    .fixedSize(horizontal: false, vertical: true)
+                DeckView(deck: .b, viewModel: viewModel)
+                    .frame(maxWidth: .infinity)
+            }
+            .layoutPriority(1)
+
+            // The AI DJ Live Strip (only while a set is active) takes its height from the gap above the crate strip.
+            AIDJCollapsedStripSlot(session: viewModel.aiDJSession)
+
+            AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: false) {
+                CrateCollapsedStrip(viewModel: viewModel)
+            }
+            .layoutPriority(2)
+        }
+    }
+
+    /// The folded decks (play, name, time, BPM and key, SYNC, a mini crossfader) and the crate under the waveforms.
+    private func openRegion(_ layout: CrateShellLayout, windowWidth: CGFloat) -> some View {
+        VStack(spacing: 10) {
+            FoldedDecksBar(viewModel: viewModel)
+                .frame(height: FoldedDecksBar.height)
+                .tutorialAnchor(.foldedDecks)
+
+            // The live strip sits above the crate while a set runs, taking its height from the crate's space.
+            AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: true) {
+                CrateShellView(viewModel: viewModel, layout: layout, windowWidth: Double(windowWidth))
+            }
+        }
+    }
+
+    private static func stageLayout(_ stage: CrateStageChoice) -> WaveformStageLayout {
+        switch stage {
+        case .hidden, .standard: return .standard
+        case .expanded: return .expanded
+        case .overviewsOnly: return .overviewsOnly
+        }
+    }
+
+    private func applyLaunchState() {
+        guard !Self.appliedLaunchState else { return }
+        Self.appliedLaunchState = true
+        if viewModel.crateBrowseState == .browse { viewModel.crateBrowseState = .collapsed }
     }
 
     static func format(_ seconds: Double) -> String {
