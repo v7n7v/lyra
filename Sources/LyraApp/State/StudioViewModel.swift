@@ -1347,18 +1347,106 @@ public final class StudioViewModel: ObservableObject {
         return nil
     }
 
+    /// Loads a local file on `deck`. Returns at once: the decode runs off the main actor and the deck is
+    /// published when it is done (`finishLocalLoad`). Until then the deck shows the file as its track with no
+    /// duration, stopped (like a stream that is still loading); a newer load on the deck supersedes this one.
     public func loadLocalFile(deck: DeckID, url: URL, autoPlay: Bool? = nil, startAt: Double? = nil) {
         resetDeckForLocalLoad(deck)
-        do {
-            let overview = try engine.loadLocalTrack(deck: deck, url: url)
+        showPendingLocalLoad(deck, url: url)
+        let generation = deckLoadGeneration[deck] ?? 0
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await self.decodeAndPublishLocal(deck: deck, url: url, generation: generation,
+                                                           autoPlay: autoPlay, startAt: startAt)
+            guard case .failed(let error) = outcome else { return }
+            self.clearPendingLocalLoad(deck, url: url)
+            self.statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    enum LocalLoadOutcome {
+        case loaded
+        /// A newer load on the deck started while this one decoded; nothing was installed.
+        case superseded
+        case failed(any Error)
+    }
+
+    /// The local load shared by the manual and autopilot paths (audits #2/#4): decodes `url` in a detached task,
+    /// then, unless a newer load on `deck` started meanwhile (`deckLoadGeneration` moved past `generation`),
+    /// installs it on the engine and publishes the deck. A stale decode is dropped without touching the engine.
+    func decodeAndPublishLocal(deck: DeckID, url: URL, generation: Int,
+                               autoPlay: Bool?, startAt: Double?) async -> LocalLoadOutcome {
+        let engine = self.engine
+        let decoded: Result<PreparedLocalTrack, any Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                return .success(try await engine.decodeLocalTrack(url: url))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        guard deckLoadGeneration[deck] == generation else { return .superseded }
+        switch decoded {
+        case .success(let prepared):
+            let overview = engine.installLocalTrack(prepared, deck: deck)
             finishLocalLoad(deck: deck, url: url, overview: overview, autoPlay: autoPlay, startAt: startAt)
-        } catch {
-            statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+            return .loaded
+        case .failure(let error):
+            return .failed(error)
+        }
+    }
+
+    /// Manual loads only: shows `url` on the deck while it decodes, stopped and with no duration (callers such
+    /// as the tutorial wait for the track id plus a duration). The previous local track is unloaded so the
+    /// telemetry tick cannot publish its time and duration under the new title.
+    private func showPendingLocalLoad(_ deck: DeckID, url: URL) {
+        let player = engine.localPlayer(for: deck)
+        if player.isLoaded { player.unload() }
+        let pending = TrackMetadata(
+            id: url.path,
+            title: url.deletingPathExtension().lastPathComponent,
+            artist: "",
+            duration: 0,
+            source: .localFile(path: url.path)
+        )
+        telemetry.updatePlayhead(deck: deck, currentTime: 0, duration: 0)
+        lastPublishedPlayheadAt[deck] = Date()
+        if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { state in
+            state.track = pending
+            state.localOverview = nil
+            state.learnedWaveform = nil
+            state.duration = 0
+            state.currentTime = 0
+            state.isPlaying = false
+            state.isTapActive = false
+            state.hotCues = [:]
+            state.manualBPM = nil
+            state.trackedBPM = nil
+        }
+    }
+
+    /// A failed manual load leaves an empty deck, not the pending placeholder (only if no newer load took over).
+    private func clearPendingLocalLoad(_ deck: DeckID, url: URL) {
+        guard deckState(deck).track?.id == url.path, deckState(deck).duration == 0 else { return }
+        modifyDeck(deck) { state in
+            state.track = nil
+            state.localOverview = nil
+            state.duration = 0
+            state.currentTime = 0
+            state.isPlaying = false
         }
     }
 
     /// State reset shared by every local load (manual and autopilot) before the file is decoded.
     func resetDeckForLocalLoad(_ deck: DeckID) {
+        // Audit #1: a stream left on this deck must not keep playing unseen behind the local track (for Apple
+        // Music / Spotify the hidden helper would also keep holding the account's single stream).
+        let previous = deckState(deck)
+        if !previous.isLocalMode, previous.track != nil {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
+            server(for: deck)?.send(.pause)
+            modifyDeck(deck) { $0.isPlaying = false }
+        }
         if deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
         persistLearnedWaveformIfNeeded(for: deck)
         learningBuffers[deck] = nil
