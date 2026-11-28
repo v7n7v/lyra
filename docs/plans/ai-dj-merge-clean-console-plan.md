@@ -2,7 +2,7 @@
 
 Status: plan, 2026-11-28. Not started. To be built like the earlier rounds: frozen contracts first, a builder swarm in isolated worktrees, an Opus critic on every package (up to two fix rounds), then review, integration and a live check.
 
-Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mockups/clean-deck.png), [header](../mockups/header.png), [material study](../mockups/material-study.png), [waveforms](../mockups/waveforms.png). Before-pictures: [timeline 2026-11-28](../timeline/2026-11-28/).
+Concept images: [clean mixer](../mockups/clean-mixer.png), [clean deck](../mockups/clean-deck.png), [header](../mockups/header.png), [material study](../mockups/material-study.png), [waveforms](../mockups/waveforms.png), [crate](../mockups/crate.png). Before-pictures: [timeline 2026-11-28](../timeline/2026-11-28/).
 
 ## 1. Goals
 
@@ -150,6 +150,7 @@ They become AI DJ lessons. Spotlight anchors move to the new controls, the "Show
 | C5 | Hardware feel: keycap wall, chamfer, latched and pressed states, embossed legends; fader caps and slot ticks; knob LED rings | L | C0 |
 | C6 | Learn Lyra: lesson text, anchors, demos, narration re-record, showcase pictures | M | C1–C5 |
 | C7 | Waveforms rebuilt: full-resolution analysis, frequency colours, parallel lanes with bars and the mix window, zoom (its own plan: [waveforms-plan.md](waveforms-plan.md), packages W0–W6) | XL | C0 |
+| C8 | Crate rebuilt: one search across everything, a song table with mini RGB waveforms, BPM difference and key-fit lights, Up next always visible, decks fold while browsing so the waveforms stay (its own plan: [crate-plan.md](crate-plan.md), packages K0–K6) | XL | C0, C7 (W1) |
 
 The fader drawing moves into its own file in C0, so C3 (mixer layout) and C5 (fader looks) never edit the same file.
 
