@@ -736,6 +736,13 @@ public protocol AIDJHost: AnyObject {
     func setKeyLock(_ on: Bool)
     /// Beat-match into streaming tracks (Autopilot's `beatMatchStreamingIncoming`).
     func setBeatMatchStreams(_ on: Bool)
+    /// YouTube Music songs the listener has played (Mix History), most played first, with play counts in
+    /// `tags` as "plays:N". The AI DJ checks them against the genre and plays the ones that fit first.
+    func libraryTracks() -> [TrackCandidate]
+}
+
+public extension AIDJHost {
+    func libraryTracks() -> [TrackCandidate] { [] }
 }
 
 /// Settings persisted in settings.json (keys live in the Keychain, never here).

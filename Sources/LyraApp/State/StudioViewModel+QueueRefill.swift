@@ -76,7 +76,8 @@ extension StudioViewModel {
         let room = max(0, QueueIntake.maxQueueSize - queue.items.count)
         guard room > 0 else { return }
 
-        let library = localLibraryFiles.map { url -> QueueItem in
+        // Never the Learn Lyra sample songs: they are for lessons, not for a set.
+        let library = localLibraryFiles.filter { TutorialSampleLibrary.sample(forFileURL: $0) == nil }.map { url -> QueueItem in
             let parts = QueueIntake.filenameParts(url)
             return QueueItem(source: .local(path: url.path), title: parts.title, artist: parts.artist)
         }
@@ -84,7 +85,8 @@ extension StudioViewModel {
             current: current,
             queueItems: queue.items,
             playedIDs: queue.playedIDs,
-            history: history.compactMap(QueueRefill.historyPlay(from:)),
+            history: history.filter { !TutorialSampleLibrary.isSample(title: $0.track.title, artist: $0.track.artist) }
+                .compactMap(QueueRefill.historyPlay(from:)),
             library: library
         )
         let service = analysisService

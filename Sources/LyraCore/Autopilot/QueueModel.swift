@@ -76,6 +76,26 @@ public final class QueueModel: ObservableObject {
         return fresh
     }
 
+    /// Inserts items chosen automatically (an AI DJ set) at `index` and remembers them as auto-added.
+    /// Returns the items actually added.
+    @discardableResult
+    public func insertAutoAdded(_ newItems: [QueueItem], at index: Int) -> [QueueItem] {
+        var seen = Set(items.map(\.id))
+        let fresh = newItems.filter { seen.insert($0.id).inserted }
+        guard !fresh.isEmpty else { return [] }
+        autoAddedIDs.formUnion(fresh.map(\.id))
+        insert(fresh, at: index)
+        return fresh
+    }
+
+    /// Index where songs go to play next: after the last upcoming item in `after` (if any), else before the
+    /// first upcoming item (so they play before anything else still waiting).
+    public func playNextIndex(after ids: Set<UUID>) -> Int {
+        if let last = items.lastIndex(where: { ids.contains($0.id) && !playedSet.contains($0.id) }) { return last + 1 }
+        if let first = items.firstIndex(where: { !playedSet.contains($0.id) }) { return first }
+        return items.count
+    }
+
     /// Inserts at `index` (clamped to the valid range). Items whose ID is already queued are ignored.
     public func insert(_ newItems: [QueueItem], at index: Int) {
         var known = Set(items.map(\.id))

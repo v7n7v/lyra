@@ -94,8 +94,7 @@ public final class AIDJSessionController: ObservableObject {
         switch phase {
         case .warmingUp: return true
         case .playing:
-            if isWindingDown { return false }
-            if isCoPilot { return !proposals.isEmpty || hasApprovedUpcoming }
+            // Strict: while a set runs, nothing but the AI DJ feeds the queue (Keep playing waits until it ends).
             return true
         case .off, .failed: return false
         }
@@ -175,6 +174,10 @@ public final class AIDJSessionController: ObservableObject {
     private var startTask: Task<Void, Never>?
     private var planTask: Task<Void, Never>?
     private var growTask: Task<Void, Never>?
+    /// The genre harness for this set (built in `start` around the set's budget).
+    private var genreGate: AIDJGenreGate?
+    /// When the AI was last asked for more songs (more discovery is rate-limited).
+    private var lastDiscoveryRequest: Date?
     private var lastTopUpAttempt: Date?
     private var replanPending = false
     private var adviceTasks: [Task<Void, Never>] = []
@@ -218,6 +221,8 @@ public final class AIDJSessionController: ObservableObject {
         }
         let profile = dependencies.profile(request.genre)
         self.profile = profile
+        genreGate = AIDJGenreGate(provider: dependencies.provider, budget: budget, log: dependencies.log)
+        lastDiscoveryRequest = nil
         currentTargetEnergy = AIDJArcMath.targetEnergy(arc: arc, profile: profile, position: 0)
         phase = .warmingUp("Finding songs")
 
@@ -252,7 +257,7 @@ public final class AIDJSessionController: ObservableObject {
 
     /// The set ran its course (length reached or no songs left): the normal end path, Autopilot keeps playing.
     private func completeSet() {
-        addNote(.info, "Set complete: Autopilot keeps playing the queue.")
+        addNote(.info, "Set complete.")
         stop()
     }
 
@@ -359,6 +364,21 @@ public final class AIDJSessionController: ObservableObject {
         guard let request, let profile, let planner else { return }
         var queries: [SongQuery] = []
 
+        // Your library first: songs you already play that fit the genre. They need no search, so the set can
+        // start on one right away.
+        if let library = host?.libraryTracks(), !library.isEmpty, let gate = genreGate {
+            phase = .warmingUp("Checking your library")
+            let fits = await gate.filter(Array(library.prefix(40)), profile: profile)
+            if !isLive(gen) { return }
+            for candidate in fits { pool[candidate.videoID] = candidate }
+            if !fits.isEmpty {
+                addNote(.info, "Your library: \(fits.count) song\(fits.count == 1 ? "" : "s") you already play fit\(fits.count == 1 ? "s" : "") \(profile.genre.displayName).")
+                if startsOnFirstSong {
+                    startNow(from: fits, reason: "From your library: a song you already play, starting right away.")
+                }
+            }
+        }
+
         // The AI's own seed list (initial plan with an empty ranking) and the arc.
         var initial = SetPlan(isFallback: true)
         do {
@@ -388,6 +408,13 @@ public final class AIDJSessionController: ObservableObject {
         if !isLive(gen) { return }
         queries = Self.uniqueQueries(queries, seen: &queriedKeys)
 
+        if phase == .playing {
+            // Already started from your library: the AI's and the chart songs fill the rest in the background.
+            pendingQueries = queries
+            growPoolInBackground(gen: gen)
+            requestTopUp()
+            return
+        }
         phase = .warmingUp("Finding songs")
         let firstWanted = startsOnFirstSong ? max(1, firstPickPool) : max(lookahead, 12)
         let (found, consumed) = await resolve(queries, wanted: min(poolTarget, firstWanted), progress: true, gen: gen)
@@ -408,22 +435,27 @@ public final class AIDJSessionController: ObservableObject {
         }
         // Start right away on the best song found so far: no waiting for popularity data or the AI's pick.
         for candidate in found { pool[candidate.videoID] = candidate }
+        startNow(from: found, reason: "First song, starting right away while the rest of the set is found.")
+        guard phase == .playing else { return }
+        // The rest of the pool keeps growing; the AI plans the next songs while this one plays.
+        growPoolInBackground(gen: gen)
+        requestTopUp()
+    }
+
+    /// Queues the best of `candidates` and starts playing (no AI round trip).
+    private func startNow(from candidates: [TrackCandidate], reason: String) {
         guard let context = rankingContext(queuedAhead: 0),
-              let best = dependencies.ranker.rank(found, context: context).first else {
+              let best = dependencies.ranker.rank(candidates, context: context).first else {
             fail("Lyra could not pick a first song. Try again in a moment.")
             return
         }
         featuresByVideoID[best.candidate.videoID] = best.features
         scoreByVideoID[best.candidate.videoID] = best.score
-        let first = AIDJProposal(candidate: best.candidate,
-                                 reason: "First song, starting right away while the rest of the set is found.",
-                                 transitionNote: nil, features: best.features, score: best.score)
+        let first = AIDJProposal(candidate: best.candidate, reason: reason, transitionNote: nil,
+                                 features: best.features, score: best.score)
         phase = .playing
         deliver([first])
         updateTiming()
-        // The rest of the pool keeps growing; the AI plans the next songs while this one plays.
-        growPoolInBackground(gen: gen)
-        requestTopUp()
     }
 
     /// The earlier start: popularity for the found songs, then the AI picks the first `lookahead` songs.
@@ -448,11 +480,27 @@ public final class AIDJSessionController: ObservableObject {
         }
     }
 
+    /// Asks the AI for more songs of the genre (its biggest hits not played yet), at most every 90 seconds.
+    private func requestMoreDiscovery(gen: Int) async {
+        guard let request, let profile, let planner, dependencies.provider() != nil else { return }
+        if let last = lastDiscoveryRequest, now().timeIntervalSince(last) < 90 { return }
+        lastDiscoveryRequest = now()
+        let context = PlanningContext(request: request, profile: profile, ranked: [], played: playedCandidates,
+                                      recentFeedback: Array(feedbackLog.suffix(10)), elapsedFraction: elapsedFraction,
+                                      picksWanted: lookahead, arc: arc)
+        guard let plan = try? await planner.initialPlan(context), isLive(gen) else { return }
+        let fresh = Self.uniqueQueries(plan.discover, seen: &queriedKeys)
+        pendingQueries.append(contentsOf: fresh)
+        log(.planReceived, detail: ["stage": "discover", "discover": String(fresh.count)])
+    }
+
     /// Keeps resolving the remaining queries until the pool reaches `poolTarget` (or the list ends).
     private func growPoolInBackground(gen: Int) {
         growTask?.cancel()
         growTask = Task { [weak self] in
-            while let self, self.isLive(gen), self.pool.count < self.poolTarget, !self.pendingQueries.isEmpty {
+            while let self, self.isLive(gen), self.pool.count < self.poolTarget {
+                if self.pendingQueries.isEmpty { await self.requestMoreDiscovery(gen: gen) }
+                guard self.isLive(gen), !self.pendingQueries.isEmpty else { return }
                 let need = self.poolTarget - self.pool.count
                 let batch = Array(self.pendingQueries.prefix(6))
                 self.pendingQueries.removeFirst(min(batch.count, self.pendingQueries.count))
@@ -478,7 +526,15 @@ public final class AIDJSessionController: ObservableObject {
                 let resolved = try await dependencies.resolver.resolve(query)
                 if !isLive(gen) { break }
                 if let candidate = resolved,
-                   let clean = Self.sanitized(candidate), seen.insert(clean.videoID).inserted {
+                   var clean = Self.sanitized(candidate), seen.insert(clean.videoID).inserted {
+                    // Every query comes from a genre-scoped source (the AI's list for the genre, the genre's
+                    // chart tags): the rule-based check may trust that; the model check still decides when it can.
+                    if let genre = profile?.genre { clean.tags.append("genre:" + genre.rawValue) }
+                    if progress, found.isEmpty, let gate = genreGate, let profile {
+                        // The first song is checked on its own, so nothing off-genre can open the set.
+                        guard await !gate.filter([clean], profile: profile).isEmpty else { continue }
+                        if !isLive(gen) { break }
+                    }
                     found.append(clean)
                     if progress { phase = .warmingUp("Finding songs (\(found.count) found)") }
                 }
@@ -492,7 +548,13 @@ public final class AIDJSessionController: ObservableObject {
     }
 
     /// Fetches popularity for `found` and adds the songs to the pool.
-    private func addToPool(_ found: [TrackCandidate], gen: Int) async {
+    private func addToPool(_ candidates: [TrackCandidate], gen: Int) async {
+        // The genre harness: only songs that belong to the set's genre may enter the pool.
+        var found = candidates
+        if let gate = genreGate, let profile {
+            found = await gate.filter(candidates, profile: profile)
+            if !isLive(gen) || found.isEmpty { return }
+        }
         let signals = await dependencies.popularity.signals(for: found)
         if !isLive(gen) { return }
         for var candidate in found {
@@ -671,7 +733,9 @@ public final class AIDJSessionController: ObservableObject {
 
     /// Resolves a few more songs when the pool is running low.
     private func replenishPool(minimum: Int, gen: Int) async {
-        guard availableCandidates().count < minimum, !pendingQueries.isEmpty else { return }
+        guard availableCandidates().count < minimum else { return }
+        if pendingQueries.isEmpty { await requestMoreDiscovery(gen: gen) }
+        guard !pendingQueries.isEmpty else { return }
         let batch = Array(pendingQueries.prefix(12))
         pendingQueries.removeFirst(min(batch.count, pendingQueries.count))
         let (found, _) = await resolve(batch, wanted: 10, gen: gen)
@@ -693,7 +757,9 @@ public final class AIDJSessionController: ObservableObject {
             itemToVideo[item.id] = p.candidate.videoID
             items.append(item)
         }
-        let added = host.queue.appendAutoAdded(items)
+        // AI picks play next: after the AI songs already waiting, ahead of anything else in the queue.
+        let index = host.queue.playNextIndex(after: Set(itemToVideo.keys))
+        let added = host.queue.insertAutoAdded(items, at: index)
         let addedIDs = Set(added.map(\.id))
         for (item, p) in zip(items, picks) {
             if !addedIDs.contains(item.id) { itemToVideo[item.id] = nil; continue }
@@ -910,6 +976,11 @@ public final class AIDJSessionController: ObservableObject {
         updateTiming()
         let full = isSetFull
         updateCountdown()
+        // A set with nothing left to add ends when its last song has finished playing.
+        if isWindingDown, !musicIsPlaying {
+            completeSet()
+            return
+        }
         // Restore the lookahead when it fell short without a played event (songs removed from the queue,
         // or a top-up that found nothing while queries remain), with a backoff so a failing resolver
         // is not asked every second.
@@ -1006,7 +1077,7 @@ public final class AIDJSessionController: ObservableObject {
         swapOptions = []
         swappingVideoID = nil
         let item = proposal.candidate.queueItem()
-        host.queue.append([item])
+        host.queue.insert([item], at: host.queue.playNextIndex(after: Set(itemToVideo.keys)))
         guard host.queue.item(withID: item.id) != nil else { return }
         itemToVideo[item.id] = videoID
         countdownDeadline = nil

@@ -66,6 +66,25 @@ extension StudioViewModel: AIDJHost {
         cueStore.analysis(for: trackID)
     }
 
+    /// YouTube Music songs from Mix History, most played first (the AI DJ's "your library" source).
+    public func libraryTracks() -> [TrackCandidate] {
+        var counts: [String: Int] = [:]
+        var latest: [String: TrackMetadata] = [:]
+        for entry in cueStore.recentHistory(limit: 500) {
+            guard case .youtubeMusic = entry.track.source, !entry.track.title.isEmpty else { continue }
+            let id = entry.track.id
+            guard id.count == 11 else { continue }
+            counts[id, default: 0] += 1
+            if latest[id] == nil { latest[id] = entry.track }
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.compactMap { id, plays in
+            guard let track = latest[id], !track.title.isEmpty else { return nil }
+            return TrackCandidate(videoID: id, title: track.title, artist: track.artist,
+                                  durationSeconds: track.duration > 0 ? track.duration : nil,
+                                  artworkURL: track.artworkURL, tags: ["your-library", "plays:\(plays)"])
+        }
+    }
+
     /// Stays off by default (the AI DJ does not turn it on; stream beat-matching is reported by the analysis package).
     public func setBeatMatchStreams(_ on: Bool) {
         autopilot.beatMatchStreamingIncoming = on

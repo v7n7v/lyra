@@ -28,6 +28,8 @@ final class FakeAIDJHost: AIDJHost {
     func analysis(forTrackID trackID: String) -> TrackAnalysis? { analyses[trackID] }
     func setKeyLock(_ on: Bool) { keyLockCalls.append(on) }
     func setBeatMatchStreams(_ on: Bool) { beatMatchCalls.append(on) }
+    var library: [TrackCandidate] = []
+    func libraryTracks() -> [TrackCandidate] { library }
 }
 
 /// Ranks by YouTube plays, most first.
@@ -376,7 +378,7 @@ final class AIDJSessionTests: XCTestCase {
         await rig.start()
         XCTAssertEqual(received.count, 2)
         XCTAssertEqual(rig.session.budget?.cap, 99)
-        XCTAssertEqual(rig.session.budget?.used.total, 0)
+        XCTAssertFalse(received[0] === received[1], "a fresh budget, counting only this set (the genre check spends from it)")
     }
 
     // MARK: Advisor
@@ -834,9 +836,11 @@ final class AIDJSessionTests: XCTestCase {
         await rig.session.settle()
     }
 
-    func testRunningOutOfSongsLetsTheRefillFollowAndEndsTheSet() async {
+    func testRunningOutOfSongsKeepsTheQueueLockedAndEndsWhenTheLastSongFinishes() async {
         let rig = SessionRig(count: 4)
         defer { rig.tearDown() }
+        var onAir = true
+        rig.session.isMusicPlaying = { onAir }
         await rig.start()
         XCTAssertEqual(rig.upcoming.count, 3)
         XCTAssertTrue(rig.session.pausesQueueRefill)
@@ -844,42 +848,42 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertEqual(rig.upcoming.count, 3)
         await rig.playNext()
         XCTAssertEqual(rig.upcoming.count, 2, "nothing left to add; what is queued plays out")
-        XCTAssertEqual(rig.session.phase, .playing)
-        XCTAssertTrue(rig.session.pausesQueueRefill, "AI songs are still upcoming")
-        XCTAssertTrue(rig.host.autopilot.isEnabled)
         await rig.playNext()
         await rig.playNext()   // the last AI song is on air
         XCTAssertEqual(rig.upcoming.count, 0)
         XCTAssertEqual(rig.session.phase, .playing)
         XCTAssertTrue(rig.session.isWindingDown)
-        XCTAssertFalse(rig.session.pausesQueueRefill, "the never-dry refill may follow the last AI song")
-        XCTAssertEqual(rig.sessionEndedCalls, 0)
+        XCTAssertTrue(rig.session.pausesQueueRefill, "strict: Keep playing never adds off-genre songs during a set")
+        rig.session.tick()
+        XCTAssertEqual(rig.session.phase, .playing, "still playing its last song")
 
-        await playForeignItem(rig)
-        XCTAssertEqual(rig.session.phase, .off, "the set ends when the item after the last AI song starts")
+        onAir = false
+        rig.session.tick()
+        XCTAssertEqual(rig.session.phase, .off, "the set ends once its last song has finished")
         XCTAssertEqual(rig.sessionEndedCalls, 1)
         XCTAssertTrue(rig.session.notes.contains { $0.text.hasPrefix("Set complete") })
         XCTAssertNil(rig.host.autopilot.transitionAdvisor, "advisor detached")
-        XCTAssertTrue(rig.host.autopilot.isEnabled, "Autopilot keeps playing the queue")
-        XCTAssertFalse(rig.session.pausesQueueRefill)
+        XCTAssertFalse(rig.session.pausesQueueRefill, "after the set, Keep playing works again")
     }
 
     func testFiniteSetEndsAfterTheLastAISongHasPlayed() async {
         let rig = SessionRig(count: 20)
         defer { rig.tearDown() }
+        var onAir = true
+        rig.session.isMusicPlaying = { onAir }
         await rig.start(length: 5)
         await rig.playNext()
         XCTAssertEqual(rig.upcoming.count, 2)
-        XCTAssertTrue(rig.session.pausesQueueRefill)
         rig.clock = rig.clock.addingTimeInterval(210)
         await rig.playNext()
         rig.clock = rig.clock.addingTimeInterval(210)
         await rig.playNext()
         XCTAssertEqual(rig.upcoming.count, 0)
         XCTAssertEqual(rig.session.phase, .playing)
-        XCTAssertFalse(rig.session.pausesQueueRefill)
+        XCTAssertTrue(rig.session.pausesQueueRefill)
         XCTAssertEqual(rig.sessionEndedCalls, 0)
-        await playForeignItem(rig)
+        onAir = false
+        rig.session.tick()
         XCTAssertEqual(rig.session.phase, .off)
         XCTAssertEqual(rig.sessionEndedCalls, 1)
         rig.session.stop()
@@ -1105,14 +1109,14 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertTrue(rig.ranker.learned.isEmpty, "a timeout is not the user's choice")
     }
 
-    func testCoPilotWithNothingProposedOrApprovedDoesNotHoldTheRefillPause() async {
+    func testCoPilotKeepsTheRefillPausedEvenWithNothingProposed() async {
         let rig = SessionRig(count: 20)
         defer { rig.tearDown() }
         await rig.start(.coPilot)
         XCTAssertTrue(rig.session.pausesQueueRefill, "proposals are waiting")
         for proposal in rig.session.proposals { rig.session.remove(proposal.id) }
         XCTAssertTrue(rig.session.proposals.isEmpty)
-        XCTAssertFalse(rig.session.pausesQueueRefill, "nothing to fall back on: the never-dry refill may run")
+        XCTAssertTrue(rig.session.pausesQueueRefill, "strict: the queue stays the AI DJ's while the set runs")
         await rig.session.settle()
         XCTAssertEqual(rig.session.proposals.count, 3)
         XCTAssertTrue(rig.session.pausesQueueRefill)
