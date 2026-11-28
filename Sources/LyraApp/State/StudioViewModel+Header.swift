@@ -146,14 +146,10 @@ extension StudioViewModel {
         headerStatus.isCompactAutomatic = headerStatus.autoCompact.engagedAutomatically
     }
 
-    /// The window's height changed (reported at the window root): Compact follows short windows by itself.
+    /// The window's height changed (reported at the window root). Compact no longer switches on by itself on short
+    /// windows: the console draws a compact waveform stage there instead (`CrateStageChoice.compact`), so Compact is
+    /// only ever the user's own choice. `AutoCompactPolicy` stays in LyraCore, unused here.
     public func windowHeightChanged(_ height: Double) {
         headerStatus.windowHeight = height
-        guard let compact = headerStatus.autoCompact.evaluate(height: height, isCompact: isCompactMode) else {
-            let automatic = headerStatus.autoCompact.engagedAutomatically
-            if headerStatus.isCompactAutomatic != automatic { headerStatus.isCompactAutomatic = automatic }
-            return
-        }
-        setCompactLayout(compact, byUser: false)
     }
 }

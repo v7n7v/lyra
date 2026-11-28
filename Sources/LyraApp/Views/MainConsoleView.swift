@@ -180,10 +180,9 @@ public struct MainConsoleView: View {
         }
     }
 
-    /// Compact as the user's own choice. The header switches Compact on by itself below 920 pt; that automatic
-    /// Compact does not hide the waveforms (the console draws the compact stage instead), only the user's Compact does.
-    /// `isCompactAutomatic` is written right after `isCompactMode` (`setCompactLayout`), so the console's next render
-    /// sees both.
+    /// Compact as the user's own choice: only that hides the waveforms. Compact never switches on by itself any more
+    /// (`windowHeightChanged`); short windows get the compact stage. The automatic check stays as a guard for a
+    /// Compact that an older build switched on by itself.
     private static func userChoseCompact(_ viewModel: StudioViewModel) -> Bool {
         viewModel.isCompactMode && !viewModel.headerStatus.isCompactAutomatic
     }
