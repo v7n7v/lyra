@@ -42,6 +42,10 @@ final class IPCHardeningTests: XCTestCase {
         onEvent: XCTestExpectation? = nil,
         onDisconnect: XCTestExpectation? = nil
     ) throws -> DeckIPCServer {
+        // A late callback (a retried event, or a socket closing as the test ends) must not abort the whole run
+        // with an over-fulfilment API violation; the counts that matter are asserted on the recorder.
+        onEvent?.assertForOverFulfill = false
+        onDisconnect?.assertForOverFulfill = false
         let server = DeckIPCServer(socketPath: socketPath, onEvent: { event in
             recorder.add(event)
             onEvent?.fulfill()
