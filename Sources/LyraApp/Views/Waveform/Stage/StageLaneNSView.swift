@@ -273,9 +273,12 @@ final class StageLaneNSView: NSView {
         tileLane.update(data: new.waveform.data, style: new.style, tint: new.tint,
                         visibleSeconds: new.visibleSongSeconds, playedDimming: 0.4)
 
+        // Only a change of grid, phrases, duration, bar-number setting or waveform availability invalidates the line
+        // layers. A zoom or rate change (visibleSongSeconds) just moves them: lines are keyed by beat index, so the
+        // existing layers (and their already rendered bar numbers) are repositioned, never recycled.
         var linesChanged = false
         if old.grid != new.grid || old.phrases != new.phrases || old.duration != new.duration
-            || old.showBarNumbers != new.showBarNumbers || old.visibleSongSeconds != new.visibleSongSeconds
+            || old.showBarNumbers != new.showBarNumbers
             || old.hasUsableWaveform != new.hasUsableWaveform {
             linesChanged = true
         }
@@ -577,10 +580,9 @@ final class StageLaneNSView: NSView {
         positionMixWindows()
         let scale = backingScale
         for (_, entry) in lineEntries { entry.layer.contentsScale = scale }
-        // Lines are keyed by beat; their x depends on the base and the zoom, so redo the cover.
+        // Lines are keyed by beat index; their x depends on the base and the zoom. Re-place the existing entries
+        // (frames only, no text re-rendering) and let layoutLines recycle the keys that are no longer needed.
         coverCenter = nil
-        for entry in lineEntries.values { recycle(entry) }
-        lineEntries.removeAll()
         if lastTime.isFinite { layoutLines(around: lastTime) }
     }
 

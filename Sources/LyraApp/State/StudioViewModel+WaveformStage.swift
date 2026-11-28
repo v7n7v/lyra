@@ -102,7 +102,7 @@ extension StudioViewModel {
         for deck in DeckID.allCases {
             let state = deckState(deck)
             let pos = position(deck)
-            let gridBPM = deckAnalysis[deck]?.grid.flatMap { $0.bpm > 0 ? $0.bpm : nil }
+            let gridBPM = deckAnalysis[deck]?.grid.flatMap { $0.bpm > 0 && $0.bpm.isFinite && $0.confidence >= 0.5 ? $0.bpm : nil }
             let bpm = gridBPM ?? (state.displayBPM > 0 ? state.displayBPM : nil)
             snapshots[deck] = MixDeckSnapshot(position: pos.current, rate: telemetry.playbackRate(for: deck), bpm: bpm,
                                               duration: max(pos.duration, state.duration), isPlaying: state.isPlaying)
