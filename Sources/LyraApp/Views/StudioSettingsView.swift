@@ -4,7 +4,8 @@ import LyraDSP
 
 private enum StudioSettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
-    case autopilot = "Autopilot"
+    /// Was "Autopilot": the AI DJ's mixing setup (the same options the AI DJ key's setup panel edits).
+    case mixing = "AI DJ Mixing"
     case fxBank = "20-FX Studio Bank"
     case aiDJ = "AI DJ"
 
@@ -42,7 +43,7 @@ public struct StudioSettingsView: View {
             Group {
                 switch selectedTab {
                 case .general: generalTab
-                case .autopilot: autopilotTab
+                case .mixing: mixingTab
                 case .fxBank: fxBankTab
                 case .aiDJ: AIDJSettingsView(viewModel: viewModel)
                 }
@@ -216,6 +217,27 @@ public struct StudioSettingsView: View {
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
+            // Overhaul (U1): the crossfader curve moved off the mixer (right-click the crossfader also opens it).
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Crossfader curve")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("How the two decks blend as you move the crossfader. You can also right-click the crossfader on the mixer.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                let current = viewModel.userCrossfaderCurve
+                FlatTabGroup {
+                    ForEach(CrossfaderCurve.allCases, id: \.self) { curve in
+                        FlatTab(title: curve.rawValue, isOn: curve == current) { viewModel.setUserCrossfaderCurve(curve) }
+                    }
+                }
+                AIDJSetupCaption(CrossfaderCurveEntry.caption(for: current))
+            }
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
             // Overhaul (U4): waveform style, default zoom, bar numbers, mix window. Empty until U4 builds it.
             WaveformSettingsSection(viewModel: viewModel)
 
@@ -236,27 +258,21 @@ public struct StudioSettingsView: View {
         }
     }
 
-    // MARK: - Tab 2: Autopilot
+    // MARK: - Tab 2: AI DJ Mixing
 
-    private var autopilotTab: some View {
+    /// The AI DJ's mixing setup (it was the Autopilot tab): When the queue ends, Style, Blend length, Tempo handling and
+    /// the energy arc are the same settings the AI DJ key's setup panel edits (stored in the Autopilot settings, so
+    /// nothing is lost); Skip silence lives only here.
+    private var mixingTab: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 14) {
-            Toggle(isOn: Binding(
-                get: { settings.autopilot.continueWhenQueueEnds },
-                set: { on in viewModel.updateAutopilotSettings { $0.continueWhenQueueEnds = on } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Keep playing when the queue ends")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("When the queue runs out, Autopilot carries on from what you played and your library instead of stopping.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(.switch)
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+            AIDJQueueEndSection(viewModel: viewModel, merge: viewModel.aiDJMerge)
+                .padding(14)
+                .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            AIDJMixingSection(viewModel: viewModel)
+                .padding(14)
+                .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
             Toggle(isOn: Binding(
                 get: { settings.autopilot.skipSilence },
@@ -265,7 +281,7 @@ public struct StudioSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Skip silence and mix out of dead air")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("Autopilot ignores silent starts and ends of tracks when it picks where to mix.")
+                    Text("The AI DJ ignores silent starts and ends of songs when it picks where to mix.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -275,57 +291,10 @@ public struct StudioSettingsView: View {
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Transition length")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("How long a blend lasts, in bars. The planner may shorten it when the tracks don't have room.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HardwareSegmented(
-                    selection: Binding(
-                        get: { DeckControlMath.snappedBlendLength(settings.autopilot.preferredLengthBeats) },
-                        set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
-                    ),
-                    options: DeckControlMath.blendLengthOptionsBeats.map { (value: $0, label: "\(Int($0 / 4)) bars") },
-                    ledColor: StudioPalette.ledBlue,
-                    height: 30
-                )
-            }
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tempo mode")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("Hold tempo never changes a track's tempo: only tracks already at the same tempo are beat-matched. Sync matches the next track and stays at that tempo. Sync, then glide back matches, then eases the new track back to its own tempo after the transition.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HardwareSegmented(
-                    selection: Binding(
-                        get: { settings.autopilot.tempoMode },
-                        set: { mode in viewModel.updateAutopilotSettings { $0.tempoMode = mode } }
-                    ),
-                    options: [
-                        (value: AutopilotTempoMode.holdNative, label: "Hold tempo"),
-                        (value: AutopilotTempoMode.sync, label: "Sync"),
-                        (value: AutopilotTempoMode.syncThenGlide, label: "Sync, then glide back")
-                    ],
-                    ledColor: StudioPalette.ledGreen,
-                    height: 30
-                )
-            }
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            Text("Transition style and energy arc are on the mixer (Advanced) and in the Lite Autopilot panel.")
+            Text("What to play (My queue or Pick for me) is in the AI DJ setup: click the sliders icon on the mixer's AI DJ key, or the AI DJ key in the top bar.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
         }
         .padding(.trailing, 4)
