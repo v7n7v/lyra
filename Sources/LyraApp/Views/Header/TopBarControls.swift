@@ -43,6 +43,8 @@ struct HeaderAIDJKey: View {
     @ObservedObject var merge: AIDJMergeState
     var isNarrow: Bool
     @State private var showSetup = false
+    /// Which tab the setup opens on: Setup from a click, Live when the live strip's "Panel" button asks.
+    @State private var openTab: AIDJSetupPanel.Tab = .setup
 
     private var width: CGFloat { CGFloat(isNarrow ? HeaderLayoutMetrics.aiDJKeyWidthNarrow : HeaderLayoutMetrics.aiDJKeyWidth) }
 
@@ -50,6 +52,7 @@ struct HeaderAIDJKey: View {
         let status = merge.keyStatus
         let lamp = Self.lamp(for: status.led)
         Button {
+            openTab = .setup
             showSetup.toggle()
             if showSetup { viewModel.checkAIDJConnection() }
         } label: {
@@ -88,16 +91,23 @@ struct HeaderAIDJKey: View {
             Button("Skip to Next Mix") { viewModel.skipAIDJ() }
                 .disabled(!status.isOn)
             Divider()
-            Button("AI DJ Setup…") { showSetup = true }
+            Button("AI DJ Setup…") {
+                openTab = .setup
+                showSetup = true
+            }
         }
         .tutorialAnchor(.aiDJHeaderKey)
         .task { viewModel.checkAIDJConnection() }
         .popover(isPresented: $showSetup, arrowEdge: .top) {
-            HeaderAIDJPopover(viewModel: viewModel, merge: merge, dismiss: { showSetup = false })
+            // The setup panel carries the on / off switch in its own header (the same session as the mixer key) and,
+            // while a set runs, the Live tab with Skip, so the popover needs no second switch under it.
+            AIDJSetupPanel(viewModel: viewModel, dismiss: { showSetup = false }, initialTab: openTab)
         }
-        // The Live Strip's "Panel" button asks for the same setup (only while a set runs).
+        // The Live Strip's "Panel" button asks for the same setup on its Live tab (only while a set runs).
         .onReceive(NotificationCenter.default.publisher(for: .lyraOpenAIDJPanel)) { _ in
-            if viewModel.aiDJSession.isActive { showSetup = true }
+            guard viewModel.aiDJSession.isActive else { return }
+            openTab = .live
+            showSetup = true
         }
     }
 
@@ -108,40 +118,6 @@ struct HeaderAIDJKey: View {
         case .green: return (StudioPalette.ledGreen, true)
         case .amber: return (StudioPalette.ledAmber, true)
         case .red: return (StudioPalette.ledRed, true)
-        }
-    }
-}
-
-/// The setup panel and, under it, the on / off switch (the mixer key has the same one).
-@MainActor
-private struct HeaderAIDJPopover: View {
-    @ObservedObject var viewModel: StudioViewModel
-    @ObservedObject var merge: AIDJMergeState
-    let dismiss: () -> Void
-
-    var body: some View {
-        let status = merge.keyStatus
-        VStack(spacing: 0) {
-            AIDJSetupPanel(viewModel: viewModel, dismiss: dismiss)
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-            HStack(spacing: 8) {
-                HardwareLED(color: HeaderAIDJKey.lamp(for: status.led).color, isOn: status.isOn, width: 8, height: 8)
-                    .frame(width: 8, height: 8)
-                Text(status.isOn ? "AI DJ is on" : "AI DJ is off")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.85))
-                Spacer(minLength: 8)
-                if status.isOn {
-                    FlatTextButton(title: "Skip", symbol: "forward.end.fill", help: "Skip to the next mix") {
-                        viewModel.skipAIDJ()
-                    }
-                }
-                FlatTextButton(title: status.isOn ? "Turn off" : "Turn on") {
-                    viewModel.toggleAIDJ()
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
         }
     }
 }

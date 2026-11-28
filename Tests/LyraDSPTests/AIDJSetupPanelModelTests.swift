@@ -199,6 +199,22 @@ final class AIDJSetupPanelModelTests: XCTestCase {
         XCTAssertTrue(off.tooltip.contains("Right-click"), "the setup stays discoverable")
     }
 
+    func testTheHeaderKeysTooltipDescribesTheHeaderKey() {
+        // A click on the header key opens the setup; it never toggles, and the header key has no sliders icon.
+        for key in [status(on: true, led: .green, detail: "Ethiopian · mix in 1:25"), AIDJKeyStatus.off] {
+            let header = AIDJKeyDisplay.make(status: key, setup: AIDJSetup(), mixNowReady: true, surface: .header)
+            XCTAssertTrue(header.tooltip.contains("Click for its setup"), header.tooltip)
+            XCTAssertFalse(header.tooltip.contains("Click to start"), header.tooltip)
+            XCTAssertFalse(header.tooltip.contains("Click to turn"), header.tooltip)
+            XCTAssertFalse(header.tooltip.contains("sliders"), header.tooltip)
+            XCTAssertEqual(header.tooltip, HeaderAIDJKeyCopy.help(for: key))
+            XCTAssertEqual(header.isOn, key.isOn)
+        }
+        // The mixer key keeps its own text.
+        let mixer = AIDJKeyDisplay.make(status: .off, setup: AIDJSetup(), mixNowReady: true)
+        XCTAssertTrue(mixer.tooltip.contains("Click to start"))
+    }
+
     // MARK: Nothing stored is lost
 
     func testEditingTheMixingKeepsTheOtherStoredSettings() {

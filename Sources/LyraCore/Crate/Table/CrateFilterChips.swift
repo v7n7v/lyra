@@ -6,35 +6,7 @@ import Foundation
 // Chips: "Fits deck A" (key and tempo fit against that deck's song), a BPM range (defaults to ±4 % of the playing
 // deck), a genre, an energy band and the sources. Active chips show in the row; "+ Filter" adds the rest.
 
-/// The energy chip's three bands over the 0…1 energy scale.
-public enum CrateEnergyBand: String, Sendable, CaseIterable, Identifiable {
-    case low, medium, high
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .low: return "Low energy"
-        case .medium: return "Medium energy"
-        case .high: return "High energy"
-        }
-    }
-
-    public var range: ClosedRange<Double> {
-        switch self {
-        case .low: return 0...0.34
-        case .medium: return 0.34...0.67
-        case .high: return 0.67...1
-        }
-    }
-
-    /// The band a stored range stands for (nil for a range made some other way).
-    public init?(range: ClosedRange<Double>) {
-        guard let band = Self.allCases.first(where: { abs($0.range.lowerBound - range.lowerBound) < 0.005
-                                                       && abs($0.range.upperBound - range.upperBound) < 0.005 }) else { return nil }
-        self = band
-    }
-}
+// The energy bands are `CrateEnergyBand` (LyraCore/Crate/Shell/CrateSearchRules.swift), shared with the shell header.
 
 /// One chip in the row.
 public struct CrateChip: Identifiable, Sendable, Equatable {

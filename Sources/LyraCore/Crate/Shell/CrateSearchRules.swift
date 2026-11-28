@@ -6,8 +6,12 @@ import Foundation
 
 // MARK: - Filter chips
 
-public enum CrateEnergyBand: String, Sendable, CaseIterable {
+/// The energy chip's three bands over the 0…1 energy scale. One type for both search rows (the shell's header, U5, and
+/// the song list's bar, U6), so the two never disagree on a band or its name.
+public enum CrateEnergyBand: String, Sendable, CaseIterable, Identifiable {
     case low, medium, high
+
+    public var id: String { rawValue }
 
     public var range: ClosedRange<Double> {
         switch self {
@@ -25,9 +29,18 @@ public enum CrateEnergyBand: String, Sendable, CaseIterable {
         }
     }
 
+    /// The chip / menu title (same text as `label`).
+    public var title: String { label }
+
     /// The band a filter range belongs to (nil for a range of another shape).
     public static func band(for range: ClosedRange<Double>) -> CrateEnergyBand? {
-        allCases.first { abs($0.range.lowerBound - range.lowerBound) < 0.001 && abs($0.range.upperBound - range.upperBound) < 0.001 }
+        allCases.first { abs($0.range.lowerBound - range.lowerBound) < 0.005 && abs($0.range.upperBound - range.upperBound) < 0.005 }
+    }
+
+    /// The band a stored range stands for (nil for a range made some other way).
+    public init?(range: ClosedRange<Double>) {
+        guard let band = Self.band(for: range) else { return nil }
+        self = band
     }
 }
 

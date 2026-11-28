@@ -218,6 +218,13 @@ public struct AIDJKeyDisplay: Equatable, Sendable {
         case off, green, amber, red
     }
 
+    /// Which key the text is for. The two keys behave differently, so their tooltips must too: a click on the mixer key
+    /// starts or stops the AI DJ (right-click or the sliders icon open the setup); a click on the header key opens the
+    /// setup (start / stop sit there; right-click turns it on or off or skips).
+    public enum Surface: String, Sendable {
+        case mixer, header
+    }
+
     public var isOn: Bool
     public var tone: Tone
     public var title: String
@@ -237,7 +244,9 @@ public struct AIDJKeyDisplay: Equatable, Sendable {
     ///   - status: the shared key status (`StudioViewModel.aiDJKeyStatus`).
     ///   - setup: the stored setup (what the key explains while it is off).
     ///   - mixNowReady: whether "Mix now" can run, which the old idle readout said ("Mix now is ready").
-    public static func make(status: AIDJKeyStatus, setup: AIDJSetup, mixNowReady: Bool) -> AIDJKeyDisplay {
+    ///   - surface: the key the text is for (the mixer key by default).
+    public static func make(status: AIDJKeyStatus, setup: AIDJSetup, mixNowReady: Bool,
+                            surface: Surface = .mixer) -> AIDJKeyDisplay {
         let tone: Tone
         switch status.led {
         case .off: tone = .off
@@ -248,6 +257,13 @@ public struct AIDJKeyDisplay: Equatable, Sendable {
         let title = status.title.isEmpty ? "AI DJ" : status.title
         let mixNow = mixNowReady ? "Mix now is ready." : "Play one deck and load the other to use Mix now."
         let setupHint = "Right-click the key, or use the sliders icon, for the setup."
+        if surface == .header {
+            // The header key's own copy (HeaderAIDJKeyCopy), so the key and this display never disagree.
+            let detail = status.isOn ? (status.detail.isEmpty ? "Starting" : status.detail)
+                                     : AIDJSetupPanelModel.idleSummary(setup)
+            return AIDJKeyDisplay(isOn: status.isOn, tone: status.isOn ? tone : .off, title: title, detail: detail,
+                                  tooltip: HeaderAIDJKeyCopy.help(for: status))
+        }
         if status.isOn {
             let detail = status.detail.isEmpty ? "Starting" : status.detail
             let who: String

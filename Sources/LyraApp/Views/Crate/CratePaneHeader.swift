@@ -202,8 +202,11 @@ struct CratePaneHeader: View {
         HStack(spacing: 4) {
             servicePicker
             pageTabs
-            if isYouTube && slot.page == .search && !compact {
-                TextField("Search songs, artists, remixes…", text: $searchText)
+            // Every service gets the field: the crate CSS hides the sites' own left columns, and on Apple Music that
+            // column holds the search box.
+            if slot.page == .search && !compact {
+                TextField(isYouTube ? "Search songs, artists, remixes…" : "Search \(slot.service.displayName)…",
+                          text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .padding(.horizontal, 8)
@@ -334,13 +337,13 @@ struct CratePaneHeader: View {
         Menu {
             Button("Reload") { CratePaneBridge.reload(slot, viewModel) }
             Button("Home") { CratePaneBridge.goHome(slot, viewModel) }
-            if isYouTube {
-                Menu("Sections") {
-                    sectionButton("Playlists", "https://music.youtube.com/library/playlists")
-                    sectionButton("Liked", "https://music.youtube.com/playlist?list=LM")
-                    sectionButton("Albums", "https://music.youtube.com/library/albums")
-                    sectionButton("Home", "https://music.youtube.com")
+            // The library routes the site's hidden left navigation used to hold (crate CSS), for every service.
+            Menu("Sections") {
+                ForEach(CrateServiceSections.sections(for: slot.service)) { section in
+                    Button(section.title) { CratePaneBridge.load(section.url, in: slot, viewModel) }
                 }
+            }
+            if isYouTube {
                 Divider()
                 let copied = Self.copiedYouTubeVideoID()
                 Button("Load Copied YouTube Link to Deck A") { loadCopied(.a) }.disabled(copied == nil)
@@ -360,12 +363,6 @@ struct CratePaneHeader: View {
         .accessibilityLabel("More pane actions")
     }
 
-    private func sectionButton(_ title: String, _ urlString: String) -> some View {
-        Button(title) {
-            if let url = URL(string: urlString) { CratePaneBridge.load(url, in: slot, viewModel) }
-        }
-    }
-
     /// A YouTube video ID on the clipboard (read only when the user opens the menu or picks the item).
     private static func copiedYouTubeVideoID() -> String? {
         guard let text = NSPasteboard.general.string(forType: .string) else { return nil }
@@ -381,12 +378,7 @@ struct CratePaneHeader: View {
     }
 
     private func submitSearch() {
-        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var components = URLComponents(string: "https://music.youtube.com/search")!
-        if !trimmed.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: trimmed)] }
-        // URLComponents leaves "+" as is, which a query reads as a space ("C++" would search "C  ").
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = components.url else { return }
+        guard let url = CrateServiceSections.searchURL(for: slot.service, query: searchText) else { return }
         CratePaneBridge.load(url, in: slot, viewModel)
     }
 }
