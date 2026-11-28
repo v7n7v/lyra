@@ -3,9 +3,12 @@ import AppKit
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2); U6 adds no global keys (table keys live in the table). Console keyboard shortcuts. See docs/plans/overhaul-ownership.md.
+// Overhaul ownership: U5 (wave 2). Console keyboard shortcuts. See docs/plans/overhaul-ownership.md.
+// U6 adds no global keys: table keys live in the table. Space, Shift+Space, [ and ] yield to the song table while it
+// has focus (`CrateTableKeyFocus.route`, frozen in Overhaul/OverhaulAppContracts.swift); U5 keeps that yield.
 
-/// Hidden keyboard-shortcut buttons shared by both consoles (text fields / web views keep their keys).
+/// Hidden keyboard-shortcut buttons shared by both consoles (text fields / web views keep their keys; the song
+/// table takes Space, Shift+Space, [ and ] while it has focus).
 /// Every action goes through `isActionAllowed`, so in Lite an action with no visible control stays disabled.
 @MainActor
 struct ConsoleShortcutButtons: View {
@@ -24,22 +27,26 @@ struct ConsoleShortcutButtons: View {
         Group {
             if !viewModel.showFullLibrarySheet && !locked {
                 Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.playPause) else { return }
+                    guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.space),
+                          viewModel.isActionAllowed(.playPause) else { return }
                     viewModel.togglePlayPause(.a)
                 }
                 .keyboardShortcut(" ", modifiers: [])
                 Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.playPause) else { return }
+                    guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.shiftSpace),
+                          viewModel.isActionAllowed(.playPause) else { return }
                     viewModel.togglePlayPause(.b)
                 }
                 .keyboardShortcut(" ", modifiers: [.shift])
                 Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.crossfaderNudge) else { return }
+                    guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.nudgeLeft),
+                          viewModel.isActionAllowed(.crossfaderNudge) else { return }
                     viewModel.nudgeCrossfader(delta: -0.08)
                 }
                 .keyboardShortcut("[", modifiers: [])
                 Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.crossfaderNudge) else { return }
+                    guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.nudgeRight),
+                          viewModel.isActionAllowed(.crossfaderNudge) else { return }
                     viewModel.nudgeCrossfader(delta: 0.08)
                 }
                 .keyboardShortcut("]", modifiers: [])

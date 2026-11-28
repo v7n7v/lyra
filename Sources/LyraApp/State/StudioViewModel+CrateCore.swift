@@ -7,12 +7,15 @@ import LyraDSP
 // history, crates and streaming results; the crates store; analysis on import; and loading / queueing a crate song.
 // FROZEN (consumed by U4, U5, U6, L1): `TrackLibraryModel` and its published `index`, `crates`, `importProgress`;
 // `searchTracks(_:)`, `mixFitReference(for:)`, `loadCrateTrack(_:on:)`, `queueCrateTrack(_:at:)`,
-// `playCrateTrackNext(_:)`, `addToCrate(_:crate:)`.
+// `playCrateTrackNext(_:)`, `addToCrate(_:crate:)`, `searchStreamingTracks(_:limit:)`, `analyzeCrateTracksAgain(_:)`.
 // FROZEN hooks (called from StudioViewModel.swift, which nobody else edits; E2 fills the bodies in wave 1, U6 may in
 // wave 2): `crateCoreDidStart()`, `crateCoreDidAddLocalFiles(_:)`, `crateCoreDeckLoadWillBegin(_:)`,
 // `crateCoreDeckLoadDidFinish(_:)`, `crateCoreWillShutdown()`.
+// Import analysis uses the app's one waveform cache and analyzer: pass `waveforms.cache` and `waveforms.analyzer`
+// (E3's `WaveformLibraryModel`) to `LibraryImportAnalyzer(analysis:waveforms:cache:)`; never create another
+// `WaveformDiskCache`.
 // Scaffold placeholders: the index is empty until E2 feeds it; loading and queueing forward to today's loaders; the
-// hooks do nothing.
+// hooks, the streaming search and "analyse again" do nothing.
 
 /// Track index, crates and import analysis (E2 adds members here, never in StudioViewModel.swift).
 @MainActor
@@ -60,6 +63,19 @@ extension StudioViewModel {
     public func searchTracks(_ query: TrackSearchQuery) -> [TrackSearchResult] {
         trackLibrary.index.search(query, reference: mixFitReference(for: nil))
     }
+
+    /// Streaming results for the one search (U5 calls it; the caller debounces and cancels stale calls).
+    /// E2: route through the app's existing `YouTubeMusicResolver` (no second hidden page), validate IDs, cap text
+    /// and `limit`, score the fit with `mixFitReference(for:)`; return [] when unavailable or on failure.
+    /// Placeholder: no results.
+    public func searchStreamingTracks(_ text: String, limit: Int) async -> [TrackSearchResult] {
+        []
+    }
+
+    /// "Analyse again" from the song table's context menu (U6 calls it). E2: bypass the cached analysis and the
+    /// cached waveform of each song and re-enqueue it at low priority (local files; streams re-learn as they play).
+    /// Placeholder: nothing.
+    public func analyzeCrateTracksAgain(_ tracks: [CrateTrackDrag]) {}
 
     /// The song `deck` plays (or the on-air deck when nil), as MixFit sees it. Nil when nothing plays.
     public func mixFitReference(for deck: DeckID?) -> MixFitTrack? {

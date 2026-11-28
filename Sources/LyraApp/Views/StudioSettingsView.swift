@@ -216,6 +216,9 @@ public struct StudioSettingsView: View {
             .padding(14)
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
+            // Overhaul (U4): waveform style, default zoom, bar numbers, mix window. Empty until U4 builds it.
+            WaveformSettingsSection(viewModel: viewModel)
+
             // Credits: the Learn Lyra sample songs (flat text, no panel).
             HStack(spacing: 6) {
                 Image(systemName: "music.note")
@@ -230,8 +233,6 @@ public struct StudioSettingsView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
 
-            // Overhaul (U4): waveform style, default zoom, bar numbers, mix window. Empty until U4 builds it.
-            WaveformSettingsSection(viewModel: viewModel)
         }
     }
 

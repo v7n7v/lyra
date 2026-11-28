@@ -8,7 +8,10 @@ import LyraDSP
 // objects. FROZEN: the store name `WaveformLibraryModel` (held as `StudioViewModel.waveforms`) and the hook
 // signatures `resetWaveformLearning(for:)`, `restoreLearnedWaveformBuffer(for:saved:)`,
 // `recordLearnedWaveformSlice(for:slice:now:)`, `persistLearnedWaveformIfNeeded(for:)`,
-// `waveformDidLoadLocalTrack(deck:url:overview:)`. E3 writes `DeckUIState.waveform`.
+// `waveformDidLoadLocalTrack(deck:url:overview:)`; the members `WaveformLibraryModel.cache` and
+// `WaveformLibraryModel.analyzer` (the app's ONE waveform cache and analyzer: E2's import analysis passes these two to
+// `LibraryImportAnalyzer(analysis:waveforms:cache:)` and never creates another `WaveformDiskCache`).
+// E3 writes `DeckUIState.waveform`.
 
 /// Waveform analysis, cache and learning state (E3 adds members here, never in StudioViewModel.swift).
 @MainActor
@@ -17,6 +20,15 @@ public final class WaveformLibraryModel: ObservableObject {
     var learningBuffers: [DeckID: [WaveformSlice]] = [:]
     var learningBufferDirty: [DeckID: Bool] = [.a: false, .b: false]
     var lastLearnedPublishAt: [DeckID: Date] = [:]
+
+    /// FROZEN: the app's one per-file waveform cache (Application Support/Lyra/Waveforms). Two instances on one folder
+    /// would break the 500 MB LRU cap and trim each other's files, so everything that reads or writes waveforms of
+    /// local files uses this one. Placeholder: `WaveformDiskCache` keeps entries in memory only (E3 adds the files).
+    public let cache: any WaveformCaching = WaveformDiskCache(directory: WaveformDiskCache.defaultDirectory)
+
+    /// FROZEN: the app's one full-resolution analyzer (shared by deck loads and import analysis).
+    /// Placeholder: `WaveformAnalyzer()` throws `notImplemented` until E3 builds it.
+    public let analyzer: any WaveformAnalyzing = WaveformAnalyzer()
 
     public init() {}
 }

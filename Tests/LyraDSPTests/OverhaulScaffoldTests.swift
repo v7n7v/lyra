@@ -234,6 +234,12 @@ final class OverhaulScaffoldTests: XCTestCase {
         XCTAssertEqual(key.fileName, "abcdef-1234-99-v\(WaveformData.formatVersion).lywf")
     }
 
+    func testLearnedWaveformFlagFollowsTheStoredSlices() {
+        XCTAssertFalse(TrackMemory(trackID: "a").hasLearnedWaveform)
+        XCTAssertFalse(TrackMemory(trackID: "b", learnedWaveform: []).hasLearnedWaveform)
+        XCTAssertTrue(TrackMemory(trackID: "c", learnedWaveform: [WaveformSlice()]).hasLearnedWaveform)
+    }
+
     // MARK: Anchors
 
     func testNewAnchorsBelongToTheirConsole() {

@@ -5,7 +5,7 @@ import LyraCore
 
 // Overhaul FROZEN contracts, app side (C0). Nobody edits this file during the waves.
 // Implemented by: E5 (keycap poses and metrics, in Theme/HardwareKeycap.swift). Consumed by: U1, U2, U3, U6
-// (keycaps), U4 / U5 / U6 (crate drags). See docs/plans/overhaul-ownership.md.
+// (keycaps), U4 / U5 / U6 (crate drags), U5 / U6 (song table keys). See docs/plans/overhaul-ownership.md.
 
 // MARK: - Hardware keycaps (C5)
 
@@ -47,6 +47,50 @@ public enum WaveformStageLayout: Sendable, Equatable {
     case standard
     case expanded
     case overviewsOnly
+}
+
+// MARK: - Song table keys (U6 conforms; U5's console shortcuts yield to it)
+
+/// The console keys that the song table takes over while it has keyboard focus.
+public enum CrateTableConsoleKey: Sendable, Equatable, CaseIterable {
+    /// Space (plays / pauses deck A elsewhere).
+    case space
+    /// Shift+Space (plays / pauses deck B elsewhere).
+    case shiftSpace
+    /// `[` (nudges the crossfader left elsewhere).
+    case nudgeLeft
+    /// `]` (nudges the crossfader right elsewhere).
+    case nudgeRight
+}
+
+/// Focus marker for the song table (U6's `NSTableView` subclass conforms). While the first responder of the key
+/// window conforms, `ConsoleShortcutButtons` does not play / pause a deck or nudge the crossfader for these keys: it
+/// hands them to the owner instead, so pressing Space while browsing never toggles a deck (the live deck included).
+///
+/// Owner decision (until the parked P1 lands): Space and Shift+Space are inert in the table; Space previews only once
+/// `canPreviewCrateTracks` is true. `[` / `]` are inert in the table too. The owner should route the same keys from
+/// its own `keyDown(with:)` to the same code, so the result does not depend on which path AppKit takes first.
+@MainActor
+public protocol CrateTableKeyOwner: AnyObject {
+    /// A console key arrived while this view was the first responder of the key window.
+    func handleConsoleKey(_ key: CrateTableConsoleKey)
+}
+
+/// Finds the song table when it holds keyboard focus.
+@MainActor
+public enum CrateTableKeyFocus {
+    /// The key window's first responder when it is a `CrateTableKeyOwner`, else nil.
+    public static var owner: (any CrateTableKeyOwner)? {
+        NSApp.keyWindow?.firstResponder as? any CrateTableKeyOwner
+    }
+
+    /// Hands `key` to the focused song table. Returns true when the table took it (the console then does nothing).
+    @discardableResult
+    public static func route(_ key: CrateTableConsoleKey) -> Bool {
+        guard let owner else { return false }
+        owner.handleConsoleKey(key)
+        return true
+    }
 }
 
 // MARK: - Crate drags (U6 writes them; U4 lanes, U3 folded decks and U5 Up next read them)
