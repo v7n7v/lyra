@@ -1721,10 +1721,13 @@ public final class StudioViewModel: ObservableObject {
         prepareNewStunt()
         reportTutorial(.stuntTriggered, deck: deck)
         let original = liveDeckChannelParams(deck)
-        let buildDuration = 1.6
+        let buildDuration = stuntDuration(.bassDrop, deck: deck)
+        let startDelay = stuntStartDelay(deck)
 
         activeStuntLabel = "DROP • DECK \(deck.rawValue)"
-        statusMessage = "Bass Drop building on Deck \(deck.rawValue)..."
+        statusMessage = startDelay > 0
+            ? "Bass Drop on Deck \(deck.rawValue) starts on the next beat..."
+            : "Bass Drop building on Deck \(deck.rawValue)..."
 
         stuntRestoreAction = { [weak self] in
             self?.updateDeckParamsLive(deck, isFinal: true) { params in
@@ -1736,6 +1739,7 @@ public final class StudioViewModel: ObservableObject {
 
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            guard await Self.waitForStuntStart(startDelay) else { return }
             let start = Date()
             var tick = 0
 
@@ -1781,18 +1785,16 @@ public final class StudioViewModel: ObservableObject {
         prepareNewStunt()
         reportTutorial(.stuntTriggered, deck: deck)
         let original = liveDeckChannelParams(deck)
-        let fadeOutDuration = 0.65
-        let floatDuration = 1.15
-        let restoreDuration = 0.45
+        let phases = StuntTiming.echoPhases(total: stuntDuration(.echoFreeze, deck: deck))
+        let fadeOutDuration = phases.fadeOut
+        let floatDuration = phases.float
+        let restoreDuration = phases.restore
+        let startDelay = stuntStartDelay(deck)
 
         activeStuntLabel = "ECHO • DECK \(deck.rawValue)"
-        statusMessage = "Echo Freeze floating on Deck \(deck.rawValue)..."
-
-        updateDeckParamsLive(deck, isFinal: true) { params in
-            params.fxMode = .echoOut
-            params.fxEnabled = true
-            params.fxWet = 0.72
-        }
+        statusMessage = startDelay > 0
+            ? "Echo Freeze on Deck \(deck.rawValue) starts on the next beat..."
+            : "Echo Freeze floating on Deck \(deck.rawValue)..."
 
         stuntRestoreAction = { [weak self] in
             self?.updateDeckParamsLive(deck, isFinal: true) { params in
@@ -1805,6 +1807,14 @@ public final class StudioViewModel: ObservableObject {
 
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            guard await Self.waitForStuntStart(startDelay) else { return }
+
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.fxMode = .echoOut
+                params.fxEnabled = true
+                params.fxWet = 0.72
+            }
+
             let start = Date()
             var tick = 0
 
@@ -1873,18 +1883,23 @@ public final class StudioViewModel: ObservableObject {
     public func triggerVinylBrake(_ deck: DeckID) {
         prepareNewStunt()
         reportTutorial(.stuntTriggered, deck: deck)
-        let startRate = telemetry.playbackRate(for: deck)
-        let brakeDuration = 1.2
+        let brakeDuration = stuntDuration(.vinylBrake, deck: deck)
+        let startDelay = stuntStartDelay(deck)
 
         activeStuntLabel = "BRAKE • DECK \(deck.rawValue)"
-        statusMessage = "Vinyl Brake on Deck \(deck.rawValue)..."
-
-        stuntRestoreAction = { [weak self] in
-            self?.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
-        }
+        statusMessage = startDelay > 0
+            ? "Vinyl Brake on Deck \(deck.rawValue) starts on the next beat..."
+            : "Vinyl Brake on Deck \(deck.rawValue)..."
 
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            guard await Self.waitForStuntStart(startDelay) else { return }
+            // Read the rate when the brake actually starts, and only then register the restore (a brake
+            // cancelled while it waits for the beat has changed nothing).
+            let startRate = self.telemetry.playbackRate(for: deck)
+            self.stuntRestoreAction = { [weak self] in
+                self?.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
+            }
             let start = Date()
             var tick = 0
 
@@ -1923,6 +1938,39 @@ public final class StudioViewModel: ObservableObject {
             self.stuntTask = nil
             self.statusMessage = "Vinyl Brake complete on Deck \(deck.rawValue)"
         }
+    }
+
+    /// Length of a one-tap move in seconds: its beat count at the deck's effective tempo (BPM x playback rate),
+    /// the old fixed length when the tempo is unknown.
+    private func stuntDuration(_ move: StuntMove, deck: DeckID) -> Double {
+        StuntTiming.duration(for: move, bpm: effectiveBPM(deck), rate: playbackRate(deck))
+    }
+
+    /// Seconds to wait so a one-tap move starts on the deck's next beat (never more than one beat). Zero when
+    /// the deck is stopped or has no confident beat position: a local file uses its beat grid and playhead, a
+    /// stream its live beat tracker (only while its tempo agrees with the deck's readout within 3 %).
+    private func stuntStartDelay(_ deck: DeckID) -> Double {
+        guard isPlaying(deck) else { return 0 }
+        let rate = playbackRate(deck)
+        if isLocal(deck) {
+            return StuntTiming.startDelay(grid: deckAnalysis[deck]?.grid, positionSeconds: position(deck).current, rate: rate)
+        }
+        guard let live = liveBeat(deck), live.bpm > 0,
+              live.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return 0 }
+        if let bpm = effectiveBPM(deck) {
+            guard abs(live.bpm / (bpm * max(0.1, rate)) - 1) <= 0.03 else { return 0 }
+        }
+        let framesPerBeat = max(1, sampleRate) * 60.0 / live.bpm
+        let phase = (Double(engineFrame) - Double(live.beatEngineFrame)) / framesPerBeat
+        return StuntTiming.delayToNextBeat(phase: phase, beatSeconds: 60.0 / live.bpm)
+    }
+
+    /// Sleeps until a move's start beat. False when the move was cancelled meanwhile.
+    private static func waitForStuntStart(_ seconds: Double) async -> Bool {
+        if seconds > 0 {
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return false }
+        }
+        return !Task.isCancelled
     }
 
     private func prepareNewStunt() {
