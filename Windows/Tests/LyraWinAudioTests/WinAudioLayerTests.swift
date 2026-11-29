@@ -427,6 +427,20 @@ final class WinAudioLayerTests: XCTestCase {
         XCTAssertEqual(hr, 0)
         XCTAssertEqual(cstr(title), "Caf\u{E9} T\u{E9}st")
         XCTAssertEqual(cstr(artist), "Artist One")
+
+        // Genre next to them: one genre reads back as written; where the format takes several (ID3), they come back joined
+        // with ", " (an MP4 tag holds one, so a second genre is refused by the property handler and that part is skipped).
+        let single = path.withUnsafeBufferPointer { lyra_test_write_genre($0.baseAddress, "Ambient") }
+        if single != 0 { throw XCTSkip("cannot write \(ext) genre through the shell property store (HRESULT 0x\(String(UInt32(bitPattern: single), radix: 16)))") }
+        var genre = [CChar](repeating: 0, count: 128)
+        XCTAssertEqual(path.withUnsafeBufferPointer { lyra_read_genre($0.baseAddress, &genre, 128) }, 0)
+        XCTAssertEqual(cstr(genre), "Ambient")
+        if path.withUnsafeBufferPointer({ lyra_test_write_genre($0.baseAddress, "Ambient\nDub Techno") }) == 0 {
+            XCTAssertEqual(path.withUnsafeBufferPointer { lyra_read_genre($0.baseAddress, &genre, 128) }, 0)
+            XCTAssertEqual(cstr(genre), "Ambient, Dub Techno")
+        }
+        XCTAssertEqual(path.withUnsafeBufferPointer { lyra_read_tags($0.baseAddress, &title, 128, &artist, 128) }, 0)
+        XCTAssertEqual(cstr(title), "Caf\u{E9} T\u{E9}st", "reading the genre leaves the title and artist alone")
     }
 
     func testTagsMP3() throws { try checkTags(codec: Int32(LYRA_TEST_CODEC_MP3), ext: "mp3") }

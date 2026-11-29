@@ -152,6 +152,14 @@ public final class ProcessTapCapture: @unchecked Sendable {
         }
     }
 
+    /// Test seam: reports as running on the in-page stream, so the latency model can be read without a helper.
+    func simulateInPageForTesting() {
+        stateLock.lock()
+        running = true
+        source = .inPage
+        stateLock.unlock()
+    }
+
     /// Windows only (diagnostics): how many times the source changed since `startTapping`.
     public var sourceSwitches: Int {
         stateLock.lock()

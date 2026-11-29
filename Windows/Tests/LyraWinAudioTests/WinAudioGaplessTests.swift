@@ -761,6 +761,8 @@ final class WinDecoderLifecycleTests: XCTestCase {
         if encoded != 0 { throw XCTSkip("no AAC encoder") }
         let tagged = wide(m4a.path).withUnsafeBufferPointer { lyra_test_write_tags($0.baseAddress, "Long Path Title", "Long Path Artist") }
         XCTAssertGreaterThanOrEqual(tagged, 0)
+        let genreWritten = wide(m4a.path).withUnsafeBufferPointer { lyra_test_write_genre($0.baseAddress, "Long Path Genre") }
+        XCTAssertGreaterThanOrEqual(genreWritten, 0)
         XCTAssertTrue(CopyFileW(wide(m4a.path.replacingOccurrences(of: "/", with: "\\")), wide("\\\\?\\" + file), false))
 
         let decoded = try decodeAll("\\\\?\\" + file, rate: 44100)
@@ -769,6 +771,10 @@ final class WinDecoderLifecycleTests: XCTestCase {
         let hr = wide("\\\\?\\" + file).withUnsafeBufferPointer { lyra_read_tags($0.baseAddress, &title, 64, &artist, 64) }
         XCTAssertGreaterThanOrEqual(hr, 0, "tags readable through an extended-length path (hr 0x\(String(UInt32(bitPattern: hr), radix: 16)))")
         XCTAssertEqual(String(cString: title), "Long Path Title")
+        var longGenre = [CChar](repeating: 0, count: 64)
+        let genreHR = wide("\\\\?\\" + file).withUnsafeBufferPointer { lyra_read_genre($0.baseAddress, &longGenre, 64) }
+        XCTAssertGreaterThanOrEqual(genreHR, 0)
+        XCTAssertEqual(String(cString: longGenre), "Long Path Genre")
         XCTAssertEqual(String(cString: artist), "Long Path Artist")
 
         // The media-source fallback itself, forced (the shell may or may not parse the long name on this

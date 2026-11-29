@@ -45,7 +45,8 @@ public final class CrateSearchField: View {
         guard shell.searchText != text else { return }
         shell.searchText = text
         if isActive { CrateSearchFocus.isFocused = true }
-        if !text.isEmpty, shell.source.streamingService != nil { model.selectCrateSource(.searchEverything) }
+        // One field searches everything: typing while a streaming site or the Sounds pane is open searches the songs instead.
+        if !text.isEmpty, shell.source.streamingService != nil || shell.source == .sounds { model.selectCrateSource(.searchEverything) }
         setNeedsDisplay()
     }
 
@@ -183,7 +184,9 @@ public final class CrateSearchHeader: View {
     @MainActor
     func refresh() {
         let shell = model.crateShell
-        chips = CrateFilterRules.chips(for: shell.filters)
+        // The Sounds pane has its own search and no song filters.
+        showsFilters = shell.source != .sounds
+        chips = showsFilters ? CrateFilterRules.chips(for: shell.filters) : []
         resultLine = shell.results.resultLine
         showsResults = shell.source.showsSongTable
         menuButton.isHidden = !showsResults
@@ -218,11 +221,12 @@ public final class CrateSearchHeader: View {
             x += w + 8
         }
         let fw = g.measure("Filter", Theme.text(12, weight: 500)).width.rounded(.up) + 38
-        filterRect = Rect(x, (h - 28) / 2, fw, 28)
+        filterRect = showsFilters ? Rect(x, (h - 28) / 2, fw, 28) : Rect(x, 0, 0, 0)
         resultRight = right
         resultLeft = filterRect.maxX + 10
     }
 
+    private(set) var showsFilters = true
     private var resultRight = 0.0
     private var resultLeft = 0.0
 
@@ -238,10 +242,12 @@ public final class CrateSearchHeader: View {
             }
             // "+ Filter": a dashed outline.
             let f = filterRect
-            if hoverFilter { canvas.fillRoundedRect(f, radius: 14, Color(1, 1, 1, 0.05)) }
-            dashedPill(canvas, f.inset(0.5), color: Color(1, 1, 1, 0.14))
-            CrateIcon.plus.draw(canvas, in: Rect(f.x + 11, f.midY - 5, 10, 10), color: CrateStyle.secondaryText, width: 1.3)
-            canvas.text("Filter", in: Rect(f.x + 26, f.y, f.width - 30, f.height), style: Theme.text(12, weight: 500), color: CrateStyle.secondaryText)
+            if showsFilters {
+                if hoverFilter { canvas.fillRoundedRect(f, radius: 14, Color(1, 1, 1, 0.05)) }
+                dashedPill(canvas, f.inset(0.5), color: Color(1, 1, 1, 0.14))
+                CrateIcon.plus.draw(canvas, in: Rect(f.x + 11, f.midY - 5, 10, 10), color: CrateStyle.secondaryText, width: 1.3)
+                canvas.text("Filter", in: Rect(f.x + 26, f.y, f.width - 30, f.height), style: Theme.text(12, weight: 500), color: CrateStyle.secondaryText)
+            }
             if showsResults, resultRight > resultLeft {
                 canvas.text(resultLine, in: Rect(resultLeft, 0, resultRight - resultLeft - 38, bounds.height),
                             style: Theme.text(11.5, weight: 500, align: .trailing), color: CrateStyle.secondaryText)

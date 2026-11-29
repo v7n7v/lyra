@@ -24,6 +24,8 @@ public struct StudioEnvironment {
     public var narrationPlayer: (any NarrationClipPlayer)?
     /// Folder of narration recordings (`<voice folder>/<id>.m4a`); nil = search next to the executable and upward.
     public var narrationRoot: URL?
+    /// The Sounds library: bundled sounds plus the imports, with Media Foundation reading the length of an import.
+    public var soundCatalog: SoundCatalog = StudioEnvironment.defaultSoundCatalog()
     /// False: `start()` leaves the audio output stopped (tests drive the engine themselves). Always true in the app.
     public var startsAudioOutput = true
     /// False: `start()` creates no IPC servers and spawns no deck helpers. Always true in the app.
@@ -78,6 +80,40 @@ public struct StudioEnvironment {
         LyraDataLocation.override() != nil ? InMemorySecretStore() : KeychainStore()
     }
 
+    /// The Sounds library: `<exe folder>\Sounds` (the installed app) or the repository's `Assets/Sounds` (unbundled),
+    /// the imports in `Sounds` inside the data folder.
+    public nonisolated static func defaultSoundCatalog() -> SoundCatalog {
+        SoundCatalog.windows(resourcesDirectory: soundResourcesFolder(), importDirectory: LyraDataLocation.file("Sounds"))
+    }
+
+    /// The folder that holds `Sounds/catalog.json`: next to the executable, else `Assets` found by walking up from the
+    /// executable and the current directory; nil when there is none (no bundled sounds).
+    public nonisolated static func soundResourcesFolder() -> URL? {
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let executable = Bundle.main.executableURL { roots.append(executable.deletingLastPathComponent()) }
+        roots.append(URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true))
+        for root in roots where fm.fileExists(atPath: root.appendingPathComponent("Sounds/catalog.json").path) { return root }
+        for root in roots {
+            var directory = root.standardizedFileURL
+            for _ in 0..<12 {
+                let assets = directory.appendingPathComponent("Assets", isDirectory: true)
+                if fm.fileExists(atPath: assets.appendingPathComponent("Sounds/catalog.json").path) { return assets }
+                let parent = directory.deletingLastPathComponent()
+                if parent.path == directory.path { break }
+                directory = parent
+            }
+        }
+        return nil
+    }
+
+    /// Dev and screenshots: reads the bundled sounds (`Assets/Sounds` of the repository) in a sandbox, which has none
+    /// of its own. The imports stay where the sandbox put them.
+    public mutating func usesBundledSounds() {
+        soundCatalog = SoundCatalog.windows(resourcesDirectory: StudioEnvironment.soundResourcesFolder(),
+                                            importDirectory: soundCatalog.importDirectory)
+    }
+
     /// `LyraAgentA.exe` / `LyraAgentB.exe` in the folder of the running executable (the app's own folder).
     public nonisolated static func defaultAgentExecutable(_ deck: DeckID) -> URL? {
         let name = "LyraAgent\(deck.rawValue).exe"
@@ -115,6 +151,8 @@ public struct StudioEnvironment {
             narrationPlayer: narrationPlayer,
             narrationRoot: directory.appendingPathComponent("Narration", isDirectory: true)
         )
+        environment.soundCatalog = SoundCatalog.windows(resourcesDirectory: nil,
+                                                       importDirectory: directory.appendingPathComponent("Sounds", isDirectory: true))
         environment.startsAudioOutput = startsAudioOutput
         environment.runsDeckHelpers = runsDeckHelpers
         environment.checksWebView2Runtime = false

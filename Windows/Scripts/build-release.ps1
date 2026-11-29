@@ -10,6 +10,7 @@
     dumpbin /dependents; Windows system DLLs are left alone)
     Narration\{female,male}\   Learn Lyra voices  (the app looks for <exe folder>\Narration)
     Samples\                   Learn Lyra CC0 songs (the app looks for <exe folder>\Samples)
+    Sounds\                    the sound pads bundled sounds (the app looks for <exe folder>\Sounds)
     LICENSE
   The version is the Mac app's (the LYRA_VERSION default in Scripts/bundle_app.sh) unless -Version is given.
   Run from any shell; the script loads the Visual Studio (vcvars64) environment itself when rc.exe is missing.
@@ -97,6 +98,11 @@ if (Test-Path $samples) {
     Copy-Item (Join-Path $samples '*.m4a') (Join-Path $stage 'Samples')
     Copy-Item (Join-Path $samples 'CREDITS.md') (Join-Path $stage 'Samples')
 } else { Write-Warning 'No sample songs in Assets/Samples: Learn Lyra will have nothing to play.' }
+$sounds = Join-Path $repoRoot 'Assets/Sounds'
+if (Test-Path (Join-Path $sounds 'catalog.json')) {
+    New-Item -ItemType Directory -Force (Join-Path $stage 'Sounds') | Out-Null
+    Copy-Item (Join-Path $sounds '*') (Join-Path $stage 'Sounds')
+} else { Write-Warning 'No sounds in Assets/Sounds: the sound pads will have nothing to play.' }
 Copy-Item (Join-Path $repoRoot 'LICENSE') $stage
 
 # README.txt: plain language for the person who unzips it (version filled in; CRLF so every Notepad shows lines properly).

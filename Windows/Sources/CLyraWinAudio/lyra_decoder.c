@@ -455,10 +455,12 @@ static void variant_to_utf8(const PROPVARIANT *pv, char *dst, int32_t capacity) 
     }
 }
 
-int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capacity,
-                       char *artist_utf8, int32_t artist_capacity) {
+static int32_t read_tag_set(const wchar_t *path, char *title_utf8, int32_t title_capacity,
+                           char *artist_utf8, int32_t artist_capacity,
+                           char *genre_utf8, int32_t genre_capacity) {
     if (title_utf8 && title_capacity > 0) title_utf8[0] = 0;
     if (artist_utf8 && artist_capacity > 0) artist_utf8[0] = 0;
+    if (genre_utf8 && genre_capacity > 0) genre_utf8[0] = 0;
     if (!path) return (int32_t)E_INVALIDARG;
     int com = ly_com_enter();
     IPropertyStore *store = NULL;
@@ -491,14 +493,26 @@ int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capa
     if (SUCCEEDED(hr)) {
         PROPVARIANT pv;
         PropVariantInit(&pv);
-        if (SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_Title, &pv))) variant_to_utf8(&pv, title_utf8, title_capacity);
+        if (title_utf8 && SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_Title, &pv))) variant_to_utf8(&pv, title_utf8, title_capacity);
         PropVariantClear(&pv);
         PropVariantInit(&pv);
-        if (SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_Music_Artist, &pv))) variant_to_utf8(&pv, artist_utf8, artist_capacity);
+        if (artist_utf8 && SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_Music_Artist, &pv))) variant_to_utf8(&pv, artist_utf8, artist_capacity);
+        PropVariantClear(&pv);
+        PropVariantInit(&pv);
+        if (genre_utf8 && SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_Music_Genre, &pv))) variant_to_utf8(&pv, genre_utf8, genre_capacity);
         PropVariantClear(&pv);
         IPropertyStore_Release(store);
     }
     if (reader) IMFSourceReader_Release(reader);
     ly_com_leave(com);
     return FAILED(hr) ? (int32_t)hr : 0;
+}
+
+int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capacity,
+                       char *artist_utf8, int32_t artist_capacity) {
+    return read_tag_set(path, title_utf8, title_capacity, artist_utf8, artist_capacity, NULL, 0);
+}
+
+int32_t lyra_read_genre(const wchar_t *path, char *genre_utf8, int32_t genre_capacity) {
+    return read_tag_set(path, NULL, 0, NULL, 0, genre_utf8, genre_capacity);
 }

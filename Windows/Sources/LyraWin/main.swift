@@ -19,7 +19,7 @@ import WinSDK
 //   --audio             with --isolated: start the audio output (meters move)
 //   --version           print the version embedded in the executable and exit
 //   --size WxH          window size in dp (default 1440x900)
-//   --source youtube    open the YouTube Music source in the crate
+//   --source youtube|sounds   open the YouTube Music source (or the Sounds pane) in the crate
 //   --crate STATE       collapsed | browse | full
 //   --compact           Compact Layout on
 //   --load-a PATH --load-b PATH   load local audio files on the decks; --play-a / --play-b start them
@@ -91,7 +91,10 @@ MainActor.assumeIsolated {
     let model: StudioViewModel
     if isolated {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-console-\(ProcessInfo.processInfo.processIdentifier)")
-        model = StudioViewModel(environment: .isolated(directory: dir, startsAudioOutput: args.flag("--audio")))
+        var environment = StudioEnvironment.isolated(directory: dir, startsAudioOutput: args.flag("--audio"))
+        // The bundled sounds (the sandbox has none of its own): the Sounds pane shows them.
+        environment.usesBundledSounds()
+        model = StudioViewModel(environment: environment)
         model.updateSettings {
             $0.interfaceModeChosen = true
             $0.interfaceMode = args.flag("--lite") ? .lite : .advanced
@@ -136,6 +139,7 @@ MainActor.assumeIsolated {
         model.interfaceModeChoiceDidChange(from: was, to: model.needsInterfaceModeChoice)
     }
     if args.value("--source") == "youtube" { model.selectCrateSource(.streaming(.youtubeMusic)) }
+    if args.value("--source") == "sounds" { model.selectCrateSource(.sounds) }
     if let a = args.value("--load-a") { model.loadLocalFile(deck: .a, url: URL(fileURLWithPath: a), autoPlay: args.flag("--play-a")) }
     if let b = args.value("--load-b") { model.loadLocalFile(deck: .b, url: URL(fileURLWithPath: b), autoPlay: args.flag("--play-b")) }
     if let x = args.value("--crossfader").flatMap(Float.init) { model.updateMasterParams { $0.crossfader = x } }

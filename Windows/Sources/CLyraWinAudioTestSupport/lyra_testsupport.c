@@ -195,3 +195,45 @@ int32_t lyra_test_write_tags(const wchar_t *path, const char *title_utf8, const 
     ly_com_leave(com);
     return FAILED(hr) ? (int32_t)hr : 0;
 }
+
+int32_t lyra_test_write_genre(const wchar_t *path, const char *genres_utf8) {
+    if (!path || !genres_utf8) return (int32_t)E_INVALIDARG;
+    int com = ly_com_enter();
+    size_t len = wcslen(path);
+    wchar_t *normalized = (wchar_t *)malloc((len + 1) * sizeof(wchar_t));
+    if (!normalized) { ly_com_leave(com); return (int32_t)E_OUTOFMEMORY; }
+    for (size_t i = 0; i <= len; i++) normalized[i] = path[i] == L'/' ? L'\\' : path[i];
+    IPropertyStore *store = NULL;
+    HRESULT hr = SHGetPropertyStoreFromParsingName(normalized, NULL, GPS_READWRITE, &LY_IID_IPropertyStore, (void **)&store);
+    free(normalized);
+    if (SUCCEEDED(hr)) {
+        wchar_t *wide_all = widen(genres_utf8);
+        ULONG count = 0;
+        for (const wchar_t *p = wide_all; p && *p; ) { count++; const wchar_t *nl = wcschr(p, L'\n'); if (!nl) break; p = nl + 1; }
+        PROPVARIANT pv;
+        PropVariantInit(&pv);
+        pv.vt = VT_VECTOR | VT_LPWSTR;
+        pv.calpwstr.cElems = 0;
+        pv.calpwstr.pElems = count ? (LPWSTR *)CoTaskMemAlloc(count * sizeof(LPWSTR)) : NULL;
+        if (!wide_all || !count || !pv.calpwstr.pElems) {
+            hr = E_OUTOFMEMORY;
+        } else {
+            wchar_t *cursor = wide_all;
+            while (cursor && pv.calpwstr.cElems < count) {
+                wchar_t *nl = wcschr(cursor, L'\n');
+                if (nl) *nl = 0;
+                pv.calpwstr.pElems[pv.calpwstr.cElems] = com_string(cursor);
+                if (!pv.calpwstr.pElems[pv.calpwstr.cElems]) { hr = E_OUTOFMEMORY; break; }
+                pv.calpwstr.cElems++;
+                cursor = nl ? nl + 1 : NULL;
+            }
+            if (SUCCEEDED(hr)) hr = IPropertyStore_SetValue(store, &LY_PKEY_Music_Genre, &pv);
+            if (SUCCEEDED(hr)) hr = IPropertyStore_Commit(store);
+        }
+        PropVariantClear(&pv);
+        free(wide_all);
+        IPropertyStore_Release(store);
+    }
+    ly_com_leave(com);
+    return FAILED(hr) ? (int32_t)hr : 0;
+}

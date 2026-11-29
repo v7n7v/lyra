@@ -57,3 +57,10 @@ Made for the first person who downloads the zip and has never seen Lyra ([releas
 > - Tests: `Windows/Scripts/ci.ps1` (used by the Windows CI job).
 >
 > What the Mac side must verify: nothing (no shared files change).
+
+### Sound pads, capture latency, genre tags
+
+- **Sound pads (Mac: `StudioViewModel+SoundPads`, `SoundsPane`):** the model (`StudioViewModel+SoundPads.swift`, same names as the Mac: library, pad sets create / rename / delete, assign, import / remove, pad fire and release with beat quantize, preview, the Sounds level) plays through the engine's `SoundPadPlayer`; the crate's Sounds source (the "Sounds" row in My Music) draws `Crate/SoundsPane.swift` in place of the song table (bank menu, search, Import with the native picker, options card with the level and "Fire on the beat", the eight slots, the grouped list with Assign menus and drag onto a slot). Windows reads a sound's length through Media Foundation (`SoundCatalog.windows()`). The bundled sounds are staged next to the exe (`Sounds\`).
+  **Not ported yet:** the deck side (the Cues | Sounds switch, the pads in Sounds mode and the Z X C V / M , . / keys). The model has `padMode`, `firePad`, `releasePad`, `isPadPlaying`, so that is the deck view only.
+- **Capture latency follows the deck rate:** the model tells `WindowsDeckTapSource` the streaming deck's rate wherever it sends it to the helper, hears it back from the helper's reports and resets it on a load, so the in-page latency is 31 ms at 1x and about 34 ms at 2x.
+- **Genre tags:** `lyra_read_genre` (additive, beside `lyra_read_tags`) reads `PKEY_Music_Genre` through the same shell / media-source path; several genres are joined with ", ". `MFAudioFileDecoder.readTrackTags` returns it. A multi-valued genre could not be written into a test file on this machine (an MP4 tag holds one and the MP3 encoder is missing), so that join is the one part not exercised here.

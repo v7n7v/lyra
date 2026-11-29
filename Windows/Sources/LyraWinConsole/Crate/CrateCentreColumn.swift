@@ -18,6 +18,8 @@ public final class CrateCentreColumn: View {
     let clearFiltersButton = CrateTextButton("Clear Filters")
     /// "Sign in to YouTube Music": on the empty library, and on the YouTube Music page's card.
     let signInButton = CrateTextButton("Sign in to YouTube Music")
+    /// The Sounds pane (the sound pads' library), shown in place of the song table for the Sounds source.
+    public let soundsPane: SoundsPaneView
 
     private var source: CrateSource = .searchEverything
     var empty: CrateEmptyStateContent?
@@ -34,8 +36,9 @@ public final class CrateCentreColumn: View {
         self.model = model
         table = SongTableView(model: model)
         arrangeList = CrateArrangeListView(model: model)
+        soundsPane = SoundsPaneView(model: model)
         super.init(frame: .zero)
-        for v in [table, arrangeList, arrangeButton, queueAllButton, addMusicButton, clearFiltersButton, signInButton] as [View] { addSubview(v) }
+        for v in [table, arrangeList, soundsPane, arrangeButton, queueAllButton, addMusicButton, clearFiltersButton, signInButton] as [View] { addSubview(v) }
         MainActor.assumeIsolated {
             arrangeButton.onTap = { [weak self] in
                 guard let self, case .crate(let id) = self.source else { return }
@@ -77,6 +80,7 @@ public final class CrateCentreColumn: View {
             header = nil
             arranging = false
         }
+        if source == .sounds { soundsPane.refresh() }
         empty = results.hasRefreshed && results.rows.isEmpty && source.showsSongTable ? model.crateEmptyState() : nil
         arrangeButton.title = arranging ? "Done" : "Arrange"
         arrangeButton.isOn = arranging
@@ -97,6 +101,8 @@ public final class CrateCentreColumn: View {
         let body = bodyRect
         table.isHidden = showsStreaming || arranging
         arrangeList.isHidden = !arranging
+        soundsPane.isHidden = source != .sounds
+        soundsPane.frame = body
         table.frame = body
         arrangeList.frame = body
         arrangeButton.isHidden = header == nil

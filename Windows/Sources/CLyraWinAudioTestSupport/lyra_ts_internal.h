@@ -35,6 +35,8 @@ static const PROPERTYKEY LY_PKEY_Title =
     { { 0xF29F85E0, 0x4FF9, 0x1068, { 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9 } }, 2 };
 static const PROPERTYKEY LY_PKEY_Music_Artist =
     { { 0x56A3372E, 0xCE9C, 0x11D2, { 0x9F, 0x0E, 0x00, 0x60, 0x97, 0xC6, 0x86, 0xF6 } }, 2 };
+static const PROPERTYKEY LY_PKEY_Music_Genre =
+    { { 0x56A3372E, 0xCE9C, 0x11D2, { 0x9F, 0x0E, 0x00, 0x60, 0x97, 0xC6, 0x86, 0xF6 } }, 11 };
 
 // COM (multithreaded apartment) on the calling thread; balance a nonzero result with ly_com_leave.
 static inline int ly_com_enter(void) { return SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED)) ? 1 : 0; }

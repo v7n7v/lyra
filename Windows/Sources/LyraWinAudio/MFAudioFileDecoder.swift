@@ -99,7 +99,7 @@ public struct MFAudioFileDecoder: AudioFileDecoding {
         return LocalDeckPlayer.MetadataTags(title: title.isEmpty ? nil : title, artist: artist.isEmpty ? nil : artist)
     }
 
-    /// Title, artist and length. Genre needs a `PKEY_Music_Genre` read in the C layer and is nil until that exists.
+    /// Title, artist, genre (`PKEY_Music_Genre`; several genres joined with ", ") and length.
     public func readTrackTags(url: URL) async -> LocalTrackTags {
         var tags = LocalTrackTags()
         let (title, artist) = Self.rawTags(url)
@@ -107,6 +107,8 @@ public struct MFAudioFileDecoder: AudioFileDecoding {
         let cleanArtist = ResolverText.cleanField(artist, max: TrackRecord.maxTextLength)
         tags.title = cleanTitle.isEmpty ? nil : cleanTitle
         tags.artist = cleanArtist.isEmpty ? nil : cleanArtist
+        let cleanGenre = ResolverText.cleanField(Self.rawGenre(url), max: TrackRecord.maxTextLength)
+        tags.genre = cleanGenre.isEmpty ? nil : cleanGenre
         if let seconds = Self.durationSeconds(of: url), seconds < Self.maxReasonableSeconds { tags.durationSeconds = seconds }
         return tags
     }
@@ -121,6 +123,13 @@ public struct MFAudioFileDecoder: AudioFileDecoding {
         guard status >= 0 else { return ("", "") }
         return (title.withUnsafeBufferPointer { String(cString: $0.baseAddress!) },
                 artist.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
+    }
+
+    private static func rawGenre(_ url: URL) -> String {
+        var genre = [CChar](repeating: 0, count: 1024)
+        let status = lyraWithWidePath(url) { lyra_read_genre($0, &genre, 1024) }
+        guard status >= 0 else { return "" }
+        return genre.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
     // MARK: Duration

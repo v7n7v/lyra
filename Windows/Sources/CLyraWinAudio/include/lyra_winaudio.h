@@ -165,6 +165,10 @@ int32_t lyra_decoder_resampler_info(lyra_decoder *decoder, int32_t *transform_co
 int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capacity,
                        char *artist_utf8, int32_t artist_capacity);
 
+// Reads the genre tag of `path` as NUL-terminated UTF-8 (several genres joined with ", "; "" when absent), the same
+// way and with the same long-path media-source fallback as `lyra_read_tags`. Returns 0 or a negative HRESULT.
+int32_t lyra_read_genre(const wchar_t *path, char *genre_utf8, int32_t genre_capacity);
+
 // MARK: - Deck audio ring reader (in-page capture, see lyra_deckaudio_shm.h)
 
 // Reads the deck's named shared-memory ring that the streaming helper writes (`Local\Lyra-DeckAudio-<A|B>-<appPID>`,

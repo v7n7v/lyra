@@ -18,6 +18,9 @@ int32_t lyra_test_encode(const wchar_t *wav_in, const wchar_t *out, int32_t code
 // Writes title and artist (UTF-8) into the file's tags through the shell property store.
 int32_t lyra_test_write_tags(const wchar_t *path, const char *title_utf8, const char *artist_utf8);
 
+// Writes the genre tag (UTF-8; several genres separated by newlines become a multi-valued tag) the same way.
+int32_t lyra_test_write_genre(const wchar_t *path, const char *genres_utf8);
+
 #ifdef __cplusplus
 }
 #endif

@@ -165,6 +165,10 @@ public final class StudioViewModel: ObservableObject {
     /// Best-effort sign-in hint per non-YouTube service, from the Library's session cookies.
     @Published public internal(set) var serviceSignedIn: Set<StreamingService> = []
     @Published public var settings: StudioSettings
+    /// The Sounds library (the bundled sounds and the imports), republished after every change to it (Mac: `soundCatalogItems`).
+    @Published public internal(set) var soundCatalogItems: [SoundItem] = []
+    /// What the sound pads keep between calls (loads in flight, held pads); main actor only.
+    let soundPads: SoundPadRuntime
     @Published public var showSettings: Bool = false
 
     public let telemetry = TelemetryStore()
@@ -337,6 +341,7 @@ public final class StudioViewModel: ObservableObject {
         self.aiSecrets = environment.secretStore
         self.midiController = environment.midi
         self.castManager = environment.cast
+        self.soundPads = SoundPadRuntime(catalog: environment.soundCatalog)
         self.settings = environment.settingsStore.load()
         #if DEBUG || LYRA_DEV_HOOKS
         // LYRA_QA_INTERFACE_MODE=lite|advanced|fresh shows that console (fresh = the first-launch choice)
@@ -418,6 +423,7 @@ public final class StudioViewModel: ObservableObject {
         castManager.attachEngine(engine)
         castManager.startDiscovery()
         configureAutopilot()
+        startSoundPads()
 
         #if DEBUG || LYRA_DEV_HOOKS
         // Debug-only test hooks (compiled out of release builds):
@@ -767,6 +773,7 @@ public final class StudioViewModel: ObservableObject {
             if let videoID, !videoID.isEmpty { agentReportedVideoID[deck] = videoID }
             if (activePitchBend[deck] ?? 0) == 0 {
                 telemetry.updatePlaybackRate(deck: deck, rate: playbackRate)
+                noteCaptureRate(deck, playbackRate)
             }
 
             let now = Date()
@@ -1031,6 +1038,7 @@ public final class StudioViewModel: ObservableObject {
             lastRateIPCSentAt[deck] = now
             server(for: deck)?.send(.setPlaybackRate(clamped))
         }
+        if !deckState(deck).isLocalMode { noteCaptureRate(deck, clamped) }
 
         if isFinal || (now - (lastRateUIPublishedAt[deck] ?? 0)) >= 0.065 {
             lastRateUIPublishedAt[deck] = now
@@ -1073,6 +1081,7 @@ public final class StudioViewModel: ObservableObject {
                 engine.localPlayer(for: deck).playbackRate = bent
             } else {
                 server(for: deck)?.send(.setPlaybackRate(bent))
+                noteCaptureRate(deck, bent)
             }
         } else {
             guard (activePitchBend[deck] ?? 0) != 0 else { return }
@@ -1202,6 +1211,7 @@ public final class StudioViewModel: ObservableObject {
         resetWaveformLearning(for: deck)
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
+        noteCaptureRate(deck, 1.0)
         deckAdapterStatus[deck] = nil
 
         let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
@@ -1276,6 +1286,7 @@ public final class StudioViewModel: ObservableObject {
         resetWaveformLearning(for: deck)
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
+        noteCaptureRate(deck, 1.0)
 
         let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
         let startOffset = max(0, startAt ?? settings.defaultStartOffsetSeconds)
@@ -1566,6 +1577,7 @@ public final class StudioViewModel: ObservableObject {
         resetWaveformLearning(for: deck)
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
+        noteCaptureRate(deck, 1.0)
         deckLoadGeneration[deck, default: 0] += 1
     }
 
@@ -2064,16 +2076,22 @@ public final class StudioViewModel: ObservableObject {
     /// Seconds to wait so a one-tap move starts on the deck's next beat (never more than one beat). Zero when
     /// the deck is stopped or has no confident beat position: a local file uses its beat grid and playhead, a
     /// stream its live beat tracker (only while its tempo agrees with the deck's readout within 3 %).
-    private func stuntStartDelay(_ deck: DeckID) -> Double {
-        guard isPlaying(deck) else { return 0 }
+    func stuntStartDelay(_ deck: DeckID) -> Double { stuntBeatDelay(deck) ?? 0 }
+
+    /// `stuntStartDelay`, but nil (not 0) when the deck is stopped or has no confident beat position, so a caller
+    /// can tell "on the beat" from "no grid" (the sound pads' quantize).
+    func stuntBeatDelay(_ deck: DeckID) -> Double? {
+        guard isPlaying(deck) else { return nil }
         let rate = playbackRate(deck)
         if isLocal(deck) {
-            return StuntTiming.startDelay(grid: deckAnalysis[deck]?.grid, positionSeconds: position(deck).current, rate: rate)
+            let grid = deckAnalysis[deck]?.grid
+            guard StuntTiming.isUsable(grid: grid) else { return nil }
+            return StuntTiming.startDelay(grid: grid, positionSeconds: position(deck).current, rate: rate)
         }
         guard let live = liveBeat(deck), live.bpm > 0,
-              live.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return 0 }
+              live.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return nil }
         if let bpm = effectiveBPM(deck) {
-            guard abs(live.bpm / (bpm * max(0.1, rate)) - 1) <= 0.03 else { return 0 }
+            guard abs(live.bpm / (bpm * max(0.1, rate)) - 1) <= 0.03 else { return nil }
         }
         let framesPerBeat = max(1, sampleRate) * 60.0 / live.bpm
         let phase = (Double(engineFrame) - Double(live.beatEngineFrame)) / framesPerBeat

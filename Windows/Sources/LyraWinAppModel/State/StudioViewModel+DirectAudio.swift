@@ -77,3 +77,12 @@ extension StudioViewModel {
             actions: [.downloadWebView2, .dismiss]))
     }
 }
+
+extension StudioViewModel {
+    /// A streaming deck's playback rate reaches the capture, whose in-page latency depends on it (31 ms at 1x, 34 ms
+    /// at 2x). Called wherever the rate is sent to the helper or reported back by it; a local deck has no capture.
+    func noteCaptureRate(_ deck: DeckID, _ rate: Double) {
+        guard !deckState(deck).isLocalMode else { return }
+        engine.setCapturePlaybackRate(rate, for: deck)
+    }
+}

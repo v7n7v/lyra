@@ -61,7 +61,8 @@ extension StudioViewModel {
     /// The sidebar's sections for the current crates, folders, counts and enabled services.
     public func crateSidebarSections() -> [CrateSidebarSection] {
         CrateSidebarBuilder.sections(crates: trackLibrary.crates.crates, folders: crateShell.results.folders,
-                                     counts: crateShell.results.counts, enabledServices: settings.enabledServices)
+                                     counts: crateShell.results.counts, enabledServices: settings.enabledServices,
+                                     includesSounds: true)
     }
 
     /// The sidebar's "New crate" row, committed. An empty name becomes "New crate"; at the limit it only says so.
@@ -261,8 +262,8 @@ extension StudioViewModel {
         case .streaming:
             return make("music.note", "", "")
         case .sounds:
-            // TODO(windows): the sound pads' pane is not ported yet (the Mac shows its bank here); Core's source is handled so the build is exhaustive.
-            return make("speaker.wave.2", "Sound pads are not on Windows yet", "")
+            // The Sounds pane draws itself (the song table is not shown for this source), so there is no empty state.
+            return make("speaker.wave.2", "", "")
         }
     }
 

@@ -53,6 +53,11 @@ public extension DualDeckAudioEngine {
     /// The engine's capture; nil for an engine built without it (only `windows()` adds it).
     internal var windowsTaps: WindowsDeckTapSource? { tapSource as? WindowsDeckTapSource }
 
+    /// Tells the capture the deck's playback rate, so the in-page latency it reports follows it (31 ms at 1x, 34 ms at 2x).
+    func setCapturePlaybackRate(_ rate: Double, for deck: DeckID) {
+        windowsTaps?.setPlaybackRate(rate, for: deck)
+    }
+
     /// The deck's capture object (diagnostics: active source, stats).
     func processTap(for deck: DeckID) -> ProcessTapCapture? {
         windowsTaps?.capture(for: deck)
