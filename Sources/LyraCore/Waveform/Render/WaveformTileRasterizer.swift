@@ -72,9 +72,15 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
         let columns = data.slice(from: request.startSeconds, to: request.endSeconds, pixels: request.widthPixels)
         // Beyond the song's known length nothing is drawn, not even the placeholder.
         let songEnd = max(data.duration, Double(data.columnCount) / max(data.columnsPerSecond, 1))
-        let knownPixels = request.secondsPerPixel > 0
-            ? Int(((songEnd - request.startSeconds) / request.secondsPerPixel).rounded(.up)) : columns.count
-        let leadingPixels = request.startSeconds < 0 ? Int((-request.startSeconds / request.secondsPerPixel).rounded(.down)) : 0
+        // Pixel counts from a time span, clamped to the tile (a zero, negative or non-finite scale counts nothing).
+        let scale = request.secondsPerPixel
+        let validScale = scale.isFinite && scale > 0
+        func pixels(_ seconds: Double, _ rule: FloatingPointRoundingRule) -> Int {
+            guard validScale, seconds.isFinite else { return 0 }
+            return Int(min(Double(columns.count), max(0, (seconds / scale).rounded(rule))))
+        }
+        let knownPixels = validScale ? pixels(songEnd - request.startSeconds, .up) : columns.count
+        let leadingPixels = request.startSeconds < 0 ? pixels(-request.startSeconds, .down) : 0
         return Self.bitmap(columns: columns, height: request.heightPixels, style: request.style, tint: request.tint,
                            display: display, placeholderRange: leadingPixels..<max(leadingPixels, min(columns.count, knownPixels)))
     }
