@@ -154,7 +154,9 @@ public struct MainConsoleView: View {
                 WaveformStageHost(telemetry: viewModel.telemetry, viewModel: viewModel, expandedMode: false,
                                   layout: .compact)
             } decks: {
-                deckRow
+                // Measured here too (not estimated from `deckRowBudget`): the stage choice above reads it, so a window
+                // that starts or stays in the compact stage still tells the layout how tall the decks really are.
+                measuredDeckRow
             } dock: {
                 collapsedDock(canDock: false)
             }
@@ -203,7 +205,8 @@ public struct MainConsoleView: View {
         }
     }
 
-    /// The deck row, reporting its own height (the docked crate's room is what it leaves).
+    /// The deck row, reporting its own height (the docked crate's room and the compact stage's room are what it leaves).
+    /// Both collapsed branches use it, so the measurement never depends on which stage is drawn.
     private var measuredDeckRow: some View {
         deckRow
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deckRowHeight = Double($0) }

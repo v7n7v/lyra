@@ -168,6 +168,37 @@ final class CrateBrowseRulesTests: XCTestCase {
         XCTAssertEqual(plan.dockY, 626)
     }
 
+    // The compact stage with a measured deck row (not the 596 pt budget): the same window flips between the compact and
+    // the standard stage with the decks' real height, and the compact plan keeps the decks' own height.
+    func testTheCompactDecisionFollowsTheMeasuredDeckRow() {
+        func stage(_ height: Double, deckRow: Double?, setActive: Bool = true) -> CrateStageChoice {
+            CrateShellLayout.make(requested: .collapsed, width: 1600, height: height, aiDJSetActive: setActive,
+                                  deckRowHeight: deckRow).stage
+        }
+        // 925 pt with a set: the budgeted decks (596) need 934 pt for the standard stage, so it is compact...
+        XCTAssertEqual(stage(925, deckRow: nil), .compact)
+        XCTAssertEqual(stage(925, deckRow: CrateShellLayout.deckRowBudget), .compact)
+        // ...shorter decks, as measured, leave room for the standard stage (the budget says compact)...
+        XCTAssertEqual(stage(925, deckRow: 560), .standard)
+        // ...and taller measured decks keep it compact further up (the strips must fit under the decks).
+        XCTAssertEqual(stage(950, deckRow: 620), .compact)
+        XCTAssertEqual(stage(950, deckRow: 596), .standard)
+        // Below 920 it is compact whatever the measurement, and the console keeps the strip (no docked crate).
+        for deckRow in [nil, 540, 596, 700] as [Double?] {
+            let l = CrateShellLayout.make(requested: .collapsed, width: 1600, height: 880, deckRowHeight: deckRow)
+            XCTAssertEqual(l.stage, .compact)
+            XCTAssertEqual(l.presentation, .strip)
+            XCTAssertFalse(l.dockFits)
+        }
+        // The compact plan places the stage in what the measured decks leave: 40 pt shorter decks, 40 pt more room.
+        let region = 880.0 - 96
+        let budgeted = CrateShellLayout.compactPlan(regionHeight: region, deckRowHeight: 596, dockHeight: 54, stripHeight: nil)
+        let measured = CrateShellLayout.compactPlan(regionHeight: region, deckRowHeight: 556, dockHeight: 54, stripHeight: nil)
+        XCTAssertEqual(measured.stageRoom, budgeted.stageRoom + 40)
+        XCTAssertEqual(measured.dockY, budgeted.dockY, "the crate strip stays at the bottom")
+        XCTAssertLessThanOrEqual(measured.decksY + 556, measured.dockY - CrateShellLayout.compactDockGap + 0.001)
+    }
+
     func testBrowseAt1600x1000FoldsTheDecksAndKeepsTheLanesOnTop() {
         let layout = CrateShellLayout.make(requested: .browse, width: 1600, height: 1000)
         XCTAssertEqual(layout.state, .browse)
