@@ -163,6 +163,19 @@ final class CrateDockViewSourceTests: XCTestCase {
         XCTAssertTrue(header.contains(#"title: "Expand""#))
     }
 
+    // The decks' height is measured in the compact stage's branch too, so the layout decision never falls back to the
+    // 596 pt budget there.
+    func testBothCollapsedBranchesMeasureTheDeckRow() throws {
+        let console = try source("Sources/LyraApp/Views/MainConsoleView.swift")
+        let compact = try XCTUnwrap(console.range(of: "if layout.stage == .compact {"))
+        let branch = String(console[compact.lowerBound...].prefix(700))
+        XCTAssertTrue(branch.contains("decks: {"))
+        XCTAssertTrue(branch.contains("measuredDeckRow"), "the compact branch reports the deck row's height")
+        XCTAssertFalse(branch.contains("                deckRow\n"), "no unmeasured deck row in the compact branch")
+        XCTAssertEqual(console.components(separatedBy: "deckRowHeight = Double($0)").count - 1, 1,
+                       "one measurement, shared by both branches")
+    }
+
     func testTheDockedCrateKeepsTheLessonAnchorsAndTheFullDecks() throws {
         let console = try source("Sources/LyraApp/Views/MainConsoleView.swift")
         let docked = try XCTUnwrap(console.range(of: "private func dockedCrate"))

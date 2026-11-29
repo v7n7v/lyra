@@ -524,6 +524,9 @@ public final class AutopilotController: ObservableObject {
         var incomingID: UUID
         var out: AKey
         var inc: AKey
+        /// The outgoing song's duration the plan was made against, in whole seconds (0 = unknown). A stream's length
+        /// that becomes known after a plan was made against the assumed one must re-plan; sub-second jitter must not.
+        var outDuration: Int
         var rate: Int
         var style: TransitionStyle
         var arc: EnergyArc
@@ -1008,7 +1011,7 @@ public final class AutopilotController: ObservableObject {
         let planOut = strip ? Self.gridless(outAnalysis) : outAnalysis
         let planInc: TrackAnalysis? = strip ? nil : incAnalysis
         let key = makeKey(out: item, inc: next, outA: planOut, incA: planInc,
-                          rate: rate, bothLocal: bothLocal, strip: strip, skip: skipRequested)
+                          rate: rate, outDuration: outDuration, bothLocal: bothLocal, strip: strip, skip: skipRequested)
 
         if prep == nil || prep?.key != key || prep?.outgoing != deck,
            !keepPlanDespiteAnalysisJitter(newKey: key, deck: deck, positionSeconds: pos.current, rate: rate, sampleRate: sr) {
@@ -1197,8 +1200,9 @@ public final class AutopilotController: ObservableObject {
     }
 
     private func makeKey(out: QueueItem, inc: QueueItem, outA: TrackAnalysis?, incA: TrackAnalysis?, rate: Double,
-                         bothLocal: Bool, strip: Bool, skip: Bool) -> PlanKey {
+                         outDuration: Double, bothLocal: Bool, strip: Bool, skip: Bool) -> PlanKey {
         PlanKey(outgoingID: out.id, incomingID: inc.id, out: aKey(outA), inc: aKey(incA),
+                outDuration: outDuration.isFinite && outDuration > 0 ? Int(min(outDuration, 1e7).rounded()) : 0,
                 rate: Int((rate * 1000).rounded()), style: settings.style, arc: settings.arc,
                 length: settings.preferredLengthBeats, sync: bothLocal ? settings.localSyncRange : 0.08,
                 tempoMode: settings.tempoMode, strip: strip, skip: skip, historyCount: history.count,

@@ -508,6 +508,53 @@ final class AutopilotUnknownLengthTests: XCTestCase {
         }
         XCTAssertTrue(armed, "log: \(rig.host.log.suffix(6))")
     }
+
+    /// A live stream planned against the assumed 300 s, then the real length arrives: the plan is made again against it
+    /// (the cached key now includes the outgoing duration), and the 15 s rule holds against the real end.
+    private func planThenRealDuration(_ real: Double) async throws -> (assumedStart: Double, newStart: Double?, rig: Rig) {
+        let rig = Rig()
+        let live = QueueItem(source: .youtube(videoID: "lateLength\(Int(real))"), title: "Late", artist: "", durationSeconds: nil)
+        rig.fakeQueue.items.append(live)
+        rig.add("Next", local: false, duration: 200, analysis: nil)
+        rig.host.put(live, on: .a, position: 30, playing: true, duration: 0)
+        rig.controller.start()
+        await rig.pump()
+        func advance(_ seconds: Double) async {
+            rig.host.frame += UInt64(seconds * 48000)
+            rig.host.decks[.a]?.position += seconds
+            rig.controller.tick()
+            await rig.pump()
+        }
+        for _ in 0..<25 { await advance(1) }
+        guard case .playing(let before?) = rig.controller.phase else {
+            XCTFail("planned against the assumed length by now: \(rig.controller.phase)")
+            return (0, nil, rig)
+        }
+        let at = rig.host.decks[.a]?.position ?? 0
+        rig.host.decks[.a]?.duration = real   // the stream reported its real length
+        await advance(1)
+        guard case .playing(let after?) = rig.controller.phase else { return (at + before, nil, rig) }
+        return (at + before, at + 1 + after, rig)
+    }
+
+    func testARealDurationLongerThanTheAssumedOneReplansTheTransitionLater() async throws {
+        let r = try await planThenRealDuration(1000)
+        XCTAssertLessThanOrEqual(r.assumedStart, 30 + 300 - 15 + 1e-6, "the first plan sits against the assumed 300 s")
+        let newStart = try XCTUnwrap(r.newStart, "re-planned against the real length")
+        XCTAssertGreaterThan(newStart, r.assumedStart + 60, "the real, longer song moves the mix out")
+        XCTAssertLessThanOrEqual(newStart, 1000 - 15 + 1e-6)
+    }
+
+    func testARealDurationShorterThanTheAssumedOneReplansAndKeepsTheDeadline() async throws {
+        let r = try await planThenRealDuration(150)
+        let rig = r.rig
+        let armedOK = await rig.run(timeout: 200) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armedOK, "armed against the real length (log: \(rig.host.log.suffix(6)))")
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let start = arm.positionOutgoing + Double(Int64(arm.startFrame) - Int64(arm.frame)) / 48000 * arm.rateOutgoing
+        let end = start + arm.recipe.lengthBeats * arm.framesPerBeat / 48000 * arm.rateOutgoing
+        XCTAssertLessThanOrEqual(end, 150 - 15 + 1e-3, "finishes 15 s before the real end, not the assumed 300 s one")
+    }
 }
 
 final class PreScanPrerollTests: XCTestCase {

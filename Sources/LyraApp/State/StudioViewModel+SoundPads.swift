@@ -75,6 +75,38 @@ extension StudioViewModel {
         preloadActiveSoundBank()
     }
 
+    /// "New set…": a set called `name` (empty, or a copy of the active one), made the active set. False for an empty name.
+    @discardableResult
+    func createSoundBank(named name: String, duplicatingActive: Bool) -> Bool {
+        let source = duplicatingActive ? activeSoundBank.id : nil
+        var edited = settings
+        guard edited.addSoundBank(named: name, duplicating: source) != nil else { return false }
+        updateSettings { $0 = edited }
+        preloadActiveSoundBank()
+        return true
+    }
+
+    /// "Rename…": the active set, built-in ones too. False for an empty name.
+    @discardableResult
+    func renameActiveSoundBank(to name: String) -> Bool {
+        let id = activeSoundBank.id
+        var edited = settings
+        guard edited.renameSoundBank(id, to: name) else { return false }
+        updateSettings { $0 = edited }
+        return true
+    }
+
+    /// "Delete set": the active set when the user made it (the built-in ones stay); the pads fall back to Party.
+    @discardableResult
+    func deleteActiveSoundBank() -> Bool {
+        let id = activeSoundBank.id
+        var edited = settings
+        guard edited.deleteSoundBank(id) else { return false }
+        updateSettings { $0 = edited }
+        preloadActiveSoundBank()
+        return true
+    }
+
     /// Puts a sound in one of the active bank's eight slots (0-7); "" empties the slot.
     func assignSound(_ soundID: String, toSlot slot: Int) {
         guard (0..<SoundPadBank.slotCount).contains(slot) else { return }
