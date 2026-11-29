@@ -73,7 +73,7 @@ Will Chromium (WebView2) allow it on YouTube's MSE player? Expected yes, to veri
 
 The design does not depend on any of that being true, because the Mac's `PreScanRateCheck` measures what actually plays: song time must advance 2x (within 12 %) for 3 s of steady playing. If the page plays at about 1x the session scans at 1x (`notHonoured`, time scale 1, longer budget); if neither it gives up after 12 s (`rateUnstable`). Open point: Chromium's stretch quality at 2x differs from WebKit's, so the beat tracker's onset detection and the key estimate could differ from a 1x live listen. To measure in the live check (section 9).
 
-An ad plays in the same element and the rate hook will re-assert 2x on it as well. Harmless (a pre-roll gets shorter), and the Mac does the same. Listed as an open question only because I cannot confirm YouTube does not react to it.
+An ad plays in the same element; the helper now leaves the ad's rate (and key lock) alone and re-applies the wanted ones when the song resumes (section 6), as the Mac round 2 does.
 
 ### 5.2 The gate in the output path
 
@@ -99,7 +99,7 @@ What the analysers assume, from the Mac code:
 What the in-page ring carries: the worklet pulls the element's output at the context rate, so the ring holds 48 000 frames per wall second, each frame a moment of the 2x-stretched audio. That is the same thing the Mac tap delivers (real-time samples of the helper's output, which plays at 2x). Both feed `tapRing`, then the same `DriftCompensatedReader`, then the same learners. So the analysers see identical input in nature and the time scale applies identically. Three Windows differences to check, none a change of method:
 
 1. Sample rate. The context is requested at 48 kHz; if the page falls back to the device rate the helper resamples to 48 kHz first. Both are real-time ratios, so the time scale is unaffected.
-2. Latency. The Windows chain (worklet 512-frame blocks, page main thread, 5 ms drain, shared memory, reader thread, 20 ms tap backlog) is probably longer than the Mac tap's. A constant wall delay L means the audio drained now belongs to song time `now - scale x L`. At 2x the offset doubles versus 1x live play (for L of 50 ms: 100 ms of song). The learning clock is the reported song time extrapolated, with no latency term. For waveform columns a 0.1 s offset is a few pixels; for the stored beat-grid phase it is not negligible. Measure: learn the same song live at 1x and by scan, compare the stored first-beat offset; if they differ by more than a few ms, subtract `scale x L` (L measured once with a click track) in the Windows clock. Open question 4 asks whether the Mac compensates.
+2. Latency. The Windows chain (worklet 512-frame blocks, page main thread, 5 ms drain, shared memory, reader thread, 20 ms tap backlog) is probably longer than the Mac tap's. A constant wall delay L means the audio drained now belongs to song time `now - scale x L`. At 2x the offset doubles versus 1x live play (for L of 50 ms: 100 ms of song). The learning clock is the reported song time extrapolated, with no latency term. For waveform columns a 0.1 s offset is a few pixels; for the stored beat-grid phase it is not negligible. Measured, see section 11 (about 8 ms at 1x and 14 ms at 2x to the tap ring, 31 and 34 ms to the reader's output). To confirm end to end: learn the same song live at 1x and by scan, compare the stored first-beat offset; if they differ by more than a few ms, subtract `scale x L` (L measured once with a click track) in the Windows clock. Open question 4 asks whether the Mac compensates.
 3. Gaps. A dropped block shifts everything after it. Eligibility rule 6 covers it.
 
 Clock drift (page's output clock against the engine's WASAPI clock) is absorbed by `DriftCompensatedReader` within 0.5 %, as on the Mac. Fine at 2x: the ratio is between tap clock and engine clock, which is independent of the song rate.
@@ -132,7 +132,7 @@ The gate lift is already ordered after the helper's own paused report, which arr
 
 How the Mac decides, after round 2 (`Sources/LyraAgent/main.swift`): there is no "ad" bit in the IPC. The helper reads YouTube's own marker, the player element classes `ad-showing` / `ad-interrupting` on `#movie_player`, and while an ad plays it reports the song's last known time and duration instead of the ad's. The app then sees song time stand still, and the session reacts to that: `.scanning` stalls after 1.2 s into `.holding` (learning clock nil, nothing is placed), `playing` with song time moving again resumes it, and a hold of at least 3 s (or a jump back of the song time) restarts the beat tracker and the key/energy analyser (`restartAnalysers`) so ad audio does not shape the grid or the key. The end-hold (the helper pauses the song 0.3 s before its end so autoplay never starts the next one) skips ads, otherwise a pre-roll would freeze 0.3 s before its end and the song would never start.
 
-What Windows already has: the end-hold ad guard, with the same two class names (`DeckAgent+Polling.swift`). What it lacks: the `ad` flag in the poll script and the "report the song's last time and duration during an ad" step; the Windows poll still reports the ad's element time, so song time jumps back to the ad's 0:00 and the session's "jumped back by itself" branch handles it, which works but is the less clean path. Port the Mac helper change, same shape, using `ad-showing` and `ad-interrupting` on `#movie_player` (the Windows helper already queries it as `pl`/`mp`): add `ad` to the poll result, track `youtubeLastTime` / `youtubeLastDuration` only when not an ad, and report them during an ad. The signal is the same on both systems (it is the page's DOM), so no per-platform logic.
+Status: done in the Windows helper (`DeckAgent+Polling.swift`, `DeckAgent+Commands.swift`), same shape as the Mac fix. The poll reads `ad` (`#movie_player` has `ad-showing` or `ad-interrupting`) and, while it is true, reports the song's last known time and duration (0 until a song has reported one: never the ad's), and the WANTED rate (so the app does not keep re-sending it). During an ad the `ratechange` hook, the rate set right after `setPlaybackRate`, the key-lock assert and the poll's rate re-assert leave the ad's element alone; when the song is back the wanted rate and key lock are re-applied at once. `seek` triggers an immediate state poll. The shared `AgentEvent.playbackState` has no `ad` field on this branch (round 2 is not merged here), so the flag stays internal to the helper (`DeckAgent.youtubeAdShowing`); the app still sees an ad only as song time standing still. Tests: `AdParityTests` (a fake `#movie_player` page that swaps a song and an ad source on one element, resets the element's rate on each swap like YouTube, and publishes what the element really has in `document.title`). The signal is the same on both systems (it is the page's DOM), so no per-platform logic.
 
 Pre-roll before the scan starts. Gap in the Mac code that Windows inherits: while a pre-roll plays at load, `youtubeLastDuration` is still 0, so the helper reports the ad's duration (`isAd && lastDuration > 0 ? lastDuration : duration`). The app's start check wants `duration >= 20`, a settled load of 5 s and a report; a 30 s ad would pass it with the ad's length, and the scan would start while the ad plays. The session corrects the duration from later reports, so it is not a disaster, but the first 30 s hold. Windows fix, helper only: during an ad with no known song duration, report duration 0 (so `loadSettled` stays false until the song is there). Open question 2.
 
@@ -211,3 +211,47 @@ Live check, `LyraWinStreamMixCheck` style (a new mode `--prescan`, or a sibling 
 6. Should the rate hook leave an ad alone (not force 2x on it)? Did YouTube react to a forced rate on an ad on the Mac?
 7. `exclusiveStreaming`'s doc comment still says "assumed, not yet observed". The Mac session now confirms it; please update the comment (outside `Windows/docs`, so not done here).
 8. On the Mac, does YouTube Music keep playing in a second helper while another plays (same account, same profile)? The Windows mix check has only run one YouTube deck plus a local deck.
+
+## 11. Measured capture latency
+
+The Mac session asked for L: how late the in-page capture delivers audio, to be applied as `L x timeScale` in the shared scan clock. Measured with `LyraWinLatencyProbe` (`Windows/Sources/LyraWinLatencyProbe`), on the real chain: the real `LyraAgentA.exe` (WebView2 158.0.4370.45), its injected `DeckAudioTapScript`, the shared-memory ring, the app's own reader (`DeckAudioStreamReader`, the same `lyra_deckaudio_reader` that `ProcessTapCapture` runs), and the engine's own `DriftCompensatedReader`. No account, no network: the page is a generated click track served from a local folder (`LYRA_AGENT_TEST_PAGE_DIR`).
+
+### Method
+
+A click track (a 2 ms burst of 3 kHz that starts at full level; one click every 0.9137 s of SONG time, so the clicks never line up with the 10.67 ms worklet blocks, the 5 ms drain or the 10 ms render period) plays in an `<audio>` element at `playbackRate` 1 or 2, `preservesPitch` true. Everything is stamped on one clock, the system clock (`GetSystemTimePreciseAsFileTime` in the probe; `performance.timeOrigin + performance.now()` in the page; they agree to 0.5 ms, checked against `Date.now()` in the page on every run). For every click, the time at which:
+
+| Stamp | What | How |
+|---|---|---|
+| Tc | the element's `currentTime` reaches the click's song time | the page stamps (wall, `currentTime`) pairs into `document.title`, which the helper's own poll reports (each pair carries its own time, so the report delay does not matter); a least-squares line through about 290 pairs (145 at 2x) gives the wall time at which the element reads each click's song time |
+| W | the click's block reaches the page main thread | the page wraps `AudioWorkletNode` so that the tap's `port.onmessage` is timed on entry (the production handler runs right after), and finds the onset in the block |
+| S | the click is visible in the shared-memory ring | a spinning observer on the `Local\Lyra-DeckAudio-A-<pid>` mapping, on the write index |
+| A | the click is visible in the app's tap ring | a spinning consumer of the ring the app reader writes (it forwards what it reads to the next stage) |
+| O | the click leaves the engine's `DriftCompensatedReader` | a simulated render callback, 480 frames every 10 ms on an absolute (not drifting) schedule, reading the forwarded ring; frame j of a block counts as `j / 48` ms into it |
+
+Onsets are the first sample above 0.15 (the click peaks at 0.7) in every stage, so all stages see the same frame. Each stage is the time the frame becomes VISIBLE there, so the block aggregation is part of E1, not hidden. Also measured: D, how late a helper report reaches the app against the page's own clock (`receipt time - time at which the element read the reported currentTime`). 34 clicks per run, 3 runs per rate, fresh helper and profile each time (the 2x runs miss the first 7 clicks, which pass before the stream is live: 27 per run). Run on the dev machine, idle, with the probe and app code in debug builds (the audio path is C and the page's JavaScript, so build mode matters little). No overruns, no drops, every click found in every stage.
+
+Repeat with `LyraWinLatencyProbe --rates 1,2 --trials 3 [--json out.json]` after building the Windows package (the helper is looked up next to the probe).
+
+### Results (ms, mean of the three runs; sd is the per-click spread inside a run)
+
+| Stage | 1x | 2x |
+|---|---|---|
+| E1 element time to page main thread | 4.6 (sd 4.4) | 10.2 (sd 5.4) |
+|   of which worklet 512-frame block aggregation (the onset waits for its block to fill) | 5.7 (sd 3.1; 0 to 10.7 by construction) | 5.9 |
+|   of which the rest: message hop to the main thread plus the offset between the element's clock and the graph | -1.1 (sd 3.4) | 4.2 (sd 4.0) |
+| E2 helper drain (page ring to shared memory, 5 ms timer) | 2.7 (sd 1.5; 0 to 5 by construction) | 2.7 (sd 1.5) |
+| E3 app reader (shared memory to tap ring, 2 ms poll) | 1.2 (sd 0.7) | 1.1 (sd 0.7) |
+| **L = element time to the app's tap ring (E1+E2+E3)** | **8.5 (sd 4.4; per run 8.3 / 8.2 / 9.0)** | **14.0 (sd 5.5; per run 13.6 / 14.0 / 14.4)** |
+| E4 tap ring and `DriftCompensatedReader` (backlog target 20 ms; measured fill 21 to 25 ms) | 22.4 (sd 4.8) | 20.2 (sd 5.1) |
+| **Element time to the reader's output (L + E4)** | **30.9 (sd 2 to 4)** | **34.3 (sd 3 to 4)** |
+| D: helper report to the app (median; mean 1 ms, rare outliers up to 190 ms are the helper's busy polls) | 0.5 | -0.7 |
+
+Standard error of a run's mean L is about 0.8 ms (n = 34) at 1x and 1.0 ms (n = 27) at 2x; the three runs agree within 0.8 ms.
+
+### Reading it
+
+- L is small: about 8.5 ms at 1x, 14 ms at 2x (song-time offset `L x timeScale`: 8.5 ms at 1x, 28 ms at 2x). The 2x cost is Chromium's time stretch (E1 grows by 5.5 ms); the helper's own stages (E2, E3) do not depend on the rate. The `DriftCompensatedReader` backlog is the largest single part (20 to 25 ms) and is a design constant of the shared engine, not of the Windows path; with it the analysers see a click about 31 ms (1x) or 34 ms (2x, 68 ms of song time) after the element's clock read its position. Whether the scan clock should subtract L (to the ring) or L + E4 depends on whether the Mac's tap has the same backlog; both are given.
+- The reference is the element's `currentTime` as the helper reports it. It advances in steps (the fit residual is 3.5 ms at 1x, 5 ms at 2x, about 12 ms of steps), so the line through the stamps is the mean of what a poll sees, which is what the app's extrapolated clock follows: L is "audio versus the reported clock". Against the true audio position it would be about half a step (about 5 ms) larger. The app's clock adds D (about 0 to 1 ms), so it can be ignored.
+- The worklet/main-thread hop in the strict sense (message delivery) is not separable from Chromium's element-to-graph offset without instrumenting Chromium; E1 minus the aggregation (-1 ms at 1x, +4 ms at 2x) is the upper bound for both together. The 512-frame block aggregation is the bulk of the "hop" and averages 5.7 ms.
+- The page ring, WebView2 shared buffer and the worklet have never been the limit: no run lost a block, and L stays under 30 ms at the 95th percentile.
+- Spread: the per-click sd of L (4 to 5.5 ms) is the block aggregation (3.1), the drain (1.5), the reader (0.7) and the noise of the clock reference (3.5 to 5): a constant offset of the mean is what the clock should use, not a per-click value.

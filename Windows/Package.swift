@@ -115,6 +115,15 @@ let package = Package(
             ],
             path: "Sources/LyraWinStreamProbe"
         ),
+        // Measures the in-page capture latency with a click track (method and numbers: docs/prescan-windows.md).
+        .executableTarget(
+            name: "LyraWinLatencyProbe",
+            dependencies: [
+                .product(name: "LyraCore", package: "lyra"),
+                .product(name: "LyraDSP", package: "lyra")
+            ],
+            path: "Sources/LyraWinLatencyProbe"
+        ),
         .testTarget(
             name: "LyraWinAgentTests",
             dependencies: [
