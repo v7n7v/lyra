@@ -143,6 +143,16 @@ Until step 3 lands, the Windows session keeps P1–P3 as local prototypes inside
 
 ### Toolchain note (from the Windows session, 2026-11-28)
 
+For the GitHub Actions Windows job (from the Windows session):
+- **Toolchain:** swift-6.4.3-RELEASE (x86_64-unknown-windows-msvc) from the swift.org installer, which sets SDKROOT. VS 2022 Build Tools 17.14 with `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` (MSVC 14.44) and `Microsoft.VisualStudio.Component.Windows11SDK.22621`. Import the `vcvars64.bat` environment into the job; compnerd/gha-setup-swift plus ilammy/msvc-dev-cmd (x64) should be equivalent but is untested.
+- **Harmless noise:** the `--build-system native` deprecation warning, "'vswhere.exe' is not recognized", and the WinSDK `wchar_t` context warnings.
+- **Gotchas:**
+  - `--filter LyraCoreTests` over the whole target fails with Win32 error 206 (command line too long). Run unfiltered, or split the filter (`'LyraCoreTests\.[A-L]'`, `'LyraCoreTests\.[M-Z]'`).
+  - Keep checkout paths short.
+  - `.gitattributes` `* -text` must stay (the runner defaults to autocrlf=true).
+  - swift-corelibs-xctest needs an async `test0WindowsDiscoveryAnchor` in each `@MainActor` test class, and async copies of sync throwing `@MainActor` tests.
+- **Counts at P0:** 651 run, 1 skipped (TutorialNarrationTests needs LYRA_NARRATION_EXPORT).
+
 Swift 6.4.3 on Windows: build with `swift build --build-system native` (likewise `swift test`). The default build system fails with "'vcruntime.h' file not found". Load the vcvars64.bat environment (VS 2022 Build Tools, C++ x64 tools plus Windows 11 SDK 10.0.22621) and the SDKROOT user env var set by the Swift installer into the shell first.
 
 ## 6. Decisions log
