@@ -273,22 +273,33 @@ struct CrateSearchHeader: View {
 
     // MARK: Height
 
+    /// Expand (Docked -> Browse -> Full) or Shrink (Full -> Browse), then Hide list. Esc still collapses the crate.
     private var heightButtons: some View {
-        HStack(spacing: 2) {
-            let isFull = layout.state == .full
-            FlatIconButton(
-                symbol: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                help: layout.isForcedFull
-                    ? "The window is short, so the crate uses Full: the waveforms shrink to overviews"
-                    : (isFull ? "Back to Browse: the waveforms stay on top" : "Full crate: the waveforms shrink to overviews"),
-                isOn: isFull
-            ) {
-                viewModel.setCrateHeight(isFull ? .browse : .full)
+        HStack(spacing: 6) {
+            switch layout.presentation {
+            case .docked, .strip:
+                CrateLabeledButton(
+                    title: "Expand", symbol: "arrow.up.left.and.arrow.down.right",
+                    help: "Expand the list: the decks fold into one line and the songs fill the window") {
+                    viewModel.setCrateHeight(.browse)
+                }
+            case .browse:
+                CrateLabeledButton(
+                    title: "Expand", symbol: "arrow.up.left.and.arrow.down.right",
+                    help: "Full crate: the waveforms shrink to overviews (Esc goes back to the decks)") {
+                    viewModel.setCrateHeight(.full)
+                }
+            case .full:
+                CrateLabeledButton(
+                    title: "Shrink", symbol: "arrow.down.right.and.arrow.up.left",
+                    help: layout.isForcedFull
+                        ? "The window is short, so the crate uses Full: the waveforms shrink to overviews"
+                        : "Back to Browse: the waveforms stay on top (Esc goes back to the decks)") {
+                    viewModel.setCrateHeight(.browse)
+                }
+                .disabled(layout.isForcedFull)
             }
-            .disabled(layout.isForcedFull)
-            FlatIconButton(symbol: "chevron.down", help: "Collapse the crate (Esc)") {
-                withCrateRegionSwap { viewModel.collapseCrate() }
-            }
+            CrateListToggleButton(isListShown: true) { viewModel.hideCrateList() }
         }
     }
 }
