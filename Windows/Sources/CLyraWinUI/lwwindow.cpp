@@ -3,12 +3,26 @@
 #include <dwmapi.h>
 #include <shobjidl.h>
 #include <cstring>
+#include <cstdio>
+#include <io.h>
 
 static const wchar_t *kClassName = L"LyraWinUIWindow";
 static std::vector<LWWindow *> g_windows;
 static bool g_quit = false;
 static bool g_quitOnLastWindow = false;   // only while lw_loop_run is driving the loop
 static bool g_classRegistered = false;
+static LWLoopHooks g_hooks = {};          // the hooks of the loop being driven (modal loops reuse them)
+static bool g_haveHooks = false;
+static bool g_inService = false;
+
+// Runs the Swift side's main-queue / RunLoop.main work. Called from the loop and from every Windows modal loop
+// (live resize, menus, file dialogs) so timers and MainActor work keep running while those own the thread.
+static void service_main() {
+    if (!g_haveHooks || !g_hooks.drain_main_queue || g_inService) return;
+    g_inService = true;
+    g_hooks.drain_main_queue(g_hooks.user);
+    g_inService = false;
+}
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -414,8 +428,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ENTERSIZEMOVE: w->inSizeMove = true; SetTimer(h, 1, 8, nullptr); return 0;
     case WM_EXITSIZEMOVE: w->inSizeMove = false; KillTimer(h, 1); w->frameRequested = true; return 0;
+    // The system menu / menu bar loop owns the thread like the size-move loop does: keep the model alive.
+    case WM_ENTERMENULOOP: w->inMenuLoop = true; SetTimer(h, 2, 16, nullptr); return 0;
+    case WM_EXITMENULOOP: w->inMenuLoop = false; KillTimer(h, 2); w->frameRequested = true; return 0;
     case WM_TIMER:
-        if (wp == 1 && w->inSizeMove) { emit_frame_now(w); return 0; }
+        if (wp == 1 && w->inSizeMove) { service_main(); emit_frame_now(w); return 0; }
+        if (wp == 2 && w->inMenuLoop) { service_main(); return 0; }
+        break;
+    case WM_SYSCOMMAND:
+        // A bare Alt press would open the (absent) window menu and freeze the console in a menu loop.
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
         break;
     case WM_DPICHANGED: {
         float ns = (float)HIWORD(wp) / 96.0f;
@@ -508,6 +530,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) { SetCursor(cursor_handle(w->cursor)); return TRUE; }
         break;
+    case WM_QUERYENDSESSION: return TRUE;   // never veto a logoff / shutdown
+    case WM_ENDSESSION:
+        if (wp) { LWEvent ev = {}; ev.type = LW_EV_END_SESSION; lw_emit(w, ev); }
+        return 0;
     case WM_CLOSE: {
         LWEvent ev = {};
         ev.type = LW_EV_CLOSE;
@@ -662,6 +688,12 @@ int lw_window_capture_screen_png(LWWindow *w, const char *path) {
 
 int lw_window_begin_frame(LWWindow *w) {
     LWGfx *g = w->g;
+    if (g->recoverFailed && !g->inDraw) {
+        ULONGLONG now = GetTickCount64();
+        if (now - g->lastRecoverTry < 1000) return 0;
+        g->lastRecoverTry = now;
+        if (!lw_gfx_recover(g)) return 0;
+    }
     if (!w->ready || IsIconic(w->hwnd) || !w->sc || g->inDraw) return 0;
     if (w->pendingResize && !resize_swapchain(w)) return 0;
     if (!w->back && !make_back_bitmap(w)) return 0;
@@ -690,12 +722,32 @@ int lw_window_end_frame(LWWindow *w) {
 // Run loop
 // ---------------------------------------------------------------------------------------------------
 
+void lw_attach_parent_console(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    auto missing = [](HANDLE h) { return h == nullptr || h == INVALID_HANDLE_VALUE; };
+    bool needOut = missing(GetStdHandle(STD_OUTPUT_HANDLE)), needErr = missing(GetStdHandle(STD_ERROR_HANDLE));
+    if (!needOut && !needErr) return;            // redirected to a file or pipe: the CRT already uses it
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;   // started from Explorer: no console, nothing to print to
+    FILE *f = nullptr;
+    if (needOut && freopen_s(&f, "CONOUT$", "w", stdout) == 0) {
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)_get_osfhandle(_fileno(stdout)));   // children inherit it too
+    }
+    if (needErr && freopen_s(&f, "CONOUT$", "w", stderr) == 0) {
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
+    }
+}
+
 void lw_loop_quit(void) {
     g_quit = true;
     PostQuitMessage(0);
 }
 
 static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
+    if (hooks) { g_hooks = *hooks; g_haveHooks = true; }
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) { g_quit = true; return false; }
@@ -728,6 +780,10 @@ static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
         }
     }
     DWORD wait = framePending ? std::min<DWORD>(timeoutMs, 50) : timeoutMs;
+    if (hooks && hooks->next_wake_ms) {
+        int next = hooks->next_wake_ms(hooks->user);
+        if (next >= 0) wait = std::min<DWORD>(wait, (DWORD)std::max(1, next));
+    }
     DWORD r = MsgWaitForMultipleObjectsEx(n, n ? handles : nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (r < WAIT_OBJECT_0 + n && owners[r - WAIT_OBJECT_0]) owners[r - WAIT_OBJECT_0]->frameReady = true;
     else if (r == WAIT_TIMEOUT && framePending) {
@@ -762,13 +818,23 @@ static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         lw_emit(e->win, ev);
     };
     switch (m) {
+    case WM_SYSKEYDOWN:
+        // The popup owns the keyboard while a field is edited: Alt+F4 must still close the application window (the
+        // system would close this popup instead), and a bare Alt must not open the window menu loop.
+        if (wp == VK_F4) { PostMessageW(e->win->hwnd, WM_CLOSE, 0, 0); return 0; }
+        break;
     case WM_KEYDOWN:
+        // A single-line EDIT has no Ctrl+A of its own.
+        if ((wp == 'A') && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+            SendMessageW(h, EM_SETSEL, 0, -1);
+            return 0;
+        }
         if (wp == VK_RETURN) { notify(LW_EV_EDIT_COMMIT); return 0; }
         if (wp == VK_ESCAPE) { notify(LW_EV_EDIT_CANCEL); return 0; }
         if (wp == VK_TAB) { notify(LW_EV_EDIT_TAB); return 0; }
         break;
     case WM_CHAR:
-        if (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB) return 0; // no beep
+        if (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB || wp == 0x01) return 0; // no beep (0x01: Ctrl+A)
         break;
     case WM_KILLFOCUS: e->focusMovingToHost = ((HWND)wp == e->host || (HWND)wp == h); break;
     case WM_GETDLGCODE: return DLGC_WANTALLKEYS | DLGC_WANTCHARS;
@@ -842,6 +908,11 @@ static LRESULT CALLBACK EditHostProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         case WM_SETFOCUS: SetFocus(e->hwnd); return 0;
         case WM_ERASEBKGND: return 1;
+        // Closing the popup is the application window's business (Alt+F4, the taskbar): forward it.
+        case WM_CLOSE: PostMessageW(e->win->hwnd, WM_CLOSE, 0, 0); return 0;
+        case WM_SYSCOMMAND:
+            if ((wp & 0xFFF0) == SC_KEYMENU) return 0;
+            break;
         }
     }
     return DefWindowProcW(h, m, wp, lp);
@@ -987,7 +1058,12 @@ char *lw_dialog_open(void *owner_hwnd, int folders, int multiple, const char *ti
             {L"All files", L"*.*"}};
         dlg->SetFileTypes(2, specs);
     }
-    if (FAILED(dlg->Show((HWND)owner_hwnd))) return nullptr;
+    // IFileOpenDialog::Show runs its own modal loop on this thread; a thread timer keeps the main queue and
+    // RunLoop.main (autopilot ticks, deck polling) serviced meanwhile.
+    UINT_PTR pump = SetTimer(nullptr, 0, 16, [](HWND, UINT, UINT_PTR, DWORD) { service_main(); });
+    HRESULT shown = dlg->Show((HWND)owner_hwnd);
+    if (pump) KillTimer(nullptr, pump);
+    if (FAILED(shown)) return nullptr;
     ComPtr<IShellItemArray> items;
     if (FAILED(dlg->GetResults(items.GetAddressOf()))) return nullptr;
     DWORD n = 0;

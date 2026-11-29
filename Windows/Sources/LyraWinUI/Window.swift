@@ -38,6 +38,9 @@ public final class Window {
     /// Return true to veto closing.
     public var onClose: (() -> Bool)?
     public var onDeviceReset: (() -> Void)?
+    /// Windows is ending the session (logoff, shutdown, restart). Finish saving and shutting down synchronously: the
+    /// process is terminated right after this returns.
+    public var onEndSession: (() -> Void)?
     /// Files or text dropped on the window (after `enableDrop()`), at a window point.
     public var onDrop: ((Point, DropPayload) -> Void)?
     /// A drag is over the window at a point, or nil when it left (for drop-target highlights).
@@ -411,6 +414,7 @@ public final class Window {
         case Int(LW_EV_DEVICE_RESET):
             onDeviceReset?()
             setNeedsDisplay()
+        case Int(LW_EV_END_SESSION): onEndSession?()
         case Int(LW_EV_CLOSE): return (onClose?() ?? false) ? 1 : 0
         case Int(LW_EV_EDIT_CHANGED), Int(LW_EV_EDIT_COMMIT), Int(LW_EV_EDIT_CANCEL), Int(LW_EV_EDIT_TAB),
              Int(LW_EV_EDIT_FOCUS), Int(LW_EV_EDIT_BLUR):

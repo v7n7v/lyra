@@ -43,7 +43,10 @@ enum {
     LW_EV_MOUSE_CANCEL,
     // Drag and drop onto the window (after lw_window_enable_drop): DROP_OVER carries x,y while a drag is over the
     // window, DROP_LEAVE when it leaves, DROP the payload in `text` (button 1: file paths separated by \n, 0: text).
-    LW_EV_DROP_OVER, LW_EV_DROP_LEAVE, LW_EV_DROP
+    LW_EV_DROP_OVER, LW_EV_DROP_LEAVE, LW_EV_DROP,
+    // The session is ending (logoff / shutdown / restart; WM_ENDSESSION). Handle it synchronously: the process is
+    // terminated as soon as the message returns.
+    LW_EV_END_SESSION
 };
 enum { LW_MOD_SHIFT = 1, LW_MOD_CTRL = 2, LW_MOD_ALT = 4, LW_MOD_META = 8 };
 enum { LW_BTN_LEFT = 0, LW_BTN_RIGHT = 1, LW_BTN_MIDDLE = 2 };
@@ -104,11 +107,18 @@ int lw_window_begin_frame(LWWindow *w);
 // Presents. Returns 1 on success. Handles device loss internally (LW_EV_DEVICE_RESET is delivered).
 int lw_window_end_frame(LWWindow *w);
 
+// A windowed-subsystem process has no console. When launched from a shell with its standard streams not redirected,
+// attach to the parent's console and reopen stdout/stderr so printed output (self-check prints) still shows there.
+void lw_attach_parent_console(void);
+
 // ---- run loop ----
 typedef struct LWLoopHooks {
     void *user;
-    void (*drain_main_queue)(void *user);   // Swift: drain DispatchQueue.main
+    void (*drain_main_queue)(void *user);   // Swift: drain DispatchQueue.main and run RunLoop.main work that is due
     void *main_queue_handle;                // HANDLE that is signalled when the main queue has work (may be NULL)
+    // Milliseconds until RunLoop.main's next timer fires (0 = due now, < 0 = no timer pending). The loop never
+    // sleeps past it, so Timers scheduled on the main run loop fire on time without busy-waiting. May be NULL.
+    int (*next_wake_ms)(void *user);
 } LWLoopHooks;
 // Runs until lw_loop_quit() or the last window closes.
 void lw_loop_run(const LWLoopHooks *hooks);
@@ -193,6 +203,12 @@ int lw_bitmap_save_png(LWBitmap *b, const char *path_utf8);
 // Decodes an image held in memory (PNG/JPEG/...) via WIC into a GPU bitmap. NULL on failure.
 LWBitmap *lw_bitmap_load_memory(LWGfx *g, const uint8_t *bytes, size_t length, float scale);
 // Decodes an image file (PNG/JPEG/...) via WIC into a GPU bitmap. NULL on failure.
+// Thread-safe (no GPU state): decodes an encoded image (WIC) and scales it to fill a size x size square (centre crop),
+// writing premultiplied BGRA to `out_bgra` (size*size*4 bytes). Returns 1 on success. For thumbnails decoded off the main thread.
+int lw_decode_thumbnail(const uint8_t *bytes, size_t length, int size, uint8_t *out_bgra);
+// Same, keeping the aspect ratio: decodes and (only when larger) scales so the longer edge is at most `max_edge`.
+// Premultiplied BGRA in a malloc'd buffer (free with lw_free) with its size in *w / *h. Returns NULL on failure.
+uint8_t *lw_decode_image(const uint8_t *bytes, size_t length, int max_edge, int *w, int *h);
 LWBitmap *lw_bitmap_load_file(LWGfx *g, const char *path_utf8, float scale);
 // Uploads premultiplied 8-bit pixels (rgba != 0: R,G,B,A order, swizzled to the GPU's BGRA on copy; else BGRA). NULL on failure.
 LWBitmap *lw_bitmap_create_from_pixels(LWGfx *g, const uint8_t *pixels, int width, int height, int stride, float scale, int rgba);

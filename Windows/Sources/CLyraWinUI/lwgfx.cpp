@@ -136,7 +136,14 @@ bool lw_gfx_recover(LWGfx *g) {
     g->dc.Reset(); g->d2dDevice.Reset(); g->dcomp.Reset(); g->dxgiDevice.Reset(); g->d3dContext.Reset(); g->d3d.Reset();
     g->epoch++;
     g->lost = false;
-    if (!gfx_create_devices(g)) return false;
+    if (!gfx_create_devices(g)) {
+        // No device now (driver reset in progress, GPU gone): the windows stay without swap chains and draw nothing;
+        // lw_window_begin_frame retries about once a second instead of dereferencing a missing device.
+        g->recoverFailed = true;
+        g->lastRecoverTry = GetTickCount64();
+        return false;
+    }
+    g->recoverFailed = false;
     bool ok = true;
     for (auto *w : g->windows) ok = lw_window_make_swapchain(w) && ok;
     for (auto *w : std::vector<LWWindow *>(g->windows)) {
@@ -465,7 +472,7 @@ int lw_bitmap_valid(LWBitmap *b) { return b && b->g && b->bmp && b->epoch == b->
 int lw_bitmap_begin(LWBitmap *b, int clear, float r, float gg, float bl, float a) {
     if (!lw_bitmap_valid(b)) return 0;
     LWGfx *g = b->g;
-    if (g->inDraw) return 0;
+    if (g->inDraw || !g->dc) return 0;
     g->dc->SetTarget(b->bmp.Get());
     g->dc->SetDpi(96.0f * b->scale, 96.0f * b->scale);
     g->dc->BeginDraw();
@@ -608,6 +615,95 @@ LWBitmap *lw_bitmap_load_memory(LWGfx *g, const uint8_t *bytes, size_t length, f
     if (FAILED(g->wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.GetAddressOf())))
         return nullptr;
     return bitmap_from_decoder(g, dec.Get(), scale);
+}
+
+int lw_decode_thumbnail(const uint8_t *bytes, size_t length, int size, uint8_t *out) {
+    if (!bytes || length == 0 || size <= 0 || size > 4096 || !out) return 0;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // this thread's own apartment: no shared GPU state
+    bool balanced = SUCCEEDED(co);
+    int ok = 0;
+    {
+        ComPtr<IWICImagingFactory> wic;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        ComPtr<IWICBitmapScaler> scaler;
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
+                                       (void **)wic.GetAddressOf())) &&
+            SUCCEEDED(wic->CreateStream(stream.GetAddressOf())) &&
+            SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE *>(bytes), (DWORD)length)) &&
+            SUCCEEDED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.GetAddressOf())) &&
+            SUCCEEDED(dec->GetFrame(0, frame.GetAddressOf())) &&
+            SUCCEEDED(wic->CreateFormatConverter(conv.GetAddressOf())) &&
+            SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                       WICBitmapPaletteTypeCustom)) &&
+            SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0 && w < 32768 && h < 32768) {
+            double k = std::max((double)size / w, (double)size / h);
+            UINT sw = std::max<UINT>((UINT)size, (UINT)std::lround(w * k)), sh = std::max<UINT>((UINT)size, (UINT)std::lround(h * k));
+            if (SUCCEEDED(wic->CreateBitmapScaler(scaler.GetAddressOf())) &&
+                SUCCEEDED(scaler->Initialize(conv.Get(), sw, sh, WICBitmapInterpolationModeFant))) {
+                WICRect rc = {(INT)((sw - (UINT)size) / 2), (INT)((sh - (UINT)size) / 2), size, size};
+                ok = SUCCEEDED(scaler->CopyPixels(&rc, (UINT)size * 4, (UINT)size * (UINT)size * 4, out)) ? 1 : 0;
+            }
+        }
+    }
+    if (balanced) CoUninitialize();
+    return ok;
+}
+
+uint8_t *lw_decode_image(const uint8_t *bytes, size_t length, int max_edge, int *outW, int *outH) {
+    if (!bytes || length == 0 || max_edge <= 0 || max_edge > 8192 || !outW || !outH) return nullptr;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool balanced = SUCCEEDED(co);
+    uint8_t *result = nullptr;
+    {
+        ComPtr<IWICImagingFactory> wic;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
+                                       (void **)wic.GetAddressOf())) &&
+            SUCCEEDED(wic->CreateStream(stream.GetAddressOf())) &&
+            SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE *>(bytes), (DWORD)length)) &&
+            SUCCEEDED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.GetAddressOf())) &&
+            SUCCEEDED(dec->GetFrame(0, frame.GetAddressOf())) &&
+            SUCCEEDED(wic->CreateFormatConverter(conv.GetAddressOf())) &&
+            SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                       WICBitmapPaletteTypeCustom)) &&
+            SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0 && w < 32768 && h < 32768) {
+            IWICBitmapSource *source = conv.Get();
+            ComPtr<IWICBitmapScaler> scaler;
+            UINT tw = w, th = h;
+            if ((int)std::max(w, h) > max_edge) {
+                double k = (double)max_edge / std::max(w, h);
+                tw = std::max<UINT>(1, (UINT)std::lround(w * k));
+                th = std::max<UINT>(1, (UINT)std::lround(h * k));
+                if (SUCCEEDED(wic->CreateBitmapScaler(scaler.GetAddressOf())) &&
+                    SUCCEEDED(scaler->Initialize(conv.Get(), tw, th, WICBitmapInterpolationModeFant))) {
+                    source = scaler.Get();
+                } else {
+                    tw = 0;
+                }
+            }
+            if (tw > 0) {
+                size_t bytesNeeded = (size_t)tw * th * 4;
+                uint8_t *buffer = (uint8_t *)malloc(bytesNeeded);
+                if (buffer && SUCCEEDED(source->CopyPixels(nullptr, tw * 4, (UINT)bytesNeeded, buffer))) {
+                    *outW = (int)tw;
+                    *outH = (int)th;
+                    result = buffer;
+                } else {
+                    free(buffer);
+                }
+            }
+        }
+    }
+    if (balanced) CoUninitialize();
+    return result;
 }
 
 LWBitmap *lw_bitmap_create_from_pixels(LWGfx *g, const uint8_t *px, int w, int h, int stride, float scale, int rgba) {

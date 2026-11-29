@@ -1,3 +1,4 @@
+import CLyraWinWebView
 import Foundation
 import LyraCore
 
@@ -23,6 +24,7 @@ public enum AgentMain {
     /// The helper's entry point (the `LyraWinAgent`, `LyraAgentA` and `LyraAgentB` executables call this).
     /// `defaultDeck` applies when the command line has no `--deck`.
     public static func run(defaultDeck: DeckID = .a) -> Never {
+        lyra_attach_parent_console()   // windowed-subsystem helper: logging reaches a launching shell, if any
         let arguments = AgentArguments.parse(CommandLine.arguments, defaultDeck: defaultDeck)
         guard MainLoop.initialize() else { exit(1) }
 

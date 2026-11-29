@@ -8,6 +8,10 @@ let webView2Native = Context.packageDirectory + "/.deps/webview2/build/native"
 // compiled from Packaging/Lyra.rc by Scripts/build-resources.ps1 (rc.exe); the .res is committed. Linked into the
 // three shipped executables as a plain linker input.
 let appResources: [LinkerSetting] = [.unsafeFlags([Context.packageDirectory + "/Packaging/Lyra.res"])]
+// The app and the deck helpers are windowed-subsystem programs (no console window, also when started from
+// Explorer or by Lyra itself); `main` stays the entry point. stdout/stderr are reattached to a launching shell's
+// console by `attachParentConsole()` (LyraWinUI) / `lyra_attach_parent_console()` (CLyraWinWebView).
+let guiSubsystem: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"])]
 
 let package = Package(
     name: "LyraWindows",
@@ -79,20 +83,21 @@ let package = Package(
         .executableTarget(
             name: "LyraWinAgent",
             dependencies: ["LyraWinAgentCore"],
-            path: "Sources/LyraWinAgent"
+            path: "Sources/LyraWinAgent",
+            linkerSettings: guiSubsystem
         ),
         // The image names ProcessTree.orphanedDeckHelpers() looks for; the deck defaults to the name's letter.
         .executableTarget(
             name: "LyraAgentA",
             dependencies: ["LyraWinAgentCore"],
             path: "Sources/LyraAgentA",
-            linkerSettings: appResources
+            linkerSettings: appResources + guiSubsystem
         ),
         .executableTarget(
             name: "LyraAgentB",
             dependencies: ["LyraWinAgentCore"],
             path: "Sources/LyraAgentB",
-            linkerSettings: appResources
+            linkerSettings: appResources + guiSubsystem
         ),
         // Live check: drives a real LyraAgentA through YouTube Music and prints what it reports.
         .executableTarget(
@@ -157,7 +162,7 @@ let package = Package(
             name: "LyraWinAppModel",
             dependencies: [
                 .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra"),
-                "CLyraWinMIDI", "LyraWinCast"
+                "CLyraWinMIDI", "LyraWinCast", "CLyraWinWebView"
             ],
             path: "Sources/LyraWinAppModel",
             linkerSettings: [.linkedLibrary("advapi32")]
@@ -190,7 +195,7 @@ let package = Package(
             name: "LyraWin",
             dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel"],
             path: "Sources/LyraWin",
-            linkerSettings: appResources
+            linkerSettings: appResources + guiSubsystem
         ),
         .testTarget(
             name: "LyraWinConsoleTests",
