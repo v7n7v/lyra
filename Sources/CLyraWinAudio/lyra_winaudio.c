@@ -327,7 +327,10 @@ lyra_output *lyra_output_create(const char *device_id_utf8, uint32_t sample_rate
     }
     if (SUCCEEDED(hr)) hr = activate_client(o);
     if (SUCCEEDED(hr)) {
-        HRESULT hr3 = init_client3(o, period_frames_hint);
+        // LYRA_WASAPI_FORCE_LEGACY=1 skips IAudioClient3 (to exercise the fallback path).
+        char force[8];
+        int legacy = GetEnvironmentVariableA("LYRA_WASAPI_FORCE_LEGACY", force, sizeof(force)) > 0 && force[0] == '1';
+        HRESULT hr3 = legacy ? E_NOTIMPL : init_client3(o, period_frames_hint);
         if (FAILED(hr3)) {
             // A failed Initialize leaves the client unusable, so start over on a fresh one.
             hr = activate_client(o);

@@ -15,7 +15,7 @@
 static SRWLOCK g_mf_lock = SRWLOCK_INIT;
 static int g_mf_refs = 0;
 
-static HRESULT mf_acquire(void) {
+HRESULT ly_mf_acquire(void) {
     HRESULT hr = S_OK;
     AcquireSRWLockExclusive(&g_mf_lock);
     if (g_mf_refs == 0) hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
@@ -24,7 +24,7 @@ static HRESULT mf_acquire(void) {
     return hr;
 }
 
-static void mf_release(void) {
+void ly_mf_release(void) {
     AcquireSRWLockExclusive(&g_mf_lock);
     if (g_mf_refs > 0 && --g_mf_refs == 0) MFShutdown();
     ReleaseSRWLockExclusive(&g_mf_lock);
@@ -43,6 +43,8 @@ struct lyra_decoder {
     int64_t pending_count; // frames held
     int64_t pending_cap;   // capacity in frames
     int eos;
+    int32_t resampler_quality; // -1 when no tunable resampler was found in the reader's chain
+    int32_t transform_count;
     int com;               // ly_com_enter result for the opening thread (informational)
 };
 
@@ -63,6 +65,55 @@ static HRESULT set_float_stereo_type(IMFSourceReader *reader, uint32_t rate) {
     return hr;
 }
 
+// The Source Reader inserts its own Audio Resampler (and, for compressed sources, a decoder MFT).
+// Walk the transforms on the audio stream and raise the resampler's filter quality. The override
+// LYRA_RESAMPLER_QUALITY=<n> picks another value; 0 leaves the Windows default untouched.
+static void tune_resampler(lyra_decoder *d) {
+    d->resampler_quality = -1;
+    int32_t quality = 60;
+    char env[16];
+    if (GetEnvironmentVariableA("LYRA_RESAMPLER_QUALITY", env, sizeof(env)) > 0) quality = atoi(env);
+    IMFSourceReaderEx *ex = NULL;
+    if (FAILED(IMFSourceReader_QueryInterface(d->reader, &LY_IID_IMFSourceReaderEx, (void **)&ex))) return;
+    for (DWORD i = 0; i < 16; i++) {
+        GUID category;
+        IMFTransform *xf = NULL;
+        if (FAILED(IMFSourceReaderEx_GetTransformForStream(ex, MF_SOURCE_READER_FIRST_AUDIO_STREAM, i, &category, &xf))) break;
+        d->transform_count++;
+        IPropertyStore *props = NULL;
+        if (SUCCEEDED(IMFTransform_QueryInterface(xf, &LY_IID_IPropertyStore, (void **)&props))) {
+            PROPVARIANT pv;
+            PropVariantInit(&pv);
+            if (SUCCEEDED(IPropertyStore_GetValue(props, &LY_MFPKEY_WMRESAMP_FILTERQUALITY, &pv)) && pv.vt == VT_I4) {
+                d->resampler_quality = pv.lVal; // the Windows default
+                if (quality > 0) {
+                    PROPVARIANT set;
+                    PropVariantInit(&set);
+                    set.vt = VT_I4;
+                    set.lVal = quality;
+                    if (SUCCEEDED(IPropertyStore_SetValue(props, &LY_MFPKEY_WMRESAMP_FILTERQUALITY, &set))) {
+                        IPropertyStore_Commit(props);
+                        PROPVARIANT now;
+                        PropVariantInit(&now);
+                        if (SUCCEEDED(IPropertyStore_GetValue(props, &LY_MFPKEY_WMRESAMP_FILTERQUALITY, &now)) && now.vt == VT_I4)
+                            d->resampler_quality = now.lVal;
+                        PropVariantClear(&now);
+                    }
+                }
+            }
+            PropVariantClear(&pv);
+            IPropertyStore_Release(props);
+        }
+        IMFTransform_Release(xf);
+    }
+    IMFSourceReaderEx_Release(ex);
+}
+
+int32_t lyra_decoder_resampler_info(lyra_decoder *d, int32_t *transform_count) {
+    if (transform_count) *transform_count = d ? d->transform_count : 0;
+    return d ? d->resampler_quality : -1;
+}
+
 lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32_t *hr_out) {
     if (hr_out) *hr_out = S_OK;
     if (!path || target_rate == 0) {
@@ -70,7 +121,7 @@ lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32
         return NULL;
     }
     int com = ly_com_enter();
-    HRESULT hr = mf_acquire();
+    HRESULT hr = ly_mf_acquire();
     if (FAILED(hr)) {
         ly_com_leave(com);
         if (hr_out) *hr_out = hr;
@@ -78,13 +129,21 @@ lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32
     }
     lyra_decoder *d = (lyra_decoder *)calloc(1, sizeof(lyra_decoder));
     if (!d) {
-        mf_release();
+        ly_mf_release();
         ly_com_leave(com);
         if (hr_out) *hr_out = E_OUTOFMEMORY;
         return NULL;
     }
     d->target_rate = target_rate;
     hr = MFCreateSourceReaderFromURL(path, NULL, &d->reader);
+    if (FAILED(hr)) {
+        // No AIFF handler in Media Foundation: retry through an in-memory WAV conversion.
+        IMFSourceReader *aiff_reader = NULL;
+        if (SUCCEEDED(ly_open_aiff_reader(path, &aiff_reader))) {
+            d->reader = aiff_reader;
+            hr = S_OK;
+        }
+    }
     if (SUCCEEDED(hr)) {
         IMFSourceReader_SetStreamSelection(d->reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
         hr = IMFSourceReader_SetStreamSelection(d->reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
@@ -104,6 +163,7 @@ lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32
             d->duration = (int64_t)pv.uhVal.QuadPart;
         PropVariantClear(&pv);
         hr = set_float_stereo_type(d->reader, target_rate);
+        if (SUCCEEDED(hr)) tune_resampler(d);
     }
     if (FAILED(hr)) {
         if (hr_out) *hr_out = hr;
@@ -196,7 +256,7 @@ void lyra_decoder_close(lyra_decoder *d) {
     if (d->reader) IMFSourceReader_Release(d->reader);
     free(d->pending);
     free(d);
-    mf_release();
+    ly_mf_release();
 }
 
 // MARK: - Tags

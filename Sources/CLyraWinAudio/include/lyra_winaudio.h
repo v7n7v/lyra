@@ -74,6 +74,10 @@ void lyra_decoder_source_info(lyra_decoder *decoder, uint32_t *source_rate,
 // written, 0 at the end of the stream, or a negative HRESULT.
 int64_t lyra_decoder_read(lyra_decoder *decoder, float *out, int64_t max_frames);
 void lyra_decoder_close(lyra_decoder *decoder);
+// Diagnostics: the filter quality (1-60) of the resampler the Source Reader inserted, or -1 if none
+// was found, and how many transforms the reader chain holds. LYRA_RESAMPLER_QUALITY=<n> overrides
+// the default of 60 (0 keeps the Windows default).
+int32_t lyra_decoder_resampler_info(lyra_decoder *decoder, int32_t *transform_count);
 
 // Reads the title and artist tags of `path` as NUL-terminated UTF-8 ("" when absent).
 // Returns 0 on success or a negative HRESULT.
