@@ -389,6 +389,7 @@ public final class GPUBitmap {
         self.scale = scale
         self.graphics = graphics
     }
+
     /// Decodes image bytes (PNG/JPEG/...) via WIC.
     public init?(graphics: Graphics, imageData: Data, scale: Double = 1) {
         let made: OpaquePointer? = imageData.withUnsafeBytes { raw in
@@ -400,6 +401,20 @@ public final class GPUBitmap {
         lw_bitmap_pixel_size(h, &w, &hh)
         handle = h
         size = Size(Double(w) / scale, Double(hh) / scale)
+        self.scale = scale
+        self.graphics = graphics
+    }
+
+    /// Uploads premultiplied 8-bit pixels (`rgba: true` = R,G,B,A byte order, swizzled to the GPU's BGRA while copying;
+    /// false = already BGRA). `scale` is the device pixels per DIP the image was made for. Nil for empty or short input.
+    public init?(graphics: Graphics, pixels: [UInt8], width: Int, height: Int, scale: Double = 1, rgba: Bool = true) {
+        guard width > 0, height > 0, scale > 0, pixels.count >= width * height * 4 else { return nil }
+        let h: OpaquePointer? = pixels.withUnsafeBufferPointer {
+            lw_bitmap_create_from_pixels(graphics.handle, $0.baseAddress, Int32(width), Int32(height), Int32(width * 4), Float(scale), rgba ? 1 : 0)
+        }
+        guard let h else { return nil }
+        handle = h
+        size = Size(Double(width) / scale, Double(height) / scale)
         self.scale = scale
         self.graphics = graphics
     }

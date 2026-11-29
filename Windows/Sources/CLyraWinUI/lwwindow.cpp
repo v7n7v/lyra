@@ -1,6 +1,8 @@
 // Win32 window, DirectComposition swap chain, input, run loop, EDIT hosting, clipboard.
 #include "lwinternal.h"
 #include <dwmapi.h>
+#include <shobjidl.h>
+#include <cstring>
 
 static const wchar_t *kClassName = L"LyraWinUIWindow";
 static std::vector<LWWindow *> g_windows;
@@ -963,4 +965,52 @@ int lw_clipboard_set_text(const char *utf8) {
     }
     CloseClipboard();
     return ok;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// File / folder picker
+// ---------------------------------------------------------------------------------------------------
+
+char *lw_dialog_open(void *owner_hwnd, int folders, int multiple, const char *title_utf8) {
+    ComPtr<IFileOpenDialog> dlg;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dlg.GetAddressOf())))) return nullptr;
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    opts |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+    if (folders) opts |= FOS_PICKFOLDERS; else opts |= FOS_FILEMUSTEXIST;
+    if (multiple) opts |= FOS_ALLOWMULTISELECT;
+    dlg->SetOptions(opts);
+    if (title_utf8 && *title_utf8) dlg->SetTitle(lw_widen(title_utf8).c_str());
+    if (!folders) {
+        static const COMDLG_FILTERSPEC specs[] = {
+            {L"Audio files", L"*.mp3;*.m4a;*.aac;*.wav;*.flac;*.aif;*.aiff;*.ogg;*.opus;*.wma"},
+            {L"All files", L"*.*"}};
+        dlg->SetFileTypes(2, specs);
+    }
+    if (FAILED(dlg->Show((HWND)owner_hwnd))) return nullptr;
+    ComPtr<IShellItemArray> items;
+    if (FAILED(dlg->GetResults(items.GetAddressOf()))) return nullptr;
+    DWORD n = 0;
+    items->GetCount(&n);
+    std::string out;
+    for (DWORD i = 0; i < n; i++) {
+        ComPtr<IShellItem> it;
+        if (FAILED(items->GetItemAt(i, it.GetAddressOf()))) continue;
+        PWSTR path = nullptr;
+        if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+            int len = WideCharToMultiByte(CP_UTF8, 0, path, -1, nullptr, 0, nullptr, nullptr);
+            if (len > 1) {
+                std::string u((size_t)len - 1, ' ');
+                WideCharToMultiByte(CP_UTF8, 0, path, -1, u.data(), len, nullptr, nullptr);
+                out += u;
+                out += "
+";
+            }
+            CoTaskMemFree(path);
+        }
+    }
+    if (out.empty()) return nullptr;
+    char *r = (char *)malloc(out.size() + 1);
+    memcpy(r, out.c_str(), out.size() + 1);
+    return r;
 }

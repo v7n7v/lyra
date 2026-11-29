@@ -135,6 +135,11 @@ char *lw_clipboard_get_text(void);                                              
 int lw_clipboard_set_text(const char *utf8);
 void lw_free(void *p);
 
+// The system file / folder picker (IFileOpenDialog), modal. Returns absolute UTF-8 paths joined by "
+" (free with lw_free),
+// or NULL when cancelled. `owner_hwnd` may be NULL.
+char *lw_dialog_open(void *owner_hwnd, int folders, int multiple, const char *title_utf8);
+
 // ---- drawing (current frame / bitmap target; coordinates in DIPs) ----
 LWGradient *lw_gradient_create(const float *stops_pos_rgba, int count);            // pos,r,g,b,a per stop
 void lw_gradient_destroy(LWGradient *g);
@@ -190,6 +195,8 @@ int lw_bitmap_save_png(LWBitmap *b, const char *path_utf8);
 LWBitmap *lw_bitmap_load_memory(LWGfx *g, const uint8_t *bytes, size_t length, float scale);
 // Decodes an image file (PNG/JPEG/...) via WIC into a GPU bitmap. NULL on failure.
 LWBitmap *lw_bitmap_load_file(LWGfx *g, const char *path_utf8, float scale);
+// Uploads premultiplied 8-bit pixels (rgba != 0: R,G,B,A order, swizzled to the GPU's BGRA on copy; else BGRA). NULL on failure.
+LWBitmap *lw_bitmap_create_from_pixels(LWGfx *g, const uint8_t *pixels, int width, int height, int stride, float scale, int rgba);
 
 // Frame-timing helpers
 double lw_time_seconds(void);          // QueryPerformanceCounter based

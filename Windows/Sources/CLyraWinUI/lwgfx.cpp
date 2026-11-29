@@ -1,5 +1,6 @@
 // Graphics device, drawing, text, bitmaps.
 #include "lwinternal.h"
+#include <cstring>
 #include <objbase.h>
 
 std::wstring lw_widen(const char *utf8) {
@@ -607,4 +608,30 @@ LWBitmap *lw_bitmap_load_memory(LWGfx *g, const uint8_t *bytes, size_t length, f
     if (FAILED(g->wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.GetAddressOf())))
         return nullptr;
     return bitmap_from_decoder(g, dec.Get(), scale);
+}
+
+LWBitmap *lw_bitmap_create_from_pixels(LWGfx *g, const uint8_t *px, int w, int h, int stride, float scale, int rgba) {
+    if (!g || !px || w <= 0 || h <= 0 || stride < w * 4) return nullptr;
+    std::vector<uint8_t> buf((size_t)w * h * 4);
+    for (int y = 0; y < h; y++) {
+        const uint8_t *src = px + (size_t)y * stride;
+        uint8_t *dst = buf.data() + (size_t)y * w * 4;
+        if (rgba) {
+            for (int x = 0; x < w; x++) { dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3]; src += 4; dst += 4; }
+        } else {
+            memcpy(dst, src, (size_t)w * 4);
+        }
+    }
+    LWBitmap *b = new LWBitmap();
+    b->g = g; b->scale = scale; b->pw = w; b->ph = h;
+    D2D1_BITMAP_PROPERTIES1 p = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                         96.0f * scale, 96.0f * scale);
+    if (FAILED(g->dc->CreateBitmap(D2D1::SizeU(w, h), buf.data(), w * 4, p, b->bmp.GetAddressOf()))) {
+        delete b;
+        return nullptr;
+    }
+    b->epoch = g->epoch;
+    g->bitmaps.insert(b);
+    return b;
 }

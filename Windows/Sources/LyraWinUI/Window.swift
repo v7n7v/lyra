@@ -132,6 +132,8 @@ public final class Window {
     }
 
     public var nativeHandle: UnsafeMutableRawPointer? { handle.map { lw_window_hwnd($0) } }
+    /// The owner for modal system dialogs (nil for a headless window).
+    var dialogHandle: UnsafeMutableRawPointer? { nativeHandle }
 
     /// Resizes a headless window (native windows resize through the OS).
     public func setHeadlessSize(_ s: Size) {
