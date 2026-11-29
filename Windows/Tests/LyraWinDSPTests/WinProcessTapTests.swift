@@ -204,8 +204,9 @@ final class ProcessTapTests: XCTestCase {
         XCTAssertFalse(engine.isTapActive(for: .a))
         XCTAssertTrue(engine.attachProcessTap(deck: .a, rootPID: child.processIdentifier))
         XCTAssertTrue(engine.isTapActive(for: .a))
-        XCTAssertEqual(engine.tappedPIDs(for: .a), [child.processIdentifier])
-        XCTAssertEqual(engine.tappedObjectIDs(for: .a), [AudioObjectID(child.processIdentifier)])
+        // The root first, then whatever it spawned (a console host may sit under the child).
+        XCTAssertEqual(engine.tappedPIDs(for: .a).first, child.processIdentifier)
+        XCTAssertTrue(engine.tappedObjectIDs(for: .a).contains(AudioObjectID(child.processIdentifier)))
         XCTAssertTrue(engine.attachProcessTap(deck: .a, rootPID: child.processIdentifier), "same set: no-op")
         XCTAssertFalse(engine.isTapActive(for: .b))
 

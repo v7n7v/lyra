@@ -1,6 +1,6 @@
 # Lyra for Windows: status and handoff
 
-Status: 2026-11-29, branch `windows/firstrun` (from `windows/p1-audio`). Plan: [../../docs/plans/windows-port-plan.md](../../docs/plans/windows-port-plan.md).
+Status: 2026-11-29, branch `windows/app` (the Windows tree on the Core seams). Plan: [../../docs/plans/windows-port-plan.md](../../docs/plans/windows-port-plan.md).
 
 ## Where it stands
 
@@ -9,13 +9,13 @@ All five phases of the plan are built, tested and packaged as a prototype in thi
 | Phase | State | Evidence |
 |---|---|---|
 | P0 Toolchain and core | Done | LyraCore builds on Windows; LyraCoreTests 651 run, 1 skipped by design |
-| P1 Audio engine | Done | The Mac's own LyraDSP code runs on WASAPI; 0 underruns at a 10 ms period; the Mac's DSP tests (1,228) pass on Windows |
+| P1 Audio engine | Done | Core's LyraDSPCore runs on WASAPI through `WASAPIOutputHost`; 0 underruns at a 10 ms period; Core's tests pass on Windows |
 | P2 Streaming helper | Done | WebView2 helper; YouTube Music plays on a deck through the in-page capture and Autopilot mixes it into a local track and back (`LyraWinStreamMixCheck`: 18/18) |
 | P3 UI to the new design | Done | Custom-drawn Direct2D console (header, decks, mixer, RGB waveforms, crate, AI DJ, Settings, Lite, Learn Lyra); 60 fps, about 11 % of one core with both decks playing |
 | P4 Platform services | Done | Credential Manager secrets, `%APPDATA%`/`%LOCALAPPDATA%` data, WinMM MIDI, Google Cast, file drops, Learn Lyra narration, daily update check for the zip |
 | P5 Packaging | Done (unsigned) | `Scripts/build-release.ps1` (portable zip, clean-PATH check), `Scripts/package-msix.ps1` (MSIX), `Scripts/sign.ps1`, `docs/release.md` |
 
-Tests: `Scripts/ci.ps1` runs everything in about 10 minutes: 2,379 tests, 0 failures.
+Tests: `Scripts/ci.ps1` runs everything in about 9 minutes: 2,537 tests (Core 1,990, WinDSP 62, WinAudio 60, UI 72, Console 173, AppModel 115, Agent 28, MIDI 10, Cast 27), 0 failures.
 
 Known limitation: Spotify and Apple Music decks play outside Lyra's mixer on Windows ([drm-streaming-limits.md](drm-streaming-limits.md)).
 
@@ -35,11 +35,9 @@ Made for the first person who downloads the zip and has never seen Lyra ([releas
 3. **Approve the order of work** already agreed with the Mac session: the listening session on the Mac, then the `Core/` split, then the Windows pull requests below.
 4. **Public release.** Only with the owner's yes, after signing and the Mac listening session.
 
-## After the `Core/` split (done by the Mac session)
+## After the `Core/` split
 
-The Windows session then:
-
-1. Rebuilds this work in the three-package layout, following [split-migration.md](split-migration.md) and [shared-edits.md](shared-edits.md) (what goes into `Core/`, what moves to `Windows/`, what is dropped), with [`../Package.split.swift.draft`](../Package.split.swift.draft) as the starting manifest.
+1. Done: the work is rebuilt in the three-package layout on branch `windows/app` ([split-migration.md](split-migration.md)); `Windows/` depends only on `Core/`.
 2. Wires the Windows stream pre-scan (WebView2 at 2×, in-page capture, the engine's mix gate) against round 2's `PreScan`.
 3. Opens two pull requests (the owner merges):
    - **Core shims** (only if anything is left for the Windows session after the Mac session folds the Core items into the split): CombineCompat, FoundationCompat, PathCompat, VDSPCompat, the Windows ProcessTree/UnixSocketIPC code, the Windows test anchors. It must pass LyraCoreTests and LyraDSPCoreTests on both machines.

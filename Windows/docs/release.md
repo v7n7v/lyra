@@ -244,12 +244,12 @@ audio tests that need real hardware must stay out of that job (the clean-PATH ch
 
 ## 7. CI script: `Scripts/ci.ps1`
 
-One command for "does everything build and pass": the build for the root package and for `Windows/`, then every test, in slices, with a summary table.
+One command for "does everything build and pass": the build for `Core/` and for `Windows/`, then every test, in slices, with a summary table.
 
 ```powershell
 Windows\Scripts\ci.ps1                 # full run (a machine with an audio device and a desktop)
 Windows\Scripts\ci.ps1 -NoDevice       # hosted runner: leaves out the slices that need a desktop or WebView2
-Windows\Scripts\ci.ps1 -Quick          # fast pre-push check: also leaves out the slow DSP [D-L] slice
+Windows\Scripts\ci.ps1 -Quick          # fast pre-push check: also leaves out the slow Agent slice
 Windows\Scripts\ci.ps1 -Skip Agent,Cast
 ```
 
@@ -258,20 +258,17 @@ What it does:
 1. **Environment.** Works from a plain PowerShell window: finds Visual Studio with `vswhere` (falling back to the default install folders) and imports `vcvars64.bat`; takes `SDKROOT`
    from `$env:SDKROOT` if the CI job set it, else from the user or machine environment; adds the machine and user `PATH` entries for `swift.exe` if the shell started without them. It fetches
    the WebView2 SDK when `Windows\.deps\webview2` is missing.
-2. **Build.** `swift build --build-system native --build-tests` for the root package, then the same with `--package-path Windows`. A build failure is reported and the slices of that package are marked "NOT RUN".
-3. **Tests, in slices.** A `--filter` on a whole large test target fails on Windows with error 206 ("file name is invalid": the list of test names is too long for one command line), so the two big
-   targets run as letter slices and every other target as its own filter. Each slice is `swift test --skip-build --build-system native --filter <regex>` (plus `--package-path Windows` for the Windows package):
+2. **Build.** `swift build --build-system native --build-tests` for `--package-path Core`, then the same with `--package-path Windows`. A build failure is reported and the slices of that package are marked "NOT RUN".
+3. **Tests, in slices.** A `--filter` on a large test target fails on Windows with error 206 ("file name is invalid": the list of test names is too long for one command line), so Core runs unfiltered (one `swift test --package-path Core`, no filter at all) and every Windows target is its own small filter. Each slice is `swift test --skip-build --build-system native --package-path <Core|Windows> [--filter <regex>]`:
 
    | Slice id | Package | Filter | Notes |
    |---|---|---|---|
-   | `Core.A-L`, `Core.M-Z` | root | `LyraCoreTests\.[A-L]`, `LyraCoreTests\.[M-Z]` | |
-   | `DSP.A`, `DSP.B-C`, `DSP.D-L`, `DSP.M-R`, `DSP.S-Z` | root | `LyraDSPTests\.A` ... `\.[S-Z]` | `DSP.D-L` is the slow one (about 130 s) |
-   | `WinDSP`, `WinAudio` | root | `LyraWinDSPTests`, `LyraWinAudioTests` | WinAudio about 60 s; tests that need a render endpoint skip themselves without one |
+   | `Core` | `Core/` | none | LyraCoreTests + LyraDSPCoreTests: 1,990 tests, about 220 s |
+   | `WinDSP`, `WinAudio` | `Windows/` | `LyraWinDSPTests`, `LyraWinAudioTests` | WinAudio about 60 s; tests that need a render endpoint skip themselves without one |
    | `UI`, `Console` | `Windows/` | `LyraWinUITests`, `LyraWinConsoleTests` | open native windows: need a desktop session |
    | `AppModel`, `MIDI`, `Cast` | `Windows/` | `LyraWinAppModelTests`, `LyraWinMIDITests`, `LyraWinCastTests` | |
-   | `Agent` | `Windows/` | `LyraWinAgentTests` | about 70 s; spawns LyraAgentA.exe (WebView2 runtime, loopback capture) |
+   | `Agent` | `Windows/` | `LyraWinAgentTests` | about 80 s; spawns LyraAgentA.exe (WebView2 runtime, loopback capture) |
 
-   (After the `Core/` split the root-package slices come from `--package-path Core`: `Windows/docs/split-migration.md` step 8.)
 4. **Summary.** For every slice the last `Executed N tests, with [S tests skipped and ] F failures` line is parsed. Skipped tests (`XCTSkip`) count as executed. The script prints a table
    (executed, skipped, failures, seconds, result) and exits 1 on any build failure, any slice with `F > 0` or a non-zero exit code, and any slice that executed 0 tests (a filter that
    matches nothing is a failure, not a pass). Full logs per step are in `Windows\.ci\` (git-ignored); with `GITHUB_STEP_SUMMARY` set the table is also written there.
@@ -280,11 +277,7 @@ Parameters: `-Skip` takes slice ids, target names or filter text. `-Quick` and `
 
 ### Time budget
 
-The aim is under 10 minutes on a runner. Measured on 2026-11-29 on a development machine (full run, `windows/split-prep`, from a plain PowerShell): 2379 tests in 15 slices, 0 failures,
-**605 s (10.1 min) in total**: the two builds took 66 s (root) and 64 s (`Windows/`) and the tests about 470 s. The slow slices are DSP `[D-L]` 127 s, Agent 70 s and WinAudio 61 s; WinDSP 25 s,
-AppModel 43 s, DSP `[S-Z]` 33 s, Console 24 s, Core `[A-L]` 19 s and DSP `[B-C]` 25 s; every other slice is under 20 s. That is just over the budget, so on a slower hosted runner expect more:
-cache `.build` between runs (`actions/cache`, keyed on the Swift version and the manifests), use `-NoDevice` there (drops Agent, UI and Console: about 100 s), and use `-Quick` for pull requests (also drops
-DSP `[D-L]`, about 230 s saved in all) while the nightly or tag job runs the full set.
+Measured on 2026-11-29 on a development machine (full run, `windows/app`, from a plain PowerShell): 2,537 tests in 9 slices, 0 failures, **558 s (9.3 min)** in total: the builds took 60 s (`Core/`) and 22 s (`Windows/`, incremental) and the tests about 470 s. The slow slices are Core 222 s, Agent 83 s and WinAudio 64 s; every other slice is under 45 s. On a slower hosted runner expect more: cache `.build` between runs (`actions/cache`, keyed on the Swift version and the manifests), use `-NoDevice` there (drops Agent, UI and Console), and use `-Quick` for pull requests while the nightly or tag job runs the full set.
 
 ### Tests that need an audio device or a desktop (`-NoDevice`)
 

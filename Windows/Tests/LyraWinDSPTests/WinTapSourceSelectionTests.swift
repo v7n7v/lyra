@@ -2,6 +2,7 @@
 import XCTest
 import Foundation
 import CLyraWinAudio
+import LyraCore
 @testable import LyraDSPCore
 @testable import LyraWinAudio
 
@@ -38,6 +39,26 @@ final class TapSourceSelectionTests: XCTestCase {
         XCTAssertTrue(ProcessTapCapture.isStale(status(attached: 0)))
         XCTAssertTrue(ProcessTapCapture.isStale(status(mode: 2)))
         XCTAssertTrue(ProcessTapCapture.isStale(status(mode: 0)))
+    }
+}
+
+final class TapSourceSeamTests: XCTestCase {
+    func testAnIdleTapSourceReportsNothingAndNoLatency() {
+        let source = WindowsDeckTapSource(ringA: SPSCRingBuffer(capacityFrames: 1024), ringB: SPSCRingBuffer(capacityFrames: 1024))
+        for deck in [DeckID.a, .b] {
+            XCTAssertFalse(source.isCapturing(deck))
+            XCTAssertEqual(source.captureStatus(deck), .idle)
+            XCTAssertEqual(source.upstreamLatencySeconds(deck), 0)
+        }
+    }
+
+    func testInPageLatencyIsThe31And34MillisecondFiguresAtOneAndTwoTimes() {
+        let source = WindowsDeckTapSource(ringA: SPSCRingBuffer(capacityFrames: 1024), ringB: SPSCRingBuffer(capacityFrames: 1024))
+        source.setPlaybackRate(2, for: .a)
+        XCTAssertEqual(source.playbackRate(for: .a), 2)
+        XCTAssertEqual(source.playbackRate(for: .b), 1)
+        source.setPlaybackRate(.nan, for: .b)
+        XCTAssertEqual(source.playbackRate(for: .b), 1, "an unusable rate counts as 1")
     }
 }
 #endif

@@ -139,6 +139,19 @@ public final class ProcessTapCapture: @unchecked Sendable {
         return running ? source : .none
     }
 
+    /// What feeds the ring, in the engine's terms (`DeckTapSource.captureStatus`).
+    public var captureStatus: DeckCaptureStatus {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard running else { return .idle }
+        if directOnly { return DeckCaptureStatus(source: .outsideMixer, mode: .active) }
+        switch source {
+        case .inPage: return DeckCaptureStatus(source: .inPage, mode: .active)
+        case .loopback: return DeckCaptureStatus(source: .processTap, mode: (sink?.dead ?? true) ? .pending : .active)
+        case .none: return DeckCaptureStatus(source: .processTap, mode: .pending)
+        }
+    }
+
     /// Windows only (diagnostics): how many times the source changed since `startTapping`.
     public var sourceSwitches: Int {
         stateLock.lock()
@@ -262,7 +275,8 @@ public final class ProcessTapCapture: @unchecked Sendable {
         if newReader != nil { startSupervisor() }
     }
 
-    private var isDirectOnly: Bool {
+    /// The deck's protected-media player plays outside the mixer (see `DirectAudioDecks`); nothing is captured.
+    var isDirectOnly: Bool {
         stateLock.lock(); defer { stateLock.unlock() }
         return directOnly
     }

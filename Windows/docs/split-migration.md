@@ -1,9 +1,16 @@
 # Windows side of the `Core/` split: exact moves and code changes
 
-Status: prepared 2026-11-29 on `windows/split-prep` (cut from `windows/p1-audio`). Nothing here has been run against a real `Core/`, because it does
-not exist yet; the target manifest is `Windows/Package.split.swift.draft` (it parses: `swift package dump-package` against a stub `Core` package
-that declares the four products). The file-by-file plan for the shared code is `core-dsp-split.md` (latest version on branch
-`windows/dsp-split-proposal`); what this branch changed outside `Windows/` and where each edit ends up is `shared-edits.md`.
+**Status: done (2026-11-29, branch `windows/app`).** The Windows tree was rebuilt in the three-package layout from `windows/p1-audio`, against the real `Core/`. What the split actually built differs from the plan below:
+
+- No `AVAudioFile` stand-in and no hook (step 6): Core's `WaveformAnalyzer` and `AnalysisService` read through `AudioFileDecoding.openStream`, so `LyraWinAudio` has `MFAudioFileDecoder` (whole-file decode at the engine rate, chunked `openStream` at the native rate with the estimated-length correction, tags, `durationSeconds`) and nothing named after Apple. The app code that used `AVAudioFile` (queue durations, narration decoding, `LyraWinMixCheck`) uses the decoder or `WAVRecordingFileWriter`.
+- `WASAPIOutputHost` implements `AudioOutputHost`; its `onInterrupted` (device lost, or the default changed for the master) is delivered on the main queue. The engine keeps its hosts private, so the master host reaches `outputStats` through `WindowsDeckTapSource`.
+- `DualDeckAudioEngine.windows()` (and `DualDeckAudioEngine()`) builds the engine; `WindowsDefaults.swift` mirrors the Mac's `MacDefaults.swift`; `SoundCatalog.windows()` injects the Media Foundation length reader.
+- `Windows/Package.swift` is the prototype manifest with the new dependency names (the draft had gone stale): `.package(path: "../Core")` only. `LyraWinConsole` does not import `LyraStyle` yet (TODO in `ConsoleStyle.swift`).
+- `ci.ps1`: Core runs as one unfiltered `swift test --package-path Core`; each Windows target is one slice.
+- Core's `CrateSource.sounds` (sound pads, added on main after the prototype) is handled with an empty state; the Windows sound-pad pane is not ported.
+- `DeckTapSource.captureStatus` and `upstreamLatencySeconds` (main 3f418da) are implemented in `WindowsDeckTapSource` (31 ms at 1x to 34 ms at 2x for in-page, `prescan-windows.md` section 11; loopback 0 until measured).
+
+The steps below are kept as the record of the plan.
 
 Do the steps in order. Each ends with a command that must pass before the next one starts.
 

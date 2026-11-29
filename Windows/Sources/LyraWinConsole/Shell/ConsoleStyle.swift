@@ -2,6 +2,9 @@ import Foundation
 import LyraCore
 import LyraWinUI
 
+// TODO(windows): these numbers duplicate Core's `LyraStyle` (Palette, ControlStyle recipes: keycap, LED, panel, slot ticks). Read them
+// from LyraStyle in a separate commit whose screenshots (OverlayScreenshotTests, docs/images) are unchanged; add the
+// "LyraStyle" product to the LyraWinConsole target then.
 /// The console's colour tokens (Windows/docs/ui-spec.md §1.2) and the small drawing helpers shared by the
 /// header, the decks and the mixer. Light comes only from LEDs and stays inside them: nothing here glows.
 enum Style {

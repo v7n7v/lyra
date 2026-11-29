@@ -5,24 +5,24 @@
 .DESCRIPTION
     1. Sets up the environment: swift on PATH, SDKROOT, and the Visual Studio x64 build environment (vswhere, then
        vcvars64.bat). Works from a plain PowerShell window and on a CI runner that has set them up already.
-    2. `swift build --build-system native --build-tests` for the root package, then for `--package-path Windows`.
-    3. The tests, in slices. A whole-target `--filter` on the big targets fails with Windows error 206 ("file name is
-       invalid": the generated test list is too long for one command line), so LyraCoreTests and LyraDSPTests run as
-       letter slices, and every other target as its own filter. Each slice runs `swift test --skip-build`.
+    2. `swift build --build-system native --build-tests` for `--package-path Core` (the shared code; the root package is
+       the Mac app and is not built here), then for `--package-path Windows`.
+    3. The tests, in slices. Core runs unfiltered (one `swift test --package-path Core`: a `--filter` that matches a few
+       hundred tests overflows the Windows command line, error 206, and this way there is no filter at all); every
+       Windows target is its own small filter. Each slice runs `swift test --skip-build`.
     4. Parses "Executed N tests, with F failures" of every slice and prints a summary table.
 
     Exit code 1 when a build fails, a slice fails (F > 0 or a non-zero exit code), or a slice executed 0 tests.
     Skipped tests (XCTSkip) count as executed. Full logs of every step go to Windows\.ci\ (git-ignored).
 
-    Measured on a development machine (full run): 605 s in all, both builds about 65 s each, DSP [D-L] 127 s,
-    Agent 70 s, WinAudio 61 s; every other slice is under 45 s. See docs/release.md, section 7.
+    See docs/release.md, section 7 for timings.
 
 .PARAMETER Skip
     Slices to leave out. Accepts a slice name (Core.A-L, DSP.D-L, Agent, ...), the target name (LyraWinAgentTests) or the
     filter text. Several: -Skip Agent,UI
 
 .PARAMETER Quick
-    Leaves out the slow DSP.D-L slice and everything -NoDevice leaves out (which includes the slow Agent slice).
+    Leaves out the slow Agent slice and everything -NoDevice leaves out (which includes the slow Agent slice).
     For a fast pre-push check; not enough for a merge.
 
 .PARAMETER NoDevice
@@ -125,21 +125,15 @@ $echoTest  = { param($l) $l -match 'error:|failed|Fatal|fatal|crash|Executed |sk
 # The slices. Id, package, filter regex, device-dependent, slow.
 
 $slices = @(
-    @{ Id = 'Core.A-L';  Pkg = 'root';    Target = 'LyraCoreTests';       Filter = 'LyraCoreTests\.[A-L]'; Device = $false; Slow = $false },
-    @{ Id = 'Core.M-Z';  Pkg = 'root';    Target = 'LyraCoreTests';       Filter = 'LyraCoreTests\.[M-Z]'; Device = $false; Slow = $false },
-    @{ Id = 'DSP.A';     Pkg = 'root';    Target = 'LyraDSPTests';        Filter = 'LyraDSPTests\.A';      Device = $false; Slow = $false },
-    @{ Id = 'DSP.B-C';   Pkg = 'root';    Target = 'LyraDSPTests';        Filter = 'LyraDSPTests\.[B-C]';  Device = $false; Slow = $false },
-    @{ Id = 'DSP.D-L';   Pkg = 'root';    Target = 'LyraDSPTests';        Filter = 'LyraDSPTests\.[D-L]';  Device = $false; Slow = $true  },   # ~130 s
-    @{ Id = 'DSP.M-R';   Pkg = 'root';    Target = 'LyraDSPTests';        Filter = 'LyraDSPTests\.[M-R]';  Device = $false; Slow = $false },
-    @{ Id = 'DSP.S-Z';   Pkg = 'root';    Target = 'LyraDSPTests';        Filter = 'LyraDSPTests\.[S-Z]';  Device = $false; Slow = $false },
-    @{ Id = 'WinDSP';    Pkg = 'root';    Target = 'LyraWinDSPTests';     Filter = 'LyraWinDSPTests';      Device = $false; Slow = $false },
-    @{ Id = 'WinAudio';  Pkg = 'root';    Target = 'LyraWinAudioTests';   Filter = 'LyraWinAudioTests';    Device = $false; Slow = $false },   # ~60 s
-    @{ Id = 'UI';        Pkg = 'windows'; Target = 'LyraWinUITests';      Filter = 'LyraWinUITests';       Device = $true;  Slow = $false },   # native windows
-    @{ Id = 'Console';   Pkg = 'windows'; Target = 'LyraWinConsoleTests'; Filter = 'LyraWinConsoleTests';  Device = $true;  Slow = $false },   # native windows
-    @{ Id = 'AppModel';  Pkg = 'windows'; Target = 'LyraWinAppModelTests'; Filter = 'LyraWinAppModelTests'; Device = $false; Slow = $false },
-    @{ Id = 'Agent';     Pkg = 'windows'; Target = 'LyraWinAgentTests';   Filter = 'LyraWinAgentTests';    Device = $true;  Slow = $true  },   # ~70 s, WebView2
-    @{ Id = 'MIDI';      Pkg = 'windows'; Target = 'LyraWinMIDITests';    Filter = 'LyraWinMIDITests';     Device = $false; Slow = $false },
-    @{ Id = 'Cast';      Pkg = 'windows'; Target = 'LyraWinCastTests';    Filter = 'LyraWinCastTests';     Device = $false; Slow = $false }
+    @{ Id = 'Core';     Pkg = 'core';    Target = 'Core';                Filter = $null;                  Device = $false; Slow = $false },   # LyraCoreTests + LyraDSPCoreTests, unfiltered
+    @{ Id = 'WinDSP';   Pkg = 'windows'; Target = 'LyraWinDSPTests';     Filter = 'LyraWinDSPTests';      Device = $false; Slow = $false },
+    @{ Id = 'WinAudio'; Pkg = 'windows'; Target = 'LyraWinAudioTests';   Filter = 'LyraWinAudioTests';    Device = $false; Slow = $false },   # ~60 s
+    @{ Id = 'UI';       Pkg = 'windows'; Target = 'LyraWinUITests';      Filter = 'LyraWinUITests';       Device = $true;  Slow = $false },   # native windows
+    @{ Id = 'Console';  Pkg = 'windows'; Target = 'LyraWinConsoleTests'; Filter = 'LyraWinConsoleTests';  Device = $true;  Slow = $false },   # native windows
+    @{ Id = 'AppModel'; Pkg = 'windows'; Target = 'LyraWinAppModelTests'; Filter = 'LyraWinAppModelTests'; Device = $false; Slow = $false },
+    @{ Id = 'Agent';    Pkg = 'windows'; Target = 'LyraWinAgentTests';   Filter = 'LyraWinAgentTests';    Device = $true;  Slow = $true  },   # ~70 s, WebView2
+    @{ Id = 'MIDI';     Pkg = 'windows'; Target = 'LyraWinMIDITests';    Filter = 'LyraWinMIDITests';     Device = $false; Slow = $false },
+    @{ Id = 'Cast';     Pkg = 'windows'; Target = 'LyraWinCastTests';    Filter = 'LyraWinCastTests';     Device = $false; Slow = $false }
 )
 
 function Test-Skipped($slice) {
@@ -167,8 +161,8 @@ if (-not (Test-Path (Join-Path $repo 'Windows\.deps\webview2'))) {
     & (Join-Path $PSScriptRoot 'fetch-webview2.ps1')
 }
 
-$built = @{ root = $true; windows = $true }
-foreach ($pkg in @(@{ Name = 'root'; Extra = @() }, @{ Name = 'windows'; Extra = @('--package-path', 'Windows') })) {
+$built = @{ core = $true; windows = $true }
+foreach ($pkg in @(@{ Name = 'core'; Extra = @('--package-path', 'Core') }, @{ Name = 'windows'; Extra = @('--package-path', 'Windows') })) {
     if ($SkipBuild) { $buildRows += [pscustomobject]@{ Name = "build $($pkg.Name)"; Result = 'SKIPPED'; Seconds = 0 }; continue }
     Write-Host "`n=== swift build --build-tests ($($pkg.Name) package) ==="
     $result = Invoke-Swift -LogName "build-$($pkg.Name)" -Arguments (@('build', '--build-system', 'native', '--build-tests') + $pkg.Extra) -Echo $echoBuild
@@ -188,10 +182,10 @@ foreach ($slice in $slices) {
     if ($reason) { $row.Result = "skipped ($reason)"; $rows += [pscustomobject]$row; continue }
     if (-not $built[$slice.Pkg]) { $row.Result = 'NOT RUN (build failed)'; $rows += [pscustomobject]$row; continue }
 
-    Write-Host "`n=== tests: $($slice.Id) ($($slice.Filter)) ==="
+    Write-Host "`n=== tests: $($slice.Id) ($(if ($slice.Filter) { $slice.Filter } else { 'unfiltered' })) ==="
     $swiftArgs = @('test', '--skip-build', '--build-system', 'native')
-    if ($slice.Pkg -eq 'windows') { $swiftArgs += @('--package-path', 'Windows') }
-    $swiftArgs += @('--filter', $slice.Filter)
+    $swiftArgs += @('--package-path', $(if ($slice.Pkg -eq 'windows') { 'Windows' } else { 'Core' }))
+    if ($slice.Filter) { $swiftArgs += @('--filter', $slice.Filter) }
     $result = Invoke-Swift -LogName ("test-" + ($slice.Id -replace '[^A-Za-z0-9.-]', '_')) -Arguments $swiftArgs -Echo $echoTest
     $row.Seconds = [math]::Round($result.Seconds, 1)
 

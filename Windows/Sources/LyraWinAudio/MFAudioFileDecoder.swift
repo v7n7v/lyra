@@ -248,11 +248,14 @@ final class MFAudioFileStream: AudioFileStream {
     func read(frameCount: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) throws -> Int {
         let wanted = min(max(0, frameCount), chunkFrames)
         guard wanted > 0 else { return 0 }
-        var done = 0
-        // The part the decoder stream serves (everything before the tail).
-        let decoderEnd = tailStart >= 0 ? tailStart : Int64.max
+        // The part the decoder stream serves: up to the length (exact, or the estimate), or up to where the tail starts.
+        if tailStart < 0, framePosition >= lengthFrames {
+            if lengthIsExact { return 0 }
+            try locateEnd()
+        }
+        let decoderEnd = tailStart >= 0 ? tailStart : lengthFrames
         if framePosition < decoderEnd {
-            let fromDecoder = decoderEnd == Int64.max ? wanted : Int(min(Int64(wanted), decoderEnd - framePosition))
+            let fromDecoder = Int(min(Int64(wanted), decoderEnd - framePosition))
             let n = try pull(fromDecoder)
             if n == 0 {
                 // The stream ended before the estimate: that is the real length.
@@ -265,10 +268,9 @@ final class MFAudioFileStream: AudioFileStream {
                 left[i] = stereo[i * 2]
                 right[i] = stereo[i * 2 + 1]
             }
-            done = n
             framePosition += Int64(n)
             if tailStart < 0, !lengthIsExact, framePosition >= lengthFrames { try locateEnd() }
-            return done
+            return n
         }
         // Frames past the estimate, decoded earlier by locateEnd().
         let available = Int(lengthFrames - framePosition)

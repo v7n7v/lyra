@@ -17,6 +17,8 @@ public final class WindowsDeckTapSource: DeckTapSource, @unchecked Sendable {
     private let lock = NSLock()
     private var tappedObjectsA: [AudioObjectID] = []
     private var tappedObjectsB: [AudioObjectID] = []
+    private var rateA = 1.0
+    private var rateB = 1.0
 
     public init(ringA: SPSCRingBuffer, ringB: SPSCRingBuffer, masterOutput: WASAPIOutputHost? = nil) {
         captureA = ProcessTapCapture(deck: .a, ringBuffer: ringA)
@@ -75,6 +77,34 @@ public final class WindowsDeckTapSource: DeckTapSource, @unchecked Sendable {
     public func stopAll() {
         captureA.stop()
         captureB.stop()
+    }
+
+    public func captureStatus(_ deck: DeckID) -> DeckCaptureStatus {
+        capture(for: deck).captureStatus
+    }
+
+    /// Measured with `LyraWinLatencyProbe` (docs/prescan-windows.md section 11): the in-page chain delivers an element
+    /// position into the tap ring about 31 ms later at 1x and 34 ms at 2x (8.5 / 14 ms to the ring plus the reader's
+    /// 20 to 25 ms backlog), interpolated between the two rates. The process loopback figure has not been measured: 0.
+    public func upstreamLatencySeconds(_ deck: DeckID) -> Double {
+        guard capture(for: deck).captureStatus.source == .inPage else { return 0 }
+        let rate = min(2, max(1, playbackRate(for: deck)))
+        return 0.031 + 0.0034 * (rate - 1)
+    }
+
+    /// The deck's current playback rate (1 = normal); the app sets it from the player's reported rate, which the
+    /// capture itself cannot see.
+    public func setPlaybackRate(_ rate: Double, for deck: DeckID) {
+        lock.lock()
+        if deck == .a { rateA = rate } else { rateB = rate }
+        lock.unlock()
+    }
+
+    func playbackRate(for deck: DeckID) -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = deck == .a ? rateA : rateB
+        return value.isFinite && value > 0 ? value : 1
     }
 }
 #endif
