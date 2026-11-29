@@ -130,6 +130,26 @@ let package = Package(
                 .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")
             ],
             path: "Tests/LyraWinAppModelTests"
+        ),
+
+        // MARK: The app
+
+        // The console: every region of the window, bound to StudioViewModel (spec: Windows/docs/ui-spec.md).
+        .target(
+            name: "LyraWinConsole",
+            dependencies: ["LyraWinUI", "LyraWinAppModel", .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")],
+            path: "Sources/LyraWinConsole"
+        ),
+        // Lyra.exe for Windows.
+        .executableTarget(
+            name: "LyraWin",
+            dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel"],
+            path: "Sources/LyraWin"
+        ),
+        .testTarget(
+            name: "LyraWinConsoleTests",
+            dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel", .product(name: "LyraCore", package: "lyra")],
+            path: "Tests/LyraWinConsoleTests"
         )
     ],
     cxxLanguageStandard: .cxx17
