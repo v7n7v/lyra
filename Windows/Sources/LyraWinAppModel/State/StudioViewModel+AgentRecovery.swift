@@ -46,7 +46,30 @@ extension StudioViewModel {
         guard agentPIDs[deck] == pid || process?.processIdentifier == pid else { return }
         markAgentLost(deck)
         if let process, process.processIdentifier == pid, process.isRunning {
-            process.terminate()
+            terminateAgentProcesses([process])
+        }
+    }
+
+    /// Ends deck helper processes and whatever they left running below them. Windows: `Process.terminate()` is
+    /// an immediate TerminateProcess (no SIGTERM grace) and the web view's processes are not ours to hold, so
+    /// each helper may first get `graceSeconds` to exit by itself (after a `shutdown` command), then it is
+    /// terminated and its descendants (found beforehand) are ended too.
+    func terminateAgentProcesses(_ processes: [Process], graceSeconds: Double = 0) {
+        let trees = processes.map { process -> [Int32] in
+            let pid = process.processIdentifier
+            return pid > 0 ? ProcessTree.descendantPIDs(of: pid) : []
+        }
+        if graceSeconds > 0 {
+            let deadline = Date().addingTimeInterval(graceSeconds)
+            while processes.contains(where: { $0.isRunning }), Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        for (process, tree) in zip(processes, trees) {
+            if process.isRunning { process.terminate() }
+            for child in tree where child != process.processIdentifier && ProcessTree.isProcessAlive(child) {
+                ProcessTree.terminateProcess(child)
+            }
         }
     }
 

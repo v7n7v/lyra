@@ -6,8 +6,11 @@ import LyraCore
 // handling without a browser.
 //
 //   --deck A|B                      which deck's socket to join (default A)
-//   LYRA_FAKE_AGENT_LOG=<file>      every received command is appended to <file> as one line (its description)
+//   LYRA_FAKE_AGENT_LOG=<prefix>    every received command is appended to <prefix>.A / <prefix>.B as one line,
+//                                   "[A] " + the command's description
 //   LYRA_FAKE_AGENT_CRASH_AFTER_MS  exit with code 3 this long after `ready` (a crashed helper)
+//   LYRA_FAKE_AGENT_CRASH_ONCE=<prefix>  with the above: crash only when `<prefix>.<deck>` does not exist yet
+//                                   (it is created first), so the respawned helper stays up
 //   LYRA_FAKE_AGENT_NO_READY=1      connect but never say `ready`
 //   LYRA_FAKE_AGENT_EXIT_AFTER_CONNECT=1  exit 0 right after connecting (a helper that quits at once)
 //
@@ -35,15 +38,16 @@ var deck = DeckID.a
 if let index = arguments.firstIndex(of: "--deck"), index + 1 < arguments.count {
     deck = arguments[index + 1].uppercased() == "B" ? .b : .a
 }
+let deckLabel = deck.rawValue
 let environment = ProcessInfo.processInfo.environment
-let logPath = environment["LYRA_FAKE_AGENT_LOG"]
+let logPath = environment["LYRA_FAKE_AGENT_LOG"].map { $0 + "." + deckLabel }   // one file per deck (no cross-process append races)
 let logLock = NSLock()
 
 func appendLog(_ line: String) {
     guard let logPath else { return }
     logLock.lock(); defer { logLock.unlock() }
     let url = URL(fileURLWithPath: logPath)
-    let data = Data((line + "\n").utf8)
+    let data = Data(("[" + deckLabel + "] " + line + "\n").utf8)
     if let handle = try? FileHandle(forWritingTo: url) {
         handle.seekToEndOfFile()
         handle.write(data)
@@ -73,7 +77,16 @@ if environment["LYRA_FAKE_AGENT_NO_READY"] != "1" {
 }
 
 if let ms = environment["LYRA_FAKE_AGENT_CRASH_AFTER_MS"].flatMap(Double.init) {
-    DispatchQueue.global().asyncAfter(deadline: .now() + ms / 1000) { exit(3) }
+    var shouldCrash = true
+    if let prefix = environment["LYRA_FAKE_AGENT_CRASH_ONCE"] {
+        let marker = "\(prefix).\(deck.rawValue)"
+        if FileManager.default.fileExists(atPath: marker) {
+            shouldCrash = false
+        } else {
+            FileManager.default.createFile(atPath: marker, contents: Data())
+        }
+    }
+    if shouldCrash { DispatchQueue.global().asyncAfter(deadline: .now() + ms / 1000) { exit(3) } }
 }
 
 // Block until `shutdown`. The IPC client exposes no "link dropped" signal, so the studio terminating this

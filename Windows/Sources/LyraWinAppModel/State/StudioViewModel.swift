@@ -555,8 +555,10 @@ public final class StudioViewModel: ObservableObject {
 
         serverA?.send(.shutdown)
         serverB?.send(.shutdown)
-        agentProcessA?.terminate()
-        agentProcessB?.terminate()
+        // Windows: `terminate()` is an immediate TerminateProcess (the Mac's SIGTERM let the helper quit
+        // itself), so the helpers get a moment to act on `shutdown` first; then they and whatever they
+        // spawned (the web view's processes) are ended.
+        terminateAgentProcesses([agentProcessA, agentProcessB].compactMap { $0 }, graceSeconds: 1.0)
         agentProcessA = nil
         agentProcessB = nil
         agentPIDs.removeAll()
@@ -607,7 +609,7 @@ public final class StudioViewModel: ObservableObject {
         // The replaced helper's exit is ignored by the recovery code (its PID is no longer current).
         if deck == .a { agentProcessA = nil } else { agentProcessB = nil }
         if let existing, existing.isRunning {
-            existing.terminate()
+            terminateAgentProcesses([existing])
         }
         // Nobody may connect until the new helper's PID is known.
         server(for: deck)?.expectPeer(pid: nil)

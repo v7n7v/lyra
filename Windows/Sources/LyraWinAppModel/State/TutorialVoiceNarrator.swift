@@ -73,40 +73,59 @@ enum NarrationDecoder {
 }
 
 #if os(Windows)
-/// `PlaySoundW` from winmm: synchronous play on a background thread, interrupted by `PlaySoundW(NULL)`.
+/// `PlaySoundW` from winmm, asynchronous from a buffer we keep alive. (Synchronous playback cannot be
+/// interrupted from another thread: `PlaySoundW(NULL)` blocks until the sound ends.) winmm gives no
+/// completion callback for this mode, so a line counts as finished when its known duration has passed.
 @MainActor
-final class WinMMNarrationClipPlayer: NarrationClipPlayer {
+public final class WinMMNarrationClipPlayer: NarrationClipPlayer {
     private var generation = 0
     private var pending: CheckedContinuation<Void, Never>?
+    private var timer: Task<Void, Never>?
+    /// The clip being played; winmm reads it while the sound plays, so it is freed only after a stop.
+    private var buffer: UnsafeMutableRawPointer?
 
-    func play(_ clip: NarrationClip) async {
+    public init() {}
+
+    public func play(_ clip: NarrationClip) async {
         stop()
         generation += 1
         let mine = generation
+        let size = clip.wav.count
+        guard size > 44 else { return }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        clip.wav.copyBytes(to: raw.assumingMemoryBound(to: UInt8.self), count: size)
+        buffer = raw
+        // SND_MEMORY | SND_ASYNC | SND_NODEFAULT: play this buffer on the default output, return at once.
+        guard PlaySoundW(raw.assumingMemoryBound(to: WCHAR.self), nil, DWORD(SND_MEMORY | SND_ASYNC | SND_NODEFAULT)) else {
+            releaseBuffer()
+            return
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             pending = continuation
-            let wav = clip.wav
-            Thread.detachNewThread { [weak self] in
-                wav.withUnsafeBytes { raw in
-                    // SND_MEMORY | SND_SYNC | SND_NODEFAULT: play this buffer to the end (or until stopped).
-                    _ = PlaySoundW(raw.baseAddress?.assumingMemoryBound(to: WCHAR.self), nil,
-                                   DWORD(SND_MEMORY | SND_NODEFAULT))
-                }
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.finish(generation: mine) }
-                }
+            timer = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64((clip.duration + 0.1) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.finish(generation: mine)
             }
         }
     }
 
-    func stop() {
+    public func stop() {
         _ = PlaySoundW(nil, nil, 0)
+        releaseBuffer()
         finish(generation: generation)
+    }
+
+    private func releaseBuffer() {
+        buffer?.deallocate()
+        buffer = nil
     }
 
     private func finish(generation finished: Int) {
         guard finished == generation, let continuation = pending else { return }
         pending = nil
+        timer?.cancel()
+        timer = nil
         continuation.resume()
     }
 }

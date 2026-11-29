@@ -142,3 +142,12 @@ func fakeAgentURL() throws -> URL {
     }
     throw XCTSkip("LyraWinFakeAgent.exe not built next to the tests (run `swift build` first)")
 }
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int {
+        get { lock.lock(); defer { lock.unlock() }; return count }
+        set { lock.lock(); count = newValue; lock.unlock() }
+    }
+}
