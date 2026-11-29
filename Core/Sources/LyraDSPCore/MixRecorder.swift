@@ -39,7 +39,8 @@ public final class MixRecorder: @unchecked Sendable {
     private var fileURL: URL?
     private var failure: Failure?
     private let recordingsDirectoryOverride: URL?
-    private let fileWriter: any RecordingFileWriter
+    /// Creates the recording files (internal: the Mac tests check which writer an engine got).
+    let fileWriter: any RecordingFileWriter
 
     // Writer-queue-confined state.
     private var audioFile: (any RecordingFile)?
@@ -226,15 +227,15 @@ public final class MixRecorder: @unchecked Sendable {
     /// cleanly instead of silently discarding audio while the UI shows REC.
     /// Closes the file so everything written so far stays a valid WAV, and
     /// publishes a `Failure` for `takeFailure()`. Writer-queue only.
+    ///
+    /// Order: the file is closed and the failure published *before* the
+    /// recording flag drops, so anyone who sees `isRecording == false` (the
+    /// UI's telemetry poll) also finds the failure and a finished file.
     private func failRecording(_ error: Error) {
-        // Stop the render thread feeding the ring (it only checks this flag).
-        recordingFlag.store(false, ordering: .releasing)
         drainTimer?.cancel()
         drainTimer = nil
         audioFile?.close() // finalizes the header
         audioFile = nil
-        // Drop whatever is still queued; the next start clears again anyway.
-        ringBuffer.clear()
 
         stateLock.lock()
         let url = fileURL
@@ -245,5 +246,10 @@ public final class MixRecorder: @unchecked Sendable {
         )
         failurePending.store(true, ordering: .releasing)
         stateLock.unlock()
+
+        // Stop the render thread feeding the ring (it only checks this flag).
+        recordingFlag.store(false, ordering: .releasing)
+        // Drop whatever is still queued; the next start clears again anyway.
+        ringBuffer.clear()
     }
 }

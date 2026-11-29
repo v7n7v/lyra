@@ -118,10 +118,10 @@ Core/Package.swift                "Core"; products LyraCore, LyraDSPCore, LyraSt
   Sources/LyraStyle               the look as plain numbers (palette, LEDs, themes, keycap/LED/panel recipes)
   Sources/LyraStreamingAdapters   the helper's service adapters
   Tests/LyraCoreTests             1459 tests
-  Tests/LyraDSPCoreTests          469 tests (WAV fixtures, silent outputs: no AVFoundation)
+  Tests/LyraDSPCoreTests          481 tests (WAV fixtures, silent outputs: no AVFoundation)
 Package.swift                     the Mac app: LyraDSP (AVAudioEngine host, AVFoundation decoder, AVAudioFile writer,
                                   process taps, devices, Cast; re-exports LyraDSPCore), LyraAgent, LyraApp,
-                                  Tests/LyraDSPTests (182 Mac-only tests)
+                                  Tests/LyraDSPTests (193 Mac-only tests, including the AVFoundation implementations)
 ```
 
 What is where, the seams and the list of Core files that still import an Apple-only module (for the Windows Core PR)

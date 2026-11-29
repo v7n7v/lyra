@@ -192,7 +192,10 @@ final class AVAudioFileStream: AudioFileStream {
     var framePosition: Int64 { file.framePosition }
 
     func read(frameCount: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) throws -> Int {
-        let want = min(AVAudioFrameCount(max(0, frameCount)), buffer.frameCapacity)
+        // `AVAudioFile.read` throws when asked to read at the end, so the request is bounded by what is left (the
+        // protocol's contract: 0 at the end).
+        let remaining = max(0, file.length - file.framePosition)
+        let want = AVAudioFrameCount(min(Int64(max(0, frameCount)), Int64(buffer.frameCapacity), remaining))
         guard want > 0 else { return 0 }
         try file.read(into: buffer, frameCount: want)
         let n = Int(buffer.frameLength)

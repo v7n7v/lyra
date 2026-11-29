@@ -189,11 +189,17 @@ final class DSPHygieneAuditTests: XCTestCase {
         // 5 x 4096 frames needs at least 5 drain chunks (4096 max each), so the 3rd write throws.
         for _ in 0..<5 { enqueue(recorder, frames: 4096) }
 
+        // Wait for the published failure (it is published before the recording flag drops), then for the flag.
         let deadline = Date().addingTimeInterval(5)
-        while recorder.isRecording, Date() < deadline { usleep(10_000) }
+        var reported: MixRecorder.Failure?
+        while reported == nil, Date() < deadline {
+            reported = recorder.takeFailure()
+            if reported == nil { usleep(10_000) }
+        }
+        while recorder.isRecording, Date() < deadline { usleep(1_000) }
         XCTAssertFalse(recorder.isRecording, "a write failure stops recording (no silent REC)")
 
-        let failure = try XCTUnwrap(recorder.takeFailure())
+        let failure = try XCTUnwrap(reported)
         XCTAssertTrue(failure.message.contains("Recording stopped"), failure.message)
         XCTAssertTrue(failure.message.contains("The disk is full."), failure.message)
         XCTAssertEqual(failure.fileURL, url)
@@ -213,6 +219,28 @@ final class DSPHygieneAuditTests: XCTestCase {
         enqueue(recorder, frames: 4096)
         usleep(150_000)
         XCTAssertEqual(counter.calls.load(ordering: .relaxed), callsAfterFailure)
+    }
+
+    func testAWriterThatThrowsOnItsFirstWriteStopsTheRecordingAndCountsNoFrames() throws {
+        let directory = try makeTempDirectory()
+        let writer = WAVRecordingFileWriter { throw DiskFull() }
+        let recorder = MixRecorder(sampleRate: 48000, recordingsDirectory: directory, fileWriter: writer)
+        let url = try recorder.startRecording()
+        enqueue(recorder, frames: 4096)
+
+        let deadline = Date().addingTimeInterval(5)
+        var reported: MixRecorder.Failure?
+        while reported == nil, Date() < deadline {
+            reported = recorder.takeFailure()
+            if reported == nil { usleep(10_000) }
+        }
+        let failure = try XCTUnwrap(reported)
+        XCTAssertEqual(failure.fileURL, url)
+        while recorder.isRecording, Date() < deadline { usleep(1_000) }
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertEqual(recorder.recordedDuration, 0, "a chunk that was not written is not counted")
+        XCTAssertEqual(try WAVAudioFileDecoder().openStream(url: url, chunkFrames: 64).lengthFrames, 0,
+                       "the file was still finished, empty")
     }
 
     func testEngineExposesNoRecordingFailureByDefault() {

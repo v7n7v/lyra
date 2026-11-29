@@ -75,9 +75,9 @@ public protocol RecordingFile: AnyObject {
 
 Where they plug in:
 
-- `DualDeckAudioEngine.init(master:cue:decoder:recordingWriter:tapSource:)`; `decoder` defaults to
-  `WAVAudioFileDecoder()`, `recordingWriter` to `UnavailableRecordingFileWriter()` (recording throws), `tapSource` is
-  a factory `(ringA, ringB) -> any DeckTapSource`. `public func tapRing(for: DeckID) -> SPSCRingBuffer` exposes the rings.
+- `DualDeckAudioEngine.init(master:cue:decoder:recordingWriter:tapSource:)`; `decoder` and `recordingWriter` are
+  required (an app with no recorder passes `UnavailableRecordingFileWriter()`, which makes recording throw), `tapSource`
+  is an optional factory `(ringA, ringB) -> any DeckTapSource`. `public func tapRing(for: DeckID) -> SPSCRingBuffer` exposes the rings.
   The engine's `renderMaster` / `renderCue` take `left`/`right` pointers.
 - `LocalDeckPlayer.init(targetSampleRate:decoder:)`, `LocalDeckPlayer.decode(url:targetSampleRate:maxDuration:decoder:)`.
 - `AnalysisService.init(cueStore:sampleRate:decoder:liveEstimate:liveFrame:)`; `init(cueStore:engine:)` uses the
@@ -141,4 +141,7 @@ swift test                          # the Mac package's own tests
 ```
 
 `swift test` at the root builds Core but runs only the Mac package's tests, so the two runs never overlap. At the
-split: Core 1928 tests (LyraCoreTests 1459, LyraDSPCoreTests 469), Mac 182 (1 skipped), 2110 in all.
+split: Core 1928 tests (LyraCoreTests 1459, LyraDSPCoreTests 469), Mac 182 (1 skipped), 2110 in all. The review round
+then added `WAVAudioFileDecoderTests` and a throwing-writer test in Core (+12) and `MacAudioImplementationTests` in the
+Mac package (+11: `DualDeckAudioEngine()`'s wiring, the AVAudioFile writer, the AVFoundation stream, refusals, tags):
+Core 1940 (1459 + 481), Mac 193 (1 skipped).

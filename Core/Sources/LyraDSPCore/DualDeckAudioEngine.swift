@@ -52,8 +52,8 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let cueRing = SPSCRingBuffer(capacityFrames: Int(sampleRate * 2))
     private let castRing = SPSCRingBuffer(capacityFrames: 48000 * 2)
 
-    private let masterOutput: any AudioOutputHost
-    private let cueOutput: any AudioOutputHost
+    let masterOutput: any AudioOutputHost
+    let cueOutput: any AudioOutputHost
     private var masterSourceInstalled = false
     private var cueSourceInstalled = false
 
@@ -133,15 +133,15 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     /// - Parameters:
     ///   - master: the Master Bus output.
     ///   - cue: the headphone Cue Bus output (started only when a distinct cue device is chosen).
-    ///   - decoder: reads local files (decks, sound pads). The default reads WAV only.
-    ///   - recordingWriter: creates the mix recording file. The default makes recording unavailable.
+    ///   - decoder: reads local files (decks, sound pads): the app's platform decoder.
+    ///   - recordingWriter: creates the mix recording file (`UnavailableRecordingFileWriter` when an app has none).
     ///   - makeTapSource: builds the capture of other apps' audio into the two tap rings (deck A's, deck B's).
     ///
     /// The Mac package adds `init()`, which wires two AVAudioEngine outputs, the AVFoundation decoder, the
     /// AVAudioFile writer and the CoreAudio process taps.
     public init(master: any AudioOutputHost, cue: any AudioOutputHost,
-                decoder: any AudioFileDecoding = WAVAudioFileDecoder(),
-                recordingWriter: any RecordingFileWriter = UnavailableRecordingFileWriter(),
+                decoder: any AudioFileDecoding,
+                recordingWriter: any RecordingFileWriter,
                 tapSource makeTapSource: ((_ ringA: SPSCRingBuffer, _ ringB: SPSCRingBuffer) -> any DeckTapSource)? = nil) {
         masterOutput = master
         cueOutput = cue
@@ -531,6 +531,9 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
     /// The failure (e.g. disk full) that stopped a recording on its own; consumed once.
     public func takeRecordingFailure() -> MixRecorder.Failure? { recorder.takeFailure() }
+
+    /// The writer recordings go through (internal: the Mac tests check which writer an engine got).
+    var recordingWriter: any RecordingFileWriter { recorder.fileWriter }
 
     public func setCastStreaming(active: Bool, muteLocalSpeakers: Bool) {
         let wasActive = castStreamingActive.exchange(active, ordering: .acquiringAndReleasing)

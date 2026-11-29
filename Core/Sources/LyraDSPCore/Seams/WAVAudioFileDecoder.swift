@@ -150,10 +150,10 @@ final class WAVFileStream: AudioFileStream {
                 if tag == 0xFFFE, chunk.count >= 26 { tag = chunk.u16(24) }   // extensible: the sub-format's first two bytes
                 format = (tag, Int(chunk.u16(2)), Double(chunk.u32(4)), Int(chunk.u16(12)), chunk.u16(14))
             case "data":
-                // A streamed header can leave the size at 0 or 0xFFFFFFFF: then the data runs to the end of the file.
+                // A streamed header leaves the size at 0xFFFFFFFF, and a cut-off file declares more than it holds: then
+                // the data runs to the end of the file. A size of 0 is an empty data chunk.
                 let available = fileSize - body
-                let declared = (size == 0 || size == 0xFFFF_FFFF) ? available : min(size, available)
-                data = (body, declared)
+                data = (body, size == 0xFFFF_FFFF ? available : min(size, available))
             case "LIST":
                 if size >= 4, size < 1 << 20, let chunk = try handle.read(upToCount: Int(size)), chunk.ascii(0, 4) == "INFO" {
                     fields = Self.parseInfo(chunk)
@@ -161,7 +161,7 @@ final class WAVFileStream: AudioFileStream {
             default:
                 break
             }
-            if id == "data", format != nil, size == 0 || size == 0xFFFF_FFFF { break }
+            if id == "data", size == 0xFFFF_FFFF { break }   // nothing can follow data that runs to the end
             offset = body + size + (size & 1)
         }
 
@@ -276,57 +276,88 @@ private extension Data {
 
 // MARK: - Resampling
 
-/// Band-limited resampling with a Blackman-windowed sinc (16 taps, interpolated between 256 phases). When the rate
-/// goes down, the cut-off follows the new Nyquist frequency so nothing aliases.
+/// Band-limited resampling with a Kaiser-windowed sinc, interpolated between 512 phases. The cut-off sits at 90 % of
+/// the lower of the two Nyquist frequencies, so nothing aliases when the rate goes down and no image survives when it
+/// goes up; the kernel spans `zeroCrossings` lobes of that sinc on each side (it grows when the rate goes down).
+/// Passband (to about 80 % of the lower Nyquist) is flat within 0.1 dB; the stopband is about 80 dB down.
 struct SincResampler {
-    static let halfTaps = 8
-    static let phases = 256
+    static let zeroCrossings = 32
+    static let phases = 512
+    static let kaiserBeta = 8.0
+    static let cutoffShare = 0.9
 
     let ratio: Double
+    /// Source samples on each side of the output position that the kernel reaches.
+    private let halfTaps: Int
     private let table: [Float]   // (phases + 1) rows of 2 * halfTaps coefficients
 
     init(ratio: Double) {
         self.ratio = ratio
-        let cutoff = min(1, ratio) * 0.97
-        let taps = 2 * Self.halfTaps
+        let cutoff = min(1, ratio) * Self.cutoffShare          // relative to the source Nyquist
+        let reach = Double(Self.zeroCrossings) / cutoff         // in source samples
+        let halfTaps = Int(reach.rounded(.up))
+        self.halfTaps = halfTaps
+        let taps = 2 * halfTaps
         var table = [Float](repeating: 0, count: (Self.phases + 1) * taps)
+        let i0Beta = Self.besselI0(Self.kaiserBeta)
+        var row = [Double](repeating: 0, count: taps)
         for phase in 0...Self.phases {
             let frac = Double(phase) / Double(Self.phases)
             var sum = 0.0
-            var row = [Double](repeating: 0, count: taps)
             for k in 0..<taps {
                 // Tap k weighs source sample i0 + k - halfTaps + 1, at distance t from the output position.
-                let t = Double(k - Self.halfTaps + 1) - frac
+                let t = Double(k - halfTaps + 1) - frac
                 let x = Double.pi * cutoff * t
-                let sinc = abs(x) < 1e-9 ? 1.0 : sin(x) / x
-                let n = (t + Double(Self.halfTaps)) / Double(2 * Self.halfTaps)   // 0...1 across the window
-                let window = n <= 0 || n >= 1 ? 0 : 0.42 - 0.5 * cos(2 * Double.pi * n) + 0.08 * cos(4 * Double.pi * n)
+                let sinc = abs(x) < 1e-12 ? 1.0 : sin(x) / x
+                let r = t / reach
+                let window = abs(r) >= 1 ? 0 : Self.besselI0(Self.kaiserBeta * (1 - r * r).squareRoot()) / i0Beta
                 row[k] = sinc * window
                 sum += row[k]
             }
+            // Unity gain at DC for every phase.
             for k in 0..<taps { table[phase * taps + k] = Float(sum != 0 ? row[k] / sum : 0) }
         }
         self.table = table
     }
 
+    /// The zeroth-order modified Bessel function of the first kind (for the Kaiser window).
+    static func besselI0(_ x: Double) -> Double {
+        var sum = 1.0, term = 1.0
+        let half = x / 2
+        for k in 1..<50 {
+            term *= (half / Double(k)) * (half / Double(k))
+            sum += term
+            if term < sum * 1e-17 { break }
+        }
+        return sum
+    }
+
     /// Writes `frames` output samples, `stride` floats apart, from `source`.
     func resample(_ source: UnsafeBufferPointer<Float>, into out: UnsafeMutablePointer<Float>, stride: Int, frames: Int) {
-        let taps = 2 * Self.halfTaps
+        let halfTaps = self.halfTaps
+        let taps = 2 * halfTaps
         let count = source.count
+        guard let src = source.baseAddress else {
+            for j in 0..<frames { out[j * stride] = 0 }
+            return
+        }
         table.withUnsafeBufferPointer { table in
+            let coefficients = table.baseAddress!
             for j in 0..<frames {
                 let position = Double(j) / ratio
                 let i0 = Int(position.rounded(.down))
                 let phaseIndex = (position - Double(i0)) * Double(Self.phases)
                 let p = min(Self.phases - 1, Int(phaseIndex))
                 let blend = Float(phaseIndex - Double(p))
-                let rowA = p * taps, rowB = (p + 1) * taps
+                let rowA = coefficients + p * taps, rowB = coefficients + (p + 1) * taps
+                let first = i0 - halfTaps + 1
+                let kStart = max(0, -first), kEnd = min(taps, count - first)
                 var acc: Float = 0
-                for k in 0..<taps {
-                    let i = i0 + k - Self.halfTaps + 1
-                    guard i >= 0, i < count else { continue }
-                    let h = table[rowA + k] + (table[rowB + k] - table[rowA + k]) * blend
-                    acc += source[i] * h
+                if kStart < kEnd {
+                    for k in kStart..<kEnd {
+                        let h = rowA[k] + (rowB[k] - rowA[k]) * blend
+                        acc += src[first + k] * h
+                    }
                 }
                 out[j * stride] = acc
             }

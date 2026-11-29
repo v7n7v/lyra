@@ -43,10 +43,17 @@ final class AVAudioRecordingFile: RecordingFile {
         self.file = file
     }
 
+    /// Throws when the file is closed or no buffer can be made, so `MixRecorder` stops the recording (and counts no
+    /// frames) instead of dropping audio while it shows REC.
     func write(interleaved samples: UnsafePointer<Float>, frameCount: Int) throws {
-        guard let file, frameCount > 0,
-              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frameCount)),
-              let destination = buffer.floatChannelData?[0] else { return }
+        guard let file else {
+            throw Self.error("the recording file is already closed")
+        }
+        guard frameCount > 0 else { return }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frameCount)),
+              let destination = buffer.floatChannelData?[0] else {
+            throw Self.error("cannot allocate a \(frameCount)-frame write buffer")
+        }
         buffer.frameLength = AVAudioFrameCount(frameCount)
         destination.update(from: samples, count: frameCount * 2)
         try file.write(from: buffer)
@@ -55,5 +62,11 @@ final class AVAudioRecordingFile: RecordingFile {
     /// Releasing the `AVAudioFile` closes it and finalises the header.
     func close() {
         file = nil
+    }
+
+    private static func error(_ text: String) -> NSError {
+        NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioFormatUnsupportedDataFormatError), userInfo: [
+            NSLocalizedDescriptionKey: "MixRecorder: \(text)"
+        ])
     }
 }
