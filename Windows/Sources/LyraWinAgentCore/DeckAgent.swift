@@ -93,6 +93,15 @@ public final class DeckAgent: @unchecked Sendable {
 
     // MARK: Lifetime
 
+    // MARK: Deck audio
+
+    /// The Lyra process that owns the cross-process ring's name (nil: no in-page capture).
+    let appPID: Int32?
+    let masterDeviceID: String?
+    let cueDeviceID: String?
+    var deckAudio: OpaquePointer?
+    let directRoute = DirectAudioRoute()
+
     var parentWatcher: ParentWatcher?
     var hasConnectedToStudio = false
     var disconnectedSince: Date?
@@ -108,8 +117,11 @@ public final class DeckAgent: @unchecked Sendable {
         "--disable-features=CalculateNativeWinOcclusion"
     ].joined(separator: " ")
 
-    public init(deck: DeckID, userDataFolder: String) {
+    public init(deck: DeckID, userDataFolder: String, appPID: Int32? = nil, masterDeviceID: String? = nil, cueDeviceID: String? = nil) {
         self.deck = deck
+        self.appPID = appPID
+        self.masterDeviceID = masterDeviceID
+        self.cueDeviceID = cueDeviceID
         lyra_power_begin("Lyra live audio deck \(deck.rawValue)")
 
         host.onReady = { [weak self] hresult in self?.webViewReady(hresult) }
@@ -124,8 +136,13 @@ public final class DeckAgent: @unchecked Sendable {
         host.start(userDataFolder: userDataFolder, browserArguments: Self.browserArguments)
         host.setTitle(Self.windowTitle(deck: deck, service: .youtubeMusic))
         // Records every audio/video element the page creates or plays (Spotify's is never in the DOM).
-        host.setDocumentScripts([ServiceAdapterJS.mediaTracker])
-        navigate(StreamingService.youtubeMusic.homeURL.absoluteString, token: 0)
+        host.setDocumentScripts([ServiceAdapterJS.mediaTracker] + startDeckAudio())
+        if let folder = AgentTestPage.folder, let page = AgentTestPage.url {
+            host.setVirtualHost(AgentTestPage.host, folder: folder)
+            navigate(page, token: 0)
+        } else {
+            navigate(StreamingService.youtubeMusic.homeURL.absoluteString, token: 0)
+        }
 
         startPlaybackTimer()
         connectToStudio()
@@ -204,6 +221,7 @@ public final class DeckAgent: @unchecked Sendable {
     /// The navigation policy (see `NavigationPolicy`): called for every main-frame navigation of the page and of
     /// its pop-ups, redirects included.
     func allowsNavigation(_ url: String, isPopup: Bool) -> Bool {
+        if !isPopup && AgentTestPage.allows(url) { return true }
         let allowed = NavigationPolicy.allowsNavigation(
             url,
             service: currentService,
@@ -369,6 +387,7 @@ public final class DeckAgent: @unchecked Sendable {
         MainLoop.cancel(processTimer)
         MainLoop.cancel(playbackTimer)
         ipcClient?.disconnect()
+        stopDeckAudio()
         lyra_power_end()
         host.destroy()
         exit(code)

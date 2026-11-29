@@ -1,10 +1,16 @@
 import Foundation
 import LyraCore
+import LyraDSP
 
 // Live check of the Windows streaming helper (LyraAgentA.exe, WebView2): hosts deck A's IPC server like the
 // app does, spawns the helper, loads a public YouTube Music track and prints what the helper reports.
 //
-//   LyraWinStreamProbe [videoID] [--seconds N] [--hidden-seconds N]
+//   LyraWinStreamProbe [videoID] [--seconds N] [--hidden-seconds N] [--tap]
+//
+// `--tap` also attaches a DualDeckAudioEngine deck A to the helper (the app's path: in-page capture through the
+// shared-memory ring, process loopback as the fallback), starts the engine's real output, and prints once a
+// second: which source feeds the tap, the tap's level, deck A's live loudness, and what an independent WASAPI
+// loopback of the default endpoint hears (the audible result: the stream should be heard once, via the engine).
 //
 // It never signs in and enters no credentials. The helper runs with a scratch WebView2 profile.
 
@@ -18,6 +24,8 @@ func takeOption(_ name: String) -> String? {
     return value
 }
 let playSeconds = Double(takeOption("--seconds") ?? "") ?? 15
+let tapMode = arguments.contains("--tap")
+arguments.removeAll { $0 == "--tap" }
 let showWindow = arguments.contains("--show")   // debugging: bring the helper's window up (also proves show/hide)
 arguments.removeAll { $0 == "--show" }
 let startTimeout = Double(takeOption("--start-timeout") ?? "") ?? 45
@@ -149,6 +157,74 @@ func record(_ ok: Bool, _ text: String) {
     results.append("\(ok ? "PASS" : "FAIL")  \(text)")
 }
 
+
+// MARK: --tap
+
+final class RingMeter: @unchecked Sendable {
+    let ring = SPSCRingBuffer(capacityFrames: 96_000)
+    private var buffer = [Float](repeating: 0, count: 4096 * 2)
+    /// Drains the ring; returns the RMS (both channels) of what was in it.
+    func drainRMS() -> Double {
+        var sum = 0.0, count = 0
+        while true {
+            let n = ring.readInterleaved(into: &buffer, frameCount: 4096)
+            if n == 0 { break }
+            for i in 0..<n * 2 { sum += Double(buffer[i]) * Double(buffer[i]) }
+            count += n * 2
+        }
+        return count > 0 ? (sum / Double(count)).squareRoot() : 0
+    }
+}
+
+func runTapCheck(helperPID: Int32) async {
+    print("[\(log.stamp())] --tap: attaching DualDeckAudioEngine deck A to helper pid \(helperPID)")
+    let engine = DualDeckAudioEngine()
+    engine.setDeckMode(.a, isLocal: false)
+    let attached = engine.attachProcessTap(deck: .a, rootPID: helperPID)
+    record(attached, "engine.attachProcessTap(deck: .a, rootPID: helper) accepted")
+    guard attached else { return }
+    do { try engine.start() } catch { record(false, "engine output started: \(error)"); return }
+    // Diagnostics tap on the same helper (its own ring): the active source and the tap's level.
+    let meter = RingMeter()
+    let diagnostic = ProcessTapCapture(deck: .a, ringBuffer: meter.ring)
+    let tree = ProcessTree.descendantPIDs(of: helperPID)
+    do { try diagnostic.startTapping(processObjectIDs: tree.map { AudioObjectID($0) }, pids: tree) } catch {
+        print("[\(log.stamp())] diagnostic tap failed: \(error)")
+    }
+    let speakers = EndpointLoopbackProbe()
+    var sources: [String: Int] = [:]
+    var tapRMS: [Double] = []
+    var deckPeaks: [Double] = []
+    var speakerRMS: [Double] = []
+    speakers?.reset()
+    for second in 1...10 {
+        await sleep(1)
+        let source = diagnostic.activeSource
+        sources[source.rawValue, default: 0] += 1
+        let rms = meter.drainRMS()
+        tapRMS.append(rms)
+        let loudness = engine.liveLoudness(for: .a)
+        let peak = loudness?.peakDBFS ?? -200
+        deckPeaks.append(peak)
+        let heard = speakers?.level
+        speakerRMS.append(heard?.rms ?? 0)
+        speakers?.reset()
+        let status = diagnostic.deckAudioStatus
+        print("[\(log.stamp())] tap #\(second): source=\(source.rawValue) tapRMS=\(String(format: "%.4f", rms)) deckA peak=\(String(format: "%.1f", peak)) dBFS "
+            + "speakers rms=\(String(format: "%.4f", heard?.rms ?? 0)) in-page(mode=\(status?.mode ?? 99) sources=\(status?.tapSources ?? 0) rate=\(status?.sourceRate ?? 0) overruns=\(status?.overruns ?? 0)) switches=\(diagnostic.sourceSwitches)")
+    }
+    let stats = engine.tapStreamStats(for: .a)
+    print("[\(log.stamp())] deck A tap stream: \(stats)")
+    diagnostic.stop()
+    speakers?.stop()
+    engine.stop()
+    engine.detachProcessTap(deck: .a)
+    let activeSource = sources.max { $0.value < $1.value }?.key ?? "none"
+    record(activeSource == "inPage", "active source over 10 s: \(sources) (expected in-page capture)")
+    record(tapRMS.contains { $0 > 0.001 }, "audio reached the tap (max RMS \(String(format: "%.4f", tapRMS.max() ?? 0)); an ad's audio counts)")
+    record(deckPeaks.contains { $0 > -60 }, "deck A level through the engine (max peak \(String(format: "%.1f", deckPeaks.max() ?? -200)) dBFS)")
+}
+
 // MARK: Scenario
 
 let gotReady = await waitFor("ready", timeout: 40) { log.ready }
@@ -167,6 +243,10 @@ if gotReady {
     record(started, "playback started: media position advancing, isPlaying=\(log.current().isPlaying)\(adNote)")
 
     if started {
+        // First, while the pre-roll ad / the track is certainly playing (the ad is short).
+        if tapMode {
+            await runTapCheck(helperPID: agent.processIdentifier)
+        }
         let first = log.current()
         await sleep(playSeconds)
         let later = log.current()

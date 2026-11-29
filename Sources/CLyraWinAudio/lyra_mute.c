@@ -236,3 +236,53 @@ int32_t lyra_endpoint_set_mute(int32_t mute) {
     ly_com_leave(com);
     return prev;
 }
+
+// Process ids that own an audio session (not expired) on any active render endpoint, distinct, up to `capacity`.
+// Used to find where a streaming helper's audio really renders (a WebView2 helper's audio service process).
+int32_t lyra_audio_session_pids(uint32_t *out, int32_t capacity) {
+    int32_t n = 0;
+    if (!out || capacity <= 0) return 0;
+    int com = ly_com_enter();
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDeviceCollection *devices = NULL;
+    UINT ndev = 0;
+    if (FAILED(CoCreateInstance(&LY_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &LY_IID_IMMDeviceEnumerator,
+                                (void **)&enumerator))) { ly_com_leave(com); return 0; }
+    if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE, &devices)))
+        IMMDeviceCollection_GetCount(devices, &ndev);
+    for (UINT d = 0; d < ndev; d++) {
+        IMMDevice *device = NULL;
+        IAudioSessionManager2 *manager = NULL;
+        IAudioSessionEnumerator *sessions = NULL;
+        int nsessions = 0;
+        if (FAILED(IMMDeviceCollection_Item(devices, d, &device))) continue;
+        if (SUCCEEDED(IMMDevice_Activate(device, &LY_IID_IAudioSessionManager2, CLSCTX_ALL, NULL, (void **)&manager)) &&
+            SUCCEEDED(IAudioSessionManager2_GetSessionEnumerator(manager, &sessions)) &&
+            SUCCEEDED(IAudioSessionEnumerator_GetCount(sessions, &nsessions))) {
+            for (int s = 0; s < nsessions; s++) {
+                IAudioSessionControl *control = NULL;
+                IAudioSessionControl2 *control2 = NULL;
+                if (FAILED(IAudioSessionEnumerator_GetSession(sessions, s, &control))) continue;
+                if (SUCCEEDED(IAudioSessionControl_QueryInterface(control, &LY_IID_IAudioSessionControl2, (void **)&control2))) {
+                    DWORD spid = 0;
+                    AudioSessionState state = AudioSessionStateInactive;
+                    IAudioSessionControl_GetState(control, &state);
+                    if (state != AudioSessionStateExpired && SUCCEEDED(IAudioSessionControl2_GetProcessId(control2, &spid)) && spid != 0) {
+                        int seen = 0;
+                        for (int32_t i = 0; i < n; i++) if (out[i] == spid) seen = 1;
+                        if (!seen && n < capacity) out[n++] = spid;
+                    }
+                    IAudioSessionControl2_Release(control2);
+                }
+                IAudioSessionControl_Release(control);
+            }
+        }
+        if (sessions) IAudioSessionEnumerator_Release(sessions);
+        if (manager) IAudioSessionManager2_Release(manager);
+        IMMDevice_Release(device);
+    }
+    if (devices) IMMDeviceCollection_Release(devices);
+    IMMDeviceEnumerator_Release(enumerator);
+    ly_com_leave(com);
+    return n;
+}

@@ -28,6 +28,14 @@ public final class ProcessTapCapture: @unchecked Sendable {
     public let deck: DeckID
     public let ringBuffer: SPSCRingBuffer
 
+    /// Which source currently feeds the ring (diagnostics).
+    public enum Source: String, Sendable {
+        case none, inPage, loopback
+    }
+
+    /// How long a playing deck's in-page stream may be quiet before the capture falls back to loopback.
+    public static let staleMilliseconds: UInt32 = 500
+
     /// Capture health of the running (or most recently stopped) tap.
     public struct CaptureStats: Sendable, Equatable {
         public var frames: UInt64 = 0
@@ -42,7 +50,11 @@ public final class ProcessTapCapture: @unchecked Sendable {
         let ring: SPSCRingBuffer
         private let lock = NSLock()
         private var deadFlag = false
-        init(ring: SPSCRingBuffer) { self.ring = ring }
+        /// Set (word store, no lock) once any non-zero sample has arrived: tells a silent root from a quiet one.
+        let signal = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+        init(ring: SPSCRingBuffer) { self.ring = ring; signal.initialize(to: 0) }
+        deinit { signal.deallocate() }
+        var sawSignal: Bool { signal.pointee != 0 }
         var dead: Bool {
             get { lock.lock(); defer { lock.unlock() }; return deadFlag }
             set { lock.lock(); deadFlag = newValue; lock.unlock() }
@@ -58,11 +70,54 @@ public final class ProcessTapCapture: @unchecked Sendable {
     private var rootPID: Int32 = 0
     private var finalStats = CaptureStats()
 
+    // In-page source
+    private var reader: OpaquePointer?
+    private var readerRef: Unmanaged<Sink>?
+    private var supervisor: Thread?
+    private var supervisorStop: DispatchSemaphore?
+    private var supervisorDone: DispatchSemaphore?
+    private var source: Source = .none
+    private var switchCount = 0
+    private var lastSwitch = Date.distantPast
+    private var lastLoopbackAttempt = Date.distantPast
+    /// The root the running loopback is rooted at (rootPID is the root the caller's set reduces to).
+    private var loopbackRoot: Int32 = 0
+    private var loopbackStarted = Date.distantPast
+    /// Set once a loopback at the set's own root delivered nothing but zeros while a descendant owned an audio
+    /// session: from then on the capture is rooted at the descendant that owns the session.
+    private var preferOwnerRoot = false
+    private var lastOwnerCheck = Date.distantPast
+
     public var isRunning: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard running, let sink else { return false }
+        guard running else { return false }
+        if source == .inPage { return true }
+        guard let sink else { return false }
         return !sink.dead
+    }
+
+    /// Windows only (diagnostics): which source feeds the ring right now.
+    public var activeSource: Source {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return running ? source : .none
+    }
+
+    /// Windows only (diagnostics): how many times the source changed since `startTapping`.
+    public var sourceSwitches: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return switchCount
+    }
+
+    /// Windows only (diagnostics): the in-page stream's health (nil while stopped).
+    public var deckAudioStatus: DeckAudioStreamStatus? {
+        stateLock.lock()
+        let reader = self.reader
+        stateLock.unlock()
+        guard let reader else { return nil }
+        return DeckAudioStreamStatus(reader: reader)
     }
 
     public var tappedPIDs: [Int32] {
@@ -98,8 +153,11 @@ public final class ProcessTapCapture: @unchecked Sendable {
 
     /// Starts (or restarts) capturing the audio of the given processes (PIDs on Windows).
     ///
+    /// The in-page stream is used when the helper already publishes a fresh one; otherwise process loopback
+    /// starts, and the supervisor switches to the stream as soon as it is live.
+    ///
     /// - Throws: an `NSError` (domain `LyraProcessTap`) when there is nothing to tap, no PID is alive, or the
-    ///   loopback activation fails (code = the HRESULT).
+    ///   loopback activation fails (code = the HRESULT) while no in-page stream is live either.
     public func startTapping(processObjectIDs: [AudioObjectID], pids newPIDs: [Int32]) throws {
         guard !processObjectIDs.isEmpty else {
             throw Self.error(code: Int(Int32(bitPattern: 0x7771_7273)), "ProcessTapCapture: no process objects to tap")
@@ -111,12 +169,128 @@ public final class ProcessTapCapture: @unchecked Sendable {
             throw Self.error(code: Int(Int32(bitPattern: 0x6F62_6A3F)), "ProcessTapCapture: none of the processes is running")
         }
 
+        // The in-page source: a reader on the helper's named ring (it may not exist yet; the reader keeps looking).
+        let readerSink = Sink(ring: ringBuffer)
+        let readerRef = Unmanaged.passRetained(readerSink)
+        var name = [CChar](repeating: 0, count: 128)
+        lyra_deckaudio_mapping_name(deck == .b ? 66 : 65, UInt32(ProcessInfo.processInfo.processIdentifier), &name, Int32(name.count))
+        let newReader = lyra_deckaudio_reader_start(name, { context, samples, frames in
+            guard let context, let samples else { return }
+            let sink = Unmanaged<Sink>.fromOpaque(context).takeUnretainedValue()
+            _ = sink.ring.writeInterleaved(samples, frameCount: Int(frames))
+        }, readerRef.toOpaque())
+        if newReader == nil { readerRef.release() }
+
+        stateLock.lock()
+        reader = newReader
+        self.readerRef = newReader == nil ? nil : readerRef
+        pids = newPIDs
+        rootPID = root
+        finalStats = CaptureStats()
+        source = .none
+        switchCount = 0
+        lastSwitch = Date()
+        running = true
+        stateLock.unlock()
+
+        // Give an existing stream a moment to be found (the reader attaches within a few milliseconds).
+        if let newReader {
+            let deadline = Date().addingTimeInterval(0.15)
+            while Date() < deadline {
+                var status = lyra_deckaudio_status()
+                lyra_deckaudio_reader_status(newReader, &status)
+                if status.attached != 0 { break }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+            var status = lyra_deckaudio_status()
+            lyra_deckaudio_reader_status(newReader, &status)
+            if Self.shouldAdopt(status) {
+                useInPage()
+            }
+        }
+
+        if activeSource != .inPage {
+            do {
+                try startLoopback(root: root)
+            } catch {
+                if newReader == nil { stop(); throw error }
+                // No loopback (older Windows, activation failure): the in-page source may still come up.
+                if activeSource != .inPage {
+                    stop()
+                    throw error
+                }
+            }
+        }
+        if newReader != nil { startSupervisor() }
+    }
+
+    /// Stops the capture (joins the capture, reader and supervisor threads) and clears the ring buffer. Safe to
+    /// call when stopped.
+    public func stop() {
+        stateLock.lock()
+        let stopSignal = supervisorStop
+        let doneSignal = supervisorDone
+        let oldSupervisor = supervisor
+        supervisorStop = nil
+        supervisorDone = nil
+        supervisor = nil
+        stateLock.unlock()
+        stopSignal?.signal()
+        // The supervisor no longer touches the sources once it has signalled. When the last reference to the tap
+        // is dropped on the supervisor thread itself (its loop holds `self` while it supervises), `deinit` runs
+        // there and must not wait for itself.
+        if oldSupervisor !== Thread.current { doneSignal?.wait() }
+
+        stateLock.lock()
+        let oldLoopback = loopback
+        let oldRef = sinkRef
+        let oldReader = reader
+        let oldReaderRef = readerRef
+        if let oldLoopback { finalStats = Self.readStats(oldLoopback) }
+        loopback = nil
+        sink = nil
+        sinkRef = nil
+        reader = nil
+        readerRef = nil
+        pids = []
+        rootPID = 0
+        running = false
+        source = .none
+        stateLock.unlock()
+
+        if let oldReader { lyra_deckaudio_reader_stop(oldReader) } // joins: no callback runs after this
+        oldReaderRef?.release()
+        if let oldLoopback { lyra_loopback_stop(oldLoopback) } // joins: no callback runs after this
+        oldRef?.release()
+        ringBuffer.clear()
+    }
+
+    // MARK: - Source switching
+
+    /// Adopt the in-page stream: attached, in-page mode, and advancing steadily.
+    static func shouldAdopt(_ status: lyra_deckaudio_status) -> Bool {
+        status.attached != 0 && status.mode == 1 && status.ms_since_advance < 250 && status.advance_streak_ms >= 100
+    }
+
+    /// Drop the in-page stream: it went away, the page says it is not tapping any more, or it has been quiet
+    /// for `staleMilliseconds` while the helper reports playing.
+    static func isStale(_ status: lyra_deckaudio_status) -> Bool {
+        if status.attached == 0 || status.mode != 1 { return true }
+        let playing = status.flags & 1 != 0
+        return playing && status.ms_since_advance > staleMilliseconds
+    }
+
+    private func startLoopback(root: Int32) throws {
         let sink = Sink(ring: ringBuffer)
         let ref = Unmanaged.passRetained(sink)
         var hr: Int32 = 0
         let created = lyra_loopback_start(UInt32(root), 1, { context, samples, frames in
             guard let context, let samples else { return }
             let sink = Unmanaged<Sink>.fromOpaque(context).takeUnretainedValue()
+            if sink.signal.pointee == 0 {
+                for i in 0..<Int(frames) * 2 where samples[i] != 0 { sink.signal.pointee = 1; break }
+            }
             _ = sink.ring.writeInterleaved(samples, frameCount: Int(frames))
         }, { context, _ in
             guard let context else { return }
@@ -127,35 +301,150 @@ public final class ProcessTapCapture: @unchecked Sendable {
             ref.release()
             throw Self.error(code: Int(hr), String(format: "ProcessTapCapture: process loopback for PID %d failed (HRESULT 0x%08X)", root, UInt32(bitPattern: hr)))
         }
-
         stateLock.lock()
         loopback = created
         self.sink = sink
         sinkRef = ref
-        pids = newPIDs
-        rootPID = root
-        finalStats = CaptureStats()
-        running = true
+        loopbackRoot = root
+        loopbackStarted = Date()
+        if source != .loopback { switchCount += (source == .none ? 0 : 1) }
+        source = .loopback
+        lastSwitch = Date()
         stateLock.unlock()
     }
 
-    /// Stops the capture (joins the capture thread) and clears the ring buffer. Safe to call when stopped.
-    public func stop() {
+    /// Stops the loopback (joins its thread) and keeps its counters.
+    private func stopLoopback() {
         stateLock.lock()
-        let oldLoopback = loopback
+        let old = loopback
         let oldRef = sinkRef
-        if let oldLoopback { finalStats = Self.readStats(oldLoopback) }
+        if let old { finalStats = Self.readStats(old) }
         loopback = nil
         sink = nil
         sinkRef = nil
-        pids = []
-        rootPID = 0
-        running = false
+        stateLock.unlock()
+        if let old { lyra_loopback_stop(old) }
+        oldRef?.release()
+    }
+
+    private func useInPage() {
+        stateLock.lock()
+        guard let reader else { stateLock.unlock(); return }
+        if source != .inPage { switchCount += 1 }
+        source = .inPage
+        lastSwitch = Date()
+        stateLock.unlock()
+        // Loopback first (its thread is joined), then the reader: the two never write the ring together.
+        stopLoopback()
+        lyra_deckaudio_reader_set_enabled(reader, 1)
+    }
+
+    private func useLoopback(root: Int32) {
+        stateLock.lock()
+        let reader = self.reader
+        stateLock.unlock()
+        if let reader { lyra_deckaudio_reader_set_enabled(reader, 0) }
+        do { try startLoopback(root: root) } catch {
+            stateLock.lock()
+            if source == .inPage { switchCount += 1 }
+            source = .none
+            stateLock.unlock()
+        }
+    }
+
+    /// Where the helper's audio really renders: the descendant that owns an audio session. A loopback rooted at a
+    /// WebView2 helper itself captured silence (measured) while one rooted at the browser / audio descendant
+    /// works, so when the capture at the set's own root stays all-zero although a descendant has a session, the
+    /// capture moves to that descendant (and stays on session owners from then on). Returns true when it moved.
+    private func retargetLoopbackIfNeeded() -> Bool {
+        stateLock.lock()
+        let tapped = pids
+        let currentRoot = loopbackRoot
+        let defaultRoot = rootPID
+        let silent = !(sink?.sawSignal ?? true)
+        let age = Date().timeIntervalSince(loopbackStarted)
+        let prefer = preferOwnerRoot
+        let lastCheck = lastOwnerCheck
+        stateLock.unlock()
+        guard prefer || (silent && age > 1.5) else { return false }
+        guard Date().timeIntervalSince(lastCheck) > 0.5 else { return false }
+        stateLock.lock()
+        lastOwnerCheck = Date()
         stateLock.unlock()
 
-        if let oldLoopback { lyra_loopback_stop(oldLoopback) } // joins: no callback runs after this
-        oldRef?.release()
-        ringBuffer.clear()
+        var owners = [UInt32](repeating: 0, count: 64)
+        let count = Int(lyra_audio_session_pids(&owners, Int32(owners.count)))
+        let ownerSet = Set(owners.prefix(count).map { Int32(bitPattern: $0) })
+        let candidates = Self.roots(of: tapped.filter { ownerSet.contains($0) })
+        guard let owner = candidates.first else {
+            // No session owner in the set (yet): back on the set's own root once the preference has lapsed.
+            return false
+        }
+        if !prefer {
+            // Only a descendant counts: owner == the root means the root's own capture is simply quiet.
+            guard owner != defaultRoot else { return false }
+            stateLock.lock()
+            preferOwnerRoot = true
+            stateLock.unlock()
+        }
+        guard owner != currentRoot else { return false }
+        stopLoopback()
+        do { try startLoopback(root: owner) } catch { return false }
+        stateLock.lock()
+        rootPID = defaultRoot
+        stateLock.unlock()
+        return true
+    }
+
+    private func startSupervisor() {
+        let stop = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread { [weak self] in
+            while stop.wait(timeout: .now() + .milliseconds(40)) == .timedOut {
+                guard let self else { break }
+                self.supervise()
+            }
+            done.signal()
+        }
+        thread.name = "LyraDeckTapSupervisor"
+        stateLock.lock()
+        supervisorStop = stop
+        supervisorDone = done
+        supervisor = thread
+        stateLock.unlock()
+        thread.start()
+    }
+
+    private func supervise() {
+        stateLock.lock()
+        let reader = self.reader
+        let current = source
+        let root = rootPID
+        let loopbackDead = sink?.dead ?? (current == .loopback)
+        let lastTry = lastLoopbackAttempt
+        stateLock.unlock()
+        guard let reader, root != 0 else { return }
+        var status = lyra_deckaudio_status()
+        lyra_deckaudio_reader_status(reader, &status)
+
+        switch current {
+        case .inPage:
+            if Self.isStale(status) { useLoopback(root: root) }
+        case .loopback, .none:
+            if Self.shouldAdopt(status) {
+                useInPage()
+            } else if current == .loopback, !loopbackDead, retargetLoopbackIfNeeded() {
+                return
+            } else if current == .none || loopbackDead {
+                // The loopback failed or died: try again (about once a second) while the tree lives.
+                guard Date().timeIntervalSince(lastTry) > 1 else { return }
+                stateLock.lock()
+                lastLoopbackAttempt = Date()
+                stateLock.unlock()
+                if loopbackDead { stopLoopback() }
+                if ProcessTree.isProcessAlive(root) { useLoopback(root: root) }
+            }
+        }
     }
 
     // MARK: - Root selection

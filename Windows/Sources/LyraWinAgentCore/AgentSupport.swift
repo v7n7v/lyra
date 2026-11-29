@@ -6,6 +6,10 @@ public struct AgentArguments: Equatable, Sendable {
     public var deck: DeckID
     /// The launching Lyra process when the app passed it; otherwise the helper finds its parent itself.
     public var parentPID: Int32?
+    /// Lyra's master / cue output endpoint ids (`--master-device`, `--cue-device`): never muted by the direct-audio
+    /// routing. Without `--master-device` the default render endpoint counts as the master.
+    public var masterDeviceID: String? = nil
+    public var cueDeviceID: String? = nil
 
     /// Same rule as the Mac helper: anything but `B` after `--deck` is deck A. `defaultDeck` is used when
     /// `--deck` is absent (the `LyraAgentB` image defaults to deck B).
@@ -19,7 +23,11 @@ public struct AgentArguments: Equatable, Sendable {
            let pid = Int32(arguments[index + 1]), pid > 0 {
             parent = pid
         }
-        return AgentArguments(deck: deck, parentPID: parent)
+        func value(_ name: String) -> String? {
+            guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count, !arguments[index + 1].isEmpty else { return nil }
+            return arguments[index + 1]
+        }
+        return AgentArguments(deck: deck, parentPID: parent, masterDeviceID: value("--master-device"), cueDeviceID: value("--cue-device"))
     }
 }
 
@@ -103,5 +111,24 @@ enum AgentTrace {
     static func log(_ message: @autoclosure () -> String) {
         guard enabled else { return }
         FileHandle.standardError.write(Data("[agent] \(message())\n".utf8))
+    }
+}
+
+/// Test hook: `LYRA_AGENT_TEST_PAGE_DIR` + `LYRA_AGENT_TEST_PAGE` make the helper serve a local folder at
+/// `https://lyra-test.test/` and open that page instead of the service's home page (the tests' tone page).
+/// Only the launching process controls the environment; the navigation policy allows nothing else new.
+enum AgentTestPage {
+    static let host = "lyra-test.test"
+    static var folder: String? {
+        let value = ProcessInfo.processInfo.environment["LYRA_AGENT_TEST_PAGE_DIR"]
+        return (value?.isEmpty == false) ? value : nil
+    }
+    static var url: String? {
+        guard folder != nil, let page = ProcessInfo.processInfo.environment["LYRA_AGENT_TEST_PAGE"], !page.isEmpty else { return nil }
+        return "https://\(host)/\(page)"
+    }
+    static func allows(_ urlString: String) -> Bool {
+        guard folder != nil, let url = URL(string: urlString) else { return false }
+        return url.scheme == "https" && url.host == host
     }
 }

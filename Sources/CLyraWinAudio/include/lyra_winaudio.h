@@ -114,6 +114,10 @@ lyra_loopback *lyra_loopback_start(uint32_t pid, int32_t include_tree, lyra_capt
 void lyra_loopback_set_mute_target(lyra_loopback *loopback, int32_t mute);
 int32_t lyra_loopback_muted_sessions(lyra_loopback *loopback);
 int32_t lyra_endpoint_set_mute(int32_t mute);
+// Process ids owning a (non-expired) audio session on any active render endpoint, distinct. A WebView2 helper's
+// audio renders in one of its descendants, and a loopback rooted at the helper itself captured silence there
+// (measured), while a loopback rooted at that descendant works: ProcessTapCapture uses this to pick the root.
+int32_t lyra_audio_session_pids(uint32_t *out, int32_t capacity);
 // Diagnostics / tests: a standard WASAPI loopback of the default render endpoint (what the speakers play),
 // same callback format and counters; stop it with lyra_loopback_stop. NULL on failure with the HRESULT.
 lyra_loopback *lyra_endpoint_loopback_start(lyra_capture_fn cb, void *ctx, int32_t *hr_out);
@@ -160,6 +164,42 @@ int32_t lyra_decoder_resampler_info(lyra_decoder *decoder, int32_t *transform_co
 // Returns 0 on success or a negative HRESULT.
 int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capacity,
                        char *artist_utf8, int32_t artist_capacity);
+
+// MARK: - Deck audio ring reader (in-page capture, see lyra_deckaudio_shm.h)
+
+// Reads the deck's named shared-memory ring that the streaming helper writes (`Local\Lyra-DeckAudio-<A|B>-<appPID>`,
+// created by the helper, so it may not exist yet: the reader keeps looking). A thread copies new frames into
+// `cb` as interleaved stereo float32 at 48 kHz while the reader is enabled, and tracks the stream's health
+// either way. `cb` must not block; the pointer is valid only during the call.
+typedef struct lyra_deckaudio_reader lyra_deckaudio_reader;
+
+typedef struct {
+    int32_t attached;              // the mapping exists and carries a valid ring
+    uint32_t mode;                 // LYRA_DECKAUDIO_MODE_* the producer reports
+    uint32_t flags;                // LYRA_DECKAUDIO_FLAG_*
+    uint32_t epoch;
+    uint32_t source_rate;          // the page's AudioContext rate before the helper resampled
+    uint32_t detail;               // LYRA_DECKAUDIO_DETAIL_*
+    uint32_t writer_pid;
+    uint32_t ms_since_advance;     // time since the write index last moved (UINT32_MAX: it never has)
+    uint32_t advance_streak_ms;    // how long it has been advancing without a gap of 250 ms or more
+    uint32_t tap_sources;          // media elements the page currently taps
+    uint64_t frames_read;          // frames delivered to the callback (or discarded while disabled)
+    uint64_t frames_delivered;     // frames delivered to the callback
+    uint64_t overruns;             // times the producer lapped the reader
+    uint64_t attaches;             // times the mapping was (re)opened
+} lyra_deckaudio_status;
+
+// `name_utf8` is the mapping name, e.g. "Local\Lyra-DeckAudio-A-1234". Starts disabled. NULL on failure.
+lyra_deckaudio_reader *lyra_deckaudio_reader_start(const char *name_utf8, lyra_capture_fn cb, void *context);
+// While disabled the thread keeps its read position at the newest data and delivers nothing (the status keeps
+// updating); enabling starts delivery from the newest data. Safe from any thread.
+void lyra_deckaudio_reader_set_enabled(lyra_deckaudio_reader *reader, int32_t enabled);
+void lyra_deckaudio_reader_status(lyra_deckaudio_reader *reader, lyra_deckaudio_status *out);
+// Stops and joins the thread (no callback runs afterwards) and frees the reader. NULL is ignored.
+void lyra_deckaudio_reader_stop(lyra_deckaudio_reader *reader);
+// The mapping name for a deck letter ('A' / 'B') and the app's process id.
+void lyra_deckaudio_mapping_name(char deck, uint32_t app_pid, char *out, int32_t capacity);
 
 #ifdef __cplusplus
 }

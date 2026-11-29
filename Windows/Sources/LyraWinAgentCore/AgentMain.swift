@@ -30,7 +30,8 @@ public enum AgentMain {
         // becoming an orphan player.
         guard let parentPID = arguments.parentPID ?? ParentWatcher.launchingParentPID() else { exit(0) }
 
-        let agent = DeckAgent(deck: arguments.deck, userDataFolder: AgentPaths.userDataFolder(deck: arguments.deck))
+        let agent = DeckAgent(deck: arguments.deck, userDataFolder: AgentPaths.userDataFolder(deck: arguments.deck),
+                              appPID: parentPID, masterDeviceID: arguments.masterDeviceID, cueDeviceID: arguments.cueDeviceID)
         agent.watchParent(parentPID)
         let code = withExtendedLifetime(agent) { MainLoop.run() }
         exit(code)
