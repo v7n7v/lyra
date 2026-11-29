@@ -1,0 +1,333 @@
+// swift-tools-version: 6.0
+//
+// DRAFT. Not built. This is the future Windows/Package.swift for the day the Mac session has split the repository
+// into Core/ (LyraCore + LyraDSPCore + the shared style data), the Mac-only root package and this Windows-only package.
+// Until then the real Windows/Package.swift gets LyraCore and LyraDSP from the root package (`.package(name: "lyra",
+// path: "..")`, whose `#if os(Windows)` section is prototype scaffolding). Steps to switch: Windows/docs/split-migration.md.
+//
+// Differences from today's Windows/Package.swift:
+//   - one dependency, `.package(path: "../Core")`; products LyraCore, LyraDSPCore, LyraStyle, LyraStreamingAdapters.
+//   - the targets that today live outside Windows/ move in: CLyraWinAudio, CLyraWinAudioTestSupport, LyraWinAudio (new
+//     Swift target made of the Windows files in Sources/LyraDSP/Windows/ and the Windows halves of the shared files),
+//     LyraWinToneHelper, LyraWinMixCheck and the tests LyraWinAudioTests and LyraWinDSPTests.
+//   - every `.product(name: "LyraDSP", package: "lyra")` becomes the module "LyraWinAudio", which re-exports LyraDSPCore
+//     (`@_exported import LyraDSPCore`), so `import LyraDSP` becomes `import LyraWinAudio` and nothing else changes.
+//   - `LyraAgentAdapters` (a root-manifest target today, path Sources/LyraAgent minus main.swift) becomes the Core library
+//     LyraStreamingAdapters (core-dsp-split.md section 5.5).
+//
+// Assumptions about Core/Package.swift (to confirm with the Mac session): the package is named "Core" (directory name),
+// it declares the four library products above, it has no `platforms:` restriction that excludes Windows, and the style
+// data target is called LyraStyle (the plan does not name it).
+import PackageDescription
+
+let core = "Core"
+
+// WebView2 SDK (git-ignored; restore it with Scripts/fetch-webview2.ps1).
+// Was `Context.packageDirectory + "/../Sources/CLyraWinAudio/include"`: the C audio layer is now inside this package.
+let sharedAudioHeaders = Context.packageDirectory + "/Sources/CLyraWinAudio/include"
+let webView2Native = Context.packageDirectory + "/.deps/webview2/build/native"
+// Icon + application manifest (PerMonitorV2 DPI, longPathAware, UTF-8 code page, Common Controls v6) + version info,
+// compiled from Packaging/Lyra.rc by Scripts/build-resources.ps1 (rc.exe); the .res is committed. Linked into the
+// three shipped executables as a plain linker input.
+let appResources: [LinkerSetting] = [.unsafeFlags([Context.packageDirectory + "/Packaging/Lyra.res"])]
+// The app and the deck helpers are windowed-subsystem programs (no console window, also when started from
+// Explorer or by Lyra itself); `main` stays the entry point. stdout/stderr are reattached to a launching shell's
+// console by `attachParentConsole()` (LyraWinUI) / `lyra_attach_parent_console()` (CLyraWinWebView).
+let guiSubsystem: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"])]
+
+
+let package = Package(
+    name: "LyraWindows",
+    dependencies: [.package(path: "../Core")],
+    targets: [
+        // MARK: Audio layer (moved here from the root package / Sources/LyraDSP at the split)
+
+        // Plain-C WASAPI + Media Foundation layer: shared-mode output with the 10 ms period, device enumeration, MF decode
+        // (gapless trim, AIFF), process and endpoint loopback, tag reading, per-process mute, and the in-page deck audio
+        // shared-memory reader. Headers: lyra_winaudio.h and lyra_deckaudio_shm.h (the ring layout CLyraWinWebView also uses).
+        // Today: root Sources/CLyraWinAudio (the root manifest's `#if os(Windows)` target "CLyraWinAudio").
+        // Move: git mv Sources/CLyraWinAudio Windows/Sources/CLyraWinAudio
+        .target(
+            name: "CLyraWinAudio",
+            path: "Sources/CLyraWinAudio",
+            linkerSettings: [
+                .linkedLibrary("ole32"), .linkedLibrary("mfplat"), .linkedLibrary("mfreadwrite"), .linkedLibrary("mfuuid"),
+                .linkedLibrary("avrt"), .linkedLibrary("mmdevapi"), .linkedLibrary("propsys"), .linkedLibrary("shell32")
+            ]
+        ),
+        // Test-only Media Foundation encoder / tag-writer helpers; linked by the audio tests only.
+        // Today: root Sources/CLyraWinAudioTestSupport.  Move: git mv Sources/CLyraWinAudioTestSupport Windows/Sources/...
+        .target(
+            name: "CLyraWinAudioTestSupport",
+            path: "Sources/CLyraWinAudioTestSupport",
+            linkerSettings: [
+                .linkedLibrary("ole32"), .linkedLibrary("mfplat"), .linkedLibrary("mfreadwrite"), .linkedLibrary("mfuuid"),
+                .linkedLibrary("propsys"), .linkedLibrary("shell32")
+            ]
+        ),
+        // The Windows engine pieces that plug into Core's seams (core-dsp-split.md section 1). Swift, over CLyraWinAudio.
+        // Re-exports LyraDSPCore so the rest of Windows/ only imports LyraWinAudio.
+        //
+        // Sources/LyraWinAudio/ (today -> new file):
+        //   WASAPIOutputHost.swift         <- Sources/LyraDSP/Windows/WindowsOutputEngine.swift (renamed; implements
+        //                                     AudioOutputHost; render callback hands out left/right pointers)
+        //   MFAudioFileDecoder.swift       <- the `#if os(Windows)` bodies in LocalDeckPlayer.decodePCM / readMetadataSync,
+        //                                     LocalTrackTagReader (Windows branch) and the MF read path of AVFoundationCompat;
+        //                                     implements AudioFileDecoding (decodeInterleavedStereo, readTags, decodeNativeStereo)
+        //   WAVRecordingFileWriter.swift   <- the "WAV writer" half of Sources/LyraDSP/Windows/AVFoundationCompat.swift
+        //                                     (RIFF/RF64); implements RecordingFileWriter
+        //   AudioDeviceManager.swift       <- Sources/LyraDSP/Windows/AudioDeviceManager+Windows.swift
+        //   ProcessTapCapture.swift        <- Sources/LyraDSP/Windows/ProcessTapCapture+Windows.swift (process tap / loopback;
+        //                                     writes into DualDeckAudioEngine.tapRing(for:))
+        //   DeckAudioStream.swift          <- Sources/LyraDSP/Windows/DeckAudioStream+Windows.swift (in-page shm reader,
+        //                                     endpoint loopback probe)
+        //   WindowsPaths.swift             <- Sources/LyraDSP/Windows/WindowsPaths.swift (lyraWithWidePath, lyraWinAudioError)
+        //   DualDeckAudioEngine+Windows.swift  new: `convenience init()` with two WASAPIOutputHosts, outputStats, the tap API
+        //   Exports.swift                  new: `@_exported import LyraDSPCore`
+        // Stays in Core (LyraDSPCore/Platform, no C dependency): VDSPCompat, CoreAudioCompat, the AVFoundation stand-in API
+        // (AVAudioFormat, AVAudioPCMBuffer, AVAudioFile, AVAudioConverter) with its WAV parsing; its Media Foundation fallback
+        // is reached through a hook that this target installs (see split-migration.md step 6).
+        .target(
+            name: "LyraWinAudio",
+            dependencies: [
+                "CLyraWinAudio",
+                .product(name: "LyraCore", package: core),
+                .product(name: "LyraDSPCore", package: core)
+            ],
+            path: "Sources/LyraWinAudio"
+        ),
+        // Plays a quiet sine for N seconds; the process-tap tests capture its audio.
+        // Today: root Sources/LyraWinToneHelper.  Move: git mv Sources/LyraWinToneHelper Windows/Sources/LyraWinToneHelper
+        .executableTarget(
+            name: "LyraWinToneHelper",
+            dependencies: ["CLyraWinAudio"],
+            path: "Sources/LyraWinToneHelper"
+        ),
+        // The P1 audio check (plays through the real engine and reports underruns). Plays audio.
+        // Today: root Sources/LyraWinMixCheck.  Move: git mv Sources/LyraWinMixCheck Windows/Sources/LyraWinMixCheck
+        .executableTarget(
+            name: "LyraWinMixCheck",
+            dependencies: ["LyraWinAudio", .product(name: "LyraCore", package: core)],
+            path: "Sources/LyraWinMixCheck"
+        ),
+        // C layer tests (decode, tags, gapless, loopback, deck-audio reader). Self-skip without a render endpoint.
+        // Today: root Tests/LyraWinAudioTests.  Move: git mv Tests/LyraWinAudioTests Windows/Tests/LyraWinAudioTests
+        .testTarget(
+            name: "LyraWinAudioTests",
+            dependencies: ["CLyraWinAudio", "CLyraWinAudioTestSupport", "LyraWinToneHelper"],
+            path: "Tests/LyraWinAudioTests"
+        ),
+        // Swift engine-side Windows tests (VDSPCompat numerics, file IO, output engine, process tap, tap source selection).
+        // `@testable import LyraWinAudio` replaces `@testable import LyraDSP`.
+        // Today: root Tests/LyraWinDSPTests.  Move: git mv Tests/LyraWinDSPTests Windows/Tests/LyraWinDSPTests
+        // (VDSPCompatTests tests the Core stand-in; it may stay here or follow VDSPCompat into Core/Tests/LyraDSPCoreTests.)
+        .testTarget(
+            name: "LyraWinDSPTests",
+            dependencies: [
+                "LyraWinAudio", "CLyraWinAudio", "CLyraWinAudioTestSupport", "LyraWinToneHelper",
+                .product(name: "LyraCore", package: core),
+                .product(name: "LyraDSPCore", package: core)
+            ],
+            path: "Tests/LyraWinDSPTests"
+        ),
+
+        // MARK: Targets already in Windows/ (unchanged except for the dependency names)
+
+        // Win32 + DirectComposition + D3D11 + Direct2D 1.1 + DirectWrite host (C++ implementation, plain C header).
+        .target(
+            name: "CLyraWinUI",
+            path: "Sources/CLyraWinUI",
+            publicHeadersPath: "include",
+            cxxSettings: [.unsafeFlags(["-std=c++17"])],
+            linkerSettings: [
+                .linkedLibrary("d3d11"), .linkedLibrary("dxgi"), .linkedLibrary("d2d1"), .linkedLibrary("dwrite"),
+                .linkedLibrary("dcomp"), .linkedLibrary("user32"), .linkedLibrary("gdi32"), .linkedLibrary("ole32"),
+                .linkedLibrary("shcore"), .linkedLibrary("imm32"), .linkedLibrary("dwmapi"), .linkedLibrary("windowscodecs"),
+                .linkedLibrary("uuid")
+            ]
+        ),
+        // Retained-mode UI toolkit over the C layer.
+        .target(
+            name: "LyraWinUI",
+            dependencies: ["CLyraWinUI"],
+            path: "Sources/LyraWinUI"
+        ),
+        .executableTarget(
+            name: "LyraWinUIGallery",
+            dependencies: ["LyraWinUI", "CLyraWinUI"],
+            path: "Sources/LyraWinUIGallery"
+        ),
+        .testTarget(
+            name: "LyraWinUITests",
+            dependencies: ["LyraWinUI", "CLyraWinUI"],
+            path: "Tests/LyraWinUITests"
+        ),
+
+        // MARK: Streaming helper (WebView2)
+
+        // The plain-C layer over WebView2 + the Win32 message loop.
+        .target(
+            name: "CLyraWinWebView",
+            path: "Sources/CLyraWinWebView",
+            cxxSettings: [
+                .headerSearchPath("../../.deps/webview2/build/native/include"),
+                // The cross-process deck-audio ring layout (the one place it is defined; header only).
+                .unsafeFlags(["-I", sharedAudioHeaders])
+            ],
+            linkerSettings: [
+                .unsafeFlags(["-L", webView2Native + "/x64"]),
+                .linkedLibrary("WebView2LoaderStatic"),
+                .linkedLibrary("version"),
+                .linkedLibrary("advapi32"),
+                .linkedLibrary("ole32"),
+                .linkedLibrary("shell32"),
+                .linkedLibrary("user32")
+            ]
+        ),
+        // The helper's logic (the port of Sources/LyraAgent/main.swift); the executables below are one-liners.
+        .target(
+            name: "LyraWinAgentCore",
+            dependencies: [
+                .product(name: "LyraCore", package: core),
+                .product(name: "LyraStreamingAdapters", package: core),
+                "CLyraWinWebView"
+            ],
+            path: "Sources/LyraWinAgentCore"
+        ),
+        // `--deck A|B` decides the deck (generic name; the app launches LyraAgentA / LyraAgentB).
+        .executableTarget(
+            name: "LyraWinAgent",
+            dependencies: ["LyraWinAgentCore"],
+            path: "Sources/LyraWinAgent",
+            linkerSettings: guiSubsystem
+        ),
+        // The image names ProcessTree.orphanedDeckHelpers() looks for; the deck defaults to the name's letter.
+        .executableTarget(
+            name: "LyraAgentA",
+            dependencies: ["LyraWinAgentCore"],
+            path: "Sources/LyraAgentA",
+            linkerSettings: appResources + guiSubsystem
+        ),
+        .executableTarget(
+            name: "LyraAgentB",
+            dependencies: ["LyraWinAgentCore"],
+            path: "Sources/LyraAgentB",
+            linkerSettings: appResources + guiSubsystem
+        ),
+        // Live check: drives a real LyraAgentA through YouTube Music and prints what it reports.
+        .executableTarget(
+            name: "LyraWinStreamProbe",
+            dependencies: [
+                .product(name: "LyraCore", package: core),
+                "LyraWinAudio"
+            ],
+            path: "Sources/LyraWinStreamProbe"
+        ),
+        .testTarget(
+            name: "LyraWinAgentTests",
+            dependencies: [
+                "LyraWinAgentCore",
+                "LyraAgentA",
+                .product(name: "LyraCore", package: core),
+                "LyraWinAudio"
+            ],
+            path: "Tests/LyraWinAgentTests"
+        ),
+
+        // MARK: Platform services (phase P4)
+
+        // WinMM MIDI input (midiIn*), plain C.
+        .target(
+            name: "CLyraWinMIDI",
+            path: "Sources/CLyraWinMIDI",
+            publicHeadersPath: "include",
+            linkerSettings: [.linkedLibrary("winmm")]
+        ),
+        .testTarget(
+            name: "LyraWinMIDITests",
+            dependencies: ["LyraWinAppModel", "CLyraWinMIDI", .product(name: "LyraCore", package: core)],
+            path: "Tests/LyraWinMIDITests"
+        ),
+        // Google Cast native layer: DnsServiceBrowse discovery, WinSock sockets, Schannel TLS client (C++, plain-C header).
+        .target(
+            name: "CLyraWinCast",
+            path: "Sources/CLyraWinCast",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedLibrary("ws2_32"), .linkedLibrary("dnsapi"), .linkedLibrary("secur32"),
+                .linkedLibrary("crypt32"), .linkedLibrary("iphlpapi"), .linkedLibrary("advapi32"), .linkedLibrary("winmm")
+            ]
+        ),
+        // The Windows port of GoogleCastManager (Cast V2 control session, local WAV stream server, discovery).
+        .target(
+            name: "LyraWinCast",
+            dependencies: ["CLyraWinCast", .product(name: "LyraCore", package: core), "LyraWinAudio"],
+            path: "Sources/LyraWinCast"
+        ),
+        .testTarget(
+            name: "LyraWinCastTests",
+            dependencies: ["LyraWinCast", "CLyraWinCast", .product(name: "LyraCore", package: core), "LyraWinAudio"],
+            path: "Tests/LyraWinCastTests"
+        ),
+
+        // MARK: App model
+
+        // The app's brain: the Windows port of the Mac StudioViewModel (UI-agnostic).
+        .target(
+            name: "LyraWinAppModel",
+            dependencies: [
+                .product(name: "LyraCore", package: core), "LyraWinAudio",
+                "CLyraWinMIDI", "LyraWinCast", "CLyraWinWebView"
+            ],
+            path: "Sources/LyraWinAppModel",
+            linkerSettings: [.linkedLibrary("advapi32")]
+        ),
+        // Test helper: a stand-in for LyraAgentA/B.exe that connects to the deck IPC socket and says `ready`.
+        .executableTarget(
+            name: "LyraWinFakeAgent",
+            dependencies: [.product(name: "LyraCore", package: core)],
+            path: "Sources/LyraWinFakeAgent"
+        ),
+        .testTarget(
+            name: "LyraWinAppModelTests",
+            dependencies: [
+                "LyraWinAppModel", "LyraWinFakeAgent",
+                .product(name: "LyraCore", package: core), "LyraWinAudio"
+            ],
+            path: "Tests/LyraWinAppModelTests"
+        ),
+
+        // MARK: The app
+
+        // The console: every region of the window, bound to StudioViewModel (spec: Windows/docs/ui-spec.md).
+        .target(
+            name: "LyraWinConsole",
+            dependencies: ["LyraWinUI", "LyraWinAppModel", .product(name: "LyraCore", package: core), "LyraWinAudio",
+                .product(name: "LyraStyle", package: core)],
+            path: "Sources/LyraWinConsole"
+        ),
+        // Lyra.exe for Windows.
+        .executableTarget(
+            name: "LyraWin",
+            dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel"],
+            path: "Sources/LyraWin",
+            linkerSettings: appResources + guiSubsystem
+        ),
+        // Live check (phase P2 done criterion): a YouTube Music track on a streaming deck and Autopilot transitions
+        // between it and a local track, in the real model + helper + tap + engine stack. Plays audio.
+        .executableTarget(
+            name: "LyraWinStreamMixCheck",
+            dependencies: [
+                "LyraWinAppModel", "LyraAgentA", "LyraAgentB",
+                .product(name: "LyraCore", package: core), "LyraWinAudio"
+            ],
+            path: "Sources/LyraWinStreamMixCheck"
+        ),
+        .testTarget(
+            name: "LyraWinConsoleTests",
+            dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel", .product(name: "LyraCore", package: core)],
+            path: "Tests/LyraWinConsoleTests"
+        )
+    ],
+    cxxLanguageStandard: .cxx17
+)
