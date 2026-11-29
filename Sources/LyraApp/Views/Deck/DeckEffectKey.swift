@@ -2,13 +2,17 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-// Overhaul U3 (plan C4). The deck's one effect key ("Echo Out · ½ beat · 20 effects ▾") and the effect menu it
-// opens: beat length, the four slots, the 20 effects and the XY pad. They replace the four slot keys, the ½ ¾ 1
-// keys, the "20 FX" grid and the FX / XY Pad tabs. The key is a hardware keycap (it is on the deck); the menu is a
-// plain list in flat controls. LIGHT RULE: no glow anywhere; the only light is the key's LED lens.
+// Overhaul U3 (plan C4). The deck's one effect key ("Echo Out · ½ beat · tap to switch on" with a chevron) and the
+// effect menu it opens: beat length, the four slots, the 20 effects and the XY pad. They replace the four slot keys,
+// the ½ ¾ 1 keys, the "20 FX" grid and the FX / XY Pad tabs. The key's main area switches the effect on and off (the
+// separate FX ON key is gone), its chevron zone opens the menu. The key is a hardware keycap (it is on the deck); the
+// menu is a plain list in flat controls. LIGHT RULE: no glow anywhere; the only light is the key's LED lens and the
+// backlit name.
 
 // MARK: - The key
 
+/// One keycap with two zones: the main area switches the effect on and off (its LED lens shows which), and a chevron
+/// zone on the right edge (a hairline divider between) opens the effect menu. Pressing either zone sinks the key.
 @MainActor
 struct DeckEffectKey: View {
     let deck: DeckID
@@ -18,18 +22,22 @@ struct DeckEffectKey: View {
     /// Which tab the menu opens on (the lessons open the XY pad directly).
     @Binding var menuTab: DeckEffectMenu.Tab
 
+    /// The chevron zone's width.
+    static let chevronZoneWidth: CGFloat = 32
+
     private var params: DeckChannelParams { viewModel.deckState(deck).params }
+    private var isOn: Bool { params.fxEnabled }
     private var text: DeckEffectKeyText {
-        DeckEffectKeyText.make(mode: params.fxMode, beatFraction: params.fxBeatFraction)
+        DeckEffectKeyText.make(mode: params.fxMode, beatFraction: params.fxBeatFraction, isOn: isOn)
     }
 
     var body: some View {
-        Button { isMenuOpen.toggle() } label: {
-            HStack(spacing: 8) {
+        HStack(spacing: 0) {
+            Button { viewModel.toggleDeckEffect(deck) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(text.title)
                         .font(.system(size: isCompact ? 14 : 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.95))
+                        .ledLegend(StudioPalette.ledBlue, isOn: isOn, offColor: Color.white.opacity(0.95))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Text(text.detail)
@@ -38,23 +46,40 @@ struct DeckEffectKey: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.55))
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .offset(y: -3)
-            .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
+            .buttonStyle(Hardware3DButtonStyle())
+            .help(text.toggleHelp)
+            .accessibilityLabel("Effect on/off")
+            .accessibilityValue(text.stateSummary)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 1)
+                .padding(.vertical, 11)
+                .allowsHitTesting(false)
+
+            Button { isMenuOpen.toggle() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(isMenuOpen ? 0.95 : 0.6))
+                    .frame(width: Self.chevronZoneWidth)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(Hardware3DButtonStyle())
+            .help(DeckEffectKeyText.menuHelp)
+            .accessibilityLabel("Effect menu")
+            .accessibilityHint("Beat length, your 4 slots, all 20 effects and the XY pad")
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: StudioPalette.ledBlue, pose: isMenuOpen ? .latched : .rest)
+        .offset(y: -3)
+        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+        .hardwareKeycap(led: StudioPalette.ledBlue, pose: isOn ? .latched : .rest)
         .popover(isPresented: $isMenuOpen, arrowEdge: .top) {
             DeckEffectMenu(deck: deck, viewModel: viewModel, tab: $menuTab, onDismiss: { isMenuOpen = false })
         }
-        .help("\(text.summary). Click for the effect menu: beat length, your 4 slots, all 20 effects and the XY pad.")
-        .accessibilityLabel("Effect")
-        .accessibilityValue(text.summary)
         .tutorialAnchor(.deckEffectKey(deck))
     }
 }

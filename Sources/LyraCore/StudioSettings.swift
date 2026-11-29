@@ -64,6 +64,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// the docked crate would fit under the decks, until the strip's "Show list" opens it again. Older files decode
     /// to false (the list shows).
     public var crateListHidden: Bool
+    /// The sound pads' level, 0...1 (the "⋯" menu in the crate's Sounds pane). Older files decode to 0.8.
+    public var soundsVolume: Float
+    /// Fire sound pads on the beat: a pad press waits for the next beat of the playing deck. Older files decode to off.
+    public var soundsQuantize: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -90,7 +94,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         waveform: WaveformDisplaySettings = WaveformDisplaySettings(),
         mergeTipShown: Bool = true,
         scanUpcomingStreams: Bool = true,
-        crateListHidden: Bool = false
+        crateListHidden: Bool = false,
+        soundsVolume: Float = 0.8,
+        soundsQuantize: Bool = false
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -113,6 +119,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.mergeTipShown = mergeTipShown
         self.scanUpcomingStreams = scanUpcomingStreams
         self.crateListHidden = crateListHidden
+        self.soundsVolume = soundsVolume.isFinite ? min(max(soundsVolume, 0), 1) : 0.8
+        self.soundsQuantize = soundsQuantize
     }
 
     public init(from decoder: Decoder) throws {
@@ -145,6 +153,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let tipShown = (try? c.decodeIfPresent(Bool.self, forKey: .mergeTipShown)) ?? nil
         let scanStreams = (try? c.decodeIfPresent(Bool.self, forKey: .scanUpcomingStreams)) ?? nil
         let listHidden = (try? c.decodeIfPresent(Bool.self, forKey: .crateListHidden)) ?? nil
+        let soundsVolume = (try? c.decodeIfPresent(Float.self, forKey: .soundsVolume)) ?? nil
+        let soundsQuantize = (try? c.decodeIfPresent(Bool.self, forKey: .soundsQuantize)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -167,7 +177,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             waveform: waveform,
             mergeTipShown: tipShown ?? (fileSetupVersion >= AIDJSetupMigration.currentVersion),
             scanUpcomingStreams: scanStreams ?? true,
-            crateListHidden: listHidden ?? false
+            crateListHidden: listHidden ?? false,
+            soundsVolume: soundsVolume ?? 0.8,
+            soundsQuantize: soundsQuantize ?? false
         )
         // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
         // every way of decoding a settings file gives the migrated value.

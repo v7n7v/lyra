@@ -42,10 +42,24 @@ final class DeckChromeTests: XCTestCase {
     // MARK: Effect key
 
     func testEffectKeyText() {
-        let text = DeckEffectKeyText.make(mode: .echoOut, beatFraction: 0.5)
-        XCTAssertEqual(text.title, "Echo Out")
-        XCTAssertEqual(text.detail, "½ beat · 20 effects")
-        XCTAssertEqual(text.summary, "Echo Out · ½ beat")
+        let off = DeckEffectKeyText.make(mode: .echoOut, beatFraction: 0.5)
+        XCTAssertEqual(off.title, "Echo Out")
+        XCTAssertEqual(off.detail, "½ beat · tap to switch on")
+        XCTAssertEqual(off.summary, "Echo Out · ½ beat")
+        XCTAssertEqual(off.stateSummary, "Echo Out · ½ beat · off")
+        XCTAssertTrue(off.toggleHelp.contains("Click to switch the effect on"))
+
+        let on = DeckEffectKeyText.make(mode: .echoOut, beatFraction: 0.5, isOn: true)
+        XCTAssertEqual(on.title, "Echo Out")
+        XCTAssertEqual(on.detail, "½ beat · on")
+        XCTAssertEqual(on.summary, "Echo Out · ½ beat", "the summary does not change with the switch")
+        XCTAssertEqual(on.stateSummary, "Echo Out · ½ beat · on")
+        XCTAssertTrue(on.toggleHelp.contains("Click to switch the effect off"))
+    }
+
+    func testEffectKeyMenuHelpNamesTheMenuContents() {
+        XCTAssertTrue(DeckEffectKeyText.menuHelp.contains("20 effects"))
+        XCTAssertTrue(DeckEffectKeyText.menuHelp.contains("XY pad"))
     }
 
     func testEffectKeyTextCoversEveryEffect() {
@@ -53,6 +67,7 @@ final class DeckChromeTests: XCTestCase {
             let text = DeckEffectKeyText.make(mode: mode, beatFraction: 0.75)
             XCTAssertEqual(text.title, mode.rawValue)
             XCTAssertTrue(text.summary.hasSuffix("¾ beat"))
+            XCTAssertEqual(DeckEffectKeyText.make(mode: mode, beatFraction: 0.75, isOn: true).detail, "¾ beat · on")
         }
     }
 

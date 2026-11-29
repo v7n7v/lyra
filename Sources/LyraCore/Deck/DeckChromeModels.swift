@@ -49,21 +49,33 @@ public enum DeckBeatFraction {
 
 // MARK: - The effect key
 
-/// The two lines of the deck's one effect key, and its one-line summary for tooltips and accessibility.
+/// The two lines of the deck's one effect key, and its one-line summary for tooltips and accessibility. The key's
+/// main area switches the effect on and off, so the detail line says which ("½ beat · tap to switch on").
 public struct DeckEffectKeyText: Equatable, Sendable {
     /// The effect name ("Echo Out").
     public var title: String
-    /// "½ beat · 20 effects".
+    /// "½ beat · tap to switch on" while the effect is off, "½ beat · on" while it is on.
     public var detail: String
     /// "Echo Out · ½ beat".
     public var summary: String
+    /// "Echo Out · ½ beat · on" (the accessibility value).
+    public var stateSummary: String
+    /// The tooltip of the key's main area.
+    public var toggleHelp: String
 
-    public static func make(mode: DeckFXMode, beatFraction: Double) -> DeckEffectKeyText {
+    /// The tooltip of the chevron zone.
+    public static let menuHelp = "Open the effect menu: beat length, your 4 slots, all \(DeckFXMode.allCases.count) effects and the XY pad."
+
+    public static func make(mode: DeckFXMode, beatFraction: Double, isOn: Bool = false) -> DeckEffectKeyText {
         let beat = DeckBeatFraction.label(for: beatFraction)
+        let summary = "\(mode.rawValue) · \(beat)"
         return DeckEffectKeyText(
             title: mode.rawValue,
-            detail: "\(beat) · \(DeckFXMode.allCases.count) effects",
-            summary: "\(mode.rawValue) · \(beat)"
+            detail: isOn ? "\(beat) · on" : "\(beat) · tap to switch on",
+            summary: summary,
+            stateSummary: summary + (isOn ? " · on" : " · off"),
+            toggleHelp: isOn ? "\(summary) is on. Click to switch the effect off."
+                             : "\(summary) is off. Click to switch the effect on."
         )
     }
 }

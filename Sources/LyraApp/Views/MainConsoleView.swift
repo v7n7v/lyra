@@ -111,11 +111,16 @@ public struct MainConsoleView: View {
         }
         .frame(minWidth: 1320, minHeight: 840)
         .background(ConsoleShortcutButtons(viewModel: viewModel, blocksTransportInFull: false))
+        // Z X C V / M , . / fire the sound pads (press and release) while a deck is in Sounds mode.
+        .background(SoundPadKeyboardHost(viewModel: viewModel))
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
         .tutorialOverlay(viewModel: viewModel)
         .onAppear(perform: applyLaunchState)
+        #if DEBUG || LYRA_DEV_HOOKS
+        .onAppear { SoundPadQAHooks.applyIfRequested(viewModel: viewModel) }
+        #endif
         .onDisappear { viewModel.crateShell.dockFits = false }
         .onReceive(viewModel.crateShell.aiDJSetActiveChanges(for: viewModel)) { aiDJSetActive = $0 }
         // A write to the old tab from outside (the menu's Show Queue, a lesson, adding a service) moves the crate.

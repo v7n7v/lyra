@@ -14,6 +14,7 @@ extension CrateSource {
         case .history: return "history"
         case .aiDJPicks: return "aiDJPicks"
         case .library: return "library"
+        case .sounds: return "sounds"
         case .crate(let id): return "crate:" + id.uuidString
         case .folder(let path): return "folder:" + path
         case .streaming(let service): return "streaming:" + service.rawValue
@@ -28,6 +29,7 @@ extension CrateSource {
         case "history": self = .history
         case "aiDJPicks": self = .aiDJPicks
         case "library": self = .library
+        case "sounds": self = .sounds
         default:
             if storageID.hasPrefix("crate:"), let id = UUID(uuidString: String(storageID.dropFirst(6))) {
                 self = .crate(id)
@@ -51,14 +53,14 @@ extension CrateSource {
     }
 
     /// Sources that show songs in the table (everything except a streaming site).
-    public var showsSongTable: Bool { streamingService == nil }
+    public var showsSongTable: Bool { streamingService == nil && self != .sounds }
 
     /// Sources whose songs come in an order of their own (the crate's order, newest first, the queue's order). The
     /// table keeps that order until the user sorts a column.
     public var keepsOwnOrder: Bool {
         switch self {
         case .history, .crate, .upNext, .aiDJPicks: return true
-        case .searchEverything, .library, .folder, .streaming: return false
+        case .searchEverything, .library, .folder, .streaming, .sounds: return false
         }
     }
 }
@@ -95,7 +97,7 @@ public struct CrateSourceCounts: Sendable, Equatable {
         case .library: return library
         case .crate(let id): return crates[id] ?? 0
         case .folder(let path): return folders[path] ?? 0
-        case .streaming: return nil
+        case .streaming, .sounds: return nil
         }
     }
 }
@@ -135,8 +137,9 @@ public enum CrateSidebarBuilder {
     /// A folder needs this many songs to get a row of its own.
     public static let minFolderSongs = 3
 
+    /// `includesSounds` adds the Sounds pane's row (the Advanced console's crate; the Lite list has no sound pads).
     public static func sections(crates: [Crate], folders: [String], counts: CrateSourceCounts,
-                                enabledServices: [StreamingService]) -> [CrateSidebarSection] {
+                                enabledServices: [StreamingService], includesSounds: Bool = false) -> [CrateSidebarSection] {
         let find = CrateSidebarSection(kind: .find, title: "Find", rows: [
             CrateSidebarRow(source: .searchEverything, title: "Search everything"),
             CrateSidebarRow(source: .upNext, title: "Up next", count: counts.upNext),
@@ -144,6 +147,7 @@ public enum CrateSidebarBuilder {
             CrateSidebarRow(source: .aiDJPicks, title: "AI DJ picks", count: counts.aiDJPicks),
         ])
         var mine = [CrateSidebarRow(source: .library, title: "Library", count: counts.library)]
+        if includesSounds { mine.append(CrateSidebarRow(source: .sounds, title: "Sounds")) }
         for crate in crates {
             mine.append(CrateSidebarRow(source: .crate(crate.id), title: crate.name,
                                         count: counts.crates[crate.id] ?? crate.tracks.count))
@@ -176,7 +180,7 @@ public enum CrateSidebarBuilder {
             return folders.contains(path) ? selected : .searchEverything
         case .streaming(let service):
             return service == .youtubeMusic || enabledServices.contains(service) ? selected : .searchEverything
-        case .searchEverything, .upNext, .history, .aiDJPicks, .library:
+        case .searchEverything, .upNext, .history, .aiDJPicks, .library, .sounds:
             return selected
         }
     }

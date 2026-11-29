@@ -336,7 +336,7 @@ extension StudioViewModel {
             job.autoAddedIDs = queue.upcoming.filter { queue.isAutoAdded($0.id) }.map(\.trackID)
         case .crate(let id):
             job.crateTrackIDs = library.crates.crate(withID: id)?.tracks.map { $0.source.trackID } ?? []
-        case .searchEverything, .history, .streaming:
+        case .searchEverything, .history, .streaming, .sounds:
             break
         }
         return job

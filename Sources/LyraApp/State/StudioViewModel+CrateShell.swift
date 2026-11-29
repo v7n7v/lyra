@@ -240,7 +240,7 @@ extension StudioViewModel {
         case .library: return .localFiles
         case .history: return .history
         case .upNext: return .queue
-        case .searchEverything, .aiDJPicks, .crate, .folder: return nil
+        case .searchEverything, .aiDJPicks, .crate, .folder, .sounds: return nil
         }
     }
 
