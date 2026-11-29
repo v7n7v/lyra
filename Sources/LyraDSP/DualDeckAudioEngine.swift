@@ -63,9 +63,10 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
 #if os(Windows)
     private let masterEngine = WindowsOutputEngine()
-    private let cueEngine = WindowsOutputEngine()
+    private let cueEngine = WindowsOutputEngine(isCue: true)
     private var masterSourceInstalled = false
     private var cueSourceInstalled = false
+    private var outputEventHandlersInstalled = false
 
     /// Output stream health for the master device (Windows).
     public struct OutputStats: Sendable {
@@ -73,7 +74,8 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         public let underruns: UInt64
         public let periodFrames: Int
         public let bufferFrames: Int
-        /// Frames delivered to the master render callback since the stream was created.
+        /// Frames delivered to the master render callback since the stream was last started (restarts at 0
+        /// on every start; after a stop it keeps the last run's value).
         public let renderedFrames: UInt64
     }
 
@@ -191,6 +193,9 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
         installMasterSourceIfNeeded()
         installCueSourceIfNeeded()
+#if os(Windows)
+        installOutputEventHandlersIfNeeded()
+#endif
 
         stateLock.lock()
         let masterDevice = masterDeviceID
@@ -236,14 +241,9 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private func installInterruptionRecovery() {
         guard configurationObservers.isEmpty else { return }
 #if os(Windows)
-        for engine in [masterEngine, cueEngine] {
-            engine.onDeviceLost = { [weak self] in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.recoverOutput() }
-                }
-            }
-        }
-        configurationObservers.append(NSObject()) // marks the handlers as installed
+        // The engines' device-lost / default-changed handlers are installed in start(), before the first
+        // stream can run (the stream threads read them without a lock).
+        configurationObservers.append(NSObject()) // marks the recovery machinery as installed
 #else
         for engine in [masterEngine, cueEngine] {
             let token = NotificationCenter.default.addObserver(
@@ -510,6 +510,23 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 #if os(Windows)
     private func applyOutputDevice(_ deviceID: AudioDeviceID, to engine: WindowsOutputEngine) throws {
         try engine.setDevice(deviceID)
+    }
+
+    /// Wires the engines' "stream died" and "system default changed" events to `recoverOutput()` on the
+    /// main queue. Runs once, before the first `start()` of either engine, so the stream threads never see
+    /// the handlers change. Only the master follows the system default; the cue engine always has an
+    /// explicit device.
+    private func installOutputEventHandlersIfNeeded() {
+        guard !outputEventHandlersInstalled else { return }
+        outputEventHandlersInstalled = true
+        let recover: @Sendable () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.recoverOutput() }
+            }
+        }
+        masterEngine.onDeviceLost = recover
+        masterEngine.onDefaultDeviceChanged = recover
+        cueEngine.onDeviceLost = recover
     }
 #else
     private func applyOutputDevice(_ deviceID: AudioDeviceID, to engine: AVAudioEngine) throws {

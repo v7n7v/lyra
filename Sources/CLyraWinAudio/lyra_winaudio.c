@@ -67,7 +67,39 @@ typedef struct {
     char id[LYRA_ID_BYTES];
     char name[LYRA_NAME_BYTES];
     int32_t is_default;
+    int32_t channels;      // the endpoint's shared-mode mix format (0 if it could not be read)
+    int32_t sample_rate;
 } lyra_device_entry;
+
+// PKEY_AudioEngine_DeviceFormat: the endpoint's shared-mode (mix) format as a WAVEFORMATEX blob.
+static const PROPERTYKEY LY_PKEY_AudioEngine_DeviceFormat =
+    { { 0xF19F064D, 0x082C, 0x4E27, { 0xBC, 0x73, 0x68, 0x82, 0xA1, 0xBB, 0x8E, 0x4C } }, 0 };
+
+static void read_device_format(IMMDevice *device, IPropertyStore *store, lyra_device_entry *e) {
+    if (store) {
+        PROPVARIANT pv;
+        PropVariantInit(&pv);
+        if (SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_AudioEngine_DeviceFormat, &pv)) && pv.vt == VT_BLOB &&
+            pv.blob.cbSize >= sizeof(WAVEFORMATEX) && pv.blob.pBlobData) {
+            const WAVEFORMATEX *wf = (const WAVEFORMATEX *)pv.blob.pBlobData;
+            e->channels = wf->nChannels;
+            e->sample_rate = (int32_t)wf->nSamplesPerSec;
+        }
+        PropVariantClear(&pv);
+    }
+    if (e->channels > 0 && e->sample_rate > 0) return;
+    // No property: ask the audio client for its mix format.
+    IAudioClient *client = NULL;
+    if (SUCCEEDED(IMMDevice_Activate(device, &LY_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client))) {
+        WAVEFORMATEX *mix = NULL;
+        if (SUCCEEDED(IAudioClient_GetMixFormat(client, &mix)) && mix) {
+            e->channels = mix->nChannels;
+            e->sample_rate = (int32_t)mix->nSamplesPerSec;
+            CoTaskMemFree(mix);
+        }
+        IAudioClient_Release(client);
+    }
+}
 
 static SRWLOCK g_devices_lock = SRWLOCK_INIT;
 static lyra_device_entry g_devices[LYRA_MAX_DEVICES];
@@ -100,14 +132,16 @@ int32_t lyra_device_count(void) {
                     ly_utf8_copy(id, e->id, LYRA_ID_BYTES);
                     e->is_default = (default_id && wcscmp(id, default_id) == 0) ? 1 : 0;
                     IPropertyStore *store = NULL;
-                    if (SUCCEEDED(IMMDevice_OpenPropertyStore(device, STGM_READ, &store))) {
+                    if (FAILED(IMMDevice_OpenPropertyStore(device, STGM_READ, &store))) store = NULL;
+                    if (store) {
                         PROPVARIANT pv;
                         PropVariantInit(&pv);
                         if (SUCCEEDED(IPropertyStore_GetValue(store, &LY_PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR)
                             ly_utf8_copy(pv.pwszVal, e->name, LYRA_NAME_BYTES);
                         PropVariantClear(&pv);
-                        IPropertyStore_Release(store);
                     }
+                    read_device_format(device, store, e);
+                    if (store) IPropertyStore_Release(store);
                     CoTaskMemFree(id);
                     n++;
                 }
@@ -155,6 +189,19 @@ int32_t lyra_device_info(int32_t index, char *id_utf8, int32_t id_capacity,
     return result;
 }
 
+int32_t lyra_device_format(int32_t index, int32_t *channels, int32_t *sample_rate) {
+    int32_t result = -1;
+    AcquireSRWLockShared(&g_devices_lock);
+    if (index >= 0 && index < g_device_count) {
+        const lyra_device_entry *e = &g_devices[index];
+        if (channels) *channels = e->channels;
+        if (sample_rate) *sample_rate = e->sample_rate;
+        result = (e->channels > 0 && e->sample_rate > 0) ? 0 : -2;
+    }
+    ReleaseSRWLockShared(&g_devices_lock);
+    return result;
+}
+
 // MARK: - Output stream
 
 struct lyra_output {
@@ -165,7 +212,7 @@ struct lyra_output {
     HANDLE stop_event;     // manual-reset, signalled by lyra_output_stop
     HANDLE started_event;  // signalled by the stream thread once Start succeeded or failed
     HANDLE thread;
-    volatile DWORD thread_id;
+    volatile DWORD thread_id;   // published before the thread runs (it is created suspended)
     SRWLOCK control_lock;  // serialises start / stop
 
     uint32_t sample_rate;
@@ -184,9 +231,137 @@ struct lyra_output {
     volatile LONG64 rendered;
     volatile LONG running;     // 1 while the stream thread is in its loop
     volatile LONG stop_requested;
+    volatile LONG free_on_exit; // lyra_output_destroy was called on the stream thread: it frees everything on exit
+    int follows_default;        // created with no device ID: follows the system default (see the notification client)
+    int registered;             // on the follower list
+    lyra_output *next_follower;
     HRESULT start_hr;
     HRESULT exit_hr;           // why the loop ended on its own (S_OK for a requested stop)
 };
+
+// MARK: - Default device following
+
+// A stream opened with no device ID is bound to the endpoint that was the default at open time. One
+// process-wide IMMNotificationClient (a hand-written COM object: C has no ATL) watches for the default
+// console render endpoint changing and raises LYRA_OUTPUT_EVENT_DEFAULT_CHANGED on every such stream.
+// The callback runs on a COM notification thread, never on an audio thread.
+//
+// Locking: g_notify_mutex serialises the register / unregister transitions of the OS callback (and is
+// never taken from the callback); g_notify_list_lock guards the follower list and is held (shared)
+// while events are dispatched, so lyra_output_destroy -- which removes the stream under the exclusive
+// lock -- cannot free a stream that is in the middle of receiving an event. Consequence: the
+// DEFAULT_CHANGED event callback must not destroy the stream synchronously (hop to another thread).
+
+LY_GUID(LY_IID_IUnknown, 0x00000000, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
+LY_GUID(LY_IID_IMMNotificationClient, 0x7991EEC9, 0x7E89, 0x4D85, 0x83, 0x90, 0x6C, 0x70, 0x3C, 0xEC, 0x60, 0xC0);
+
+static SRWLOCK g_notify_mutex = SRWLOCK_INIT;
+static SRWLOCK g_notify_list_lock = SRWLOCK_INIT;
+static lyra_output *g_followers = NULL;
+static IMMDeviceEnumerator *g_notify_enumerator = NULL;
+static int g_notify_registered = 0;
+
+static void notify_dispatch_default_changed(void) {
+    AcquireSRWLockShared(&g_notify_list_lock);
+    for (lyra_output *o = g_followers; o; o = o->next_follower) {
+        if (o->event) o->event(o->context, LYRA_OUTPUT_EVENT_DEFAULT_CHANGED);
+    }
+    ReleaseSRWLockShared(&g_notify_list_lock);
+}
+
+static HRESULT STDMETHODCALLTYPE nc_QueryInterface(IMMNotificationClient *self, REFIID riid, void **out) {
+    if (!out) return E_POINTER;
+    if (IsEqualGUID(riid, &LY_IID_IUnknown) || IsEqualGUID(riid, &LY_IID_IMMNotificationClient)) {
+        *out = self;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE nc_AddRef(IMMNotificationClient *self) { (void)self; return 1; }   // static object
+static ULONG STDMETHODCALLTYPE nc_Release(IMMNotificationClient *self) { (void)self; return 1; }
+static HRESULT STDMETHODCALLTYPE nc_OnDeviceStateChanged(IMMNotificationClient *self, LPCWSTR id, DWORD state) {
+    (void)self; (void)id; (void)state; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE nc_OnDeviceAdded(IMMNotificationClient *self, LPCWSTR id) { (void)self; (void)id; return S_OK; }
+static HRESULT STDMETHODCALLTYPE nc_OnDeviceRemoved(IMMNotificationClient *self, LPCWSTR id) { (void)self; (void)id; return S_OK; }
+static HRESULT STDMETHODCALLTYPE nc_OnDefaultDeviceChanged(IMMNotificationClient *self, EDataFlow flow, ERole role, LPCWSTR id) {
+    (void)self; (void)id;
+    if (flow == eRender && role == eConsole) notify_dispatch_default_changed();
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE nc_OnPropertyValueChanged(IMMNotificationClient *self, LPCWSTR id, const PROPERTYKEY key) {
+    (void)self; (void)id; (void)key; return S_OK;
+}
+
+static IMMNotificationClientVtbl g_notify_vtbl = {
+    nc_QueryInterface, nc_AddRef, nc_Release, nc_OnDeviceStateChanged, nc_OnDeviceAdded,
+    nc_OnDeviceRemoved, nc_OnDefaultDeviceChanged, nc_OnPropertyValueChanged
+};
+static IMMNotificationClient g_notify_client = { &g_notify_vtbl };
+
+// Adds `o` to the follower list and registers the OS callback if it is the first. COM is initialised by the caller.
+static void notify_register(lyra_output *o) {
+    AcquireSRWLockExclusive(&g_notify_mutex);
+    AcquireSRWLockExclusive(&g_notify_list_lock);
+    o->next_follower = g_followers;
+    g_followers = o;
+    o->registered = 1;
+    ReleaseSRWLockExclusive(&g_notify_list_lock);
+    if (!g_notify_registered) {
+        IMMDeviceEnumerator *enumerator = NULL;
+        if (SUCCEEDED(create_enumerator(&enumerator))) {
+            if (SUCCEEDED(IMMDeviceEnumerator_RegisterEndpointNotificationCallback(enumerator, &g_notify_client))) {
+                g_notify_enumerator = enumerator;
+                g_notify_registered = 1;
+            } else {
+                IMMDeviceEnumerator_Release(enumerator);
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_notify_mutex);
+}
+
+// Removes `o` (waiting for an in-flight dispatch) and unregisters the OS callback with the last stream.
+static void notify_unregister(lyra_output *o) {
+    if (!o->registered) return;
+    int com = ly_com_enter();
+    AcquireSRWLockExclusive(&g_notify_mutex);
+    AcquireSRWLockExclusive(&g_notify_list_lock);
+    for (lyra_output **link = &g_followers; *link; link = &(*link)->next_follower) {
+        if (*link == o) { *link = o->next_follower; break; }
+    }
+    o->next_follower = NULL;
+    o->registered = 0;
+    int empty = g_followers == NULL;
+    ReleaseSRWLockExclusive(&g_notify_list_lock);
+    if (empty && g_notify_registered) {
+        // Not under the list lock: an in-flight callback must be able to finish.
+        IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(g_notify_enumerator, &g_notify_client);
+        IMMDeviceEnumerator_Release(g_notify_enumerator);
+        g_notify_enumerator = NULL;
+        g_notify_registered = 0;
+    }
+    ReleaseSRWLockExclusive(&g_notify_mutex);
+    ly_com_leave(com);
+}
+
+void lyra_output_simulate_default_changed(void) { notify_dispatch_default_changed(); }
+
+int32_t lyra_output_default_followers(void) {
+    int32_t n = 0;
+    AcquireSRWLockShared(&g_notify_list_lock);
+    for (lyra_output *o = g_followers; o; o = o->next_follower) n++;
+    ReleaseSRWLockShared(&g_notify_list_lock);
+    return n;
+}
+
+int32_t lyra_output_default_notifications_registered(void) {
+    AcquireSRWLockShared(&g_notify_mutex);
+    int32_t r = g_notify_registered;
+    ReleaseSRWLockShared(&g_notify_mutex);
+    return r;
+}
 
 static int is_float32(const WAVEFORMATEX *wf) {
     if (wf->wBitsPerSample != 32) return 0;
@@ -301,6 +476,7 @@ lyra_output *lyra_output_create(const char *device_id_utf8, uint32_t sample_rate
     HRESULT hr = o ? S_OK : E_OUTOFMEMORY;
     if (o) {
         InitializeSRWLock(&o->control_lock);
+        o->follows_default = !(device_id_utf8 && device_id_utf8[0]);
         o->sample_rate = sample_rate;
         o->render = render;
         o->event = event;
@@ -351,6 +527,7 @@ lyra_output *lyra_output_create(const char *device_id_utf8, uint32_t sample_rate
         ly_com_leave(com);
         return NULL;
     }
+    if (o->follows_default) notify_register(o);
     ly_com_leave(com);
     return o;
 }
@@ -385,6 +562,16 @@ static HRESULT fill_frames(lyra_output *o, UINT32 frames) {
     return hr;
 }
 
+static void free_output(lyra_output *o) {
+    release_stream_objects(o);
+    if (o->device) IMMDevice_Release(o->device);
+    if (o->buffer_event) CloseHandle(o->buffer_event);
+    if (o->stop_event) CloseHandle(o->stop_event);
+    if (o->started_event) CloseHandle(o->started_event);
+    free(o->scratch);
+    free(o);
+}
+
 static DWORD WINAPI stream_thread(LPVOID param) {
     lyra_output *o = (lyra_output *)param;
     int com = ly_com_enter();
@@ -408,6 +595,10 @@ static DWORD WINAPI stream_thread(LPVOID param) {
             DWORD w = WaitForMultipleObjects(2, handles, FALSE, 200);
             if (w == WAIT_OBJECT_0 + 1) break;
             if (w == WAIT_FAILED) { loop_hr = HRESULT_FROM_WIN32(GetLastError()); break; }
+            // Both handles can be signalled at once (WaitForMultipleObjects reports the lowest index, the
+            // buffer event): never call the render callback again once a stop was requested, because the
+            // callback's owner may have destroyed the stream from inside the callback.
+            if (InterlockedCompareExchange(&o->stop_requested, 0, 0)) break;
             UINT32 padding = 0;
             hr = IAudioClient_GetCurrentPadding(o->client, &padding);
             if (FAILED(hr)) { loop_hr = hr; break; }
@@ -431,6 +622,17 @@ static DWORD WINAPI stream_thread(LPVOID param) {
                                  ? LYRA_OUTPUT_EVENT_DEVICE_LOST : LYRA_OUTPUT_EVENT_FAILED);
     }
     ly_com_leave(com);
+    if (InterlockedCompareExchange(&o->free_on_exit, 0, 0)) {
+        // lyra_output_destroy ran on this thread (from inside a callback): nobody else will free the
+        // object, and this thread's own handle was never joined.
+        if (o->thread) CloseHandle(o->thread);
+        o->thread = NULL;
+        // A lyra_output_start on another thread may still be returning (destroy ran in the very first,
+        // pre-fill callback): its control_lock section is over once we can take the lock.
+        AcquireSRWLockExclusive(&o->control_lock);
+        ReleaseSRWLockExclusive(&o->control_lock);
+        free_output(o);
+    }
     return 0;
 }
 
@@ -447,6 +649,8 @@ static void join_thread_locked(lyra_output *o) {
 
 int32_t lyra_output_start(lyra_output *o) {
     if (!o) return (int32_t)E_POINTER;
+    // start joins a finished thread and waits for the new one: it can never run on the stream thread.
+    if (o->thread_id != 0 && GetCurrentThreadId() == o->thread_id) return (int32_t)E_ILLEGAL_METHOD_CALL;
     AcquireSRWLockExclusive(&o->control_lock);
     if (o->thread) {
         if (InterlockedCompareExchange(&o->running, 0, 0)) {
@@ -465,11 +669,20 @@ int32_t lyra_output_start(lyra_output *o) {
     IAudioClient_Reset(o->client);
     o->start_hr = S_OK;
     DWORD tid = 0;
-    o->thread = CreateThread(NULL, 0, stream_thread, o, 0, &tid);
+    // Created suspended so thread_id is published before the thread can run (and call back into
+    // lyra_output_stop / lyra_output_destroy, which compare against it).
+    o->thread = CreateThread(NULL, 0, stream_thread, o, CREATE_SUSPENDED, &tid);
     o->thread_id = tid;
     HRESULT hr;
     if (!o->thread) {
         hr = HRESULT_FROM_WIN32(GetLastError());
+        o->thread_id = 0;
+    } else if (ResumeThread(o->thread) == (DWORD)-1) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        TerminateThread(o->thread, 0); // never ran: nothing to join
+        CloseHandle(o->thread);
+        o->thread = NULL;
+        o->thread_id = 0;
     } else {
         WaitForSingleObject(o->started_event, INFINITE);
         hr = o->start_hr;
@@ -496,14 +709,17 @@ void lyra_output_stop(lyra_output *o) {
 
 void lyra_output_destroy(lyra_output *o) {
     if (!o) return;
+    notify_unregister(o); // waits for an in-flight default-device notification to finish with `o`
+    if (o->thread_id != 0 && GetCurrentThreadId() == o->thread_id) {
+        // Called from inside the render or event callback: the object cannot be freed under the running
+        // callback. Ask the loop to end; the stream thread frees everything once the callback returned.
+        InterlockedExchange(&o->free_on_exit, 1);
+        InterlockedExchange(&o->stop_requested, 1);
+        SetEvent(o->stop_event);
+        return;
+    }
     lyra_output_stop(o);
-    release_stream_objects(o);
-    if (o->device) IMMDevice_Release(o->device);
-    if (o->buffer_event) CloseHandle(o->buffer_event);
-    if (o->stop_event) CloseHandle(o->stop_event);
-    if (o->started_event) CloseHandle(o->started_event);
-    free(o->scratch);
-    free(o);
+    free_output(o);
 }
 
 uint32_t lyra_output_period_frames(lyra_output *o) { return o ? o->period_frames : 0; }

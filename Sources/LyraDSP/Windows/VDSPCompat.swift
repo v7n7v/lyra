@@ -11,6 +11,12 @@
 //   - vDSP_hann_window: C[n] = W * (1 - cos(2 pi n / N)), W = 0.5 (DENORM) or 0.8165 (NORM);
 //     vDSP_HALF_WINDOW produces only the first (N + 1) / 2 points.
 // Accumulation is Float, as in Accelerate; results differ from Apple only by rounding order.
+//
+// Performance: the strided loops cannot be vectorised (the stride is a runtime value), so the hot
+// functions have a stride-1 fast path: plain contiguous loops for the element-wise operations (the
+// optimiser vectorises them) and eight-lane SIMD accumulation for the reductions (TimeStretch runs
+// dotpr / svesq on the audio thread). The reductions sum in a different order than the scalar loop, so
+// they agree with it to float rounding, like Accelerate agrees with its own scalar reference.
 
 #if !canImport(Accelerate)
 
@@ -62,6 +68,42 @@ public struct DSPSplitComplex {
     }
 }
 
+// MARK: - Stride-1 helpers
+
+private typealias Lane = SIMD8<Float>
+
+@inline(__always)
+private func loadLane(_ p: UnsafePointer<Float>, _ i: Int) -> Lane {
+    UnsafeRawPointer(p + i).loadUnaligned(as: Lane.self)
+}
+
+/// sum of f(A[i]) over a contiguous run, with eight independent accumulators.
+@inline(__always)
+private func contiguousSum(_ A: UnsafePointer<Float>, _ count: Int, square: Bool) -> Float {
+    var acc = Lane(repeating: 0)
+    var i = 0
+    let end = count & ~7
+    if square {
+        while i < end {
+            let a = loadLane(A, i)
+            acc += a * a
+            i += 8
+        }
+    } else {
+        while i < end {
+            acc += loadLane(A, i)
+            i += 8
+        }
+    }
+    var total = acc.sum()
+    if square {
+        while i < count { total += A[i] * A[i]; i += 1 }
+    } else {
+        while i < count { total += A[i]; i += 1 }
+    }
+    return total
+}
+
 // MARK: - Element-wise arithmetic
 
 /// C[n] = A[n] * B[n]
@@ -71,6 +113,10 @@ public func vDSP_vmul(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                       _ N: vDSP_Length) {
     let count = Int(N)
     if count == 0 { return }
+    if IA == 1 && IB == 1 && IC == 1 {
+        for n in 0..<count { C[n] = A[n] * B[n] }
+        return
+    }
     for n in 0..<count {
         C[n * IC] = A[n * IA] * B[n * IB]
     }
@@ -83,6 +129,10 @@ public func vDSP_vadd(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                       _ N: vDSP_Length) {
     let count = Int(N)
     if count == 0 { return }
+    if IA == 1 && IB == 1 && IC == 1 {
+        for n in 0..<count { C[n] = A[n] + B[n] }
+        return
+    }
     for n in 0..<count {
         C[n * IC] = A[n * IA] + B[n * IB]
     }
@@ -96,6 +146,10 @@ public func vDSP_vsub(_ B: UnsafePointer<Float>, _ IB: vDSP_Stride,
                       _ N: vDSP_Length) {
     let count = Int(N)
     if count == 0 { return }
+    if IA == 1 && IB == 1 && IC == 1 {
+        for n in 0..<count { C[n] = A[n] - B[n] }
+        return
+    }
     for n in 0..<count {
         C[n * IC] = A[n * IA] - B[n * IB]
     }
@@ -109,6 +163,10 @@ public func vDSP_vsmul(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
     let count = Int(N)
     if count == 0 { return }
     let s = B.pointee
+    if IA == 1 && IC == 1 {
+        for n in 0..<count { C[n] = A[n] * s }
+        return
+    }
     for n in 0..<count {
         C[n * IC] = A[n * IA] * s
     }
@@ -134,6 +192,7 @@ public func vDSP_vthres(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
 public func vDSP_svesq(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                        _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
+    if IA == 1 { C.pointee = count > 0 ? contiguousSum(A, count, square: true) : 0; return }
     var acc: Float = 0
     if count > 0 {
         for n in 0..<count {
@@ -148,6 +207,7 @@ public func vDSP_svesq(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
 public func vDSP_sve(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                      _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
+    if IA == 1 { C.pointee = count > 0 ? contiguousSum(A, count, square: false) : 0; return }
     var acc: Float = 0
     if count > 0 {
         for n in 0..<count { acc += A[n * IA] }
@@ -160,6 +220,19 @@ public func vDSP_dotpr(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                        _ B: UnsafePointer<Float>, _ IB: vDSP_Stride,
                        _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
+    if IA == 1 && IB == 1 {
+        var acc = Lane(repeating: 0)
+        var i = 0
+        let end = count & ~7
+        while i < end {
+            acc += loadLane(A, i) * loadLane(B, i)
+            i += 8
+        }
+        var total = acc.sum()
+        while i < count { total += A[i] * B[i]; i += 1 }
+        C.pointee = count > 0 ? total : 0
+        return
+    }
     var acc: Float = 0
     if count > 0 {
         for n in 0..<count { acc += A[n * IA] * B[n * IB] }
@@ -171,6 +244,7 @@ public func vDSP_dotpr(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
 public func vDSP_meanv(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                        _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
+    if IA == 1 { C.pointee = count > 0 ? contiguousSum(A, count, square: false) / Float(count) : 0; return }
     var acc: Float = 0
     if count > 0 {
         for n in 0..<count { acc += A[n * IA] }
@@ -183,6 +257,7 @@ public func vDSP_meanv(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
 public func vDSP_measqv(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                         _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
+    if IA == 1 { C.pointee = count > 0 ? contiguousSum(A, count, square: true) / Float(count) : 0; return }
     var acc: Float = 0
     if count > 0 {
         for n in 0..<count {
@@ -198,6 +273,7 @@ public func vDSP_measqv(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
 public func vDSP_rmsqv(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                        _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
+    if IA == 1 { C.pointee = count > 0 ? (contiguousSum(A, count, square: true) / Float(count)).squareRoot() : 0; return }
     var acc: Float = 0
     if count > 0 {
         for n in 0..<count {
@@ -214,6 +290,24 @@ public func vDSP_maxmgv(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
                         _ C: UnsafeMutablePointer<Float>, _ N: vDSP_Length) {
     let count = Int(N)
     var best: Float = 0
+    if IA == 1 && count >= 8 {
+        var acc = Lane(repeating: 0)
+        var i = 0
+        let end = count & ~7
+        while i < end {
+            let a = loadLane(A, i)
+            acc = pointwiseMax(acc, a.replacing(with: 0 - a, where: a .< 0))
+            i += 8
+        }
+        best = acc.max()
+        while i < count {
+            let a = abs(A[i])
+            if a > best { best = a }
+            i += 1
+        }
+        C.pointee = best
+        return
+    }
     if count > 0 {
         best = abs(A[0])
         for n in 1..<max(count, 1) {

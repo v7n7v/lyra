@@ -12,23 +12,24 @@
 
 // MARK: - Media Foundation lifetime
 
+// Media Foundation is started lazily on first use and then stays started for the life of the process:
+// MFStartup / MFShutdown per decoder open is real work (and a shutdown racing another thread's open is
+// a hazard), while an idle started MF costs nothing. The OS tears it down at process exit.
 static SRWLOCK g_mf_lock = SRWLOCK_INIT;
-static int g_mf_refs = 0;
+static int g_mf_started = 0;
 
 HRESULT ly_mf_acquire(void) {
     HRESULT hr = S_OK;
     AcquireSRWLockExclusive(&g_mf_lock);
-    if (g_mf_refs == 0) hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    if (SUCCEEDED(hr)) g_mf_refs++;
+    if (!g_mf_started) {
+        hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+        if (SUCCEEDED(hr)) g_mf_started = 1;
+    }
     ReleaseSRWLockExclusive(&g_mf_lock);
     return hr;
 }
 
-void ly_mf_release(void) {
-    AcquireSRWLockExclusive(&g_mf_lock);
-    if (g_mf_refs > 0 && --g_mf_refs == 0) MFShutdown();
-    ReleaseSRWLockExclusive(&g_mf_lock);
-}
+void ly_mf_release(void) {} // intentionally empty: see above
 
 // MARK: - Decoder
 
@@ -38,6 +39,10 @@ struct lyra_decoder {
     uint32_t source_rate;
     uint32_t source_channels;
     int64_t duration;
+    int64_t exact_frames;  // declared length at target_rate (gapless metadata), -1 when unknown
+    int64_t skip_remaining;   // priming frames still to drop from the front (target_rate)
+    int64_t limit_remaining;  // frames still allowed out (after the skip); -1 = no limit
+    int64_t pulled;           // frames the reader produced so far (target_rate), for gap detection
     float *pending;        // decoded interleaved stereo frames that did not fit the caller's buffer
     int64_t pending_pos;   // frames already handed out
     int64_t pending_count; // frames held
@@ -114,9 +119,40 @@ int32_t lyra_decoder_resampler_info(lyra_decoder *d, int32_t *transform_count) {
     return d ? d->resampler_quality : -1;
 }
 
-lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32_t *hr_out) {
+// A Source Reader on `path`. Paths with the extended-length prefix (used beyond MAX_PATH) are not
+// understood as URLs by every Media Foundation source, so those fall back to a file byte stream (which
+// remembers the file name, what format detection keys on).
+static HRESULT create_reader(const wchar_t *path, IMFSourceReader **reader) {
+    HRESULT hr = MFCreateSourceReaderFromURL(path, NULL, reader);
+    if (FAILED(hr) && wcsncmp(path, L"\\\\?\\", 4) == 0) {
+        IMFByteStream *bytes = NULL;
+        HRESULT hr2 = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, path, &bytes);
+        if (SUCCEEDED(hr2)) {
+            hr2 = MFCreateSourceReaderFromByteStream(bytes, NULL, reader);
+            IMFByteStream_Release(bytes);
+        }
+        if (SUCCEEDED(hr2)) hr = S_OK;
+    }
+    return hr;
+}
+
+// Reads the container's declared priming / padding (see lyra_gapless.c) and turns it into frames at the
+// decoder's output rate: a skip at the front and an exact total length.
+static void apply_gapless(lyra_decoder *d, const wchar_t *path) {
+    ly_gapless g;
+    if (!ly_read_gapless(path, &g) || g.rate == 0 || d->target_rate == 0) return;
+    double scale = (double)d->target_rate / (double)g.rate;
+    d->skip_remaining = (int64_t)((double)g.skip_frames * scale + 0.5);
+    if (g.length_frames >= 0) {
+        d->exact_frames = (int64_t)((double)g.length_frames * scale + 0.5);
+        d->limit_remaining = d->exact_frames;
+        d->duration = (int64_t)((double)g.length_frames * 1e7 / (double)g.rate + 0.5);
+    }
+}
+
+static lyra_decoder *open_internal(const wchar_t *path, uint32_t target_rate, int32_t *hr_out) {
     if (hr_out) *hr_out = S_OK;
-    if (!path || target_rate == 0) {
+    if (!path) {
         if (hr_out) *hr_out = E_INVALIDARG;
         return NULL;
     }
@@ -135,13 +171,18 @@ lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32
         return NULL;
     }
     d->target_rate = target_rate;
-    hr = MFCreateSourceReaderFromURL(path, NULL, &d->reader);
+    d->exact_frames = -1;
+    d->limit_remaining = -1;
+    hr = create_reader(path, &d->reader);
     if (FAILED(hr)) {
         // No AIFF handler in Media Foundation: retry through an in-memory WAV conversion.
         IMFSourceReader *aiff_reader = NULL;
-        if (SUCCEEDED(ly_open_aiff_reader(path, &aiff_reader))) {
+        HRESULT aiff_hr = ly_open_aiff_reader(path, &aiff_reader);
+        if (SUCCEEDED(aiff_hr)) {
             d->reader = aiff_reader;
             hr = S_OK;
+        } else if (aiff_hr == MF_E_UNSUPPORTED_FORMAT) {
+            hr = aiff_hr; // an AIFC compression we do not decode (ima4): say so rather than a generic open error
         }
     }
     if (SUCCEEDED(hr)) {
@@ -162,6 +203,11 @@ lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32
                                                                 &LY_MF_PD_DURATION, &pv)) && pv.vt == VT_UI8)
             d->duration = (int64_t)pv.uhVal.QuadPart;
         PropVariantClear(&pv);
+        if (target_rate == 0) { // native-rate open
+            target_rate = d->source_rate > 0 ? d->source_rate : 48000;
+            d->target_rate = target_rate;
+        }
+        apply_gapless(d, path);
         hr = set_float_stereo_type(d->reader, target_rate);
         if (SUCCEEDED(hr)) tune_resampler(d);
     }
@@ -174,6 +220,20 @@ lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32
     ly_com_leave(com);
     return d;
 }
+
+lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32_t *hr_out) {
+    if (target_rate == 0) {
+        if (hr_out) *hr_out = E_INVALIDARG;
+        return NULL;
+    }
+    return open_internal(path, target_rate, hr_out);
+}
+
+lyra_decoder *lyra_decoder_open_native_rate(const wchar_t *path, int32_t *hr_out) {
+    return open_internal(path, 0, hr_out);
+}
+
+int64_t lyra_decoder_exact_frames(lyra_decoder *d) { return d ? d->exact_frames : -1; }
 
 void lyra_decoder_source_info(lyra_decoder *d, uint32_t *source_rate, uint32_t *source_channels,
                               int64_t *duration_100ns) {
@@ -189,6 +249,26 @@ static int pending_reserve(lyra_decoder *d, int64_t frames) {
     d->pending = p;
     d->pending_cap = frames;
     return 1;
+}
+
+// Checks that the reader still delivers interleaved stereo float at the target rate; if not, sets that
+// type again. *matched is 1 when the type was already right.
+static HRESULT verify_output_type(lyra_decoder *d, int *matched) {
+    *matched = 0;
+    IMFMediaType *type = NULL;
+    HRESULT hr = IMFSourceReader_GetCurrentMediaType(d->reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, &type);
+    if (SUCCEEDED(hr)) {
+        GUID subtype;
+        UINT32 channels = 0, rate = 0;
+        if (SUCCEEDED(IMFMediaType_GetGUID(type, &LY_MF_MT_SUBTYPE, &subtype)) &&
+            SUCCEEDED(IMFMediaType_GetUINT32(type, &LY_MF_MT_AUDIO_NUM_CHANNELS, &channels)) &&
+            SUCCEEDED(IMFMediaType_GetUINT32(type, &LY_MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate)) &&
+            memcmp(&subtype, &LY_MFAudioFormat_Float, sizeof(GUID)) == 0 && channels == 2 && rate == d->target_rate)
+            *matched = 1;
+        IMFMediaType_Release(type);
+    }
+    if (*matched) return S_OK;
+    return set_float_stereo_type(d->reader, d->target_rate);
 }
 
 int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
@@ -208,11 +288,36 @@ int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
         d->pending_pos = d->pending_count = 0;
         if (d->eos) break;
         DWORD flags = 0;
+        LONGLONG timestamp = 0;
         IMFSample *sample = NULL;
-        HRESULT hr = IMFSourceReader_ReadSample(d->reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, NULL, &flags, NULL, &sample);
+        HRESULT hr = IMFSourceReader_ReadSample(d->reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, NULL, &flags, &timestamp, &sample);
         if (FAILED(hr)) { error = hr; break; }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) d->eos = 1;
         if (flags & MF_SOURCE_READERF_ERROR) { error = E_FAIL; if (sample) IMFSample_Release(sample); break; }
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+            // The reader's output type changed mid-stream (a decoder re-initialised). If it is no longer
+            // stereo float at the target rate, put it back; samples delivered under an unknown type are dropped.
+            int matched = 0;
+            hr = verify_output_type(d, &matched);
+            if (FAILED(hr)) { error = hr; if (sample) IMFSample_Release(sample); break; }
+            if (!matched) {
+                if (sample) { IMFSample_Release(sample); sample = NULL; }
+                continue;
+            }
+        }
+        if ((flags & MF_SOURCE_READERF_STREAMTICK) && !sample) {
+            // A gap in the stream: `timestamp` is where data resumes. Keep the timeline aligned by emitting
+            // silence for the hole (a sane cap guards against bogus timestamps).
+            int64_t expected = (int64_t)((double)d->pulled * 1e7 / (double)d->target_rate);
+            int64_t hole = (int64_t)((double)(timestamp - expected) * (double)d->target_rate / 1e7);
+            if (hole > 0 && hole <= (int64_t)d->target_rate * 60 && pending_reserve(d, hole)) {
+                memset(d->pending, 0, (size_t)hole * 2 * sizeof(float));
+                d->pending_count = hole;
+                d->pending_pos = 0;
+                d->pulled += hole;
+            }
+            continue;
+        }
         if (!sample) continue;
         IMFMediaBuffer *buffer = NULL;
         hr = IMFSample_ConvertToContiguousBuffer(sample, &buffer);
@@ -222,6 +327,16 @@ int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
             hr = IMFMediaBuffer_Lock(buffer, &data, NULL, &length);
             if (SUCCEEDED(hr)) {
                 int64_t frames = (int64_t)(length / 8);
+                d->pulled += frames;
+                // Drop the priming at the front and stop at the declared length (gapless trimming).
+                int64_t drop = frames < d->skip_remaining ? frames : d->skip_remaining;
+                d->skip_remaining -= drop;
+                data += drop * 8;
+                frames -= drop;
+                if (d->limit_remaining >= 0) {
+                    if (frames >= d->limit_remaining) { frames = d->limit_remaining; d->eos = 1; }
+                    d->limit_remaining -= frames;
+                }
                 int64_t direct = frames < max_frames - written ? frames : max_frames - written;
                 memcpy(out + written * 2, data, (size_t)direct * 8);
                 written += direct;
@@ -309,6 +424,20 @@ int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capa
     if (!normalized) { ly_com_leave(com); return (int32_t)E_OUTOFMEMORY; }
     for (size_t i = 0; i <= path_len; i++) normalized[i] = path[i] == L'/' ? L'\\' : path[i];
     HRESULT hr = SHGetPropertyStoreFromParsingName(normalized, NULL, GPS_DEFAULT, &LY_IID_IPropertyStore, (void **)&store);
+    if (FAILED(hr) && wcsncmp(normalized, L"\\\\?\\", 4) == 0 && SUCCEEDED(ly_mf_acquire())) {
+        // The shell cannot parse extended-length (beyond MAX_PATH) names; the media source's own property
+        // handler can read the same tags from a file opened by handle.
+        IMFSourceReader *reader = NULL;
+        if (SUCCEEDED(create_reader(normalized, &reader))) {
+            IPropertyStore *via_source = NULL;
+            if (SUCCEEDED(IMFSourceReader_GetServiceForStream(reader, MF_SOURCE_READER_MEDIASOURCE, &LY_MF_PROPERTY_HANDLER_SERVICE,
+                                                              &LY_IID_IPropertyStore, (void **)&via_source)) && via_source) {
+                store = via_source;
+                hr = S_OK;
+            }
+            IMFSourceReader_Release(reader); // the property store stays valid on its own reference
+        }
+    }
     free(normalized);
     if (SUCCEEDED(hr)) {
         PROPVARIANT pv;
