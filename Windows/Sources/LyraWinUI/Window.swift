@@ -1,4 +1,5 @@
 import CLyraWinUI
+import Foundation
 
 /// What was dropped on a window.
 public enum DropPayload: Equatable, Sendable {
@@ -150,15 +151,24 @@ public final class Window {
         if let h = handle { lw_window_request_frame(h) }
     }
 
-    /// A view changed. Static views dirty the snapshot; dynamic ones only ask for a frame.
-    func invalidate(_ v: View) {
+    /// A view changed. Static views dirty the snapshot; dynamic ones only ask for a frame. A view that is hidden, or sits under a hidden one, draws nothing, so changes to it cost nothing now: showing it
+    /// again (`force`) re-renders. Without this a model sync that touches every control (Lite, overlays) re-rasterised the
+    /// whole static layer every couple of seconds while a deck played.
+    func invalidate(_ v: View, force: Bool = false) {
         var cur: View? = v
         var dynamic = false
+        if !force { while let c = cur { if c.isHidden { return }; cur = c.superview }; cur = v }
         while let c = cur { if c.isDynamic { dynamic = true; break }; cur = c.superview }
-        if !dynamic { staticDirty = true }
+        if !dynamic {
+            staticDirty = true
+            if Window.traceStaticInvalidation { let what = Mirror(reflecting: v).children.first { $0.label == "legend" || $0.label == "text" }.map { "\($0.value)" } ?? ""
+                print("static dirtied by \(type(of: v)) '\(what)' \(Int(v.frame.x)),\(Int(v.frame.y)) \(Int(v.frame.width))x\(Int(v.frame.height)) @\(Int(monotonicSeconds()))") }
+        }
         needsDisplay = true
         if let h = handle { lw_window_request_frame(h) }
     }
+
+    nonisolated(unsafe) static var traceStaticInvalidation = ProcessInfo.processInfo.environment["LYRA_TRACE_STATIC"] != nil
 
     /// Number of times the static snapshot has been re-rendered (tests, diagnostics).
     public private(set) var staticRenderCount = 0

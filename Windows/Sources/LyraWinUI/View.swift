@@ -20,7 +20,7 @@ open class View {
         didSet { if window !== oldValue { for s in subviews { s.window = window }; windowDidChange(from: oldValue) } }
     }
 
-    public var isHidden = false { didSet { if isHidden != oldValue { setNeedsDisplay() } } }
+    public var isHidden = false { didSet { if isHidden != oldValue { window?.invalidate(self, force: true) } } }
     /// Disabled controls draw dimmed and ignore interaction.
     public var isEnabled = true { didSet { if isEnabled != oldValue { setNeedsDisplay() } } }
     /// When false the view is transparent to the mouse (hit testing falls through to what is behind).

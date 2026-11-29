@@ -84,7 +84,7 @@ enum Style {
 /// A line of text with a cached layout. Static unless `isDynamic` is set by the owner.
 final class TextView: View {
     var text: String { didSet { if text != oldValue { setNeedsDisplay() } } }
-    var style: TextStyle { didSet { setNeedsDisplay() } }
+    var style: TextStyle { didSet { if style != oldValue { setNeedsDisplay() } } }
     var color: Color { didSet { if color != oldValue { setNeedsDisplay() } } }
     var ellipsis = true
 

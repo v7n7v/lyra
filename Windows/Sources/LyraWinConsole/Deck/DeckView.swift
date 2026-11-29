@@ -432,7 +432,7 @@ public final class DeckView: View, ConsoleAnchored {
         }
         // Effects
         let text = DeckEffectKeyText.make(mode: params.fxMode, beatFraction: Double(params.fxBeatFraction))
-        if text.title != fxTitle || text.detail != fxDetail || params.fxEnabled != fxOn {
+        if text.title != fxTitle || text.detail + " ▾" != fxDetail || params.fxEnabled != fxOn {
             fxTitle = text.title; fxDetail = text.detail + " ▾"; fxOn = params.fxEnabled
             effectKey.invalidateLayers(); fxOnKey.invalidateLayers()
         }

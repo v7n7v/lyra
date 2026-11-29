@@ -554,9 +554,12 @@ final class LearnLyraOverlayView: View {
         cardWasShowing = has
         picker.refresh()
         updateSpotlight()
-        needsLayout = true
-        setNeedsDisplay()
+        // Idle (no card, no picker, no spotlight) draws nothing: repainting then only re-rasterised the console behind it.
+        let visible = showing || session.state == .picker
+        if visible || wasVisible { needsLayout = true; setNeedsDisplay() }
+        wasVisible = visible
     }
+    private var wasVisible = false
 
     /// The cut-out for the session's spotlight anchor (nil when it is not on screen: the card then centres).
     func currentCutout() -> Rect? {

@@ -29,10 +29,10 @@ public final class Keycap: View {
     public enum Mode { case momentary, latching }
     public enum VisualState: Int { case rest = 0, latched = 1, pressed = 2 }
 
-    public var legend: String { didSet { invalidateLayers() } }
+    public var legend: String { didSet { if legend != oldValue { invalidateLayers() } } }
     public var mode: Mode
-    public var ledColor: Color { didSet { setNeedsDisplay() } }
-    public var showsLED: Bool { didSet { setNeedsDisplay() } }
+    public var ledColor: Color { didSet { if ledColor != oldValue { setNeedsDisplay() } } }
+    public var showsLED: Bool { didSet { if showsLED != oldValue { setNeedsDisplay() } } }
     /// Latching keys: the latched state. Setting it does not call `onChange`.
     public var isOn = false { didSet { if isOn != oldValue { setNeedsDisplay() } } }
     /// True while the pointer or Space holds the key down (settable to show the state statically).
@@ -60,9 +60,9 @@ public final class Keycap: View {
     /// rectangle. Part of the cached layer: call `invalidateLayers()` when what it draws changes.
     public var faceContent: ((Canvas, Rect, VisualState) -> Void)? { didSet { invalidateLayers() } }
     /// Lit legend: tints the text legend (the LED colour mixed with white); nil = the normal legend colour.
-    public var legendTint: Color? { didSet { invalidateLayers() } }
+    public var legendTint: Color? { didSet { if legendTint != oldValue { invalidateLayers() } } }
     /// Text legend size; nil = the style's.
-    public var legendSize: Double? { didSet { invalidateLayers() } }
+    public var legendSize: Double? { didSet { if legendSize != oldValue { invalidateLayers() } } }
     /// Draws a keyboard-focus ring (off for keys that are driven by other means).
     public var drawsFocusRing = true
 

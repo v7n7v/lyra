@@ -75,7 +75,9 @@ public final class CrateView: View {
     /// Re-reads the layout decision and the model. Safe to call as often as you like; the model's publishes call it coalesced.
     public func refresh() {
         let size = consoleSize
+        let previousLayout = consoleLayout
         consoleLayout = model.advancedConsoleLayout(width: size.width, height: size.height)
+        let layoutChanged = previousLayout != consoleLayout
         let open = consoleLayout.state != .collapsed
         if open != isOpen { isOpen = open; setNeedsLayout() }
         strip.isHidden = open
@@ -98,9 +100,9 @@ public final class CrateView: View {
             strip.refresh()
         }
         registerAnchors()
-        setNeedsLayout()
-        setNeedsDisplay()
+        if layoutChanged || needsFirstPaint { needsFirstPaint = false; setNeedsLayout(); setNeedsDisplay() }
     }
+    private var needsFirstPaint = true
 
     private func attach() {
         guard !attached else { return }

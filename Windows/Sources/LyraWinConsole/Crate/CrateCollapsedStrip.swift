@@ -30,11 +30,14 @@ public final class CrateCollapsedStrip: View {
 
     @MainActor
     func refresh() {
-        next = model.crateNextUpRow()
-        card = model.crateAICard(next: nil)
-        importLine = CrateStripText.importLine(model.trackLibrary.importProgress)
-        counts = CrateStripText.counts(songs: model.localLibraryFiles.count, queued: model.queue.upcoming.count)
+        let newNext = model.crateNextUpRow()
+        let newCard = model.crateAICard(next: nil)
+        let newImport = CrateStripText.importLine(model.trackLibrary.importProgress)
+        let newCounts = CrateStripText.counts(songs: model.localLibraryFiles.count, queued: model.queue.upcoming.count)
         search.syncFromModel()
+        // Model publishes arrive every couple of seconds while a deck plays: repaint only when the strip's text changed.
+        guard newNext != next || newCard != card || newImport != importLine || newCounts != counts else { return }
+        next = newNext; card = newCard; importLine = newImport; counts = newCounts
         setNeedsLayout()
         setNeedsDisplay()
     }
