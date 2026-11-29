@@ -172,11 +172,12 @@ final class InterfaceModeTests: XCTestCase {
         XCTAssertFalse(TempoFixKey.double.isLit(for: 0.5))
     }
 
-    // MARK: Autopilot readout line
+    // MARK: AI DJ readout line
 
-    func testReadoutWhenAutopilotIsOff() {
+    func testReadoutWhenTheAIDJIsOff() {
         let readout = LiteAutopilotReadout.make(enabled: false, phase: .off, summary: nil)
-        XCTAssertEqual(readout.title, "AUTOPILOT OFF")
+        XCTAssertEqual(readout.title, "AI DJ OFF")
+        XCTAssertEqual(readout.detail, "Press the AI DJ key and Lyra mixes your queue")
         XCTAssertNil(readout.progress)
         XCTAssertFalse(readout.isWarning)
     }

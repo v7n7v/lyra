@@ -6,10 +6,11 @@ import LyraDSP
 
 /// The Lite console (M2): "put on music and let Lyra DJ".
 ///
-/// Same engine, same Autopilot and the same ambient backdrop and hardware theme as `MainConsoleView`;
-/// only what is on screen changes. Two simple deck cards around a big Autopilot panel, the
-/// crossfader, an Up next strip and the Library drawer. Platters, EQ, filter, trim, FX, XY pad,
-/// stunts, hot cues, CUE, the headphone device, MIDI and the waveform stage are not shown.
+/// Same engine, the same AI DJ and the same ambient backdrop and hardware theme as `MainConsoleView`; only what is on
+/// screen changes. Collapsed: two simple deck cards around the AI DJ panel, the crossfader, an Up next strip and the
+/// crate's one-line strip. Open (overhaul wave 3): the decks fold into one line and the crate (`LiteCrateBrowse`:
+/// search, one source menu, the song list and Up next) fills the rest. Platters, EQ, filter, trim, FX, XY pad, moves,
+/// hot cues, CUE, the headphone device, MIDI and the waveform stage are not shown.
 ///
 /// Per-frame readouts (time left, progress) read `TelemetryStore` through small host views, so the
 /// cards never re-render at 60 Hz.
@@ -21,14 +22,16 @@ public struct LiteConsoleView: View {
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
-    /// Height of the deck / autopilot row. Fixed while the Library is open; grows (to a cap) when it
-    /// is collapsed so a tall window still looks composed.
-    private static let rowHeight: CGFloat = 340
-    private static let rowMaxHeight: CGFloat = 470
+    /// The console starts with the crate collapsed (the decks and the AI DJ are the instrument); applied once per launch.
+    private static var appliedLaunchState = false
+
+    /// The deck / AI DJ row never drops below this; above it, the row fills the window (no cap, no centring spacers).
+    private static let rowMinHeight: CGFloat = 340
     private static let stripHeight: CGFloat = 92
 
     public var body: some View {
         GeometryReader { proxy in
+            let layout = LiteCrateLayout.make(requested: viewModel.crateBrowseState)
             ZStack {
                 AmbientBackdropHost(
                     telemetry: viewModel.telemetry,
@@ -39,118 +42,107 @@ public struct LiteConsoleView: View {
                 )
 
                 VStack(spacing: 10) {
-                    topBar(isNarrow: proxy.size.width < 1480)
+                    LiteTopBar(viewModel: viewModel, isNarrow: proxy.size.width < 1480)
                         .layoutPriority(2)
 
-                    // Centre the decks + Up next block in tall windows instead of leaving one empty band.
-                    if !viewModel.isLibraryExpanded {
-                        Spacer(minLength: 0)
+                    // Every branch fills this region, so a change of height swaps views (opacity and a small scale on
+                    // the render server) and never animates the song table's frame.
+                    ZStack(alignment: .top) {
+                        if layout.showsDecks {
+                            collapsedRegion
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        } else {
+                            openRegion(layout)
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        }
                     }
-
-                    HStack(alignment: .top, spacing: 14) {
-                        LiteDeckCard(deck: .a, viewModel: viewModel)
-                            .frame(maxWidth: .infinity)
-                            .tutorialAnchor(.liteDeck(.a))
-                        LiteCenterColumn(viewModel: viewModel)
-                            .frame(width: 412)
-                        LiteDeckCard(deck: .b, viewModel: viewModel)
-                            .frame(maxWidth: .infinity)
-                            .tutorialAnchor(.liteDeck(.b))
-                    }
-                    .frame(
-                        minHeight: Self.rowHeight,
-                        maxHeight: viewModel.isLibraryExpanded ? Self.rowHeight : Self.rowMaxHeight
-                    )
-                    .layoutPriority(1)
-
-                    LiteUpNextSlot(viewModel: viewModel)
-                        .frame(height: Self.stripHeight)
-                        .layoutPriority(1)
-                        .tutorialAnchor(.liteUpNext)
-
-                    if !viewModel.isLibraryExpanded {
-                        Spacer(minLength: 8)
-                    }
-
-                    LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
-                        .frame(maxWidth: .infinity, maxHeight: viewModel.isLibraryExpanded ? .infinity : 54)
-                        .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
+                    .animation(.easeInOut(duration: 0.22), value: layout.showsDecks)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transaction { $0.animation = nil }
                 }
                 .padding(.top, 26)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-
-                if viewModel.showFullLibrarySheet {
-                    FullLibraryOverlay(viewModel: viewModel, size: proxy.size)
-                }
             }
         }
         .frame(minWidth: 1320, minHeight: 840)
-        .background(ConsoleShortcutButtons(viewModel: viewModel))
+        // ⌘K / ⌘F open the crate with the cursor in the search field, Esc collapses it (as in the Advanced console).
+        .background(ConsoleShortcutButtons(viewModel: viewModel, blocksTransportInFull: false))
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
         .tutorialOverlay(viewModel: viewModel)
+        .onAppear(perform: applyLaunchState)
+        // A write to the old tab from outside (the menu's Show Queue, a lesson, adding a service) moves the crate.
+        .onReceive(viewModel.crateTabChanges) { viewModel.crateShellFollowsLibraryTab($0) }
+        // The menu's "Hide Library" only writes `isLibraryExpanded`: in Full that has to collapse the crate too.
+        .onChange(of: viewModel.isLibraryExpanded) { _, expanded in
+            if !expanded, viewModel.showFullLibrarySheet { withCrateRegionSwap { viewModel.collapseCrate() } }
+        }
+        // The "YouTube Music Sign-In Studio" menu command opens the full crate on the site it names.
+        .onChange(of: viewModel.showFullLibrarySheet) { _, isFull in
+            guard isFull else { return }
+            let shell = viewModel.crateShell
+            if shell.fullRequestedFromShell {
+                shell.fullRequestedFromShell = false
+            } else if let service = viewModel.selectedLibraryTab.streamingService, shell.source.streamingService == nil {
+                shell.select(.streaming(service))
+            }
+        }
     }
 
-    // MARK: - Top bar (50 pt)
+    private func applyLaunchState() {
+        guard !Self.appliedLaunchState else { return }
+        Self.appliedLaunchState = true
+        if viewModel.crateBrowseState == .browse { viewModel.crateBrowseState = .collapsed }
+    }
 
-    private func topBar(isNarrow: Bool) -> some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
-                LyraMark(size: 26)
-                Text("Lyra")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .tracking(0.4)
-                    .foregroundStyle(.white.opacity(0.95))
+    // MARK: Regions
+
+    /// The two deck cards around the AI DJ panel, the Up next tiles (or the AI DJ's live strip) and the crate's strip.
+    private var collapsedRegion: some View {
+        // No spacers: the deck row starts right under the header (the same 10 pt rhythm as the Advanced console) and
+        // takes every point the fixed strips leave, so Up next always sits directly on the crate strip. The cards
+        // spend a taller row on bigger artwork and title (`LiteDeckCard`), the AI DJ panel on its status window.
+        VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 14) {
+                LiteDeckCard(deck: .a, viewModel: viewModel)
+                    .frame(maxWidth: .infinity)
+                    .tutorialAnchor(.liteDeck(.a))
+                LiteCenterColumn(viewModel: viewModel)
+                    .frame(width: 412)
+                LiteDeckCard(deck: .b, viewModel: viewModel)
+                    .frame(maxWidth: .infinity)
+                    .tutorialAnchor(.liteDeck(.b))
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Lyra")
+            .frame(minHeight: Self.rowMinHeight, maxHeight: .infinity)
 
-            // AI DJ (M8), the headline feature: a lit keycap right beside the Lyra name, with a status LED.
-            AIDJTopBarButton(viewModel: viewModel, compact: isNarrow)
+            LiteUpNextSlot(viewModel: viewModel)
+                .frame(height: Self.stripHeight)
+                .layoutPriority(1)
+                .tutorialAnchor(.liteUpNext)
 
-            Text(viewModel.statusMessage)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
-                .hardwarePill(tint: nil, interactive: false)
-                .layoutPriority(-1)
-
-            Spacer(minLength: 10)
-
-            InterfaceModeSwitch(viewModel: viewModel)
-                .frame(width: isNarrow ? 132 : 150)
-                .tutorialAnchor(.modeSwitch)
-
-            MasterVolumeSection(viewModel: viewModel)
-
-
-            TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
-
-            Button {
-                viewModel.showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
-            .help("Studio Settings (Cmd+,)")
-            .tutorialAnchor(.settingsButton)
-
-            FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
-                TutorialEntry.openPicker(viewModel)
-            }
-            .tutorialAnchor(.learnButton)
+            CrateCollapsedStrip(viewModel: viewModel)
+                .layoutPriority(2)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 50)
-        .hardwarePanel(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The folded decks (Browse) and the open crate. A set the AI DJ runs shows its slim live strip above the crate.
+    private func openRegion(_ layout: LiteCrateLayout) -> some View {
+        VStack(spacing: 10) {
+            if layout.showsFoldedDecks {
+                LiteFoldedDecks(viewModel: viewModel)
+                    .frame(height: LiteFoldedDecks.height)
+            }
+
+            AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: true) {
+                LiteCrateBrowse(viewModel: viewModel, isFull: layout.state == .full)
+            }
+        }
     }
 }
 
@@ -173,6 +165,7 @@ private enum LiteClock {
 private struct LiteDeckCard: View {
     let deck: DeckID
     @ObservedObject var viewModel: StudioViewModel
+    @State private var isDropTargeted = false
 
     private var state: DeckUIState { viewModel.deckState(deck) }
     private var accent: Color { viewModel.colorTheme.accent(for: deck) }
@@ -205,7 +198,7 @@ private struct LiteDeckCard: View {
         let title = hasTrack ? (state.track?.title ?? "Untitled Track") : "No Track Loaded"
         let artist: String = {
             if let status = viewModel.deckAdapterStatus[deck] { return status }
-            guard let track = state.track else { return "Pick a song from the Library below" }
+            guard let track = state.track else { return "Pick a song from the crate below" }
             return track.artist.isEmpty ? "Unknown Artist" : track.artist
         }()
         let adapterProblem = viewModel.deckAdapterStatus[deck] != nil
@@ -241,32 +234,20 @@ private struct LiteDeckCard: View {
             }
             .frame(height: 24)
 
-            Spacer(minLength: 10)
-
-            // Artwork + title and artist
-            HStack(alignment: .center, spacing: 16) {
-                LiteArtworkView(track: state.track, size: 132, accent: accent)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title)
-                        .font(.system(size: 21, weight: .bold, design: .rounded))
-                        .tracking(-0.3)
-                        .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.62))
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(artist)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(adapterProblem ? StudioPalette.amber : Color.white.opacity(0.74))
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .help(artist)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // Artwork + title and artist take whatever height the row gives the card (layout-time only).
+            GeometryReader { proxy in
+                LiteNowPlaying(
+                    track: state.track,
+                    title: title,
+                    artist: artist,
+                    hasTrack: hasTrack,
+                    adapterProblem: adapterProblem,
+                    accent: accent,
+                    size: proxy.size
+                )
             }
-            .frame(height: 132)
-
-            Spacer(minLength: 12)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
 
             // Progress and time left (telemetry-driven, no card re-render)
             LiteProgressHost(
@@ -279,8 +260,7 @@ private struct LiteDeckCard: View {
                 onSeek: { [weak viewModel] seconds in viewModel?.seek(deck, to: seconds) }
             )
             .frame(height: 28)
-
-            Spacer(minLength: 12)
+            .padding(.bottom, 14)
 
             // Play / pause and the BPM badge
             HStack(spacing: 10) {
@@ -305,19 +285,18 @@ private struct LiteDeckCard: View {
         }
         .padding(18)
         .frame(maxHeight: .infinity)
-        .background(alignment: .center) { atmosphere }
         .hardwarePanel(tint: nil, cornerRadius: 26)
-    }
-
-    /// Soft deck-coloured wash behind a playing card: light from the deck, not a fill on the cap.
-    private var atmosphere: some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(LinearGradient(
-                colors: [accent.opacity(state.isPlaying ? 0.10 : 0.04), .clear],
-                startPoint: .topLeading,
-                endPoint: .center
-            ))
-            .allowsHitTesting(false)
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(accent.opacity(0.8), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        // A song dragged from the crate (or a file) onto the card loads on this deck.
+        .onDrop(of: DeckDrop.types, isTargeted: $isDropTargeted) { providers in
+            DeckDrop.handle(providers, on: deck, viewModel: viewModel)
+        }
     }
 
     // MARK: BPM badge with half/double keys
@@ -366,6 +345,90 @@ private struct LiteDeckCard: View {
         .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: lit, cornerRadius: 10)
         .help(key == .half ? "Tempo reads double: halve it" : "Tempo reads half: double it")
         .accessibilityLabel(key == .half ? "Halve tempo" : "Double tempo")
+    }
+}
+
+// MARK: - Now playing (artwork, title, artist)
+
+/// The middle of a deck card, laid out for the space it is given. A roomy card (every window from 1320×840 up)
+/// stacks large square artwork over a centred title and artist; the art fills the height, capped by the card's
+/// width (and 560 pt), and any remaining slack is split evenly above and below. A short card falls back to the original row:
+/// artwork beside the text.
+@MainActor
+private struct LiteNowPlaying: View {
+    let track: TrackMetadata?
+    let title: String
+    let artist: String
+    let hasTrack: Bool
+    let adapterProblem: Bool
+    let accent: Color
+    let size: CGSize
+
+    /// Height kept for the title (two lines) and artist under the artwork, so the art never jumps with the title.
+    private static let stackedTextHeight: CGFloat = 84
+    private static let stackedGap: CGFloat = 14
+    /// Below this the stacked art would be smaller than the side-by-side layout reads well.
+    private static let stackedMinArt: CGFloat = 190
+    /// Past this a cover only gets blurrier (most artwork is 600 px or less); a very large window centres it instead.
+    private static let stackedMaxArt: CGFloat = 560
+
+    private var stackedArt: CGFloat {
+        min(Self.stackedMaxArt, size.width, size.height - Self.stackedTextHeight - Self.stackedGap).rounded(.down)
+    }
+
+    var body: some View {
+        if stackedArt >= Self.stackedMinArt {
+            stacked(art: stackedArt)
+        } else {
+            sideBySide(art: max(64, min(160, size.height, size.width * 0.4)).rounded(.down))
+        }
+    }
+
+    private func stacked(art: CGFloat) -> some View {
+        VStack(spacing: Self.stackedGap) {
+            LiteArtworkView(track: track, size: art, accent: accent)
+
+            VStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                artistText(size: 15, lines: 1)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(width: size.width, height: Self.stackedTextHeight, alignment: .top)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func sideBySide(art: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            LiteArtworkView(track: track, size: art, accent: accent)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(hasTrack ? Color.white : Color.white.opacity(0.62))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+                artistText(size: 14, lines: 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func artistText(size: CGFloat, lines: Int) -> some View {
+        Text(artist)
+            .font(.system(size: size, weight: .medium))
+            .foregroundStyle(adapterProblem ? StudioPalette.amber : Color.white.opacity(0.74))
+            .lineLimit(lines)
+            .truncationMode(.tail)
+            .help(artist)
     }
 }
 
@@ -487,7 +550,7 @@ private struct LiteArtworkView: View {
                 endPoint: .bottomTrailing
             )
             Image(systemName: "music.note")
-                .font(.system(size: 36, weight: .light))
+                .font(.system(size: max(28, size * 0.24), weight: .light))
                 .foregroundStyle(Color.white.opacity(0.48))
         }
     }
@@ -507,7 +570,7 @@ private struct LiteArtworkView: View {
     }
 }
 
-// MARK: - Centre column: Autopilot panel + crossfader
+// MARK: - Centre column: AI DJ panel + crossfader
 
 @MainActor
 private struct LiteCenterColumn: View {
@@ -515,7 +578,7 @@ private struct LiteCenterColumn: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            LiteAutopilotPanel(viewModel: viewModel)
+            LiteAIDJPanel(viewModel: viewModel)
                 .frame(maxHeight: .infinity)
             LiteCrossfaderCard(viewModel: viewModel)
                 .tutorialAnchor(.liteCrossfader)
@@ -560,177 +623,6 @@ private struct LiteCrossfaderCard: View {
     }
 }
 
-// MARK: - Autopilot panel
-
-@MainActor
-private struct LiteAutopilotPanel: View {
-    @ObservedObject var viewModel: StudioViewModel
-
-    private var settings: AutopilotSettings { viewModel.settings.autopilot }
-    private var isOn: Bool { viewModel.autopilotReadoutPreview?.enabled ?? viewModel.autopilotIsEnabled }
-
-    var body: some View {
-        let word = LiteTransitionStyle(style: settings.style)
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                HardwareLED(color: StudioPalette.ledGreen, isOn: isOn, width: 14, height: 3)
-                    .frame(width: 14, height: 3)
-                Text("AUTOPILOT")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .tracking(1.2)
-                    .foregroundStyle(isOn ? Color.white.opacity(0.95) : Color.white.opacity(0.6))
-                Spacer(minLength: 0)
-            }
-            .frame(height: 16)
-
-            Spacer(minLength: 6)
-
-            LiteAutopilotReadoutView(
-                autopilot: viewModel.autopilot,
-                preview: viewModel.autopilotReadoutPreview,
-                isEnabled: viewModel.autopilotIsEnabled
-            )
-            .frame(height: 46)
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 10) {
-                Button { viewModel.toggleAutopilot() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: isOn ? "stop.fill" : "play.fill")
-                            .font(.system(size: 15, weight: .bold))
-                        Text(isOn ? "Stop" : "Start")
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                    }
-                    .ledLegend(StudioPalette.ledGreen, isOn: isOn, offColor: Color.white.opacity(0.94))
-                    .offset(y: -3)
-                    .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60)
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: isOn, cornerRadius: 14)
-                .frame(maxWidth: .infinity)
-                .layoutPriority(1)
-                .tutorialAnchor(.liteAutopilot)
-                .help(isOn ? "Stop Autopilot (the current song keeps playing)" : "Start Autopilot: Lyra plays and mixes your queue (⇧⌘A)")
-                .accessibilityLabel(isOn ? "Stop Autopilot" : "Start Autopilot")
-
-                let canMix = viewModel.mixNowAvailable
-                Button { viewModel.mixNow() } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "forward.end.fill")
-                            .font(.system(size: 13, weight: .bold))
-                        TransitionVisualReader(model: viewModel.transitionVisual) { visual in
-                            Text(visual.map { "Mixing \(Int(($0.progress * 100).rounded()))%" } ?? "Mix now")
-                                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                    }
-                    .ledLegend(StudioPalette.ledBlue, isOn: viewModel.isAutoTransitioning, offColor: Color.white.opacity(canMix ? 0.92 : 0.4))
-                    .offset(y: -3)
-                    .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60)
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.isAutoTransitioning, cornerRadius: 14)
-                .disabled(!canMix)
-                .frame(width: 148)
-                .tutorialAnchor(.liteMixNow)
-                .help("Start the next transition now (⇧⌘M)")
-                .accessibilityLabel("Mix now")
-            }
-            .frame(height: 60)
-
-            Spacer(minLength: 10)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("TRANSITIONS")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(1.0)
-                    .foregroundStyle(Color.white.opacity(0.5))
-                HardwareSegmented(
-                    selection: Binding(
-                        get: { LiteTransitionStyle(style: viewModel.settings.autopilot.style) },
-                        set: { picked in
-                            viewModel.updateAutopilotSettings {
-                                $0.style = LiteTransitionStyle.style(selecting: picked, current: $0.style)
-                            }
-                        }
-                    ),
-                    options: LiteTransitionStyle.allCases.map { (value: $0, label: $0.label) },
-                    ledColor: StudioPalette.ledBlue,
-                    height: 36
-                )
-                Text(word.detail)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.5))
-                    .lineLimit(1)
-                    .padding(.leading, 3)
-            }
-            .tutorialAnchor(.liteStyle)
-        }
-        .padding(18)
-        .frame(maxHeight: .infinity)
-        .hardwarePanel(tint: isOn ? StudioPalette.ledGreen : nil, cornerRadius: 26)
-    }
-}
-
-/// Recessed status window for the Autopilot panel (phase countdown and the planned transition).
-@MainActor
-private struct LiteAutopilotReadoutView: View {
-    @ObservedObject var autopilot: AutopilotController
-    var preview: AutopilotReadoutPreview?
-    var isEnabled: Bool
-
-    var body: some View {
-        let enabled = preview?.enabled ?? isEnabled
-        let readout = LiteAutopilotReadout.make(
-            enabled: enabled,
-            phase: preview?.phase ?? autopilot.phase,
-            summary: preview?.summary ?? autopilot.planSummary
-        )
-        let accent = readout.isWarning ? StudioPalette.ledAmber : (enabled ? StudioPalette.ledGreen : Color.white.opacity(0.55))
-
-        VStack(alignment: .leading, spacing: 3) {
-            Text(readout.title)
-                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                .tracking(0.5)
-                .foregroundStyle(accent)
-                .lineLimit(1)
-            Text(readout.detail ?? " ")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.62))
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 46)
-        .background {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(HardwareSurface.recess)
-                    if let progress = readout.progress {
-                        Rectangle()
-                            .fill(LinearGradient(colors: [accent.opacity(0.22), accent.opacity(0.07)], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(0, proxy.size.width * progress))
-                    }
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
-                        LinearGradient(colors: [Color.black.opacity(0.75), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 0.75
-                    )
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .allowsHitTesting(false)
-        }
-        .animation(.linear(duration: 0.1), value: readout.progress)
-        .help([readout.title, readout.detail].compactMap { $0 }.joined(separator: " · "))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Autopilot status")
-        .accessibilityValue([readout.title, readout.detail].compactMap { $0 }.joined(separator: ", "))
-    }
-}
-
 // MARK: - Up next strip
 
 /// The Up Next slot below the decks: the AI DJ Live Strip while a set is active (the same 92 pt), otherwise the
@@ -757,8 +649,7 @@ private struct LiteUpNextSlot: View {
     }
 }
 
-/// The queue as a horizontal strip of tiles. Reorder, pinning and Smart Order stay in the Library's
-/// Queue tab ("Manage").
+/// The queue as a horizontal strip of tiles. Reorder, pinning and Smart Order stay in the crate's Up next ("Manage").
 @MainActor
 private struct LiteUpNextStrip: View {
     @ObservedObject var viewModel: StudioViewModel
@@ -781,10 +672,7 @@ private struct LiteUpNextStrip: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.5))
                 Button {
-                    viewModel.selectedLibraryTab = .queue
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        viewModel.isLibraryExpanded = true
-                    }
+                    withCrateRegionSwap { viewModel.selectCrateSource(.upNext) }
                 } label: {
                     Text("Manage")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -793,7 +681,7 @@ private struct LiteUpNextStrip: View {
                 }
                 .buttonStyle(.plain)
                 .hardwarePill(tint: nil, interactive: true)
-                .help("Reorder, pin or clear the queue in the Library")
+                .help("Reorder, pin or clear the queue in the crate")
             }
             .frame(width: 84, alignment: .leading)
 
@@ -826,8 +714,8 @@ private struct LiteUpNextStrip: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.4))
             Text(keepsGoing
-                 ? "Nothing queued. Add songs from the Library and press Start; Lyra keeps playing when they run out."
-                 : "Nothing queued. Add songs from the Library, then press Start.")
+                 ? "Nothing queued. Add songs from the crate and press the AI DJ key; Lyra keeps playing when they run out."
+                 : "Nothing queued. Add songs from the crate, then press the AI DJ key.")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.55))
                 .lineLimit(2)

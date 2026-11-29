@@ -13,17 +13,18 @@ public enum HarmonicBadge: Sendable, Equatable, CaseIterable {
     case boost
     /// Any other pairing.
     case clash
-    /// A key is missing or the detector is not sure enough to say.
+    /// A key is missing.
     case unknown
 
-    /// Detector confidence below which a key is treated as not known.
+    /// Detector confidence below which a key's text is drawn dimmer (the verdict itself ignores it).
     public static let minimumKeyConfidence: Double = 0.5
 
     /// Verdict for mixing `candidate` in after `onAir`.
     public static func compatibility(onAir: MusicalKey?, candidate: MusicalKey?) -> HarmonicBadge {
-        guard let onAir, let candidate,
-              onAir.confidence >= minimumKeyConfidence,
-              candidate.confidence >= minimumKeyConfidence else { return .unknown }
+        // No confidence gate, like the crate's fit LED (`MixFit.keyLight`): the deck, queue and crate print every
+        // detected key, so a light that went dark below some confidence would contradict the text beside it, and
+        // real songs score far below `minimumKeyConfidence` (the detector's best-vs-runner-up margin).
+        guard let onAir, let candidate else { return .unknown }
         let raw = HarmonicRules.compatibility(from: onAir, to: candidate)
         if HarmonicRules.isGood(raw) { return .match }
         if HarmonicRules.isClash(raw) { return .clash }

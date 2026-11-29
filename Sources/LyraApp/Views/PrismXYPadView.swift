@@ -406,23 +406,6 @@ public struct PrismXYPadView: View {
         vGuide.addLine(to: CGPoint(x: cx, y: height))
         context.stroke(vGuide, with: .color(ledColor.opacity(guideAlpha)), lineWidth: 0.75)
 
-        // High-contrast LED reticle bloom
-        let haloRadius = CGFloat((active ? 15 : 9) + energy * 10)
-        let haloRect = CGRect(x: cx - haloRadius, y: cy - haloRadius, width: haloRadius * 2, height: haloRadius * 2)
-        context.fill(
-            Path(ellipseIn: haloRect),
-            with: .radialGradient(
-                Gradient(colors: [
-                    ledColor.opacity(active ? 0.55 + energy * 0.22 : 0.18),
-                    StudioPalette.ledGreen.opacity(active ? 0.22 : 0.04),
-                    .clear
-                ]),
-                center: CGPoint(x: cx, y: cy),
-                startRadius: 1,
-                endRadius: haloRadius
-            )
-        )
-
         // Precision frosted ring
         let ringRadius = CGFloat((active ? 9.5 : 7.0) + energy * 3.0)
         let ringRect = CGRect(x: cx - ringRadius, y: cy - ringRadius, width: ringRadius * 2, height: ringRadius * 2)

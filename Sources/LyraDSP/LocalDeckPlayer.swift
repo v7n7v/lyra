@@ -316,7 +316,8 @@ public final class LocalDeckPlayer: @unchecked Sendable {
                                      tags: MetadataTags) -> PreparedLocalTrack {
         let frameCount = buffer.frameCount
         let durationSeconds = Double(frameCount) / sampleRate
-        // Overview: ~600 three-band columns + rough BPM, from the mono mix.
+        // Overview: ~600 three-band columns + rough BPM, from the mono mix. This is the coarse first picture the lane
+        // shows while `WaveformAnalyzer` makes the full-resolution waveform (150 columns/s, LR4 bands) in the background.
         let analysis = analyze(
             interleaved: UnsafeBufferPointer(start: buffer.samples, count: frameCount * 2),
             frameCount: frameCount,

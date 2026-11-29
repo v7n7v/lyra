@@ -47,12 +47,17 @@ public struct AIDJStripModel: Equatable, Sendable {
     public var steeringEnabled: Bool
     /// A failed set: the strip says why and offers Close instead of Stop.
     public var isFailed: Bool
+    /// The run mixes your queue (My queue, or a set that ran its course and keeps going): there is no ranked list to
+    /// pick "outside the usual choices" from, so Surprise me is not offered, and Stop turns the AI DJ off.
+    public var isQueueDriven: Bool
 
     /// Longest headline the strip keeps (the view truncates to its width; `.help` carries this text).
     public static let maxHeadlineLength = 240
 
     public init(phase: AIDJPhase, statusLine: String, notes: [AIDJNote], proposals: [AIDJProposal],
-                swappingVideoID: String?, swapOptions: [AIDJProposal], coPilotCountdown: Int?, isCoPilot: Bool) {
+                swappingVideoID: String?, swapOptions: [AIDJProposal], coPilotCountdown: Int?, isCoPilot: Bool,
+                isQueueDriven: Bool = false) {
+        self.isQueueDriven = isQueueDriven
         switch phase {
         case .off: led = .off
         case .warmingUp: led = .warmingUp
@@ -104,6 +109,16 @@ public struct AIDJStripModel: Equatable, Sendable {
     }
 
     public var showsDecision: Bool { decision != .none }
+
+    /// "Surprise me" re-picks from a set's ranked list; a queue-driven run has none, so the button is left out.
+    public var showsSurprise: Bool { !isQueueDriven }
+
+    /// The tooltip of the strip's end button: a set hands over to the queue, a queue run turns the AI DJ off.
+    public var stopHelp: String {
+        if isFailed { return "Close the AI DJ" }
+        return isQueueDriven ? "Turn the AI DJ off. The songs on the decks keep playing."
+                             : "End the AI DJ set. The AI DJ keeps mixing your queue."
+    }
 
     /// Whether the steering buttons keep their labels at this strip width. `stacked` is the two-row Lite strip,
     /// whose second row holds only the decision and the steering; the single slim row also holds the headline,

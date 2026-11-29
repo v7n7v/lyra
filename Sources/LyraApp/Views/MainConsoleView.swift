@@ -1,21 +1,37 @@
 import SwiftUI
 import AppKit
+import Combine
 import LyraCore
 import LyraDSP
 
-/// Root DJ console: top bar, waveform stage,
-/// proportional decks + 404pt mixer, slim bottom crate dock, and full-height YT Music Sign-In sheet.
+// Overhaul ownership: U5 (wave 2). The Advanced console's layout (crate plan §3 "Three heights"):
+//  - Collapsed: the waveform stage, the two decks with the mixer between them, and the crate's one 40 pt strip. Below
+//    920 pt the stage is the compact one, sized to the room the decks leave (`CompactCollapsedRegion`).
+//  - Browse (the default when the crate opens): the waveforms stay on top, the decks fold into the one-line bar, the
+//    crate fills the rest.
+//  - Full: Browse with the lanes shrunk to overviews. A requested Browse turns into Full by itself on a short window
+//    (`CrateBrowseRules`).
+// `CrateShellLayout` decides; this view draws. The crate's height stays stored in `isLibraryExpanded` /
+// `showFullLibrarySheet` (the menu and the lessons write them).
+
+/// Root DJ console: top bar, waveform stage, then either the two decks with the mixer and the crate strip, or the
+/// folded decks and the open crate.
 @MainActor
 public struct MainConsoleView: View {
     @ObservedObject public var viewModel: StudioViewModel
-    @State private var showRouting = false
 
     public init(viewModel: StudioViewModel) { self.viewModel = viewModel }
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
+    /// The console starts with the crate collapsed (the decks are the instrument); applied once per launch.
+    private static var appliedLaunchState = false
+
     public var body: some View {
         GeometryReader { proxy in
+            let layout = CrateShellLayout.make(
+                requested: viewModel.crateBrowseState, width: proxy.size.width, height: proxy.size.height,
+                isCompactMode: Self.userChoseCompact(viewModel))
             ZStack {
                 AmbientBackdropHost(
                     telemetry: viewModel.telemetry,
@@ -26,186 +42,155 @@ public struct MainConsoleView: View {
                 )
 
                 VStack(spacing: 10) {
-                    topBar(isNarrow: proxy.size.width < 1480)
+                    ConsoleTopBar(viewModel: viewModel, isNarrow: proxy.size.width < 1480)
                         .layoutPriority(2)
 
-                    // Short windows drop the waveform strip (like Compact mode) so the
-                    // decks, mixer and library dock always fit without overlapping.
-                    if !viewModel.isCompactMode && proxy.size.height >= 920 {
+                    // The waveforms stay on top while the crate is open. Short windows with the crate collapsed draw
+                    // the compact stage inside the collapsed region instead (sized to the room the decks leave);
+                    // Compact mode drops the stage.
+                    if layout.stage != .hidden && layout.stage != .compact {
                         WaveformStageHost(
                             telemetry: viewModel.telemetry,
                             viewModel: viewModel,
-                            expandedMode: !viewModel.isLibraryExpanded && proxy.size.height >= 1060
+                            expandedMode: layout.stage == .expanded,
+                            layout: Self.stageLayout(layout.stage)
                         )
                         .layoutPriority(2)
+                        // The stage's height change is a cut, never an animated relayout.
+                        .transaction { $0.animation = nil }
                     }
 
-                    HStack(alignment: .top, spacing: 14) {
-                        DeckView(deck: .a, viewModel: viewModel)
-                            .frame(maxWidth: .infinity)
-                        MixerCenterView(viewModel: viewModel)
-                            .frame(width: 412)
-                            .fixedSize(horizontal: false, vertical: true)
-                        DeckView(deck: .b, viewModel: viewModel)
-                            .frame(maxWidth: .infinity)
+                    // Every branch fills this region, so a change of height swaps views (opacity and a small scale on
+                    // the render server) and never animates the table's frame.
+                    ZStack(alignment: .top) {
+                        if layout.showsDecks {
+                            collapsedRegion(compactStage: layout.stage == .compact)
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        } else {
+                            openRegion(layout, windowWidth: proxy.size.width)
+                                .transaction(value: layout.showsDecks) { $0.animation = nil }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        }
                     }
-                    .layoutPriority(1)
-
-                    // The AI DJ Live Strip (only while a set is active) takes its height from the crate's flexible
-                    // space: collapsed, from the gap above the dock; open, from the crate itself (AIDJStripDock).
-                    if !viewModel.isLibraryExpanded {
-                        AIDJCollapsedStripSlot(session: viewModel.aiDJSession)
-                    }
-
-                    AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: viewModel.isLibraryExpanded) {
-                        LibraryDrawerView(viewModel: viewModel, isFullOverlay: false)
-                    }
-                    .layoutPriority(viewModel.isLibraryExpanded ? 0 : 2)
+                    // Only the insert / remove transitions animate (render-server opacity and scale). The animation sits
+                    // inside the frame and the nil transaction outside it, so the frame itself is never animated.
+                    .animation(.easeInOut(duration: 0.22), value: layout.showsDecks)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transaction { $0.animation = nil }
                 }
                 .padding(.top, 26)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-
-                if viewModel.showFullLibrarySheet {
-                    FullLibraryOverlay(viewModel: viewModel, size: proxy.size)
-                }
             }
         }
         .frame(minWidth: 1320, minHeight: 840)
-        .background(ConsoleShortcutButtons(viewModel: viewModel))
+        .background(ConsoleShortcutButtons(viewModel: viewModel, blocksTransportInFull: false))
         .sheet(isPresented: $viewModel.showSettings) {
             StudioSettingsView(viewModel: viewModel)
         }
         .tutorialOverlay(viewModel: viewModel)
+        .onAppear(perform: applyLaunchState)
+        // A write to the old tab from outside (the menu's Show Queue, a lesson, adding a service) moves the crate.
+        // The menu's "Hide Library" only writes `isLibraryExpanded`: in Full that has to collapse the crate too.
+        .onChange(of: viewModel.isLibraryExpanded) { _, expanded in
+            if !expanded, viewModel.showFullLibrarySheet { withCrateRegionSwap { viewModel.collapseCrate() } }
+        }
+        .onReceive(viewModel.crateTabChanges) { viewModel.crateShellFollowsLibraryTab($0) }
+        // The "YouTube Music Sign-In Studio" menu command opens the full crate on the site it names.
+        .onChange(of: viewModel.showFullLibrarySheet) { _, isFull in
+            guard isFull else { return }
+            let shell = viewModel.crateShell
+            if shell.fullRequestedFromShell {
+                shell.fullRequestedFromShell = false
+            } else if let service = viewModel.selectedLibraryTab.streamingService, shell.source.streamingService == nil {
+                shell.select(.streaming(service))
+            }
+        }
     }
 
-    // MARK: - Top Bar (50pt tall)
+    // MARK: Regions
 
-    private func topBar(isNarrow: Bool) -> some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
-                LyraMark(size: 26)
-                Text("Lyra")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .tracking(0.4)
-                    .foregroundStyle(.white.opacity(0.95))
+    /// The two decks with the mixer between them, and the crate's strip below. On a short window (`compactStage`) the
+    /// compact waveform stage sits above the decks, in the room the decks, the mixer and the strips leave.
+    @ViewBuilder
+    private func collapsedRegion(compactStage: Bool) -> some View {
+        if compactStage {
+            CompactCollapsedRegion(session: viewModel.aiDJSession) {
+                WaveformStageHost(telemetry: viewModel.telemetry, viewModel: viewModel, expandedMode: false,
+                                  layout: .compact)
+            } decks: {
+                deckRow
+            } dock: {
+                collapsedDock
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Lyra")
+        } else {
+            VStack(spacing: 10) {
+                deckRow
+                    .layoutPriority(1)
 
-            // AI DJ (M8), the headline feature: a lit keycap right beside the Lyra name, with a status LED.
-            AIDJTopBarButton(viewModel: viewModel, compact: isNarrow)
+                // The AI DJ Live Strip (only while a set is active) takes its height from the gap above the crate strip.
+                AIDJCollapsedStripSlot(session: viewModel.aiDJSession)
 
-            if let stunt = viewModel.activeStuntLabel {
-                Text(stunt)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .hardwarePill(tint: theme.fxAccent.opacity(0.24), interactive: false)
-                    .layoutPriority(-1)
-            } else {
-                Text(viewModel.statusMessage)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 11)
-                    .frame(height: 28)
-                    .hardwarePill(tint: nil, interactive: false)
-                    .layoutPriority(-1)
+                collapsedDock
+                    .layoutPriority(2)
             }
-
-            Spacer(minLength: 10)
-
-            // Mode switch (M2). Switching never touches playback.
-            InterfaceModeSwitch(viewModel: viewModel)
-                .frame(width: isNarrow ? 132 : 150)
-                .tutorialAnchor(.modeSwitch)
-
-            MasterVolumeSection(viewModel: viewModel)
-
-
-            TopBarCastButtonHost(viewModel: viewModel, castManager: viewModel.castManager)
-
-            Button { showRouting.toggle() } label: {
-                Group {
-                    if isNarrow {
-                        Image(systemName: "slider.horizontal.3")
-                            .frame(width: 24)
-                    } else {
-                        Label("Routing", systemImage: "slider.horizontal.3")
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: showRouting, cornerRadius: 11)
-            .help("Audio routing: master and headphone outputs")
-            .tutorialAnchor(.routingButton)
-            .popover(isPresented: $showRouting, arrowEdge: .top) {
-                AudioRoutingPopover(viewModel: viewModel)
-            }
-
-            TopBarRecordButtonHost(
-                telemetry: viewModel.telemetry,
-                isRecording: viewModel.isRecording,
-                action: { viewModel.toggleRecording() }
-            )
-            .tutorialAnchor(.recordButton)
-
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                    viewModel.isCompactMode.toggle()
-                }
-            } label: {
-                Group {
-                    if isNarrow {
-                        Image(systemName: viewModel.isCompactMode ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
-                            .frame(width: 24)
-                    } else {
-                        Label(
-                            viewModel.isCompactMode ? "Full" : "Compact",
-                            systemImage: viewModel.isCompactMode ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
-                        )
-                        .lineLimit(1)
-                        .fixedSize()
-                    }
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: viewModel.isCompactMode, cornerRadius: 11)
-            .help(viewModel.isCompactMode ? "Full layout" : "Compact layout for small screens")
-
-            Button {
-                viewModel.showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardware3DKeycap(ledColor: StudioPalette.ledBlue, isActive: viewModel.showSettings, cornerRadius: 11)
-            .help("Studio Settings (Cmd+,)")
-            .tutorialAnchor(.settingsButton)
-
-            // Learn Lyra: flat, icon-only, so it costs 26 pt and fits at every width.
-            FlatIconButton(symbol: "graduationcap", help: "Learn Lyra: lessons and a guided tour") {
-                TutorialEntry.openPicker(viewModel)
-            }
-            .tutorialAnchor(.learnButton)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 50)
-        .hardwarePanel(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
+    }
+
+    private var deckRow: some View {
+        HStack(alignment: .top, spacing: 14) {
+            DeckView(deck: .a, viewModel: viewModel)
+                .frame(maxWidth: .infinity)
+            MixerCenterView(viewModel: viewModel)
+                .frame(width: 412)
+                .fixedSize(horizontal: false, vertical: true)
+            DeckView(deck: .b, viewModel: viewModel)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var collapsedDock: some View {
+        AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: false) {
+            CrateCollapsedStrip(viewModel: viewModel)
+        }
+    }
+
+    /// The folded decks (play, name, time, BPM and key, SYNC, a mini crossfader) and the crate under the waveforms.
+    private func openRegion(_ layout: CrateShellLayout, windowWidth: CGFloat) -> some View {
+        VStack(spacing: 10) {
+            FoldedDecksBar(viewModel: viewModel)
+                .frame(height: FoldedDecksBar.height)
+                .tutorialAnchor(.foldedDecks)
+
+            // The live strip sits above the crate while a set runs, taking its height from the crate's space.
+            AIDJStripDock(session: viewModel.aiDJSession, isCrateExpanded: true) {
+                CrateShellView(viewModel: viewModel, layout: layout, windowWidth: Double(windowWidth))
+            }
+        }
+    }
+
+    private static func stageLayout(_ stage: CrateStageChoice) -> WaveformStageLayout {
+        switch stage {
+        case .hidden, .standard: return .standard
+        case .compact: return .compact
+        case .expanded: return .expanded
+        case .overviewsOnly: return .overviewsOnly
+        }
+    }
+
+    /// Compact as the user's own choice: only that hides the waveforms. Compact never switches on by itself any more
+    /// (`windowHeightChanged`); short windows get the compact stage. The automatic check stays as a guard for a
+    /// Compact that an older build switched on by itself.
+    private static func userChoseCompact(_ viewModel: StudioViewModel) -> Bool {
+        viewModel.isCompactMode && !viewModel.headerStatus.isCompactAutomatic
+    }
+
+    private func applyLaunchState() {
+        guard !Self.appliedLaunchState else { return }
+        Self.appliedLaunchState = true
+        if viewModel.crateBrowseState == .browse { viewModel.crateBrowseState = .collapsed }
     }
 
     static func format(_ seconds: Double) -> String {
@@ -231,277 +216,5 @@ struct AmbientBackdropHost: View {
             isPlayingB: isPlayingB,
             theme: theme
         )
-    }
-}
-
-@MainActor
-struct TopBarVUMeterHost: View {
-    let telemetry: TelemetryStore
-    var accentColor: Color
-
-    var body: some View {
-        LevelMeter(
-            leftLevel: 0,
-            rightLevel: 0,
-            segmentCount: 18,
-            accentColor: accentColor,
-            isHorizontal: true,
-            telemetry: telemetry
-        )
-        .frame(width: 112, height: 14)
-    }
-}
-
-@MainActor
-struct TopBarCastButtonHost: View {
-    @ObservedObject var viewModel: StudioViewModel
-    @ObservedObject var castManager: GoogleCastManager
-    @State private var showCast = false
-
-    var body: some View {
-        let isCasting = castManager.activeDevice != nil
-        Button { showCast.toggle() } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "tv.and.hifispeaker.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text("Cast")
-                    .lineLimit(1)
-                    .fixedSize()
-                    .font(.system(size: 13, weight: .semibold))
-                Circle()
-                    .fill(isCasting ? StudioPalette.ledGreen : Color.white.opacity(0.22))
-                    .frame(width: 7, height: 7)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-        }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledGreen, isActive: isCasting, cornerRadius: 11)
-        .popover(isPresented: $showCast, arrowEdge: .top) {
-            GoogleCastPopover(viewModel: viewModel)
-        }
-        .help("Cast Live Mix to Google Home / Chromecast")
-    }
-}
-
-@MainActor
-private struct TopBarRecordButtonHost: View {
-    @ObservedObject var telemetry: TelemetryStore
-    var isRecording: Bool
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(StudioPalette.ledRed)
-                    .frame(width: 8, height: 8)
-                Text(isRecording ? MainConsoleView.format(telemetry.recordingDuration) : "Record")
-                    .font(.system(size: 13, weight: .semibold, design: isRecording ? .monospaced : .default))
-                    .foregroundStyle(isRecording ? StudioPalette.ledRed : .primary)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-        }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(ledColor: StudioPalette.ledRed, isActive: isRecording, cornerRadius: 11)
-        .help(isRecording ? "Stop Recording" : "Record Mix (Cmd+R)")
-    }
-}
-
-@MainActor
-private struct WaveformStageHost: View {
-    let telemetry: TelemetryStore
-    @ObservedObject var viewModel: StudioViewModel
-    var expandedMode: Bool = false
-
-    var body: some View {
-        WaveformStageView(
-            deckAName: viewModel.deckA.track?.title ?? "",
-            deckBName: viewModel.deckB.track?.title ?? "",
-            historyA: telemetry.waveformHistoryA,
-            historyB: telemetry.waveformHistoryB,
-            localOverviewA: viewModel.deckA.localOverview,
-            localOverviewB: viewModel.deckB.localOverview,
-            currentTimeA: viewModel.deckA.currentTime,
-            durationA: viewModel.deckA.duration,
-            isPlayingA: viewModel.deckA.isPlaying,
-            hotCuesA: viewModel.deckA.hotCues,
-            isTapActiveA: viewModel.deckA.isTapActive,
-            currentTimeB: viewModel.deckB.currentTime,
-            durationB: viewModel.deckB.duration,
-            isPlayingB: viewModel.deckB.isPlaying,
-            hotCuesB: viewModel.deckB.hotCues,
-            isTapActiveB: viewModel.deckB.isTapActive,
-            crossfader: viewModel.masterParams.crossfader,
-            onSeekA: { viewModel.seek(.a, to: $0) },
-            onSeekB: { viewModel.seek(.b, to: $0) },
-            theme: viewModel.colorTheme,
-            expandedMode: expandedMode,
-            telemetry: telemetry,
-            learnedOverviewA: viewModel.deckA.learnedWaveform,
-            learnedOverviewB: viewModel.deckB.learnedWaveform,
-            songRangeA: viewModel.deckA.songRange,
-            songRangeB: viewModel.deckB.songRange
-        )
-    }
-}
-
-// MARK: - Shared console pieces (used by the Advanced and Lite consoles)
-
-/// Master meter + master volume pill for the top bar.
-@MainActor
-struct MasterVolumeSection: View {
-    @ObservedObject var viewModel: StudioViewModel
-
-    var body: some View {
-        let volume = viewModel.masterParams.masterVolume
-        HStack(spacing: 10) {
-            TopBarVUMeterHost(telemetry: viewModel.telemetry, accentColor: viewModel.colorTheme.deckA)
-            Text("MASTER")
-                .font(.system(size: 9.5, weight: .bold))
-                .tracking(0.9)
-                .foregroundStyle(.white.opacity(0.6))
-                .lineLimit(1)
-                .fixedSize()
-            HardwareLinearFader(
-                orientation: .horizontal,
-                value: volume,
-                range: 0...1.25,
-                defaultValue: 0.9,
-                enableCenterDetent: false
-            ) { newValue, isFinal in
-                viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.masterVolume = newValue }
-            }
-            .frame(width: 132, height: 30)
-            .help("Master volume (double-click resets to 90%)")
-            Text("\(Int((volume * 100).rounded()))%")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(volume > 1.0 ? StudioPalette.ledAmber : Color.white.opacity(0.85))
-                .frame(width: 38, alignment: .trailing)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 12)
-        .frame(height: 38)
-        .hardwarePill(tint: nil, interactive: false)
-        .tutorialAnchor(.masterVolume)
-    }
-}
-
-/// The full-height library crate sheet (dimmed scrim + the drawer), shared by both consoles.
-@MainActor
-struct FullLibraryOverlay: View {
-    @ObservedObject var viewModel: StudioViewModel
-    var size: CGSize
-
-    var body: some View {
-        let sheetWidth = max(960, size.width * 0.92)
-        let sheetHeight = min(size.height - 28, max(640, size.height * 0.88))
-
-        ZStack {
-            Color.black.opacity(0.55)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                        viewModel.showFullLibrarySheet = false
-                    }
-                }
-
-            LibraryDrawerView(viewModel: viewModel, isFullOverlay: true)
-                .frame(width: sheetWidth, height: sheetHeight)
-                .shadow(color: .black.opacity(0.45), radius: 28, y: 8)
-                .transition(.scale(scale: 0.97).combined(with: .opacity))
-        }
-        .zIndex(50)
-    }
-}
-
-/// Hidden keyboard-shortcut buttons shared by both consoles (text fields / web views keep their keys).
-/// Every action goes through `isActionAllowed`, so in Lite an action with no visible control stays disabled.
-@MainActor
-struct ConsoleShortcutButtons: View {
-    @ObservedObject var viewModel: StudioViewModel
-
-    static var isTypingInTextInput: Bool {
-        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-        if responder is NSTextView { return true }
-        let className = NSStringFromClass(type(of: responder))
-        return className.contains("WKWebView") || className.contains("WKContentView")
-    }
-
-    var body: some View {
-        // The first-launch choice owns the keyboard until the user picks a mode.
-        let locked = viewModel.needsInterfaceModeChoice
-        Group {
-            if !viewModel.showFullLibrarySheet && !locked {
-                Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.playPause) else { return }
-                    viewModel.togglePlayPause(.a)
-                }
-                .keyboardShortcut(" ", modifiers: [])
-                Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.playPause) else { return }
-                    viewModel.togglePlayPause(.b)
-                }
-                .keyboardShortcut(" ", modifiers: [.shift])
-                Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.crossfaderNudge) else { return }
-                    viewModel.nudgeCrossfader(delta: -0.08)
-                }
-                .keyboardShortcut("[", modifiers: [])
-                Button("") {
-                    guard !Self.isTypingInTextInput, viewModel.isActionAllowed(.crossfaderNudge) else { return }
-                    viewModel.nudgeCrossfader(delta: 0.08)
-                }
-                .keyboardShortcut("]", modifiers: [])
-            }
-            if !locked {
-                Button("") {
-                    guard viewModel.isActionAllowed(.recording) else { return }
-                    viewModel.toggleRecording()
-                }
-                .keyboardShortcut("r", modifiers: [.command])
-                Button("") {
-                    guard viewModel.isActionAllowed(.library) else { return }
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        viewModel.isLibraryExpanded.toggle()
-                    }
-                }
-                .keyboardShortcut("l", modifiers: [.command])
-                Button("") {
-                    guard viewModel.isActionAllowed(.mixNow) else { return }
-                    viewModel.mixNow()
-                }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
-                Button("") {
-                    // Esc always gets the learner out of Learn Lyra first (stopping a demo on the way).
-                    if TutorialTourOffer.shared.isVisible {
-                        TutorialTourOffer.shared.decline()
-                        return
-                    }
-                    switch viewModel.tutorial.state {
-                    case .running, .finished:
-                        viewModel.tutorial.stopDemo()
-                        viewModel.tutorial.exit()
-                        return
-                    case .idle, .picker:
-                        break
-                    }
-                    if viewModel.showFullLibrarySheet {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                            viewModel.showFullLibrarySheet = false
-                        }
-                    }
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-                Button("") {
-                    viewModel.showSettings.toggle()
-                }
-                .keyboardShortcut(",", modifiers: [.command])
-            }
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 }

@@ -61,12 +61,12 @@ final class HarmonicBadgeTests: XCTestCase {
         XCTAssertEqual(badge(nil, nil), .unknown)
     }
 
-    func testLowConfidenceIsUnknown() {
+    func testLowConfidenceStillGivesAVerdict() {
+        // The crate, deck and queue print every detected key, so the light agrees with the text whatever the confidence.
         let sure = key(8, minor: true, confidence: 0.9)
-        XCTAssertEqual(badge(sure, key(8, minor: true, confidence: 0.49)), .unknown)
-        XCTAssertEqual(badge(key(8, minor: true, confidence: 0.2), sure), .unknown)
-        // Exactly at the threshold counts as known.
-        XCTAssertEqual(badge(sure, key(8, minor: true, confidence: 0.5)), .match)
+        XCTAssertEqual(badge(sure, key(8, minor: true, confidence: 0.02)), .match)
+        XCTAssertEqual(badge(key(8, minor: true, confidence: 0.2), sure), .match)
+        XCTAssertEqual(badge(key(8, minor: true, confidence: 0.1), key(3, minor: false, confidence: 0.1)), .clash)
     }
 
     func testMatchIsSymmetricAndBoostReversesToClash() {

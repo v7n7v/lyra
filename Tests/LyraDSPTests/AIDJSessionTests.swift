@@ -212,6 +212,9 @@ final class SessionRig {
         // (the default) has its own tests in AIDJInstantStartTests.
         session.startsOnFirstSong = false
         session.randomIndex = { _ in 0 }
+        // The set tests cover a set that ends; "keep going" (the merged AI DJ's default) has its own tests in
+        // AIDJSourceModeTests and AIDJContinuationTests.
+        session.whenQueueEnds = .stop
         session.now = { [unowned self] in self.clock }
         session.onSessionEnded = { [unowned self] in self.sessionEndedCalls += 1 }
     }

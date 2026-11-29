@@ -32,7 +32,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var favoriteFXSlots: [DeckFXMode]
     /// Draw the loaded track's album art on the platter (off = clean vinyl).
     public var platterShowsAlbumArt: Bool
-    /// Autopilot DJ options (style, energy arc, blend length, …). Older settings files without them decode to defaults.
+    /// Autopilot DJ options (style, energy arc, blend length, "When the queue ends", …). Since the AI DJ merge they are
+    /// the "Mixing" and "When the queue ends" part of the AI DJ setup (`AIDJSetup(settings:)`), stored here under the
+    /// same keys as before. Older settings files without them decode to defaults.
     public var autopilot: AutopilotSettings
     /// Streaming services with a Library tab and a deck player (Phase D). YouTube Music is always on;
     /// older settings files without the key decode to just YouTube Music.
@@ -48,6 +50,12 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     public var aiDJ: AIDJSettings
     /// Learn Lyra narration voice (recorded, shipped in the app). Older files decode to the female voice.
     public var tutorialVoice: TutorialVoice
+    /// Waveform style, default zoom, bar numbers and the mix window (overhaul C7). Older files decode to RGB.
+    public var waveform: WaveformDisplaySettings
+    /// True once the one-time tip about the merged AI DJ (`AIDJMergeTip`) has been shown, or when there is nothing to
+    /// tell: settings built fresh (a new install) and files written by the merged build start true. Only a file
+    /// from before the merge (no AI DJ setup version, or no AI DJ block at all) decodes to false.
+    public var mergeTipShown: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -70,7 +78,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         interfaceModeChosen: Bool = false,
         syncMode: SyncMode = .auto,
         aiDJ: AIDJSettings = AIDJSettings(),
-        tutorialVoice: TutorialVoice = .female
+        tutorialVoice: TutorialVoice = .female,
+        waveform: WaveformDisplaySettings = WaveformDisplaySettings(),
+        mergeTipShown: Bool = true
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -89,6 +99,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.syncMode = syncMode
         self.aiDJ = aiDJ
         self.tutorialVoice = tutorialVoice
+        self.waveform = waveform
+        self.mergeTipShown = mergeTipShown
     }
 
     public init(from decoder: Decoder) throws {
@@ -115,6 +127,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let syncName = (try? c.decodeIfPresent(String.self, forKey: .syncMode)) ?? nil
         let aiDJ = (try? c.decodeIfPresent(AIDJSettings.self, forKey: .aiDJ)) ?? AIDJSettings()
         let voiceName = (try? c.decodeIfPresent(String.self, forKey: .tutorialVoice)) ?? nil
+        let waveform = (try? c.decodeIfPresent(WaveformDisplaySettings.self, forKey: .waveform)) ?? WaveformDisplaySettings()
+        // Read before the migration below stamps the version: a file older than the merge still owes its user the tip.
+        let fileSetupVersion = c.contains(.aiDJ) ? aiDJ.setupVersion : 0
+        let tipShown = (try? c.decodeIfPresent(Bool.self, forKey: .mergeTipShown)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -133,8 +149,13 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             interfaceModeChosen: modeChosen ?? true,
             syncMode: syncName.flatMap(SyncMode.init(rawValue:)) ?? .auto,
             aiDJ: aiDJ,
-            tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female
+            tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female,
+            waveform: waveform,
+            mergeTipShown: tipShown ?? (fileSetupVersion >= AIDJSetupMigration.currentVersion)
         )
+        // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
+        // every way of decoding a settings file gives the migrated value.
+        self = AIDJSetupMigration.migrated(self)
     }
 
     /// De-duplicated, in order, with YouTube Music always present (first when it was missing).
