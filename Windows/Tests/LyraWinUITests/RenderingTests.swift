@@ -2,7 +2,7 @@ import XCTest
 @testable import LyraWinUI
 
 final class CachedLayerTests: XCTestCase {
-    func testCacheStateLogic() {
+    @MainActor func testCacheStateLogic() async {
         var s = CacheState()
         XCTAssertTrue(s.needsRender(epoch: 1, scale: 1, size: Size(10, 10), bitmapValid: true))      // starts dirty
         s.didRender(epoch: 1, scale: 1, size: Size(10, 10))
@@ -16,7 +16,7 @@ final class CachedLayerTests: XCTestCase {
         XCTAssertEqual(s.renderCount, 1)
     }
 
-    func testRendersOnceUntilInvalidated() {
+    @MainActor func testRendersOnceUntilInvalidated() async {
         let g = TestEnv.graphics
         var draws = 0
         let layer = CachedLayer(size: Size(40, 40)) { c, size in
@@ -38,7 +38,7 @@ final class CachedLayerTests: XCTestCase {
         XCTAssertEqual(draws, 4)
     }
 
-    func testRendersTheContentIntoTheBitmap() {
+    @MainActor func testRendersTheContentIntoTheBitmap() async {
         let g = TestEnv.graphics
         let layer = CachedLayer(size: Size(20, 20)) { c, _ in c.fillRect(Rect(0, 0, 10, 20), Color(0, 1, 0)) }
         layer.prepare(graphics: g, scale: 1)
@@ -48,7 +48,7 @@ final class CachedLayerTests: XCTestCase {
         XCTAssertEqual(px.at(15, 10).a, 0)           // transparent where nothing was drawn
     }
 
-    func testDeviceLossRecreatesLayers() {
+    @MainActor func testDeviceLossRecreatesLayers() async {
         let g = TestEnv.graphics
         var draws = 0
         let layer = CachedLayer(size: Size(30, 30)) { c, _ in draws += 1; c.fillRect(Rect(0, 0, 30, 30), Color(0, 0, 1)) }
@@ -64,7 +64,7 @@ final class CachedLayerTests: XCTestCase {
         XCTAssertFalse(layer.prepare(graphics: g, scale: 1))
     }
 
-    func testGradientsAndTextSurviveDeviceLoss() {
+    @MainActor func testGradientsAndTextSurviveDeviceLoss() async {
         let g = TestEnv.graphics
         let grad = Gradient(Color(1, 0, 0), Color(0, 0, 1))
         let bmp = GPUBitmap(graphics: g, size: Size(50, 10), scale: 1)!
@@ -86,7 +86,7 @@ final class StaticSnapshotTests: XCTestCase {
         override func draw(_ canvas: Canvas) { draws += 1 }
     }
 
-    func testStaticViewsRenderOnlyWhenInvalidatedAndDynamicOnesNeverInvalidate() {
+    @MainActor func testStaticViewsRenderOnlyWhenInvalidatedAndDynamicOnesNeverInvalidate() async {
         let window = TestEnv.headlessWindow(200, 100)
         let staticView = Counter(frame: Rect(0, 0, 50, 50))
         let dynamicView = Counter(frame: Rect(60, 0, 50, 50))
@@ -106,7 +106,7 @@ final class StaticSnapshotTests: XCTestCase {
         XCTAssertEqual(staticView.draws, 2)                                  // initial + one re-render
     }
 
-    func testSnapshotSurvivesDeviceLoss() {
+    @MainActor func testSnapshotSurvivesDeviceLoss() async {
         let window = TestEnv.headlessWindow(100, 100)
         window.rootView.addSubview(Counter(frame: Rect(0, 0, 10, 10)))
         window.renderFrame()
@@ -118,7 +118,7 @@ final class StaticSnapshotTests: XCTestCase {
 }
 
 final class OffscreenRenderTests: XCTestCase {
-    private func render(_ keycap: Keycap) -> (PixelBuffer, Window) {
+    @MainActor private func render(_ keycap: Keycap) -> (PixelBuffer, Window) {
         let window = TestEnv.headlessWindow(keycap.frame.width, keycap.frame.height)
         keycap.frame = Rect(0, 0, window.size.width, window.size.height)
         window.rootView.addSubview(keycap)
@@ -131,7 +131,7 @@ final class OffscreenRenderTests: XCTestCase {
         return -1
     }
 
-    func testKeycapFaceWellAndStates() {
+    @MainActor func testKeycapFaceWellAndStates() async {
         var tops: [Keycap.VisualState: Int] = [:]
         for state in [Keycap.VisualState.rest, .latched, .pressed] {
             let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "AI DJ", mode: .latching, showsLED: false)
@@ -155,7 +155,7 @@ final class OffscreenRenderTests: XCTestCase {
         XCTAssertLessThan(tops[.latched]!, tops[.pressed]!)
     }
 
-    func testKeyWallVisibleBelowRestingCapButNotWhenPressed() {
+    @MainActor func testKeyWallVisibleBelowRestingCapButNotWhenPressed() async {
         // Below the face of a resting key there is wall (a lighter step than the well floor); pressed has none.
         let rest = Keycap(frame: Rect(0, 0, 136, 68), legend: "X", mode: .latching, showsLED: false)
         let (pr, _) = render(rest)
@@ -171,7 +171,7 @@ final class OffscreenRenderTests: XCTestCase {
         XCTAssertEqual(pp.at(Int(pf.midX), Int(pf.maxY) + 1).luma, pp.at(Int(pf.midX), Int(pf.maxY) + 2).luma, accuracy: 6)
     }
 
-    func testEmbossedLegendIsPresent() {
+    @MainActor func testEmbossedLegendIsPresent() async {
         let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "MIX", mode: .momentary, showsLED: false)
         let (px, _) = render(k)
         let face = k.faceRect(for: .rest)
@@ -182,7 +182,7 @@ final class OffscreenRenderTests: XCTestCase {
         XCTAssertGreaterThan(bright, 30)                                               // legend glyph pixels
     }
 
-    func testLEDLightStaysInsideTheLED() {
+    @MainActor func testLEDLightStaysInsideTheLED() async {
         let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "AI DJ", mode: .latching, ledColor: Theme.ledGreen)
         k.isOn = true
         let (px, _) = render(k)
@@ -198,7 +198,7 @@ final class OffscreenRenderTests: XCTestCase {
         }
     }
 
-    func testFlatControlsAreFlat() {
+    @MainActor func testFlatControlsAreFlat() async {
         // A flat button has no gradient: interior pixels are all identical.
         let window = TestEnv.headlessWindow(120, 40)
         let b = Button("OK", frame: Rect(0, 0, 120, 40))
@@ -208,7 +208,7 @@ final class OffscreenRenderTests: XCTestCase {
         XCTAssertEqual(px.at(8, 8).luma, px.at(8, 32).luma, accuracy: 1)
     }
 
-    func testFaderCapMovesWithValue() {
+    @MainActor func testFaderCapMovesWithValue() async {
         let window = TestEnv.headlessWindow(120, 270)
         let f = Fader(frame: Rect(10, 10, 84, 250), orientation: .vertical, value: 0.0)
         window.rootView.addSubview(f)
@@ -225,7 +225,7 @@ final class OffscreenRenderTests: XCTestCase {
         XCTAssertLessThan(px.at(centreX - 14, Int(f.frame.y + lo.midY) - 10).luma, 0x20)   // old spot is empty slot area again
     }
 
-    func testDPIScaleRendersAtNativeResolution() {
+    @MainActor func testDPIScaleRendersAtNativeResolution() async {
         let window = TestEnv.headlessWindow(100, 50, scale: 1.5)
         window.rootView.addSubview(Panel(frame: Rect(0, 0, 100, 50), fill: Color(1, 0, 0), border: nil, cornerRadius: 0))
         let bmp = window.renderToBitmap()!

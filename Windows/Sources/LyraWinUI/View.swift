@@ -3,6 +3,7 @@
 /// Coordinates: every view draws and hit-tests in its own local space (origin at its top-left);
 /// `frame` positions it inside its superview. Static content should live in a `CachedLayer`
 /// (rendered in `prepare`, blitted in `draw`); only genuinely moving parts draw every frame.
+@MainActor
 open class View {
     public var frame: Rect {
         didSet {
@@ -25,6 +26,8 @@ open class View {
     /// When false the view is transparent to the mouse (hit testing falls through to what is behind).
     public var isHitTestable = true
     public var clipsToBounds = false
+    /// Opacity of this view and its subtree (1 = opaque). Used for cross-fades; changing it re-renders the static layer.
+    public var alpha = 1.0 { didSet { if alpha != oldValue { setNeedsDisplay() } } }
     public var needsLayout = true
     /// For stack layouts: the size this view wants along the stack axis (nil = take the proposed size).
     public var intrinsicSize: Size?
@@ -118,6 +121,7 @@ open class View {
         if pass == .staticOnly && isDynamic { return }
         let local = canvas.translated(frame.x, frame.y)
         if clipsToBounds { local.pushClip(bounds) }
+        if alpha < 1 { local.pushOpacity(alpha) }
         if pass == .dynamicOnly && isDynamic {
             draw(local)
             for s in subviews { s.drawTree(local, pass: .all) }
@@ -127,6 +131,7 @@ open class View {
             for s in subviews { s.drawTree(local, pass: pass) }
             if pass != .dynamicOnly { drawOverlay(local) }
         }
+        if alpha < 1 { local.popOpacity() }
         if clipsToBounds { local.popClip() }
     }
 

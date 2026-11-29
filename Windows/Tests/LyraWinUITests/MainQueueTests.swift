@@ -19,10 +19,15 @@ final class MainQueueTests: XCTestCase {
     }
 
     func testMainQueueWorkRunsWithAWindowUp() throws {
-        guard let window = Window(graphics: Application.shared.graphics, title: "Main queue test", size: Size(320, 200)) else {
+        // The test thread is the main thread; the window and the loop pumping below run on it.
+        nonisolated(unsafe) var made: Window?
+        MainActor.assumeIsolated {
+            made = Window(graphics: Application.shared.graphics, title: "Main queue test", size: Size(320, 200))
+            made?.show()
+        }
+        guard let window = made else {
             throw XCTSkip("no desktop available to create a window")
         }
-        window.show()
         MainQueueTests.ran = []
         // Work enqueued from a background thread must wake the loop and run on the main thread.
         DispatchQueue.global().async {
@@ -35,7 +40,9 @@ final class MainQueueTests: XCTestCase {
             Application.shared.pump(timeoutMilliseconds: 20)
         }
         XCTAssertEqual(MainQueueTests.ran, ["from-background-dispatch", "from-background-task", "asyncAfter"])
-        XCTAssertGreaterThan(window.stats.frames, 0)          // and the window kept drawing meanwhile
+        MainActor.assumeIsolated {
+            XCTAssertGreaterThan(window.stats.frames, 0)      // and the window kept drawing meanwhile
+        }
     }
 
     func testMainActorTaskThatAwaitsResumesOnMain() {
@@ -53,7 +60,7 @@ final class MainQueueTests: XCTestCase {
 
 /// Native window behaviour that needs a real HWND.
 final class NativeWindowTests: XCTestCase {
-    func testFramesPaceAndDeviceLossRecovery() throws {
+    @MainActor func testFramesPaceAndDeviceLossRecovery() async throws {
         guard let window = Window(graphics: Application.shared.graphics, title: "Native test", size: Size(320, 200)) else {
             throw XCTSkip("no desktop available to create a window")
         }
@@ -77,7 +84,7 @@ final class NativeWindowTests: XCTestCase {
         window.continuousFrames = false
     }
 
-    func testIdleWindowDrawsNoFrames() throws {
+    @MainActor func testIdleWindowDrawsNoFrames() async throws {
         guard let window = Window(graphics: Application.shared.graphics, title: "Idle test", size: Size(200, 120)) else {
             throw XCTSkip("no desktop available to create a window")
         }
@@ -91,7 +98,7 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertEqual(window.stats.frames, settled)                                // nothing invalidated: no CPU redraw
     }
 
-    func testTextFieldRoundTripAndClipboard() throws {
+    @MainActor func testTextFieldRoundTripAndClipboard() async throws {
         guard let window = Window(graphics: Application.shared.graphics, title: "Text test", size: Size(320, 120)) else {
             throw XCTSkip("no desktop available to create a window")
         }

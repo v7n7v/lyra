@@ -1,5 +1,11 @@
 import CLyraWinUI
 
+/// What was dropped on a window.
+public enum DropPayload: Equatable, Sendable {
+    case files([String])
+    case text(String)
+}
+
 /// Timing collected over the frames a window has drawn.
 public struct FrameStats {
     public var frames = 0
@@ -19,6 +25,7 @@ public struct FrameStats {
 
 /// A top-level window: owns the view tree, routes input, and runs the frame loop. A "headless" window has
 /// no HWND (tests, offscreen rendering) but routes input and renders identically.
+@MainActor
 public final class Window {
     public let graphics: Graphics
     public let rootView: View
@@ -31,6 +38,10 @@ public final class Window {
     /// Return true to veto closing.
     public var onClose: (() -> Bool)?
     public var onDeviceReset: (() -> Void)?
+    /// Files or text dropped on the window (after `enableDrop()`), at a window point.
+    public var onDrop: ((Point, DropPayload) -> Void)?
+    /// A drag is over the window at a point, or nil when it left (for drop-target highlights).
+    public var onDragOver: ((Point?) -> Void)?
     /// Keep drawing every display refresh (animations). When false, frames are drawn only when something is invalidated.
     public var continuousFrames = false { didSet { if continuousFrames { setNeedsDisplay() } } }
 
@@ -38,7 +49,7 @@ public final class Window {
     public private(set) var stats = FrameStats()
     public private(set) var needsDisplay = true
 
-    var handle: OpaquePointer?
+    nonisolated(unsafe) var handle: OpaquePointer?
     private var mouseTarget: View?
     private var hoverView: View?
     private var lastFrameTime = 0.0
@@ -90,6 +101,18 @@ public final class Window {
     public func postClick(at p: Point) { if let h = handle { lw_window_post_click(h, Float(p.x), Float(p.y)) } }
 
     public func close() { if let h = handle { lw_window_close(h) } }
+
+    /// Smallest client size the user can resize to, in DIPs.
+    public func setMinimumSize(_ s: Size) { if let h = handle { lw_window_set_min_size(h, Float(s.width), Float(s.height)) } }
+
+    /// Accepts dropped files and text; they arrive through `onDrop` (and `onDragOver` while hovering).
+    public func enableDrop() { if let h = handle { lw_window_enable_drop(h) } }
+
+    public func dispatchDragOver(at p: Point?) { onDragOver?(p) }
+    public func dispatchDrop(at p: Point, _ payload: DropPayload) {
+        onDragOver?(nil)
+        onDrop?(p, payload)
+    }
 
     public var title: String = "" {
         didSet { if let h = handle { title.withCString { lw_window_set_title(h, $0) } } }
@@ -308,7 +331,14 @@ public final class Window {
         }
     }
 
+    /// Sees every key press before the focused control (the console's global shortcuts). Return true to consume it.
+    public var keyInterceptor: ((KeyEvent) -> Bool)?
+
+    /// Borderless fullscreen on the current monitor, and back (F11).
+    public func toggleFullscreen() { if let h = handle { lw_window_toggle_fullscreen(h) } }
+
     public func dispatchKeyDown(_ e: KeyEvent) {
+        if let keyInterceptor, keyInterceptor(e) { return }
         var v = firstResponder
         while let cur = v {
             if cur.keyDown(e) { return }
@@ -353,6 +383,15 @@ public final class Window {
                 rootView.frame = Rect(0, 0, size.width, size.height)
             }
             setNeedsDisplay()
+        case Int(LW_EV_DROP_OVER): dispatchDragOver(at: p)
+        case Int(LW_EV_DROP_LEAVE): dispatchDragOver(at: nil)
+        case Int(LW_EV_DROP):
+            let text = ev.text.map { String(cString: $0) } ?? ""
+            if ev.button == 1 {
+                dispatchDrop(at: p, .files(text.split(separator: "\n").map(String.init)))
+            } else {
+                dispatchDrop(at: p, .text(text))
+            }
         case Int(LW_EV_FRAME): renderFrame()
         case Int(LW_EV_DEVICE_RESET):
             onDeviceReset?()
@@ -383,6 +422,11 @@ public final class Window {
 
 private let windowEventCallback: LWEventCallback = { user, _, event in
     guard let user, let event else { return 0 }
-    let window = Unmanaged<Window>.fromOpaque(user).takeUnretainedValue()
-    return window.handle(event: event.pointee)
+    // The Win32 loop runs on the main thread (inside `MainActor.assumeIsolated` in the app entry point).
+    nonisolated(unsafe) let userPtr = user
+    nonisolated(unsafe) let eventPtr = event
+    return MainActor.assumeIsolated {
+        let window = Unmanaged<Window>.fromOpaque(userPtr).takeUnretainedValue()
+        return window.handle(event: eventPtr.pointee)
+    }
 }

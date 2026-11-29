@@ -2,7 +2,7 @@ import XCTest
 @testable import LyraWinUI
 
 final class GeometryTests: XCTestCase {
-    func testRectBasics() {
+    @MainActor func testRectBasics() async {
         let r = Rect(10, 20, 100, 50)
         XCTAssertEqual(r.maxX, 110)
         XCTAssertEqual(r.midY, 45)
@@ -15,7 +15,7 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(r.centered(Size(20, 10)), Rect(50, 40, 20, 10))
     }
 
-    func testSlices() {
+    @MainActor func testSlices() async {
         let r = Rect(0, 0, 100, 40)
         let (l, rest) = r.sliceLeft(30)
         XCTAssertEqual(l, Rect(0, 0, 30, 40))
@@ -26,7 +26,7 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(r.sliceLeft(500).0.width, 100)      // clamped
     }
 
-    func testColor() {
+    @MainActor func testColor() async {
         let c = Color(hex: 0x3B9CFF)
         XCTAssertEqual(c.rgbHex, 0x3B9CFF)
         XCTAssertEqual(c.withAlpha(0.5).a, 0.5)
@@ -35,7 +35,7 @@ final class GeometryTests: XCTestCase {
 }
 
 final class HitTestTests: XCTestCase {
-    func testDeepestViewWins() {
+    @MainActor func testDeepestViewWins() async {
         let window = TestEnv.headlessWindow(400, 300)
         let outer = View(frame: Rect(50, 50, 200, 200))
         let inner = View(frame: Rect(20, 20, 100, 100))
@@ -47,7 +47,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertNil(window.rootView.hitTest(Point(500, 500)))
     }
 
-    func testLaterSiblingsAreOnTop() {
+    @MainActor func testLaterSiblingsAreOnTop() async {
         let window = TestEnv.headlessWindow(200, 200)
         let a = View(frame: Rect(0, 0, 100, 100)), b = View(frame: Rect(50, 50, 100, 100))
         window.rootView.addSubview(a); window.rootView.addSubview(b)
@@ -55,7 +55,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertTrue(window.rootView.hitTest(Point(25, 25)) === a)
     }
 
-    func testHiddenAndTransparentViewsAreSkipped() {
+    @MainActor func testHiddenAndTransparentViewsAreSkipped() async {
         let window = TestEnv.headlessWindow(200, 200)
         let below = View(frame: Rect(0, 0, 100, 100))
         let above = View(frame: Rect(0, 0, 100, 100))
@@ -66,7 +66,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertTrue(window.rootView.hitTest(Point(10, 10)) === window.rootView)
     }
 
-    func testChildOutsideParentBoundsIsClipped() {
+    @MainActor func testChildOutsideParentBoundsIsClipped() async {
         let window = TestEnv.headlessWindow(300, 300)
         let parent = View(frame: Rect(0, 0, 100, 100))
         let child = View(frame: Rect(80, 80, 100, 100))      // sticks out past the parent
@@ -75,7 +75,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertFalse(window.rootView.hitTest(Point(150, 150)) === child)
     }
 
-    func testCoordinateConversion() {
+    @MainActor func testCoordinateConversion() async {
         let window = TestEnv.headlessWindow(400, 300)
         let a = View(frame: Rect(10, 20, 200, 200)), b = View(frame: Rect(30, 40, 50, 50))
         window.rootView.addSubview(a); a.addSubview(b)
@@ -84,7 +84,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertEqual(b.convert(Point(0, 0), to: a), Point(30, 40))
     }
 
-    func testMouseCaptureAndHover() {
+    @MainActor func testMouseCaptureAndHover() async {
         let window = TestEnv.headlessWindow(300, 200)
         final class Probe: View {
             var log: [String] = []
@@ -103,7 +103,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertEqual(p.log, ["enter", "down 20,20", "drag 190,140", "up", "exit"])
     }
 
-    func testFirstResponderAndTabCycling() {
+    @MainActor func testFirstResponderAndTabCycling() async {
         let window = TestEnv.headlessWindow(300, 100)
         let a = Keycap(frame: Rect(0, 0, 80, 50), legend: "A"), b = Keycap(frame: Rect(100, 0, 80, 50), legend: "B")
         window.rootView.addSubview(a); window.rootView.addSubview(b)
@@ -119,7 +119,7 @@ final class HitTestTests: XCTestCase {
         XCTAssertNil(window.firstResponder)
     }
 
-    func testScrollBubblesToHandlingAncestor() {
+    @MainActor func testScrollBubblesToHandlingAncestor() async {
         let window = TestEnv.headlessWindow(300, 300)
         final class Scroller: View {
             var got = 0.0
@@ -133,7 +133,7 @@ final class HitTestTests: XCTestCase {
 }
 
 final class LayoutTests: XCTestCase {
-    func testStackFlexAndFixed() {
+    @MainActor func testStackFlexAndFixed() async {
         let frames = StackView.computeFrames(axis: .horizontal, bounds: Rect(0, 0, 300, 40), insets: Insets(10), spacing: 10,
                                              crossAlignment: .fill,
                                              items: [(length: 50, flex: 0, cross: 20), (length: 0, flex: 1, cross: 20), (length: 0, flex: 2, cross: 20)])
@@ -143,13 +143,13 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(frames[2], Rect(150, 10, 140, 20))
     }
 
-    func testStackCrossAlignment() {
+    @MainActor func testStackCrossAlignment() async {
         let f = StackView.computeFrames(axis: .vertical, bounds: Rect(0, 0, 100, 100), insets: .zero, spacing: 0, crossAlignment: .center,
                                         items: [(length: 30, flex: 0, cross: 40)])
         XCTAssertEqual(f[0], Rect(30, 0, 40, 30))
     }
 
-    func testStackViewLaysOutChildren() {
+    @MainActor func testStackViewLaysOutChildren() async {
         let window = TestEnv.headlessWindow(200, 100)
         let stack = StackView(axis: .vertical, spacing: 4, frame: Rect(0, 0, 200, 100))
         let a = View(), b = View()
@@ -164,7 +164,7 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(b.frame.height, 176)
     }
 
-    func testHiddenChildrenTakeNoSpace() {
+    @MainActor func testHiddenChildrenTakeNoSpace() async {
         let window = TestEnv.headlessWindow(100, 100)
         let stack = StackView(axis: .horizontal, spacing: 10, frame: Rect(0, 0, 100, 20))
         let a = View(), b = View(), c = View()

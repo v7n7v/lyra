@@ -40,7 +40,10 @@ enum {
     LW_EV_KEY_DOWN, LW_EV_KEY_UP, LW_EV_CHAR,
     LW_EV_RESIZE, LW_EV_DPI, LW_EV_FOCUS, LW_EV_BLUR, LW_EV_CLOSE, LW_EV_FRAME, LW_EV_DEVICE_RESET,
     LW_EV_EDIT_CHANGED, LW_EV_EDIT_COMMIT, LW_EV_EDIT_CANCEL, LW_EV_EDIT_TAB, LW_EV_EDIT_FOCUS, LW_EV_EDIT_BLUR,
-    LW_EV_MOUSE_CANCEL
+    LW_EV_MOUSE_CANCEL,
+    // Drag and drop onto the window (after lw_window_enable_drop): DROP_OVER carries x,y while a drag is over the
+    // window, DROP_LEAVE when it leaves, DROP the payload in `text` (button 1: file paths separated by \n, 0: text).
+    LW_EV_DROP_OVER, LW_EV_DROP_LEAVE, LW_EV_DROP
 };
 enum { LW_MOD_SHIFT = 1, LW_MOD_CTRL = 2, LW_MOD_ALT = 4, LW_MOD_META = 8 };
 enum { LW_BTN_LEFT = 0, LW_BTN_RIGHT = 1, LW_BTN_MIDDLE = 2 };
@@ -57,6 +60,7 @@ typedef struct LWEvent {
     int is_repeat;
     float scale;         // dpi / 96, set for RESIZE and DPI
     LWEdit *edit;        // non-NULL for LW_EV_EDIT_*
+    const char *text;    // UTF-8, valid only during the callback (LW_EV_DROP)
 } LWEvent;
 
 // Return value: for LW_EV_CLOSE, non-zero vetoes the close. Otherwise ignored.
@@ -73,6 +77,12 @@ float lw_window_scale(LWWindow *w);
 void *lw_window_hwnd(LWWindow *w);
 void lw_window_close(LWWindow *w);
 void lw_window_focus(LWWindow *w);
+// Smallest client size the user can drag the window to, in DIPs (0 = no limit).
+void lw_window_set_min_size(LWWindow *w, float width_dip, float height_dip);
+// Accept dropped files and text (OLE drop target). Events: LW_EV_DROP_OVER / LW_EV_DROP_LEAVE / LW_EV_DROP.
+void lw_window_enable_drop(LWWindow *w);
+// F11: borderless fullscreen on the current monitor, and back.
+void lw_window_toggle_fullscreen(LWWindow *w);
 // Posts a left click (down + up) to the window's message queue at a DIP position, as if the user clicked there.
 void lw_window_post_click(LWWindow *w, float x_dip, float y_dip);   // move keyboard focus to the main window (away from an EDIT)
 // Ask the run loop to deliver LW_EV_FRAME on the next display refresh (paced by the swap chain's
@@ -173,6 +183,8 @@ void lw_bitmap_pixel_size(LWBitmap *b, int *w, int *h);
 // Reads back premultiplied BGRA pixels. stride in bytes (>= 4*w). Returns 1 on success.
 int lw_bitmap_read_pixels(LWBitmap *b, uint8_t *dst, int stride);
 int lw_bitmap_save_png(LWBitmap *b, const char *path_utf8);
+// Decodes an image held in memory (PNG/JPEG/...) via WIC into a GPU bitmap. NULL on failure.
+LWBitmap *lw_bitmap_load_memory(LWGfx *g, const uint8_t *bytes, size_t length, float scale);
 // Decodes an image file (PNG/JPEG/...) via WIC into a GPU bitmap. NULL on failure.
 LWBitmap *lw_bitmap_load_file(LWGfx *g, const char *path_utf8, float scale);
 

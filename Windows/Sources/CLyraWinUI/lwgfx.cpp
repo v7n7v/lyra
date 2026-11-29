@@ -26,7 +26,7 @@ void lw_init(void) {
     if (done) return;
     done = true;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    OleInitialize(nullptr);   // STA COM plus OLE (drag and drop)
 }
 
 double lw_time_seconds(void) {
@@ -562,13 +562,7 @@ int lw_bitmap_save_png(LWBitmap *b, const char *path_utf8) {
     return lw_save_png_pixels(b->g, path_utf8, b->pw, b->ph, stride, px.data()) ? 1 : 0;
 }
 
-LWBitmap *lw_bitmap_load_file(LWGfx *g, const char *path_utf8, float scale) {
-    if (!g || !g->wic) return nullptr;
-    std::wstring path = lw_widen(path_utf8);
-    ComPtr<IWICBitmapDecoder> dec;
-    if (FAILED(g->wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
-                                                  dec.GetAddressOf())))
-        return nullptr;
+static LWBitmap *bitmap_from_decoder(LWGfx *g, IWICBitmapDecoder *dec, float scale) {
     ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(dec->GetFrame(0, frame.GetAddressOf()))) return nullptr;
     ComPtr<IWICFormatConverter> conv;
@@ -592,4 +586,25 @@ LWBitmap *lw_bitmap_load_file(LWGfx *g, const char *path_utf8, float scale) {
     b->epoch = g->epoch;
     g->bitmaps.insert(b);
     return b;
+}
+
+LWBitmap *lw_bitmap_load_file(LWGfx *g, const char *path_utf8, float scale) {
+    if (!g || !g->wic) return nullptr;
+    std::wstring path = lw_widen(path_utf8);
+    ComPtr<IWICBitmapDecoder> dec;
+    if (FAILED(g->wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
+                                                  dec.GetAddressOf())))
+        return nullptr;
+    return bitmap_from_decoder(g, dec.Get(), scale);
+}
+
+LWBitmap *lw_bitmap_load_memory(LWGfx *g, const uint8_t *bytes, size_t length, float scale) {
+    if (!g || !g->wic || !bytes || length == 0) return nullptr;
+    ComPtr<IWICStream> stream;
+    if (FAILED(g->wic->CreateStream(stream.GetAddressOf()))) return nullptr;
+    if (FAILED(stream->InitializeFromMemory(const_cast<BYTE *>(bytes), (DWORD)length))) return nullptr;
+    ComPtr<IWICBitmapDecoder> dec;
+    if (FAILED(g->wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.GetAddressOf())))
+        return nullptr;
+    return bitmap_from_decoder(g, dec.Get(), scale);
 }
