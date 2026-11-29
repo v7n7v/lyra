@@ -168,11 +168,26 @@ signing certificate has reputation.
   The CI job generates it with the release version; verify once that App Installer follows the `releases/latest/download`
   redirect for both URIs (it does for GitHub-hosted files today; if it ever stops, host the two files on a static URL).
   The MSIX must be signed with a certificate the machine trusts (a CA-issued one), and `Version` must increase each release.
-- **Portable zip users** get a small in-app "new version" notice (not implemented yet): on launch, at most once a day, `GET
-  https://api.github.com/repos/v7n7v/lyra/releases/latest`, compare `tag_name` with the app's version, and show a link
-  to the release page. No self-replacing code (an exe that overwrites itself is where signing, permissions and
-  antivirus problems start). Because Mac and Windows share one repository and one version, the notice only fires when
-  the release has a `windows-x64` asset.
+- **Portable zip users** get a small in-app "new version" notice (implemented: `Sources/LyraWinAppModel/Services/UpdateCheck.swift`):
+  - What it does: when the app starts (not in `--isolated`, `--screenshot` or `--seconds` self-check runs), and at most once
+    every 24 hours (the time of the last attempt is stored with the other preferences; a failed or offline attempt counts, so it is
+    retried the next day, never in a loop), it sends one `GET https://api.github.com/repos/v7n7v/lyra/releases/latest` with the
+    fixed `User-Agent: Lyra-Windows-Updater` (and `Accept: application/vnd.github+json`). No cookies, token, identifiers or other
+    user data; an ephemeral URLSession with a 15 s timeout. Nothing is downloaded or installed.
+  - What it compares: `tag_name` (`v1.1.0`) against the product version the release build embeds in `LyraWin.exe`
+    (`Packaging/Lyra.rc` compiled into `Lyra.res`; the app reads its own `VS_VERSIONINFO` resource, so the Mac version in
+    `bundle_app.sh` stays the single source; `LyraWin.exe --version` prints it). Versions compare numerically (1.10.0 > 1.9.9);
+    drafts, pre-releases and tags that are not plain version numbers are ignored. Because Mac and Windows share one
+    repository and one version, the notice only fires when the release has a `windows-x64` asset.
+  - What the user sees: a quiet note in the header between the A ▸ B strip and the master block, "Lyra 1.2.0 is available —
+    download it from GitHub Releases" (shortened to "Lyra 1.2.0 is available" / "Update 1.2.0" on narrower windows). Clicking it opens
+    the release page with `ShellExecuteW`; only `https://github.com/v7n7v/lyra/releases...` addresses are ever opened, whatever the
+    response says. The result is remembered, so the note stays across launches until the app is updated.
+  - Switch: Settings > General > "Check for updates" (on by default), stored in the app preferences (`lyra.windows.updateCheck.enabled`).
+    Off means no request and no note.
+  - MSIX: when `GetCurrentPackageFullName` says the process is packaged, the check does nothing (no request, no note, no switch):
+    Windows updates the package through the App Installer file.
+  - No self-replacing code (an exe that overwrites itself is where signing, permissions and antivirus problems start).
 - Rejected alternatives: Squirrel/Velopack (a second installer technology to maintain), a custom downloader (signature
   verification and rollback to be written by us).
 
@@ -228,3 +243,12 @@ audio tests that need real hardware must stay out of that job (the clean-PATH ch
 2. Add the signing secrets / variables to the repository for the CI job.
 3. Test-install the signed MSIX on a clean Windows 10 and a Windows 11 machine, and run the clean-PATH check there too.
 4. Confirm the App Installer redirect behaviour on the first release, then keep `Lyra.appinstaller` in every release.
+
+## Checking the staged build without touching real data
+
+`LYRA_DATA_DIR=<folder>` moves the app's own files (settings, queue, cues, crates, MIDI bindings, narration choice and the
+preferences suite) into that folder and keeps secrets in memory only; `LYRA_WEBVIEW2_USER_DATA=<folder>` does the same for the
+two helpers' browser profiles. LyraCore's rebuildable caches (`%LOCALAPPDATA%\Lyra\Waveforms` and `LearnedWaveforms`) keep their fixed
+location. Test flags of `LyraWin.exe`: `--queue A.wav,B.wav --autopilot --exit-after-transition` (with `--isolated --audio`) proves that
+Autopilot mixes by itself near the end of a track and prints the timeline; `--youtube-a <videoID> --seconds N` loads a YouTube Music
+video on deck A and reports the helper, the player and the tap source (`inPage` expected); `--version` prints the embedded version.

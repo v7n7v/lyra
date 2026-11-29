@@ -25,6 +25,8 @@ final class GeneralSettingsTab: View, SettingsTab {
     let curveTabs = OvTabs(items: CrossfaderCurve.allCases.map(\.rawValue))
     private let curveCaption = ovCaption("")
     let voiceTabs = OvTabs(items: ["Female", "Male", "Off"])
+    let updateRow = OvSwitchRow(title: "Check for updates",
+                                detail: "Once a day Lyra asks GitHub whether a newer version is out and says so in the header. It sends no personal data and downloads nothing.")
     private static let presetValues: [Double] = [0, 4, 7, 12, 16, 30]
     private static let syncModes: [SyncMode] = [.tempo, .tempoAndBeat, .auto]
     private static let voices: [TutorialVoice] = [.female, .male, .off]
@@ -74,6 +76,12 @@ final class GeneralSettingsTab: View, SettingsTab {
         voiceTabs.onChange = { [model] i in model.setTutorialVoice(Self.voices[i]) }
         column.add(ovCard(10, [OvTitleBlock("Learn Lyra narration voice", "A voice reads every card and demo to you."), voiceTabs]))
 
+        // The MSIX is updated by Windows itself: no switch there.
+        if model.updateChecksApply {
+            updateRow.onChange = { [model] on in model.setUpdateChecksEnabled(on) }
+            column.add(ovCard(0, [updateRow]))
+        }
+
         let credit = OvParagraph("Sample songs: Tricks & Traps, CC0 (opengameart.org)", style: OvStyle.ui(11), color: OvStyle.tertiary)
         column.add(credit)
         addSubview(column)
@@ -103,6 +111,7 @@ final class GeneralSettingsTab: View, SettingsTab {
         curveTabs.selectedIndex = CrossfaderCurve.allCases.firstIndex(of: curve) ?? 0
         curveCaption.text = Self.curveCaption(curve)
         voiceTabs.selectedIndex = Self.voices.firstIndex(of: s.tutorialVoice) ?? 0
+        updateRow.isOn = model.updateChecksEnabled
     }
 }
 
@@ -354,9 +363,8 @@ final class AboutSettingsTab: View, SettingsTab {
     }
 
     static var versionText: String {
-        let info = Bundle.main.infoDictionary
-        let v = info?["CFBundleShortVersionString"] as? String
-        return v.map { "Version \($0)" } ?? "Development build"
+        // The version the release build embeds in the executable (Packaging/Lyra.rc).
+        AppVersion.ofRunningExecutable().map { "Version \($0)" } ?? "Development build"
     }
 
     private func build() {

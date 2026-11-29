@@ -16,6 +16,9 @@ public final class HeaderView: View, ConsoleAnchored {
     let record: HeaderRecordKey
     let cast = IconButton(icon: .cast)
     let more = IconButton(icon: .more)
+    /// The quiet "a newer version is out" note (only while the model has one).
+    let updateNotice = UpdateNoticeButton()
+    private var lastNoticeText: String?
     private var lastShowsRecord = true
 
     public init(model: StudioViewModel) {
@@ -25,7 +28,9 @@ public final class HeaderView: View, ConsoleAnchored {
         master = HeaderMaster(model: model)
         record = HeaderRecordKey(model: model)
         super.init(frame: .zero)
-        for v in [card, lyra, aiDJ, strip, master, record, cast, more] as [View] { addSubview(v) }
+        for v in [card, lyra, aiDJ, strip, updateNotice, master, record, cast, more] as [View] { addSubview(v) }
+        updateNotice.isHidden = true
+        updateNotice.onTap = { [unowned self] in self.model.openUpdatePage() }
         cast.onTap = { [unowned self] in self.openCast() }
         more.onTap = { [unowned self] in self.openMenu() }
         sync()
@@ -35,16 +40,18 @@ public final class HeaderView: View, ConsoleAnchored {
 
     public struct Frames: Equatable {
         public var lyra, aiDJ, strip, master, record, cast, more: Rect
+        /// The update note between the strip and the master block (zero width when there is none).
+        public var notice = Rect.zero
     }
 
     /// Item frames inside a header `width` dp wide (spec §2.3): padding 14, items 12 apart, Lyra 112, master 200,
     /// Record 56 (88 while recording), Cast and ⋯ 36; the AI DJ key takes about 40 % of the rest (240...360).
-    public static func frames(width: Double, showsRecord: Bool, isRecording: Bool) -> Frames {
+    public static func frames(width: Double, showsRecord: Bool, isRecording: Bool, noticeWidth: Double = 0) -> Frames {
         let pad = 14.0, gap = 12.0, h = 56.0
         let recordW = isRecording ? 88.0 : 56.0
         let lyraW = 112.0, masterW = 200.0, iconW = 36.0
-        let items = showsRecord ? 7.0 : 6.0
-        let fixed = lyraW + masterW + iconW * 2 + (showsRecord ? recordW : 0)
+        let items = (showsRecord ? 7.0 : 6.0) + (noticeWidth > 0 ? 1 : 0)
+        let fixed = lyraW + masterW + iconW * 2 + (showsRecord ? recordW : 0) + noticeWidth
         let flexible = max(0, width - pad * 2 - fixed - gap * (items - 1))
         let aiW = min(max(flexible * 0.4, 240), 360)
         let stripW = max(0, flexible - aiW)
@@ -57,27 +64,45 @@ public final class HeaderView: View, ConsoleAnchored {
         let lyra = next(lyraW, 40)
         let ai = next(aiW, 44)
         let st = next(stripW, 40)
+        let no = noticeWidth > 0 ? next(noticeWidth, 28) : Rect.zero
         let ma = next(masterW, 40)
         let rec = showsRecord ? next(recordW, 44) : Rect(x, (h - 44) / 2, 0, 44)
         let ca = next(iconW, 36)
         let mo = next(iconW, 36)
-        return Frames(lyra: lyra, aiDJ: ai, strip: st, master: ma, record: rec, cast: ca, more: mo)
+        return Frames(lyra: lyra, aiDJ: ai, strip: st, master: ma, record: rec, cast: ca, more: mo, notice: no)
     }
 
     var showsRecord: Bool { model.isActionAllowed(.recording) && model.interfaceMode == .advanced }
 
     public override func layoutSubviews() {
         card.frame = bounds
-        let f = Self.frames(width: bounds.width, showsRecord: showsRecord, isRecording: model.isRecording)
+        let note = currentNotice
+        let f = Self.frames(width: bounds.width, showsRecord: showsRecord, isRecording: model.isRecording, noticeWidth: note?.width ?? 0)
         lyra.frame = f.lyra; aiDJ.frame = f.aiDJ; strip.frame = f.strip; master.frame = f.master
         record.frame = f.record; record.isHidden = !showsRecord
         cast.frame = f.cast; more.frame = f.more
+        updateNotice.frame = f.notice
+        updateNotice.isHidden = note == nil
+        if let note { updateNotice.text = note.text }
+        lastNoticeText = note?.text
     }
+
+    /// What the update note says at this header width, and how wide it is: the full sentence on a wide header, shorter
+    /// ones as it narrows (the A ▸ B strip keeps most of the room), nil when the model has no newer release to report.
+    public static func noticeLayout(for update: AvailableUpdate?, headerWidth: Double) -> (text: String, width: Double)? {
+        guard let update else { return nil }
+        if headerWidth >= 1280 { return (update.message, 360) }
+        if headerWidth >= 1040 { return ("Lyra \(update.version) is available", 190) }
+        return ("Update \(update.version)", 110)
+    }
+
+    private var currentNotice: (text: String, width: Double)? { Self.noticeLayout(for: model.updateNotice, headerWidth: bounds.width) }
 
     // MARK: Model
 
     func sync() {
         if showsRecord != lastShowsRecord || record.isRecordingShown != model.isRecording { lastShowsRecord = showsRecord; needsLayout = true; setNeedsDisplay() }
+        if currentNotice?.text != lastNoticeText { needsLayout = true; setNeedsDisplay() }
         aiDJ.sync()
         strip.sync()
         master.sync()
@@ -543,5 +568,42 @@ final class HeaderRecordKey: View {
             let s = Int(model.telemetry.recordingDuration)
             time.text = String(format: "%02d:%02d", s / 60, s % 60)
         }
+    }
+}
+
+// MARK: - Update note
+
+/// "Lyra 1.2.0 is available — download it from GitHub Releases": a quiet text button in the header that opens the release
+/// page. Shown only while the daily check has found a newer release.
+final class UpdateNoticeButton: View {
+    var text = "" { didSet { if text != oldValue { setNeedsDisplay() } } }
+    var onTap: (() -> Void)?
+    private var hovering = false
+    private var pressed = false
+
+    init() { super.init(frame: .zero) }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var cursor: Cursor { .hand }
+    override func mouseEntered() { hovering = true; setNeedsDisplay() }
+    override func mouseExited() { hovering = false; setNeedsDisplay() }
+    override func mouseDown(_ e: MouseEvent) { if e.button == .left { pressed = true; setNeedsDisplay() } }
+    override func mouseUp(_ e: MouseEvent) {
+        let fire = pressed && bounds.contains(e.location)
+        pressed = false
+        setNeedsDisplay()
+        if fire { onTap?() }
+    }
+    override func mouseCancelled() { pressed = false; setNeedsDisplay() }
+    override func keyDown(_ e: KeyEvent) -> Bool {
+        if e.keyCode == Key.space || e.keyCode == Key.return { onTap?(); return true }
+        return false
+    }
+
+    override func draw(_ canvas: Canvas) {
+        let r = bounds
+        if hovering || pressed { canvas.fillRoundedRect(r, radius: 9, Color(1, 1, 1, pressed ? 0.10 : 0.06)) }
+        canvas.text(text, in: Rect(8, 0, max(0, r.width - 16), r.height),
+                    style: Style.ui(12, weight: 500, align: .center), color: hovering || pressed ? Style.textPrimary : Style.deckAProgress)
     }
 }

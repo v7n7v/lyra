@@ -16,6 +16,7 @@ import WinSDK
 //   --isolated          use a throwaway data folder (settings, queue, cues) and the Advanced console; no deck helpers
 //   --lite              with --isolated: the Lite console
 //   --audio             with --isolated: start the audio output (meters move)
+//   --version           print the version embedded in the executable and exit
 //   --size WxH          window size in dp (default 1440x900)
 //   --crate STATE       collapsed | browse | full
 //   --compact           Compact Layout on
@@ -73,6 +74,10 @@ func claimSingleInstance() -> Bool {
 }
 
 attachParentConsole()   // windowed subsystem: reconnect stdout/stderr to the launching shell, if any
+if CommandLine.arguments.contains("--version") {
+    print("Lyra for Windows \(AppVersion.ofRunningExecutable().map(String.init(describing:)) ?? "(no version resource)")")
+    exit(0)
+}
 MainActor.assumeIsolated {
     let args = Arguments()
     let isolated = args.flag("--isolated")
@@ -145,6 +150,8 @@ MainActor.assumeIsolated {
         })
     }
     if let id = args.optionalValue("--youtube-a") { streamLog = StreamRunLog(model: model, videoID: id) }
+    // The portable zip's update note: at most once a day, quietly. Not in self-check runs.
+    if !isolated, screenshot == nil, args.value("--seconds") == nil { model.startUpdateCheck() }
     window.show()
 
     if let path = screenshot {
