@@ -1,0 +1,752 @@
+// Win32 window, DirectComposition swap chain, input, run loop, EDIT hosting, clipboard.
+#include "lwinternal.h"
+#include <dwmapi.h>
+
+static const wchar_t *kClassName = L"LyraWinUIWindow";
+static std::vector<LWWindow *> g_windows;
+static bool g_quit = false;
+static bool g_quitOnLastWindow = false;   // only while lw_loop_run is driving the loop
+static bool g_classRegistered = false;
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+int lw_emit(LWWindow *w, LWEvent &ev) {
+    if (!w || !w->cb) return 0;
+    return w->cb(w->user, w, &ev);
+}
+
+static uint32_t current_modifiers() {
+    uint32_t m = 0;
+    if (GetKeyState(VK_SHIFT) & 0x8000) m |= LW_MOD_SHIFT;
+    if (GetKeyState(VK_CONTROL) & 0x8000) m |= LW_MOD_CTRL;
+    if (GetKeyState(VK_MENU) & 0x8000) m |= LW_MOD_ALT;
+    if ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) m |= LW_MOD_META;
+    return m;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Swap chain + composition
+// ---------------------------------------------------------------------------------------------------
+
+void lw_window_release_swapchain(LWWindow *w) {
+    w->back.Reset();
+    if (w->waitable) { CloseHandle(w->waitable); w->waitable = nullptr; }
+    w->visual.Reset();
+    w->target.Reset();
+    w->sc.Reset();
+}
+
+static bool make_back_bitmap(LWWindow *w) {
+    LWGfx *g = w->g;
+    ComPtr<IDXGISurface> surface;
+    if (FAILED(w->sc->GetBuffer(0, __uuidof(IDXGISurface), (void **)surface.GetAddressOf()))) return false;
+    D2D1_BITMAP_PROPERTIES1 p = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                         96.0f * w->scale, 96.0f * w->scale);
+    return SUCCEEDED(g->dc->CreateBitmapFromDxgiSurface(surface.Get(), &p, w->back.ReleaseAndGetAddressOf()));
+}
+
+bool lw_window_make_swapchain(LWWindow *w) {
+    LWGfx *g = w->g;
+    RECT rc;
+    GetClientRect(w->hwnd, &rc);
+    w->pw = std::max(1, (int)(rc.right - rc.left));
+    w->ph = std::max(1, (int)(rc.bottom - rc.top));
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIFactory2> factory;
+    if (FAILED(g->dxgiDevice->GetAdapter(adapter.GetAddressOf()))) return false;
+    if (FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), (void **)factory.GetAddressOf()))) return false;
+    DXGI_SWAP_CHAIN_DESC1 d = {};
+    d.Width = (UINT)w->pw;
+    d.Height = (UINT)w->ph;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.BufferCount = 2;
+    d.Scaling = DXGI_SCALING_STRETCH;
+    d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    d.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    ComPtr<IDXGISwapChain1> sc1;
+    if (FAILED(factory->CreateSwapChainForComposition(g->d3d.Get(), &d, nullptr, sc1.GetAddressOf()))) return false;
+    if (FAILED(sc1.As(&w->sc))) return false;
+    w->sc->SetMaximumFrameLatency(1);
+    w->waitable = w->sc->GetFrameLatencyWaitableObject();
+    if (FAILED(g->dcomp->CreateTargetForHwnd(w->hwnd, TRUE, w->target.GetAddressOf()))) return false;
+    if (FAILED(g->dcomp->CreateVisual(w->visual.GetAddressOf()))) return false;
+    if (FAILED(w->visual->SetContent(w->sc.Get()))) return false;
+    if (FAILED(w->target->SetRoot(w->visual.Get()))) return false;
+    if (FAILED(g->dcomp->Commit())) return false;
+    w->pendingResize = false;
+    return make_back_bitmap(w);
+}
+
+static bool resize_swapchain(LWWindow *w) {
+    LWGfx *g = w->g;
+    RECT rc;
+    GetClientRect(w->hwnd, &rc);
+    int pw = std::max(1, (int)(rc.right - rc.left)), ph = std::max(1, (int)(rc.bottom - rc.top));
+    w->pendingResize = false;
+    if (pw == w->pw && ph == w->ph && w->back) return true;
+    w->back.Reset();
+    if (g->dc) g->dc->SetTarget(nullptr);
+    HRESULT hr = w->sc->ResizeBuffers(0, (UINT)pw, (UINT)ph, DXGI_FORMAT_UNKNOWN,
+                                      DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return lw_gfx_recover(g);
+    if (FAILED(hr)) return false;
+    w->pw = pw;
+    w->ph = ph;
+    return make_back_bitmap(w);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Window procedure
+// ---------------------------------------------------------------------------------------------------
+
+static LPARAM unused_lp;
+
+static void send_mouse(LWWindow *w, int type, LPARAM lp, int button, int clicks) {
+    LWEvent ev = {};
+    ev.type = type;
+    ev.x = (float)GET_X_LPARAM(lp) / w->scale;
+    ev.y = (float)GET_Y_LPARAM(lp) / w->scale;
+    ev.button = button;
+    ev.clicks = clicks;
+    ev.modifiers = current_modifiers();
+    ev.scale = w->scale;
+    lw_emit(w, ev);
+}
+
+static void mouse_down(LWWindow *w, LPARAM lp, int button, int clicks) {
+    bool first = w->buttonsDown == 0;
+    w->buttonsDown |= 1 << button;
+    SetFocus(w->hwnd);
+    send_mouse(w, LW_EV_MOUSE_DOWN, lp, button, clicks);
+    // Capture the pointer for drags unless handling the press moved focus into a native EDIT (activating its
+    // popup while the main window holds capture makes the system re-activate the main window).
+    if (first && GetFocus() == w->hwnd) SetCapture(w->hwnd);
+}
+
+static void mouse_up(LWWindow *w, LPARAM lp, int button) {
+    send_mouse(w, LW_EV_MOUSE_UP, lp, button, 1);
+    w->buttonsDown &= ~(1 << button);
+    if (w->buttonsDown == 0 && GetCapture() == w->hwnd) ReleaseCapture();
+}
+
+static HCURSOR cursor_handle(int c) {
+    LPCWSTR id = IDC_ARROW;
+    switch (c) {
+    case LW_CURSOR_IBEAM: id = IDC_IBEAM; break;
+    case LW_CURSOR_HAND: id = IDC_HAND; break;
+    case LW_CURSOR_SIZE_NS: id = IDC_SIZENS; break;
+    case LW_CURSOR_SIZE_WE: id = IDC_SIZEWE; break;
+    case LW_CURSOR_SIZE_ALL: id = IDC_SIZEALL; break;
+    case LW_CURSOR_NO: id = IDC_NO; break;
+    case LW_CURSOR_CROSS: id = IDC_CROSS; break;
+    }
+    return LoadCursorW(nullptr, id);
+}
+
+static void layout_edit(LWEdit *e);
+static void rebuild_edit_font(LWEdit *e);
+
+static void emit_frame_now(LWWindow *w) {
+    LWEvent ev = {};
+    ev.type = LW_EV_FRAME;
+    ev.scale = w->scale;
+    w->frameRequested = false;
+    w->frameReady = false;
+    lw_emit(w, ev);
+}
+
+static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_NCCREATE) {
+        CREATESTRUCTW *cs = (CREATESTRUCTW *)lp;
+        SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        return DefWindowProcW(h, m, wp, lp);
+    }
+    LWWindow *w = (LWWindow *)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (!w || !w->ready) return DefWindowProcW(h, m, wp, lp);
+    switch (m) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
+        w->frameRequested = true;
+        return 0;
+    }
+    case WM_SIZE: {
+        if (wp == SIZE_MINIMIZED) return 0;
+        w->pendingResize = true;
+        resize_swapchain(w);
+        for (LWEdit *e : w->edits) layout_edit(e);
+        LWEvent ev = {};
+        ev.type = LW_EV_RESIZE;
+        ev.x = (float)LOWORD(lp) / w->scale;
+        ev.y = (float)HIWORD(lp) / w->scale;
+        ev.scale = w->scale;
+        lw_emit(w, ev);
+        // Draw synchronously so live resizing never shows stale or stretched content.
+        if (w->inSizeMove) emit_frame_now(w);
+        else w->frameRequested = true;
+        return 0;
+    }
+    case WM_MOVE:
+        for (LWEdit *e : w->edits) layout_edit(e);
+        return 0;
+    case WM_ENTERSIZEMOVE: w->inSizeMove = true; SetTimer(h, 1, 8, nullptr); return 0;
+    case WM_EXITSIZEMOVE: w->inSizeMove = false; KillTimer(h, 1); w->frameRequested = true; return 0;
+    case WM_TIMER:
+        if (wp == 1 && w->inSizeMove) { emit_frame_now(w); return 0; }
+        break;
+    case WM_DPICHANGED: {
+        float ns = (float)HIWORD(wp) / 96.0f;
+        RECT *r = (RECT *)lp;
+        w->scale = ns;
+        SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        w->back.Reset();
+        if (w->g->dc) w->g->dc->SetTarget(nullptr);
+        w->pw = 0; // force back bitmap rebuild with the new DPI
+        resize_swapchain(w);
+        for (LWEdit *e : w->edits) { rebuild_edit_font(e); layout_edit(e); }
+        LWEvent ev = {};
+        ev.type = LW_EV_DPI;
+        ev.scale = ns;
+        lw_emit(w, ev);
+        w->frameRequested = true;
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        if (!w->mouseTracked) {
+            TRACKMOUSEEVENT t = {sizeof(t), TME_LEAVE, h, 0};
+            TrackMouseEvent(&t);
+            w->mouseTracked = true;
+        }
+        send_mouse(w, LW_EV_MOUSE_MOVE, lp, 0, 0);
+        return 0;
+    }
+    case WM_MOUSELEAVE: w->mouseTracked = false; { LWEvent ev = {}; ev.type = LW_EV_MOUSE_LEAVE; lw_emit(w, ev); } return 0;
+    case WM_LBUTTONDOWN: mouse_down(w, lp, LW_BTN_LEFT, 1); return 0;
+    case WM_LBUTTONDBLCLK: mouse_down(w, lp, LW_BTN_LEFT, 2); return 0;
+    case WM_LBUTTONUP: mouse_up(w, lp, LW_BTN_LEFT); return 0;
+    case WM_RBUTTONDOWN: mouse_down(w, lp, LW_BTN_RIGHT, 1); return 0;
+    case WM_RBUTTONDBLCLK: mouse_down(w, lp, LW_BTN_RIGHT, 2); return 0;
+    case WM_RBUTTONUP: mouse_up(w, lp, LW_BTN_RIGHT); return 0;
+    case WM_MBUTTONDOWN: mouse_down(w, lp, LW_BTN_MIDDLE, 1); return 0;
+    case WM_MBUTTONUP: mouse_up(w, lp, LW_BTN_MIDDLE); return 0;
+    case WM_CAPTURECHANGED:
+        if (w->buttonsDown != 0) {
+            w->buttonsDown = 0;
+            LWEvent ev = {};
+            ev.type = LW_EV_MOUSE_CANCEL;
+            lw_emit(w, ev);
+        }
+        return 0;
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL: {
+        POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(h, &pt);
+        LWEvent ev = {};
+        ev.type = LW_EV_MOUSE_WHEEL;
+        ev.x = (float)pt.x / w->scale;
+        ev.y = (float)pt.y / w->scale;
+        float d = (float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA;
+        if (m == WM_MOUSEWHEEL) ev.dy = d; else ev.dx = d;
+        ev.modifiers = current_modifiers();
+        lw_emit(w, ev);
+        return 0;
+    }
+    case WM_SYSKEYDOWN:
+    case WM_KEYDOWN:
+    case WM_SYSKEYUP:
+    case WM_KEYUP: {
+        LWEvent ev = {};
+        ev.type = (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) ? LW_EV_KEY_DOWN : LW_EV_KEY_UP;
+        ev.keycode = (uint32_t)wp;
+        ev.is_repeat = (lp & (1 << 30)) ? 1 : 0;
+        ev.modifiers = current_modifiers();
+        lw_emit(w, ev);
+        if (m == WM_SYSKEYDOWN || m == WM_SYSKEYUP) break; // let Alt+F4 etc. through
+        return 0;
+    }
+    case WM_CHAR: {
+        wchar_t c = (wchar_t)wp;
+        uint32_t scalar = c;
+        if (c >= 0xD800 && c <= 0xDBFF) { w->highSurrogate = c; return 0; }
+        if (c >= 0xDC00 && c <= 0xDFFF) {
+            if (!w->highSurrogate) return 0;
+            scalar = 0x10000 + (((uint32_t)w->highSurrogate - 0xD800) << 10) + ((uint32_t)c - 0xDC00);
+            w->highSurrogate = 0;
+        }
+        LWEvent ev = {};
+        ev.type = LW_EV_CHAR;
+        ev.character = scalar;
+        ev.modifiers = current_modifiers();
+        lw_emit(w, ev);
+        return 0;
+    }
+    case WM_SETFOCUS: { LWEvent ev = {}; ev.type = LW_EV_FOCUS; lw_emit(w, ev); return 0; }
+    case WM_KILLFOCUS: { LWEvent ev = {}; ev.type = LW_EV_BLUR; lw_emit(w, ev); return 0; }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) { SetCursor(cursor_handle(w->cursor)); return TRUE; }
+        break;
+    case WM_CLOSE: {
+        LWEvent ev = {};
+        ev.type = LW_EV_CLOSE;
+        if (lw_emit(w, ev) != 0) return 0;
+        DestroyWindow(h);
+        return 0;
+    }
+    case WM_DESTROY: {
+        auto it = std::find(g_windows.begin(), g_windows.end(), w);
+        if (it != g_windows.end()) g_windows.erase(it);
+        auto &gw = w->g->windows;
+        auto it2 = std::find(gw.begin(), gw.end(), w);
+        if (it2 != gw.end()) gw.erase(it2);
+        w->ready = false;
+        if (g_windows.empty() && g_quitOnLastWindow) PostQuitMessage(0);
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Window API
+// ---------------------------------------------------------------------------------------------------
+
+LWWindow *lw_window_create(LWGfx *g, const char *title, float wd, float hd, LWEventCallback cb, void *user) {
+    lw_init();
+    if (!g) return nullptr;
+    if (!g_classRegistered) {
+        WNDCLASSEXW wc = {sizeof(wc)};
+        wc.style = CS_DBLCLKS;
+        wc.lpfnWndProc = WndProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = nullptr;
+        wc.hbrBackground = nullptr;
+        wc.lpszClassName = kClassName;
+        RegisterClassExW(&wc);
+        g_classRegistered = true;
+    }
+    LWWindow *w = new LWWindow();
+    w->g = g;
+    w->cb = cb;
+    w->user = user;
+    float scale = (float)GetDpiForSystem() / 96.0f;
+    DWORD style = WS_OVERLAPPEDWINDOW;
+    RECT r = {0, 0, (LONG)std::lround(wd * scale), (LONG)std::lround(hd * scale)};
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, GetDpiForSystem());
+    std::wstring wt = lw_widen(title);
+    w->hwnd = CreateWindowExW(0, kClassName, wt.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
+                              r.bottom - r.top, nullptr, nullptr, GetModuleHandleW(nullptr), w);
+    if (!w->hwnd) { delete w; return nullptr; }
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(w->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    float actual = (float)GetDpiForWindow(w->hwnd) / 96.0f;
+    if (std::fabs(actual - scale) > 0.001f) {
+        RECT nr = {0, 0, (LONG)std::lround(wd * actual), (LONG)std::lround(hd * actual)};
+        AdjustWindowRectExForDpi(&nr, style, FALSE, 0, GetDpiForWindow(w->hwnd));
+        SetWindowPos(w->hwnd, nullptr, 0, 0, nr.right - nr.left, nr.bottom - nr.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        scale = actual;
+    }
+    w->scale = scale;
+    g->windows.push_back(w);
+    g_windows.push_back(w);
+    if (!lw_window_make_swapchain(w)) {
+        DestroyWindow(w->hwnd);
+        delete w;
+        return nullptr;
+    }
+    w->ready = true;
+    w->frameRequested = true;
+    return w;
+}
+
+void lw_window_destroy(LWWindow *w) {
+    if (!w) return;
+    for (LWEdit *e : std::vector<LWEdit *>(w->edits)) lw_edit_destroy(e);
+    if (w->ready && w->hwnd) {
+        w->cb = nullptr;
+        DestroyWindow(w->hwnd);
+    }
+    auto &gw = w->g->windows;
+    auto it = std::find(gw.begin(), gw.end(), w);
+    if (it != gw.end()) gw.erase(it);
+    lw_window_release_swapchain(w);
+    delete w;
+}
+
+void lw_window_show(LWWindow *w) {
+    ShowWindow(w->hwnd, SW_SHOW);
+    SetForegroundWindow(w->hwnd);
+    UpdateWindow(w->hwnd);
+    w->frameRequested = true;
+}
+
+void lw_window_set_title(LWWindow *w, const char *t) { SetWindowTextW(w->hwnd, lw_widen(t).c_str()); }
+void lw_window_size(LWWindow *w, float *wd, float *hd) {
+    if (wd) *wd = (float)w->pw / w->scale;
+    if (hd) *hd = (float)w->ph / w->scale;
+}
+float lw_window_scale(LWWindow *w) { return w->scale; }
+void *lw_window_hwnd(LWWindow *w) { return w->hwnd; }
+void lw_window_close(LWWindow *w) { PostMessageW(w->hwnd, WM_CLOSE, 0, 0); }
+void lw_window_focus(LWWindow *w) { SetFocus(w->hwnd); }
+void lw_window_post_click(LWWindow *w, float x, float y) {
+    LPARAM lp = MAKELPARAM((int)std::lround(x * w->scale), (int)std::lround(y * w->scale));
+    PostMessageW(w->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+    PostMessageW(w->hwnd, WM_LBUTTONUP, 0, lp);
+}
+void lw_window_request_frame(LWWindow *w) { w->frameRequested = true; }
+void lw_window_set_cursor(LWWindow *w, int c) {
+    if (w->cursor == c) return;
+    w->cursor = c;
+    POINT pt;
+    GetCursorPos(&pt);
+    ScreenToClient(w->hwnd, &pt);
+    RECT rc;
+    GetClientRect(w->hwnd, &rc);
+    if (PtInRect(&rc, pt)) SetCursor(cursor_handle(c));
+}
+
+int lw_window_capture_screen_png(LWWindow *w, const char *path) {
+    POINT origin = {0, 0};
+    ClientToScreen(w->hwnd, &origin);
+    int cw = w->pw, ch = w->ph;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = cw;
+    bi.bmiHeader.biHeight = -ch;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, dib);
+    BOOL ok = BitBlt(mem, 0, 0, cw, ch, screen, origin.x, origin.y, SRCCOPY | CAPTUREBLT);
+    int result = 0;
+    if (ok && bits) {
+        std::vector<uint8_t> px((size_t)cw * ch * 4);
+        memcpy(px.data(), bits, px.size());
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+        result = lw_save_png_pixels(w->g, path, cw, ch, cw * 4, px.data()) ? 1 : 0;
+    }
+    SelectObject(mem, old);
+    DeleteObject(dib);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return result;
+}
+
+int lw_window_begin_frame(LWWindow *w) {
+    LWGfx *g = w->g;
+    if (!w->ready || IsIconic(w->hwnd) || !w->sc || g->inDraw) return 0;
+    if (w->pendingResize && !resize_swapchain(w)) return 0;
+    if (!w->back && !make_back_bitmap(w)) return 0;
+    g->dc->SetTarget(w->back.Get());
+    g->dc->SetDpi(96.0f * w->scale, 96.0f * w->scale);
+    g->dc->BeginDraw();
+    g->inDraw = true;
+    return 1;
+}
+
+int lw_window_end_frame(LWWindow *w) {
+    LWGfx *g = w->g;
+    if (!g->inDraw) return 0;
+    while (!g->clips.empty()) lw_pop_clip(g);
+    HRESULT hr = g->dc->EndDraw();
+    g->dc->SetTarget(nullptr);
+    g->inDraw = false;
+    if (hr == D2DERR_RECREATE_TARGET) { lw_gfx_recover(g); return 0; }
+    if (FAILED(hr)) return 0;
+    hr = w->sc->Present(1, 0);
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) { lw_gfx_recover(g); return 0; }
+    return SUCCEEDED(hr) ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Run loop
+// ---------------------------------------------------------------------------------------------------
+
+void lw_loop_quit(void) {
+    g_quit = true;
+    PostQuitMessage(0);
+}
+
+static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) { g_quit = true; return false; }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (hooks && hooks->drain_main_queue) hooks->drain_main_queue(hooks->user);
+    if (g_quit) return false;
+
+    // Deliver frames for windows whose swap chain is ready for another frame.
+    for (LWWindow *w : std::vector<LWWindow *>(g_windows)) {
+        if (!w->frameRequested || !w->ready) continue;
+        if (w->frameReady || !w->waitable || WaitForSingleObject(w->waitable, 0) == WAIT_OBJECT_0) {
+            emit_frame_now(w);
+        }
+    }
+    if (hooks && hooks->drain_main_queue) hooks->drain_main_queue(hooks->user);
+
+    HANDLE handles[16];
+    LWWindow *owners[16];
+    DWORD n = 0;
+    if (hooks && hooks->main_queue_handle) { handles[n] = (HANDLE)hooks->main_queue_handle; owners[n] = nullptr; n++; }
+    bool framePending = false;
+    for (LWWindow *w : g_windows) {
+        if (w->frameRequested && w->waitable && !w->frameReady && n < 16) {
+            handles[n] = w->waitable;
+            owners[n] = w;
+            n++;
+            framePending = true;
+        }
+    }
+    DWORD wait = framePending ? std::min<DWORD>(timeoutMs, 50) : timeoutMs;
+    DWORD r = MsgWaitForMultipleObjectsEx(n, n ? handles : nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    if (r < WAIT_OBJECT_0 + n && owners[r - WAIT_OBJECT_0]) owners[r - WAIT_OBJECT_0]->frameReady = true;
+    else if (r == WAIT_TIMEOUT && framePending) {
+        for (LWWindow *w : g_windows) if (w->frameRequested) w->frameReady = true; // never stall on a stuck waitable
+    }
+    return !g_quit;
+}
+
+void lw_loop_run(const LWLoopHooks *hooks) {
+    g_quit = false;
+    g_quitOnLastWindow = true;
+    while (loop_iteration(hooks, INFINITE)) {}
+    g_quitOnLastWindow = false;
+}
+
+int lw_loop_pump(const LWLoopHooks *hooks, int timeout_ms) {
+    return loop_iteration(hooks, (DWORD)std::max(0, timeout_ms)) ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// EDIT control
+// ---------------------------------------------------------------------------------------------------
+
+static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    LWEdit *e = (LWEdit *)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (!e) return DefWindowProcW(h, m, wp, lp);
+    auto notify = [&](int type) {
+        LWEvent ev = {};
+        ev.type = type;
+        ev.edit = e;
+        ev.modifiers = current_modifiers();
+        lw_emit(e->win, ev);
+    };
+    switch (m) {
+    case WM_KEYDOWN:
+        if (wp == VK_RETURN) { notify(LW_EV_EDIT_COMMIT); return 0; }
+        if (wp == VK_ESCAPE) { notify(LW_EV_EDIT_CANCEL); return 0; }
+        if (wp == VK_TAB) { notify(LW_EV_EDIT_TAB); return 0; }
+        break;
+    case WM_CHAR:
+        if (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB) return 0; // no beep
+        break;
+    case WM_KILLFOCUS: e->focusMovingToHost = ((HWND)wp == e->host || (HWND)wp == h); break;
+    case WM_GETDLGCODE: return DLGC_WANTALLKEYS | DLGC_WANTCHARS;
+    case WM_NCDESTROY: SetWindowLongPtrW(h, GWLP_USERDATA, 0); break;
+    }
+    return CallWindowProcW(e->orig, h, m, wp, lp);
+}
+
+static void rebuild_edit_font(LWEdit *e) {
+    if (e->font) DeleteObject(e->font);
+    int px = -(int)std::lround(e->sizeDip * e->win->scale);
+    e->font = CreateFontW(px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                          CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, e->family.c_str());
+    SendMessageW(e->hwnd, WM_SETFONT, (WPARAM)e->font, TRUE);
+    SendMessageW(e->hwnd, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+}
+
+// The EDIT lives in a small owned popup window rather than as a child of the main window: GDI-drawn child
+// windows of a DirectComposition-presented window end up hidden beneath (or with zero alpha under) the
+// composition visual, whereas a separate top-level window is composed by DWM above it. The popup is owned by
+// the main window (so it stays above it, hides with it, and the owner's caption stays active) and is kept
+// aligned to the field's rectangle on every move/resize/DPI change.
+static void layout_edit(LWEdit *e) {
+    float s = e->win->scale;
+    HDC dc = GetDC(e->hwnd);
+    HGDIOBJ old = SelectObject(dc, e->font);
+    TEXTMETRICW tm = {};
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(e->hwnd, dc);
+    int th = tm.tmHeight > 0 ? tm.tmHeight : (int)std::lround(e->sizeDip * s * 1.3f);
+    int boxH = (int)std::lround(e->h * s);
+    int h = std::min(th, boxH);
+    POINT origin = {0, 0};
+    ClientToScreen(e->win->hwnd, &origin);
+    int x = origin.x + (int)std::lround(e->x * s);
+    int y = origin.y + (int)std::lround(e->y * s) + std::max(0, (boxH - th) / 2);
+    int w = (int)std::lround(e->w * s);
+    SetWindowPos(e->host, HWND_TOP, x, y, w, h, SWP_NOACTIVATE | (e->visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    MoveWindow(e->hwnd, 0, 0, w, h, TRUE);
+}
+
+static LRESULT CALLBACK EditHostProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    LWEdit *e = (LWEdit *)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (e) {
+        switch (m) {
+        case WM_COMMAND: {
+            if ((HWND)lp != e->hwnd) break;
+            LWEvent ev = {};
+            ev.edit = e;
+            switch (HIWORD(wp)) {
+            case EN_CHANGE: ev.type = LW_EV_EDIT_CHANGED; break;
+            case EN_SETFOCUS: ev.type = LW_EV_EDIT_FOCUS; break;
+            case EN_KILLFOCUS:
+                // Focus bouncing between the EDIT and its popup host during activation is not a real blur.
+                if (e->focusMovingToHost) { e->focusMovingToHost = false; return 0; }
+                ev.type = LW_EV_EDIT_BLUR;
+                break;
+            default: return 0;
+            }
+            lw_emit(e->win, ev);
+            return 0;
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORSTATIC: {
+            HDC dc = (HDC)wp;
+            SetTextColor(dc, e->fg);
+            SetBkColor(dc, e->bg);
+            if (!e->bgBrush) e->bgBrush = CreateSolidBrush(e->bg);
+            return (LRESULT)e->bgBrush;
+        }
+        case WM_SETFOCUS: SetFocus(e->hwnd); return 0;
+        case WM_ERASEBKGND: return 1;
+        }
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+LWEdit *lw_edit_create(LWWindow *w) {
+    static bool hostRegistered = false;
+    if (!hostRegistered) {
+        WNDCLASSEXW wc = {sizeof(wc)};
+        wc.lpfnWndProc = EditHostProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"LyraWinUIEditHost";
+        wc.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
+        RegisterClassExW(&wc);
+        hostRegistered = true;
+    }
+    LWEdit *e = new LWEdit();
+    e->win = w;
+    e->visible = false;
+    e->host = CreateWindowExW(WS_EX_TOOLWINDOW, L"LyraWinUIEditHost", L"", WS_POPUP, 0, 0, 100, 24, w->hwnd, nullptr,
+                              GetModuleHandleW(nullptr), nullptr);
+    if (!e->host) { delete e; return nullptr; }
+    e->hwnd = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_LEFT, 0, 0, 100, 24, e->host,
+                              nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!e->hwnd) { DestroyWindow(e->host); delete e; return nullptr; }
+    SetWindowLongPtrW(e->host, GWLP_USERDATA, (LONG_PTR)e);
+    SetWindowLongPtrW(e->hwnd, GWLP_USERDATA, (LONG_PTR)e);
+    e->orig = (WNDPROC)SetWindowLongPtrW(e->hwnd, GWLP_WNDPROC, (LONG_PTR)EditProc);
+    w->edits.push_back(e);
+    rebuild_edit_font(e);
+    layout_edit(e);
+    return e;
+}
+
+void lw_edit_destroy(LWEdit *e) {
+    if (!e) return;
+    auto &v = e->win->edits;
+    auto it = std::find(v.begin(), v.end(), e);
+    if (it != v.end()) v.erase(it);
+    SetWindowLongPtrW(e->host, GWLP_USERDATA, 0);
+    if (e->host) DestroyWindow(e->host);
+    if (e->font) DeleteObject(e->font);
+    if (e->bgBrush) DeleteObject(e->bgBrush);
+    delete e;
+}
+
+void lw_edit_set_frame(LWEdit *e, float x, float y, float w, float h) {
+    e->x = x; e->y = y; e->w = w; e->h = h;
+    layout_edit(e);
+}
+
+void lw_edit_set_font(LWEdit *e, const char *family, float size) {
+    e->family = lw_widen(family);
+    e->sizeDip = size;
+    rebuild_edit_font(e);
+    layout_edit(e);
+}
+
+static COLORREF rgb_to_ref(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+void lw_edit_set_colors(LWEdit *e, uint32_t fg, uint32_t bg) {
+    e->fg = rgb_to_ref(fg);
+    e->bg = rgb_to_ref(bg);
+    if (e->bgBrush) { DeleteObject(e->bgBrush); e->bgBrush = nullptr; }
+    InvalidateRect(e->hwnd, nullptr, TRUE);
+}
+
+void lw_edit_set_text(LWEdit *e, const char *utf8) { SetWindowTextW(e->hwnd, lw_widen(utf8).c_str()); }
+
+char *lw_edit_get_text(LWEdit *e) {
+    int n = GetWindowTextLengthW(e->hwnd);
+    std::wstring w((size_t)n + 1, L'\0');
+    GetWindowTextW(e->hwnd, &w[0], n + 1);
+    std::string s = lw_narrow(w.c_str(), n);
+    char *out = (char *)malloc(s.size() + 1);
+    memcpy(out, s.c_str(), s.size() + 1);
+    return out;
+}
+
+void lw_edit_set_visible(LWEdit *e, int v) {
+    e->visible = v != 0;
+    ShowWindow(e->host, v ? SW_SHOWNA : SW_HIDE);
+}
+void lw_edit_focus(LWEdit *e) { SetFocus(e->hwnd); }
+void lw_edit_select_all(LWEdit *e) { SendMessageW(e->hwnd, EM_SETSEL, 0, -1); }
+void lw_edit_set_password(LWEdit *e, int on) { SendMessageW(e->hwnd, EM_SETPASSWORDCHAR, on ? 0x2022 : 0, 0); }
+
+// ---------------------------------------------------------------------------------------------------
+// Clipboard
+// ---------------------------------------------------------------------------------------------------
+
+void lw_free(void *p) { free(p); }
+
+char *lw_clipboard_get_text(void) {
+    if (!OpenClipboard(nullptr)) return nullptr;
+    char *out = nullptr;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (h) {
+        const wchar_t *p = (const wchar_t *)GlobalLock(h);
+        if (p) {
+            std::string s = lw_narrow(p);
+            out = (char *)malloc(s.size() + 1);
+            memcpy(out, s.c_str(), s.size() + 1);
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+    return out;
+}
+
+int lw_clipboard_set_text(const char *utf8) {
+    std::wstring w = lw_widen(utf8);
+    if (!OpenClipboard(nullptr)) return 0;
+    EmptyClipboard();
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
+    int ok = 0;
+    if (mem) {
+        memcpy(GlobalLock(mem), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(mem);
+        if (SetClipboardData(CF_UNICODETEXT, mem)) ok = 1; else GlobalFree(mem);
+    }
+    CloseClipboard();
+    return ok;
+}
