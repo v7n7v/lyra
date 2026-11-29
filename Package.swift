@@ -44,7 +44,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "LyraApp",
-            dependencies: [.product(name: "LyraCore", package: "Core"), "LyraDSP"],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraStyle", package: "Core"),
+                "LyraDSP"
+            ],
             path: "Sources/LyraApp",
             linkerSettings: [
                 .linkedFramework("SwiftUI"),

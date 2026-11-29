@@ -1,5 +1,6 @@
 import SwiftUI
 import LyraCore
+import LyraStyle
 
 public enum StudioColorTheme: String, CaseIterable, Identifiable, Sendable {
     case prismNeon = "Prism Neon"
@@ -8,45 +9,24 @@ public enum StudioColorTheme: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    public var deckA: Color {
+    /// The theme's numbers (LyraStyle, shared with the Windows app).
+    public var style: ThemeColorStyle {
         switch self {
-        case .prismNeon: return Color(red: 0.48, green: 0.72, blue: 0.98)     // Frosted Apple Sky-Silver
-        case .cyberSunset: return Color(red: 0.86, green: 0.76, blue: 0.58)   // Warm Champagne Silver
-        case .emeraldPulse: return Color(red: 0.54, green: 0.82, blue: 0.72)  // Frosted Sage Silver
+        case .prismNeon: return .prismNeon
+        case .cyberSunset: return .cyberSunset
+        case .emeraldPulse: return .emeraldPulse
         }
     }
 
-    public var deckASecondary: Color {
-        switch self {
-        case .prismNeon: return Color(red: 0.32, green: 0.50, blue: 0.76)     // Studio Slate Blue
-        case .cyberSunset: return Color(red: 0.62, green: 0.52, blue: 0.38)   // Brushed Bronze
-        case .emeraldPulse: return Color(red: 0.34, green: 0.58, blue: 0.52)  // Deep Slate Sage
-        }
-    }
+    public var deckA: Color { Color(style.deckA) }
 
-    public var deckB: Color {
-        switch self {
-        case .prismNeon: return Color(red: 0.92, green: 0.72, blue: 0.48)     // Frosted Titanium-Sand
-        case .cyberSunset: return Color(red: 0.68, green: 0.64, blue: 0.86)   // Frosted Twilight Slate
-        case .emeraldPulse: return Color(red: 0.86, green: 0.64, blue: 0.62)  // Frosted Rose Titanium
-        }
-    }
+    public var deckASecondary: Color { Color(style.deckASecondary) }
 
-    public var deckBSecondary: Color {
-        switch self {
-        case .prismNeon: return Color(red: 0.68, green: 0.52, blue: 0.36)     // Warm Brushed Sand
-        case .cyberSunset: return Color(red: 0.48, green: 0.46, blue: 0.66)   // Muted Slate Violet
-        case .emeraldPulse: return Color(red: 0.64, green: 0.46, blue: 0.46)  // Warm Quartz
-        }
-    }
+    public var deckB: Color { Color(style.deckB) }
 
-    public var fxAccent: Color {
-        switch self {
-        case .prismNeon: return Color(red: 0.74, green: 0.76, blue: 0.88)     // Frosted Platinum-Indigo
-        case .cyberSunset: return Color(red: 0.78, green: 0.78, blue: 0.84)   // Brushed Platinum
-        case .emeraldPulse: return Color(red: 0.72, green: 0.78, blue: 0.84)  // Cool Silver Mist
-        }
-    }
+    public var deckBSecondary: Color { Color(style.deckBSecondary) }
+
+    public var fxAccent: Color { Color(style.fxAccent) }
 
     public func accent(for deck: DeckID) -> Color {
         switch deck {
@@ -64,21 +44,21 @@ public enum StudioColorTheme: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum StudioPalette {
-    public static let obsidian = Color(red: 0.047, green: 0.051, blue: 0.063) // #0C0D10
-    public static let deckA = Color(red: 0.48, green: 0.72, blue: 0.98)
-    public static let deckASoft = Color(red: 0.32, green: 0.50, blue: 0.76)
-    public static let deckB = Color(red: 0.92, green: 0.72, blue: 0.48)
-    public static let deckBSoft = Color(red: 0.68, green: 0.52, blue: 0.36)
-    public static let amber = Color(red: 0.92, green: 0.72, blue: 0.36)
-    public static let emerald = Color(red: 0.24, green: 0.82, blue: 0.56)
-    public static let crimson = Color(red: 0.94, green: 0.32, blue: 0.36)
-    public static let violet = Color(red: 0.66, green: 0.68, blue: 0.84)
+    public static let obsidian = Color(PaletteStyle.obsidian) // #0C0D10
+    public static let deckA = Color(PaletteStyle.deckA)
+    public static let deckASoft = Color(PaletteStyle.deckASoft)
+    public static let deckB = Color(PaletteStyle.deckB)
+    public static let deckBSoft = Color(PaletteStyle.deckBSoft)
+    public static let amber = Color(PaletteStyle.amber)
+    public static let emerald = Color(PaletteStyle.emerald)
+    public static let crimson = Color(PaletteStyle.crimson)
+    public static let violet = Color(PaletteStyle.violet)
 
     // Pronounced Mixxx-inspired hardware LED colors for tactile 3D controls.
-    public static let ledRed = Color(red: 1.0, green: 0.18, blue: 0.28)
-    public static let ledGreen = Color(red: 0.08, green: 0.92, blue: 0.46)
-    public static let ledBlue = Color(red: 0.12, green: 0.65, blue: 1.0)
-    public static let ledAmber = Color(red: 1.0, green: 0.56, blue: 0.12)
+    public static let ledRed = Color(LEDColorStyle.red)
+    public static let ledGreen = Color(LEDColorStyle.green)
+    public static let ledBlue = Color(LEDColorStyle.blue)
+    public static let ledAmber = Color(LEDColorStyle.amber)
 
     public static func accent(for deck: DeckID) -> Color {
         switch deck {
@@ -118,10 +98,10 @@ public struct StudioBackdrop: View {
     private var energyB: Double { Double(min(max(bassEnergyB, 0), 1)) }
 
     public var body: some View {
-        let baseDark = Color(red: 0.047, green: 0.051, blue: 0.063)   // #0C0D10
-        let baseSlate = Color(red: 0.078, green: 0.086, blue: 0.106)  // #14161B
-        let studioLightA = (isPlayingA ? 0.10 : 0.06) + energyA * 0.05
-        let studioLightB = (isPlayingB ? 0.10 : 0.06) + energyB * 0.05
+        let baseDark = Color(BackdropStyle.baseDark)   // #0C0D10
+        let baseSlate = Color(BackdropStyle.baseSlate)  // #14161B
+        let studioLightA = (isPlayingA ? BackdropStyle.deckLightPlaying : BackdropStyle.deckLightIdle) + energyA * BackdropStyle.deckLightEnergy
+        let studioLightB = (isPlayingB ? BackdropStyle.deckLightPlaying : BackdropStyle.deckLightIdle) + energyB * BackdropStyle.deckLightEnergy
         let centerX = Float(0.35 + mix * 0.30)
 
         ZStack {
@@ -138,13 +118,13 @@ public struct StudioBackdrop: View {
                 ],
                 colors: [
                     baseDark,
-                    Color(red: 0.086, green: 0.094, blue: 0.118),
+                    Color(BackdropStyle.meshTop),
                     baseDark,
                     theme.deckA.opacity(studioLightA),
                     baseSlate,
                     theme.deckB.opacity(studioLightB),
                     baseDark,
-                    Color(red: 0.065, green: 0.071, blue: 0.088),
+                    Color(BackdropStyle.meshBottom),
                     baseDark
                 ]
             )
@@ -157,7 +137,7 @@ public struct StudioBackdrop: View {
 
                 ZStack {
                     RadialGradient(
-                        colors: [Color.white.opacity(0.08), .clear],
+                        colors: [Color.white.opacity(BackdropStyle.whiteDiffusion), .clear],
                         center: .center,
                         startRadius: 0,
                         endRadius: w * 0.32
@@ -166,7 +146,7 @@ public struct StudioBackdrop: View {
                     .position(x: w * diffX, y: h * 0.28)
 
                     RadialGradient(
-                        colors: [theme.fxAccent.opacity(0.07), .clear],
+                        colors: [theme.fxAccent.opacity(BackdropStyle.accentDiffusion), .clear],
                         center: .center,
                         startRadius: 0,
                         endRadius: w * 0.28
@@ -178,10 +158,10 @@ public struct StudioBackdrop: View {
 
             // Soft vignette for crisp glass contrast and legibility.
             RadialGradient(
-                colors: [.clear, Color.black.opacity(0.36)],
+                colors: [.clear, Color.black.opacity(BackdropStyle.vignette)],
                 center: .center,
-                startRadius: 280,
-                endRadius: 980
+                startRadius: BackdropStyle.vignetteStartRadius,
+                endRadius: BackdropStyle.vignetteEndRadius
             )
         }
         .animation(.easeOut(duration: 0.22), value: mix)
@@ -199,22 +179,22 @@ public struct Hardware3DButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .opacity(configuration.isPressed ? KeycapStyle.pressedLegendOpacity : 1.0)
             .preference(key: KeycapPressedKey.self, value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.05), value: configuration.isPressed)
+            .animation(.easeOut(duration: KeycapStyle.pressAnimationSeconds), value: configuration.isPressed)
     }
 }
 
 /// Console hardware surface colours (anodized dark aluminium, matte rubber caps).
 public enum HardwareSurface {
-    public static let panelTop = Color(red: 0.112, green: 0.120, blue: 0.140)
-    public static let panelMid = Color(red: 0.084, green: 0.090, blue: 0.106)
-    public static let panelBottom = Color(red: 0.068, green: 0.072, blue: 0.086)
-    public static let well = Color(red: 0.020, green: 0.022, blue: 0.027)
-    public static let capTop = Color(red: 0.262, green: 0.274, blue: 0.312)
-    public static let capMid = Color(red: 0.188, green: 0.196, blue: 0.226)
-    public static let capBottom = Color(red: 0.136, green: 0.142, blue: 0.166)
-    public static let recess = Color(red: 0.035, green: 0.038, blue: 0.046)
+    public static let panelTop = Color(SurfaceStyle.panelTop)
+    public static let panelMid = Color(SurfaceStyle.panelMid)
+    public static let panelBottom = Color(SurfaceStyle.panelBottom)
+    public static let well = Color(SurfaceStyle.well)
+    public static let capTop = Color(SurfaceStyle.capTop)
+    public static let capMid = Color(SurfaceStyle.capMid)
+    public static let capBottom = Color(SurfaceStyle.capBottom)
+    public static let recess = Color(SurfaceStyle.recess)
 }
 
 /// A real LED light pipe: dark tinted lens when off; when on, a bright lens with a white-hot core.
@@ -226,7 +206,8 @@ public struct HardwareLED: View {
     public var width: CGFloat
     public var height: CGFloat
 
-    public init(color: Color, isOn: Bool, width: CGFloat = 22, height: CGFloat = 3) {
+    public init(color: Color, isOn: Bool, width: CGFloat = CGFloat(LEDStyle.defaultWidth),
+                height: CGFloat = CGFloat(LEDStyle.defaultHeight)) {
         self.color = color
         self.isOn = isOn
         self.width = width
@@ -237,10 +218,10 @@ public struct HardwareLED: View {
         ZStack {
             Capsule()
                 .fill(isOn
-                      ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.96), color, color.opacity(0.92)], startPoint: .top, endPoint: .bottom))
-                      : AnyShapeStyle(LinearGradient(colors: [Color.black.opacity(0.85), color.opacity(0.22)], startPoint: .top, endPoint: .bottom)))
+                      ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(LEDStyle.onCoreWhite), color, color.opacity(LEDStyle.onBottomAlpha)], startPoint: .top, endPoint: .bottom))
+                      : AnyShapeStyle(LinearGradient(colors: [Color.black.opacity(LEDStyle.offTopBlack), color.opacity(LEDStyle.offBottomAlpha)], startPoint: .top, endPoint: .bottom)))
                 .overlay {
-                    Capsule().strokeBorder(isOn ? color.opacity(0.9) : Color.white.opacity(0.07), lineWidth: 0.5)
+                    Capsule().strokeBorder(isOn ? color.opacity(LEDStyle.onRimAlpha) : Color.white.opacity(LEDStyle.offRimWhite), lineWidth: LEDStyle.rimWidth)
                 }
                 .frame(width: width, height: height)
         }
@@ -268,7 +249,7 @@ public struct HardwareSegmented<Value: Hashable>: View {
     var ledColor: Color
     var height: CGFloat
 
-    public init(selection: Binding<Value>, options: [(value: Value, label: String)], ledColor: Color = StudioPalette.ledBlue, height: CGFloat = 26) {
+    public init(selection: Binding<Value>, options: [(value: Value, label: String)], ledColor: Color = StudioPalette.ledBlue, height: CGFloat = CGFloat(SegmentedStyle.height)) {
         _selection = selection
         self.options = options
         self.ledColor = ledColor
@@ -276,26 +257,26 @@ public struct HardwareSegmented<Value: Hashable>: View {
     }
 
     public var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: SegmentedStyle.spacing) {
             ForEach(options.indices, id: \.self) { index in
                 let option = options[index]
                 let isOn = option.value == selection
                 Button { selection = option.value } label: {
                     Text(option.label)
-                        .font(.system(size: 11, weight: .semibold))
-                        .ledLegend(ledColor, isOn: isOn, offColor: Color.white.opacity(0.72))
+                        .font(.system(size: SegmentedStyle.fontSize, weight: .semibold))
+                        .ledLegend(ledColor, isOn: isOn, offColor: Color.white.opacity(SegmentedStyle.legendOffWhite))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 8)
+                        .minimumScaleFactor(SegmentedStyle.minimumScale)
+                        .padding(.horizontal, SegmentedStyle.horizontalPadding)
                         .frame(maxWidth: .infinity)
                         .frame(height: height)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: ledColor, isActive: isOn, cornerRadius: 7)
+                .hardware3DKeycap(ledColor: ledColor, isActive: isOn, cornerRadius: SegmentedStyle.cornerRadius)
             }
         }
-        .padding(.horizontal, 2.5)
+        .padding(.horizontal, SegmentedStyle.outerPadding)
     }
 }
 
@@ -307,7 +288,7 @@ public extension View {
     ///   stays inside them). The parameter stays so the existing call sites keep compiling.
     func hardwarePanel(
         tint: Color? = nil,
-        cornerRadius: CGFloat = 22,
+        cornerRadius: CGFloat = CGFloat(PanelStyle.cornerRadius),
         glowIntensity: Double = 0.24
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -316,16 +297,16 @@ public extension View {
                 .fill(LinearGradient(colors: [HardwareSurface.panelTop, HardwareSurface.panelMid, HardwareSurface.panelBottom], startPoint: .top, endPoint: .bottom))
                 .overlay {
                     if let tint {
-                        shape.fill(LinearGradient(colors: [tint.opacity(0.045), .clear], startPoint: .top, endPoint: .center))
+                        shape.fill(LinearGradient(colors: [tint.opacity(PanelStyle.tintAlpha), .clear], startPoint: .top, endPoint: .center))
                     }
                 }
                 .overlay {
                     shape.strokeBorder(
-                        LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.03), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1
+                        LinearGradient(colors: [Color.white.opacity(PanelStyle.rimTopWhite), Color.white.opacity(PanelStyle.rimMidWhite), Color.black.opacity(PanelStyle.rimBottomBlack)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: PanelStyle.rimWidth
                     )
                 }
-                .shadow(color: Color.black.opacity(0.5), radius: 16, y: 8)
+                .shadow(color: Color.black.opacity(PanelStyle.shadowBlack), radius: PanelStyle.shadowRadius, y: PanelStyle.shadowOffsetY)
                 .allowsHitTesting(false)
         }
     }
@@ -337,17 +318,17 @@ public extension View {
             ZStack {
                 if interactive {
                     Capsule().fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
-                    if let tint { Capsule().fill(tint.opacity(0.14)) }
+                    if let tint { Capsule().fill(tint.opacity(PanelStyle.pillTintAlpha)) }
                     Capsule().strokeBorder(
-                        LinearGradient(colors: [Color.white.opacity(0.18), Color.black.opacity(0.5)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 0.75
+                        LinearGradient(colors: [Color.white.opacity(PanelStyle.pillRimTopWhite), Color.black.opacity(PanelStyle.pillRimBottomBlack)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: PanelStyle.pillRimWidth
                     )
                 } else {
                     Capsule().fill(HardwareSurface.recess)
-                    if let tint { Capsule().fill(tint.opacity(0.12)) }
+                    if let tint { Capsule().fill(tint.opacity(PanelStyle.readoutTintAlpha)) }
                     Capsule().strokeBorder(
-                        LinearGradient(colors: [Color.black.opacity(0.75), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 0.75
+                        LinearGradient(colors: [Color.black.opacity(PanelStyle.readoutRimTopBlack), Color.white.opacity(PanelStyle.readoutRimBottomWhite)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: PanelStyle.pillRimWidth
                     )
                 }
             }
@@ -373,7 +354,7 @@ public extension View {
     }
 
     /// Tints a button legend with its LED colour when on (backlit, with no halo around the letters).
-    func ledLegend(_ color: Color, isOn: Bool, offColor: Color = Color.white.opacity(0.88)) -> some View {
+    func ledLegend(_ color: Color, isOn: Bool, offColor: Color = Color.white.opacity(LEDStyle.legendOffWhite)) -> some View {
         modifier(LEDLegendModifier(color: color, isOn: isOn, offColor: offColor))
     }
 }
@@ -387,9 +368,9 @@ public struct LyraMark: View {
 
     private static let ring = AngularGradient(
         colors: [
-            Color(red: 0.25, green: 0.66, blue: 1.0),
-            Color(red: 0.58, green: 0.45, blue: 1.0),
-            Color(red: 1.0, green: 0.70, blue: 0.30)
+            Color(MarkStyle.ringBlue),
+            Color(MarkStyle.ringViolet),
+            Color(MarkStyle.ringAmber)
         ],
         center: .center,
         startAngle: .degrees(0),
@@ -404,16 +385,23 @@ public struct LyraMark: View {
                 .stroke(Self.ring, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(-66))
             Circle()
-                .fill(Color(red: 0.03, green: 0.032, blue: 0.04))
+                .fill(Color(MarkStyle.record))
                 .overlay { Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6) }
                 .padding(size * 0.15)
             HStack(spacing: size * 0.07) {
-                Capsule().fill(Color(red: 0.45, green: 0.78, blue: 1.0)).frame(width: size * 0.055, height: size * 0.18)
-                Capsule().fill(Color(red: 0.74, green: 0.64, blue: 1.0)).frame(width: size * 0.055, height: size * 0.27)
-                Capsule().fill(Color(red: 1.0, green: 0.80, blue: 0.48)).frame(width: size * 0.055, height: size * 0.18)
+                Capsule().fill(Color(MarkStyle.stringBlue)).frame(width: size * 0.055, height: size * 0.18)
+                Capsule().fill(Color(MarkStyle.stringViolet)).frame(width: size * 0.055, height: size * 0.27)
+                Capsule().fill(Color(MarkStyle.stringAmber)).frame(width: size * 0.055, height: size * 0.18)
             }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+public extension Color {
+    /// A LyraStyle colour (sRGB with alpha), exactly as `Color(red:green:blue:opacity:)` with its numbers.
+    init(_ style: StyleColor) {
+        self.init(red: style.red, green: style.green, blue: style.blue, opacity: style.alpha)
     }
 }

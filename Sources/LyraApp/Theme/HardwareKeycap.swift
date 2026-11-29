@@ -1,5 +1,6 @@
 import SwiftUI
 import LyraCore
+import LyraStyle
 
 // Overhaul ownership: E5 (wave 1). The keycap construction (plan section 5: wall, top-left chamfer, side shade,
 // latched and pressed states, embossed legends) and the fader slot tick scale.
@@ -25,7 +26,7 @@ public extension View {
     /// The stamped-in look for key labels and icons: a one-pixel dark copy straight under the legend (a
     /// zero-radius shadow, so it is a copy, not a blur). The backlit tint comes from `ledLegend` when the LED is on.
     func embossedLegend() -> some View {
-        shadow(color: Color.black.opacity(0.72), radius: 0, x: 0, y: 1)
+        shadow(color: Color.black.opacity(KeycapStyle.embossBlack), radius: 0, x: 0, y: KeycapStyle.embossOffset)
     }
 }
 
@@ -42,7 +43,7 @@ extension KeycapMetrics {
     /// The metrics of a key built through the older `hardware3DKeycap(cornerRadius:)` entry point: small radii
     /// get the small wall, everything else the standard one.
     static func legacy(cornerRadius: CGFloat) -> KeycapMetrics {
-        cornerRadius <= 9
+        cornerRadius <= KeycapMetricsStyle.legacySmallRadiusLimit
             ? KeycapMetrics(cornerRadius: cornerRadius, wallHeight: KeycapMetrics.small.wallHeight, latchedDrop: KeycapMetrics.small.latchedDrop)
             : KeycapMetrics(cornerRadius: cornerRadius, wallHeight: KeycapMetrics.standard.wallHeight, latchedDrop: KeycapMetrics.standard.latchedDrop)
     }
@@ -65,7 +66,7 @@ struct HardwareKeycapBody: ViewModifier {
     @State private var buttonPressed = false
 
     /// A short travel on a static drawing: only the face group's offset animates.
-    static let travel = Animation.easeOut(duration: 0.06)
+    static let travel = Animation.easeOut(duration: KeycapStyle.travelSeconds)
 
     private var isPressed: Bool { pose == .pressed || buttonPressed }
     private var isLatched: Bool { pose == .latched }
@@ -124,7 +125,7 @@ private struct KeycapShell: View {
         let r = CGFloat(g.faceCornerRadius)
         let faceH = CGFloat(g.faceHeight)
         let body = RoundedRectangle(cornerRadius: r, style: .continuous)
-        let well = RoundedRectangle(cornerRadius: r + 2, style: .continuous)
+        let well = RoundedRectangle(cornerRadius: r + KeycapStyle.wellCornerExtra, style: .continuous)
 
         ZStack(alignment: .top) {
             // Recess cut into the panel: dark floor, the panel's light catching its lower lip.
@@ -132,23 +133,23 @@ private struct KeycapShell: View {
                 .fill(HardwareSurface.well)
                 .overlay {
                     well.strokeBorder(
-                        LinearGradient(colors: [Color.black.opacity(0.8), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1
+                        LinearGradient(colors: [Color.black.opacity(KeycapStyle.wellRimTopBlack), Color.white.opacity(KeycapStyle.wellRimBottomWhite)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: KeycapStyle.wellRimWidth
                     )
                 }
-                .padding(-2.5)
+                .padding(-KeycapStyle.wellInset)
 
             // Contact shadows on the recess floor: fixed shapes (no live blur), tight and dark, then wide and faint.
-            body.fill(Color.black.opacity(0.22)).offset(y: wall * 0.55 + 1.6)
-            body.fill(Color.black.opacity(0.55)).offset(y: 1.0)
+            body.fill(Color.black.opacity(KeycapStyle.wideShadowBlack)).offset(y: wall * KeycapStyle.wideShadowWallFactor + KeycapStyle.wideShadowExtra)
+            body.fill(Color.black.opacity(KeycapStyle.tightShadowBlack)).offset(y: KeycapStyle.tightShadowOffset)
 
             // The wall: the key's side, in shade (light is from the top-left). Its upper part only shows when the face
             // sits lower, where it reads as the dark gap of the recess.
             body
-                .fill(LinearGradient(colors: [Color(red: 0.028, green: 0.030, blue: 0.036), Color(red: 0.078, green: 0.082, blue: 0.096)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [Color(KeycapStyle.wallTop), Color(KeycapStyle.wallBottom)], startPoint: .top, endPoint: .bottom))
                 .overlay {
                     // The crisp black lip around the wall.
-                    body.strokeBorder(Color.black.opacity(0.9), lineWidth: 0.75)
+                    body.strokeBorder(Color.black.opacity(KeycapStyle.wallLipBlack), lineWidth: KeycapStyle.wallLipWidth)
                 }
 
             // The face and its LED move together; the animation is on the offset only.
@@ -158,7 +159,9 @@ private struct KeycapShell: View {
     }
 
     /// LED lens height: a little thicker on tall keys (as before the rebuild).
-    private var ledHeight: CGFloat { geometry.height >= 44 ? 3 : 2.5 }
+    private var ledHeight: CGFloat {
+        CGFloat(geometry.height >= KeycapStyle.ledTallKeyHeight ? KeycapStyle.ledHeightTall : KeycapStyle.ledHeightShort)
+    }
 
     /// Top of the LED lens inside the face, measured from the face's own top (the face at rest has drop 0).
     private var ledTop: CGFloat {
@@ -184,23 +187,23 @@ private struct KeycapFace: View {
             .fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capMid, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
             .overlay {
                 // Soft side-to-side shade (Mixxx: elevated keys shade from one side to the other).
-                face.fill(LinearGradient(colors: [Color.white.opacity(0.035), Color.black.opacity(0.13)], startPoint: .leading, endPoint: .trailing))
+                face.fill(LinearGradient(colors: [Color.white.opacity(KeycapStyle.faceSideLightWhite), Color.black.opacity(KeycapStyle.faceSideShadeBlack)], startPoint: .leading, endPoint: .trailing))
             }
             .overlay {
                 // Gentle curvature: the top catches a little more.
-                face.fill(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.5)))
+                face.fill(LinearGradient(colors: [Color.white.opacity(KeycapStyle.faceSheenWhite), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: KeycapStyle.faceSheenEnd)))
             }
             .overlay {
                 if isPressed {
                     // Sunk into the panel: darker face, inner shadow from the top-left edges.
                     ZStack {
-                        face.fill(Color.black.opacity(0.14))
-                        face.fill(LinearGradient(colors: [Color.black.opacity(0.50), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.34)))
-                        face.fill(LinearGradient(colors: [Color.black.opacity(0.32), .clear], startPoint: .leading, endPoint: UnitPoint(x: 0.16, y: 0.5)))
+                        face.fill(Color.black.opacity(KeycapStyle.pressedDarkenBlack))
+                        face.fill(LinearGradient(colors: [Color.black.opacity(KeycapStyle.pressedTopShadowBlack), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: KeycapStyle.pressedTopShadowEnd)))
+                        face.fill(LinearGradient(colors: [Color.black.opacity(KeycapStyle.pressedLeftShadowBlack), .clear], startPoint: .leading, endPoint: UnitPoint(x: KeycapStyle.pressedLeftShadowEnd, y: 0.5)))
                     }
                 } else if isLatched {
                     // Latched keys sit lower: a slimmer shadow where the panel overhangs the top edge.
-                    face.fill(LinearGradient(colors: [Color.black.opacity(0.22), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.22)))
+                    face.fill(LinearGradient(colors: [Color.black.opacity(KeycapStyle.latchedTopShadowBlack), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: KeycapStyle.latchedTopShadowEnd)))
                 }
             }
             .overlay {
@@ -208,14 +211,14 @@ private struct KeycapFace: View {
                 face.strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(isPressed ? 0.14 : 0.34),
-                            Color.white.opacity(isPressed ? 0.02 : 0.06),
-                            Color.black.opacity(0.58)
+                            Color.white.opacity(isPressed ? KeycapStyle.chamferLightWhitePressed : KeycapStyle.chamferLightWhite),
+                            Color.white.opacity(isPressed ? KeycapStyle.chamferMidWhitePressed : KeycapStyle.chamferMidWhite),
+                            Color.black.opacity(KeycapStyle.chamferDarkBlack)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1
+                    lineWidth: KeycapStyle.chamferWidth
                 )
             }
             .frame(height: height)
@@ -223,7 +226,7 @@ private struct KeycapFace: View {
                 if let led {
                     GeometryReader { proxy in
                         let w = proxy.size.width
-                        let ledW = min(30, max(10, w * 0.32))
+                        let ledW = min(KeycapStyle.ledMaxWidth, max(KeycapStyle.ledMinWidth, w * KeycapStyle.ledWidthShare))
                         HardwareLED(color: led, isOn: ledOn, width: ledW, height: ledHeight)
                             .position(x: w * 0.5, y: ledTop + ledHeight * 0.5)
                     }
@@ -279,7 +282,7 @@ public struct SlotTickScale: View {
     }
 
     private var resolvedInset: Double {
-        Double(endInset ?? (orientation == .vertical ? 10 : 14))
+        Double(endInset ?? CGFloat(orientation == .vertical ? SlotTickStyle.verticalEndInset : SlotTickStyle.horizontalEndInset))
     }
 
     public var body: some View {
@@ -313,8 +316,8 @@ public struct SlotTickScale: View {
                 }
             }
             let line = 1.0 / scale
-            context.stroke(minor, with: .color(Color.white.opacity(0.20)), lineWidth: max(line, 0.75))
-            context.stroke(major, with: .color(Color.white.opacity(0.34)), lineWidth: max(line, 0.75))
+            context.stroke(minor, with: .color(Color.white.opacity(SlotTickStyle.minorWhite)), lineWidth: max(line, SlotTickStyle.minimumLineWidth))
+            context.stroke(major, with: .color(Color.white.opacity(SlotTickStyle.majorWhite)), lineWidth: max(line, SlotTickStyle.minimumLineWidth))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

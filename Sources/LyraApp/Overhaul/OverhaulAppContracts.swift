@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import LyraCore
+import LyraStyle
 
 // Overhaul FROZEN contracts, app side (C0). Nobody edits this file during the waves.
 // Implemented by: E5 (keycap poses and metrics, in Theme/HardwareKeycap.swift). Consumed by: U1, U2, U3, U6
@@ -35,9 +36,15 @@ public struct KeycapMetrics: Sendable, Equatable {
     }
 
     /// Deck, mixer and header keys.
-    public static let standard = KeycapMetrics(cornerRadius: 11, wallHeight: 6, latchedDrop: 4)
+    public static let standard = KeycapMetrics(style: .standard)
     /// Small keys (mixer menus, row keycaps A / B / + in the song table).
-    public static let small = KeycapMetrics(cornerRadius: 7, wallHeight: 3, latchedDrop: 2)
+    public static let small = KeycapMetrics(style: .small)
+
+    /// The metrics from LyraStyle's numbers (shared with the Windows app).
+    public init(style: KeycapMetricsStyle) {
+        self.init(cornerRadius: CGFloat(style.cornerRadius), wallHeight: CGFloat(style.wallHeight),
+                  latchedDrop: CGFloat(style.latchedDrop))
+    }
 }
 
 // MARK: - Waveform stage layout (U4 implements, U5 chooses)
