@@ -114,4 +114,5 @@ extension LibraryImportAnalyzerTests { func test0WindowsDiscoveryAnchor() async 
 extension LiveKeyEnergyEngineWiringTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension LiveRememberingTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension WaveformStreamLearningTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension CaptureLatencyTests { func test0WindowsDiscoveryAnchor() async throws {} }
 #endif
