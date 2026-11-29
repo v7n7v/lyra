@@ -6,7 +6,7 @@ Status: plan, 2026-11-28. Written on the Mac for the Claude session that continu
 
 - **Lyra** is a macOS DJ app in Swift 6 (SwiftPM). There are two decks (local files and streaming decks that play YouTube Music through a hidden helper app), a mixer, effects, Autopilot (automatic beat-matched transitions), the **AI DJ** (picks and mixes songs with any AI provider key), casting, recording, Learn Lyra (a guided tour with recorded narration) and Lite/Advanced modes.
 - **Owner:** the repository owner (GitHub `v7n7v`), a data-science student who is bullish on AI. They test by ear and eye and decide the product direction. The AI DJ and Autopilot matter most to them.
-- **The Mac console overhaul is being built right now**, on side branches (`overhaul/*`) by a builder swarm. It covers:
+- **The Mac console overhaul landed on `main` on 2026-11-28** (merge a643f41), with a polish round. It covers:
   - the AI DJ / Autopilot merge;
   - a clean mixer, deck and header;
   - the hardware feel;
@@ -69,9 +69,16 @@ The tests (`Tests/LyraDSPTests`, 1,132 tests) import LyraCore, LyraDSP and LyraA
 
 **Chosen: a shared Swift core with a native Windows shell.**
 - LyraCore stays one codebase for both apps (same decisions, same tests).
-- The Windows app is Swift too: UI in **WinUI 3** through `swift-winrt` (the approach The Browser Company used to ship Arc on Windows), with WASAPI and Media Foundation for audio, and WebView2 for the helper.
-- The deck and mixer controls are custom-drawn with Win2D or Direct2D composition, to get the keycaps, fader caps and waveforms at full refresh rate.
-- **Risk:** Swift on Windows tooling (WinUI bindings, debugging) is younger than C#.
+- The Windows app is Swift too, with WASAPI and Media Foundation for audio and WebView2 for the helper.
+- **UI (changed 2026-11-28, owner): a native Win32 window drawn entirely by Lyra**, with:
+  - DirectComposition for the visual tree, the Windows counterpart of the Mac's CALayers: keys, faders and waveform tiles are drawn once into bitmaps, and only their positions move on the compositor;
+  - Direct2D for drawing (gradients, path geometry, cached shadow bitmaps);
+  - DirectWrite for text;
+  - native edit boxes only where text is typed.
+
+  WinUI 3 through swift-winrt was dropped: The Browser Company archived its Swift WinUI bindings (swift-winui, swift-windowsappsdk) in October 2025, so WinUI would mean generating and maintaining our own bindings and shipping the Windows App SDK runtime, while the console is custom-drawn anyway.
+- **Same look on both apps:** the keycap, fader and LED recipe numbers (chamfer colours, wall height, shadow strengths, LED lens sizes) move into `Core/` as plain style data at the split, so both apps draw from the same values. Windows screens are checked side by side against Mac screenshots.
+- **Risk:** Swift on Windows tooling (debugging, profiling) is younger than C#, and every control is hand-drawn.
 
 ### Repository layout (decided 2026-11-28: one repository, three packages, strictly separate builds)
 
@@ -117,6 +124,23 @@ lyra/
 | **P4 Platform services** | Secrets in Credential Manager; settings and caches in `%APPDATA%\Lyra`; MIDI with Windows MIDI Services; Google Cast; drag and drop of files; Learn Lyra (reuses the narration files in `Assets/Narration`). | Feature parity with the Mac list in §1 |
 | **P5 Packaging** | An MSIX package or installer, code signing, an auto-update plan, a release zip alongside the Mac one. | An installable build on GitHub Releases |
 
+### Agreed order of work (owner, 2026-11-28)
+
+1. **The overhaul is on `main`** (done 2026-11-28).
+2. **A listening session on the Mac:** the owner tries the release build by ear (AI DJ, transitions, key lock, fit lights, crate, streaming). Fixes land on `main`. No public release until it passes.
+3. **The `Core/` split, done by the Mac session:**
+   - LyraCore, LyraDSPCore and the shared style data move into `Core/`, following `Windows/docs/core-dsp-split.md`;
+   - the Mac app points at it, and every test must pass;
+   - Mac feature work pauses for the day.
+
+   Then the Windows session redoes P0 in the new layout, and PR #1 is closed.
+4. **Automatic checks on GitHub Actions:** every pull request runs the Mac tests on a macOS runner and the `Core/` tests on a Windows runner. That enforces "Core passes on both".
+5. **Two parallel tracks:**
+   - Windows: P2, then P3 with Direct2D to the new design;
+   - Mac: the listening-session fixes, the streaming sidebar question, the narration re-record, then the first public release of the new console.
+
+Until step 3 lands, the Windows session keeps P1–P3 as local prototypes inside `Windows/` and edits no shared file.
+
 ### Toolchain note (from the Windows session, 2026-11-28)
 
 Swift 6.4.3 on Windows: build with `swift build --build-system native` (likewise `swift test`). The default build system fails with "'vcruntime.h' file not found". Load the vcvars64.bat environment (VS 2022 Build Tools, C++ x64 tools plus Windows 11 SDK 10.0.22621) and the SDKROOT user env var set by the Swift installer into the shell first.
@@ -129,6 +153,8 @@ Swift 6.4.3 on Windows: build with `swift build --build-system native` (likewise
 | 2026-11-28 | **Windows stack: a shared Swift core with a native Windows shell** (owner). LyraCore stays one codebase for both apps; the Windows app is Swift with WinUI 3 through swift-winrt, WASAPI and Media Foundation for audio, WebView2 for the streaming helper. The C# route is not taken. |
 | 2026-11-28 | **Strictly separate builds in one repository** (owner): three packages, `Core/` (shared engine, tested on both systems), the root package (Mac only) and `Windows/` (Windows only). Folder ownership is strict, and `Core/` changes need LyraCoreTests passing on both machines. Done after the Mac overhaul lands; PR #1 is then closed and redone in this layout. Separate repositories were considered and not taken (an engine fix would need a version bump in each app). |
 | 2026-11-28 | **The portable audio code is shared in `Core/`** as `LyraDSPCore` (owner): mixing, EQ, filter, effects, key lock, transitions and analysis. Only the Mac's AVAudioEngine, file and network IO stay in the Mac package. A separate Windows copy was considered and not taken (the two apps' sound would drift). |
+| 2026-11-28 | **Windows UI: a native Win32 window, custom-drawn with DirectComposition, Direct2D and DirectWrite** (owner; native edit boxes for text entry). Replaces WinUI 3 through swift-winrt, whose Swift bindings were archived in October 2025. The keycap/fader/LED style numbers become shared style data in `Core/`. |
+| 2026-11-28 | **Order of work** (owner): the overhaul lands on main → a listening session on the Mac → the `Core/` split → GitHub Actions checks on macOS and Windows → parallel Windows P2/P3 and Mac release tracks. |
 
 ## 7. Working rules for the Windows session
 
