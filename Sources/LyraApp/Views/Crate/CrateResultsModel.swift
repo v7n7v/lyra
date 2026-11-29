@@ -90,7 +90,8 @@ final class CrateResultsModel: ObservableObject {
 
         // A source that no longer exists (a deleted crate, a removed service) falls back to Search everything.
         let resolved = CrateSidebarBuilder.resolved(shell.source, crates: library.crates.crates, folders: folders,
-                                                   enabledServices: enabled)
+                                                   enabledServices: enabled,
+                                                   includesSounds: viewModel.settings.interfaceMode == .advanced)
         if resolved != shell.source { shell.select(resolved) }
         let source = resolved
 

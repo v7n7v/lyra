@@ -6,12 +6,15 @@ import LyraCore
 // the release lets go. Only while that deck is in Sounds mode and no text field or web page has the keyboard
 // (`ConsoleShortcutButtons.isTypingInTextInput`). SwiftUI keyboard shortcuts have no key-up, so this is a local
 // NSEvent monitor (the Advanced console installs it while it is on screen). Keys are matched by physical key code
-// (`SoundPadKeyboardMap`), never with Command, Control or Option, and a held key does not repeat the sound.
+// (`SoundPadKeyboardMap`), never with Command, Control or Option, and a held key does not repeat the sound. Only the
+// console's own window takes them (not an agent window or any other Lyra window), and never while a lesson runs.
 
 @MainActor
 final class SoundPadKeyboard {
     private weak var viewModel: StudioViewModel?
     private var monitor: Any?
+    /// The window the Advanced console lives in, set by the host view when it joins or leaves a window.
+    weak var consoleWindow: NSWindow?
     private var resignObserver: NSObjectProtocol?
     /// The key codes pressed (and fired) by this monitor; their release is always delivered, even if the deck left
     /// Sounds mode or a text field took the keyboard while the key was down.
@@ -24,7 +27,10 @@ final class SoundPadKeyboard {
         // A key released while another app is in front never reaches us: let go of the sounds when we lose the keyboard.
         resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.releaseAll() }
+            MainActor.assumeIsolated {
+                self?.releaseAll()
+                self?.viewModel?.releaseAllPads()   // and the pads a mouse is holding
+            }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
@@ -62,7 +68,8 @@ final class SoundPadKeyboard {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let hasCommand = !flags.intersection([.command, .control, .option]).isEmpty
             guard SoundPadKeyboardMap.accepts(hasCommandModifier: hasCommand, isRepeat: event.isARepeat),
-                  Self.mayFire(viewModel: viewModel, deck: target.deck, window: event.window) else { return false }
+                  Self.mayFire(viewModel: viewModel, deck: target.deck, window: event.window,
+                               consoleWindow: consoleWindow) else { return false }
             held[event.keyCode] = target
             viewModel.firePad(target.deck, index: target.index)
             return true
@@ -71,13 +78,17 @@ final class SoundPadKeyboard {
         }
     }
 
-    /// The pad's own conditions: the deck is in Sounds mode, the console is the key window and shows no choice or
-    /// lesson that owns the keyboard, and no text field or web page has focus.
-    private static func mayFire(viewModel: StudioViewModel, deck: DeckID, window: NSWindow?) -> Bool {
+    /// The pad's own conditions: the deck is in Sounds mode, the console's own window is the key window and shows no
+    /// choice or running lesson (a lesson owns the keyboard: `SoundPadKeyboardMap.tutorialBlocksPads`), and no text
+    /// field or web page has focus.
+    private static func mayFire(viewModel: StudioViewModel, deck: DeckID, window: NSWindow?,
+                                consoleWindow: NSWindow?) -> Bool {
         guard viewModel.padMode(deck) == .sounds,
               !viewModel.needsInterfaceModeChoice,
+              !SoundPadKeyboardMap.tutorialBlocksPads(viewModel.tutorial.state),
               viewModel.settings.interfaceMode == .advanced,
-              let window, window.isKeyWindow, window === NSApp.keyWindow,
+              let window, let consoleWindow, window === consoleWindow,
+              window.isKeyWindow, window === NSApp.keyWindow,
               window.attachedSheet == nil,
               !ConsoleShortcutButtons.isTypingInTextInput else { return false }
         return true
@@ -91,9 +102,20 @@ struct SoundPadKeyboardHost: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(SoundPadKeyboard(viewModel: viewModel)) }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+        let view = HostView(frame: .zero)
+        view.keyboard = context.coordinator.keyboard
         context.coordinator.keyboard.start()
         return view
+    }
+
+    /// Tells the keyboard which window the console is in.
+    final class HostView: NSView {
+        weak var keyboard: SoundPadKeyboard?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            keyboard?.consoleWindow = window
+            if window == nil { keyboard?.releaseAll() }
+        }
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}

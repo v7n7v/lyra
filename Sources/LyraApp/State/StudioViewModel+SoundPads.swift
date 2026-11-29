@@ -14,7 +14,7 @@ final class SoundPadRuntime {
     /// Loads in flight, so a pad hit and a preload of the same sound share one decode.
     var loading: [String: Task<Bool, Never>] = [:]
     /// Slots whose pad is down right now.
-    var held: Set<Int> = []
+    var holds = SoundPadHolds()
     /// Newest hit per slot, so a late-finishing load only fires for the hit that asked for it.
     var fireSerial: [Int: Int] = [:]
     var serialCounter = 0
@@ -54,15 +54,8 @@ extension StudioViewModel {
     func removeImportedSound(_ id: String) {
         guard soundPads.catalog.item(id: id)?.isImported == true else { return }
         soundPads.catalog.remove(id: id)
-        if settings.soundBanks.contains(where: { $0.slots.contains(id) }) {
-            updateSettings { s in
-                for b in s.soundBanks.indices {
-                    for i in s.soundBanks[b].slots.indices where s.soundBanks[b].slots[i] == id {
-                        s.soundBanks[b].slots[i] = ""
-                    }
-                }
-            }
-        }
+        var edited = settings
+        if edited.removeSoundFromBanks(id) { updateSettings { $0 = edited } }
         publishSoundCatalog()
     }
 
@@ -86,11 +79,7 @@ extension StudioViewModel {
     func assignSound(_ soundID: String, toSlot slot: Int) {
         guard (0..<SoundPadBank.slotCount).contains(slot) else { return }
         let activeID = activeSoundBank.id
-        updateSettings { s in
-            guard let b = s.soundBanks.firstIndex(where: { $0.id == activeID }) else { return }
-            s.soundBanks[b].slots = SoundPadBank.normalized(s.soundBanks[b].slots)
-            s.soundBanks[b].slots[slot] = soundID
-        }
+        updateSettings { $0.assignSound(soundID, toSlot: slot, inBank: activeID) }
         if let item = soundPads.itemsByID[soundID] { Task { _ = await ensureSoundLoaded(item) } }
     }
 
@@ -102,10 +91,12 @@ extension StudioViewModel {
 
     // MARK: Options
 
-    func setSoundsVolume(_ v: Float) {
+    /// The Sounds level. The engine follows at once; `persist` false (a slider mid-drag) skips the settings write and
+    /// the republish, which the end of the drag does with `persist` true.
+    func setSoundsVolume(_ v: Float, persist: Bool = true) {
         let level = v.isFinite ? min(max(v, 0), 1) : settings.soundsVolume
-        updateSettings { $0.soundsVolume = level }
         engine.setSoundsVolume(level)
+        if persist { updateSettings { $0.soundsVolume = level } }
     }
 
     func setSoundsQuantize(_ on: Bool) {
@@ -121,8 +112,8 @@ extension StudioViewModel {
     func setPadMode(_ deck: DeckID, _ mode: PadMode) {
         guard padMode(deck) != mode else { return }
         if mode == .cues {
-            // Leaving Sounds: a held pad lets go.
-            for index in 0..<4 { releasePad(deck, index: index) }
+            // Leaving Sounds: a held pad of this deck lets go.
+            for slot in soundPads.holds.releaseAll(onDeck: deck) { engine.releaseSound(slot: slot) }
         }
         updateSettings { deck == .a ? ($0.padModeA = mode) : ($0.padModeB = mode) }
     }
@@ -139,7 +130,7 @@ extension StudioViewModel {
     /// as it is ready.
     func firePad(_ deck: DeckID, index: Int) {
         guard let slot = SoundPadMapping.slot(deck: deck, index: index), let item = padSound(deck, index: index) else { return }
-        soundPads.held.insert(slot)
+        soundPads.holds.press(slot)
         soundPads.serialCounter += 1
         let serial = soundPads.serialCounter
         soundPads.fireSerial[slot] = serial
@@ -156,8 +147,13 @@ extension StudioViewModel {
     /// Pad up: a looping sound leaves its loop and plays on to its end.
     func releasePad(_ deck: DeckID, index: Int) {
         guard let slot = SoundPadMapping.slot(deck: deck, index: index) else { return }
-        guard soundPads.held.remove(slot) != nil else { return }
+        guard soundPads.holds.release(slot) else { return }
         engine.releaseSound(slot: slot)
+    }
+
+    /// Lets go of every pad that is down (the app lost the keyboard and the mouse: a release would never arrive).
+    func releaseAllPads() {
+        for slot in soundPads.holds.releaseAll() { engine.releaseSound(slot: slot) }
     }
 
     /// For the pad LEDs: true while the pad's sound plays (cheap; read it on the UI's usual refresh).
@@ -179,19 +175,18 @@ extension StudioViewModel {
 
     private func fireSound(_ item: SoundItem, slot: Int, deck: DeckID) {
         // A holdable sound loops only while its pad is still down (a tap that ended during a load plays once).
-        let loop = item.holdable && soundPads.held.contains(slot)
+        let loop = item.holdable && soundPads.holds.isHeld(slot)
         engine.triggerSound(id: item.id, slot: slot, loopWhileHeld: loop,
                             startDelayFrames: soundQuantizeFrames(preferring: deck),
                             loopStart: item.loopStart, loopEnd: item.loopEnd)
     }
 
-    /// With quantize on: frames to the next beat of a playing deck (the pad's own deck first, then the other).
-    /// 0 when quantize is off, nothing plays, or the playing deck has no confident beat position.
+    /// With quantize on: frames to the next beat of a playing deck that has a usable beat grid (the pad's own deck
+    /// first, then the other). 0 when quantize is off or neither deck has one: the sound fires at once.
     private func soundQuantizeFrames(preferring deck: DeckID) -> Int {
-        guard settings.soundsQuantize else { return 0 }
-        let other: DeckID = deck == .a ? .b : .a
-        guard let playing = [deck, other].first(where: { isPlaying($0) }) else { return 0 }
-        return SoundQuantize.delayFrames(delaySeconds: stuntStartDelay(playing), sampleRate: sampleRate)
+        guard settings.soundsQuantize,
+              let choice = SoundQuantize.choice(preferring: deck, delay: { stuntBeatDelay($0) }) else { return 0 }
+        return SoundQuantize.delayFrames(delaySeconds: choice.delaySeconds, sampleRate: sampleRate)
     }
 
     // MARK: Loading

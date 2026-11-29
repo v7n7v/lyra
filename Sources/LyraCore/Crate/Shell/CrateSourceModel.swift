@@ -170,9 +170,10 @@ public enum CrateSidebarBuilder {
     }
 
     /// The selection made valid: a crate that was deleted, a folder that is gone or a service that was removed fall
-    /// back to Search everything.
+    /// back to Search everything. The Sounds pane only exists in the Advanced console: with `includesSounds` false (the
+    /// Lite console, whose sidebar has no Sounds row) a Sounds selection falls back to Search everything too.
     public static func resolved(_ selected: CrateSource, crates: [Crate], folders: [String],
-                                enabledServices: [StreamingService]) -> CrateSource {
+                                enabledServices: [StreamingService], includesSounds: Bool = true) -> CrateSource {
         switch selected {
         case .crate(let id):
             return crates.contains { $0.id == id } ? selected : .searchEverything
@@ -180,7 +181,9 @@ public enum CrateSidebarBuilder {
             return folders.contains(path) ? selected : .searchEverything
         case .streaming(let service):
             return service == .youtubeMusic || enabledServices.contains(service) ? selected : .searchEverything
-        case .searchEverything, .upNext, .history, .aiDJPicks, .library, .sounds:
+        case .sounds:
+            return includesSounds ? selected : .searchEverything
+        case .searchEverything, .upNext, .history, .aiDJPicks, .library:
             return selected
         }
     }

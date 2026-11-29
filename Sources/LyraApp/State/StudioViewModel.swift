@@ -2010,16 +2010,22 @@ public final class StudioViewModel: ObservableObject {
     /// Seconds to wait so a one-tap move starts on the deck's next beat (never more than one beat). Zero when
     /// the deck is stopped or has no confident beat position: a local file uses its beat grid and playhead, a
     /// stream its live beat tracker (only while its tempo agrees with the deck's readout within 3 %).
-    func stuntStartDelay(_ deck: DeckID) -> Double {
-        guard isPlaying(deck) else { return 0 }
+    func stuntStartDelay(_ deck: DeckID) -> Double { stuntBeatDelay(deck) ?? 0 }
+
+    /// `stuntStartDelay`, but nil (not 0) when the deck is stopped or has no confident beat position, so a caller
+    /// can tell "on the beat" from "no grid".
+    func stuntBeatDelay(_ deck: DeckID) -> Double? {
+        guard isPlaying(deck) else { return nil }
         let rate = playbackRate(deck)
         if isLocal(deck) {
-            return StuntTiming.startDelay(grid: deckAnalysis[deck]?.grid, positionSeconds: position(deck).current, rate: rate)
+            let grid = deckAnalysis[deck]?.grid
+            guard StuntTiming.isUsable(grid: grid) else { return nil }
+            return StuntTiming.startDelay(grid: grid, positionSeconds: position(deck).current, rate: rate)
         }
         guard let live = liveBeat(deck), live.bpm > 0,
-              live.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return 0 }
+              live.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return nil }
         if let bpm = effectiveBPM(deck) {
-            guard abs(live.bpm / (bpm * max(0.1, rate)) - 1) <= 0.03 else { return 0 }
+            guard abs(live.bpm / (bpm * max(0.1, rate)) - 1) <= 0.03 else { return nil }
         }
         let framesPerBeat = max(1, sampleRate) * 60.0 / live.bpm
         let phase = (Double(engineFrame) - Double(live.beatEngineFrame)) / framesPerBeat

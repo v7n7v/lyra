@@ -16,7 +16,7 @@ struct SoundsPane: View {
     @State private var searchText = ""
     @State private var showOptions = false
     @State private var importProblem: String?
-    /// Bumped when the model changes (debounced) and after the pane's own actions, so the lists redraw even where
+    /// Bumped when the model changes (throttled, so steady publishes still refresh it) and after the pane's own actions, so the lists redraw even where
     /// the model does not publish. The pane never observes the whole view model.
     @State private var tick = 0
 
@@ -35,7 +35,7 @@ struct SoundsPane: View {
             .frame(maxHeight: .infinity)
         }
         .padding(.top, 2)
-        .onReceive(viewModel.objectWillChange.debounce(for: .milliseconds(120), scheduler: RunLoop.main)) { _ in tick &+= 1 }
+        .onReceive(viewModel.objectWillChange.throttle(for: .milliseconds(120), scheduler: RunLoop.main, latest: true)) { _ in tick &+= 1 }
         .alert("Couldn't import that sound", isPresented: Binding(
             get: { importProblem != nil }, set: { if !$0 { importProblem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -339,6 +339,8 @@ private struct SoundsOptionsPanel: View {
     let viewModel: StudioViewModel
     @State private var volume: Double
     @State private var quantize: Bool
+    /// True while the slider is being dragged: the engine follows live, the settings are written when it lets go.
+    @State private var isDragging = false
 
     init(viewModel: StudioViewModel) {
         self.viewModel = viewModel
@@ -358,9 +360,13 @@ private struct SoundsOptionsPanel: View {
                         .foregroundStyle(CrateStyle.secondaryText)
                         .monospacedDigit()
                 }
-                Slider(value: $volume, in: 0...1)
+                Slider(value: $volume, in: 0...1, onEditingChanged: { editing in
+                    isDragging = editing
+                    if !editing { viewModel.setSoundsVolume(Float(volume)) }   // the drag ended: save once
+                })
                     .controlSize(.small)
-                    .onChange(of: volume) { _, newValue in viewModel.setSoundsVolume(Float(newValue)) }
+                    // Live to the engine while dragging; a change with no drag (a keyboard or VoiceOver step) saves.
+                    .onChange(of: volume) { _, newValue in viewModel.setSoundsVolume(Float(newValue), persist: !isDragging) }
                     .accessibilityLabel("Sounds volume")
             }
             Toggle(isOn: $quantize) {

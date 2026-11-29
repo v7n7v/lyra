@@ -145,4 +145,15 @@ public enum SoundQuantize {
         guard delaySeconds.isFinite, delaySeconds > 0, sampleRate.isFinite, sampleRate > 0 else { return 0 }
         return Int((delaySeconds * sampleRate).rounded())
     }
+
+    /// The deck whose beat a quantized pad waits for, and the seconds to that beat: the pad's own deck when it has a
+    /// usable beat position, else the other deck if it has one; nil (fire at once) when neither does. `delay` is a
+    /// deck's seconds to its next beat (0 when on it), nil while the deck is stopped or has no confident grid.
+    public static func choice(preferring pad: DeckID, delay: (DeckID) -> Double?) -> (deck: DeckID, delaySeconds: Double)? {
+        let other: DeckID = pad == .a ? .b : .a
+        for deck in [pad, other] {
+            if let seconds = delay(deck) { return (deck, seconds) }
+        }
+        return nil
+    }
 }

@@ -64,10 +64,35 @@ final class SoundPadViewLogicTests: XCTestCase {
     }
 
     func testNoPadKeyIsAnExistingConsoleKey() {
-        // Space (49), [ (33), ] (30), 1 (18) and 2 (19) are the console's and the song table's bare keys; Return (36),
-        // Escape (53) and the comma used with Command (Settings) stay theirs: only bare keys fire pads.
-        let taken: Set<UInt16> = [49, 33, 30, 18, 19, 36, 53]
-        XCTAssertTrue(Set(SoundPadKeyboardMap.entries.map(\.keyCode)).isDisjoint(with: taken))
+        // The console's and the menus' shortcuts come from one table (`ConsoleKeyTable`, which the views build their
+        // shortcuts from). A pad may never sit on a bare console key (Space, [, ], Return, Escape)...
+        let padKeys = Set(SoundPadKeyboardMap.entries.map(\.keyCode))
+        XCTAssertTrue(padKeys.isDisjoint(with: ConsoleKeyTable.bareKeyCodes), "a pad key is also a bare console key")
+        // ...and may share a key only with a Command shortcut (Command-, is Settings, Command-Shift-M is Mix now), which
+        // is safe only because pads ignore Command.
+        XCTAssertEqual(padKeys.intersection(ConsoleKeyTable.commandKeyCodes), [43, 46])
+        XCTAssertFalse(SoundPadKeyboardMap.accepts(hasCommandModifier: true, isRepeat: false))
+        XCTAssertEqual(Set(ConsoleKeyTable.all.map(\.keyCode)).count, ConsoleKeyTable.all.count, "every key is listed once")
+    }
+
+    func testTheConsoleKeyTableMatchesTheDeclaredShortcuts() {
+        XCTAssertEqual(ConsoleKeyTable.playPause.character, " ")
+        XCTAssertEqual(ConsoleKeyTable.crossfaderLeft.character, "[")
+        XCTAssertEqual(ConsoleKeyTable.crossfaderRight.character, "]")
+        XCTAssertEqual(ConsoleKeyTable.settings.character, ",")
+        XCTAssertTrue(ConsoleKeyTable.all.filter { !$0.usesCommand }.map(\.keyCode).sorted() == [33, 30, 36, 49, 53].sorted())
+        // The views must build their shortcuts from the table, not retype the characters.
+        let console = (try? source("Sources/LyraApp/Views/ConsoleShortcutButtons.swift")) ?? ""
+        XCTAssertTrue(console.contains("ConsoleKeyTable.playPause.keyEquivalent"))
+        XCTAssertFalse(console.contains(".keyboardShortcut(\" \""))
+    }
+
+    func testALessonThatRunsBlocksThePadKeys() {
+        XCTAssertTrue(SoundPadKeyboardMap.tutorialBlocksPads(.running(lessonID: "x", stepIndex: 0, demoPlaying: false, goalMet: false, tour: false)))
+        XCTAssertTrue(SoundPadKeyboardMap.tutorialBlocksPads(.running(lessonID: "x", stepIndex: 2, demoPlaying: true, goalMet: true, tour: true)))
+        XCTAssertFalse(SoundPadKeyboardMap.tutorialBlocksPads(.idle))
+        XCTAssertFalse(SoundPadKeyboardMap.tutorialBlocksPads(.picker))
+        XCTAssertFalse(SoundPadKeyboardMap.tutorialBlocksPads(.finished(lessonID: "x")))
     }
 
     func testOnlyBareFreshKeysFire() {
@@ -143,6 +168,15 @@ final class SoundPadViewLogicTests: XCTestCase {
         let old = try JSONDecoder().decode(StudioSettings.self, from: Data("{}".utf8))
         XCTAssertEqual(old.soundsVolume, 0.8, "older files decode to the default level")
         XCTAssertFalse(old.soundsQuantize)
+        XCTAssertEqual(old.soundBanks, SoundPadBank.defaultBanks)
+        XCTAssertEqual(old.activeSoundBankID, SoundPadBank.partyID)
+        XCTAssertEqual(old.padModeA, .cues)
+        XCTAssertEqual(old.padModeB, .cues)
+        let oldWithKnownKeys = try JSONDecoder().decode(StudioSettings.self, from: Data(#"{"autoPlayOnLoad":true}"#.utf8))
+        XCTAssertEqual(oldWithKnownKeys.soundBanks, SoundPadBank.defaultBanks)
+        XCTAssertEqual(oldWithKnownKeys.activeSoundBankID, SoundPadBank.partyID)
+        XCTAssertEqual(oldWithKnownKeys.padModeA, .cues)
+        XCTAssertEqual(oldWithKnownKeys.padModeB, .cues)
     }
 
     func testSoundsSettingsRoundTripAndClamp() throws {
@@ -167,6 +201,16 @@ final class SoundPadViewLogicTests: XCTestCase {
         XCTAssertEqual(CrateSidebarBuilder.resolved(.sounds, crates: [], folders: [], enabledServices: [.youtubeMusic]), .sounds)
     }
 
+    func testTheSoundsSourceFallsBackToSearchEverythingWhereThereIsNoSoundsRow() {
+        // The Lite sidebar has no Sounds row, so a Sounds selection left over from the Advanced console is not kept.
+        XCTAssertEqual(CrateSidebarBuilder.resolved(.sounds, crates: [], folders: [], enabledServices: [], includesSounds: false),
+                       .searchEverything)
+        XCTAssertEqual(CrateSidebarBuilder.resolved(.sounds, crates: [], folders: [], enabledServices: [], includesSounds: true), .sounds)
+        XCTAssertEqual(CrateSidebarBuilder.resolved(.library, crates: [], folders: [], enabledServices: [], includesSounds: false), .library)
+        let source = (try? source("Sources/LyraApp/Views/Crate/CrateResultsModel.swift")) ?? ""
+        XCTAssertTrue(source.contains("includesSounds: viewModel.settings.interfaceMode == .advanced"))
+    }
+
     func testSidebarShowsSoundsOnlyWhereAsked() {
         let plain = CrateSidebarBuilder.sections(crates: [], folders: [], counts: CrateSourceCounts(), enabledServices: [.youtubeMusic])
         XCTAssertFalse(plain.flatMap(\.rows).contains { $0.source == .sounds }, "the Lite list has no sound pads")
@@ -175,6 +219,99 @@ final class SoundPadViewLogicTests: XCTestCase {
         let mine = advanced.first { $0.kind == .myMusic }
         XCTAssertEqual(mine?.rows.map(\.title).prefix(2), ["Library", "Sounds"])
         XCTAssertEqual(advanced.flatMap(\.rows).filter { $0.source == .sounds }.count, 1)
+    }
+
+    // MARK: Held pads and bank edits (what the view model does, minus the engine)
+
+    func testHoldsReleaseOnlyWhatWasPressed() {
+        var holds = SoundPadHolds()
+        holds.press(1); holds.press(5)
+        XCTAssertTrue(holds.isHeld(1))
+        XCTAssertTrue(holds.release(1))
+        XCTAssertFalse(holds.release(1), "a second release is nothing")
+        XCTAssertFalse(holds.release(3), "a pad that was never pressed")
+        XCTAssertTrue(holds.isHeld(5))
+    }
+
+    func testLeavingSoundsReleasesThatDecksHeldPadsOnly() {
+        var holds = SoundPadHolds()
+        for slot in [0, 2, 5, 7] { holds.press(slot) }
+        XCTAssertEqual(holds.releaseAll(onDeck: .a), [0, 2], "setPadMode(.cues) on deck A")
+        XCTAssertTrue(holds.isHeld(5) && holds.isHeld(7), "deck B still holds its pads")
+        XCTAssertEqual(holds.releaseAll(onDeck: .a), [], "nothing left on deck A")
+        XCTAssertEqual(holds.releaseAll(onDeck: .b), [5, 7])
+        XCTAssertEqual(holds, SoundPadHolds())
+    }
+
+    func testLosingTheKeyboardReleasesEveryHeldPad() {
+        var holds = SoundPadHolds()
+        for slot in [6, 0, 3] { holds.press(slot) }
+        XCTAssertEqual(holds.releaseAll(), [0, 3, 6], "mouse- and key-held pads alike, in slot order")
+        XCTAssertEqual(holds.releaseAll(), [])
+    }
+
+    func testAssigningAnEmptyIDClearsASlot() {
+        var s = StudioSettings()
+        XCTAssertEqual(s.soundBanks[0].slots[2], "riser-white")
+        XCTAssertTrue(s.assignSound("", toSlot: 2, inBank: SoundPadBank.partyID))
+        XCTAssertEqual(s.soundBanks[0].slots[2], "")
+        XCTAssertEqual(s.soundBanks[0].slots[1], "siren-dub", "the others stay")
+        XCTAssertEqual(s.soundBanks[0].slots.count, 8)
+        XCTAssertTrue(s.assignSound("air-horn", toSlot: 2, inBank: SoundPadBank.partyID))
+        XCTAssertEqual(s.soundBanks[0].slots[2], "air-horn")
+        // A short bank (an empty "Your drops") is padded to eight first.
+        XCTAssertTrue(s.assignSound("x", toSlot: 7, inBank: SoundPadBank.yourDropsID))
+        XCTAssertEqual(s.soundBanks[2].slots, ["", "", "", "", "", "", "", "x"])
+        let before = s
+        XCTAssertFalse(s.assignSound("x", toSlot: 8, inBank: SoundPadBank.partyID))
+        XCTAssertFalse(s.assignSound("x", toSlot: -1, inBank: SoundPadBank.partyID))
+        XCTAssertFalse(s.assignSound("x", toSlot: 0, inBank: "ghost"))
+        XCTAssertEqual(s, before, "refused edits change nothing")
+    }
+
+    func testRemovingAnImportedSoundBlanksItInEveryBank() {
+        var s = StudioSettings()
+        let id = "user-1234abcd"
+        s.assignSound(id, toSlot: 0, inBank: SoundPadBank.partyID)
+        s.assignSound(id, toSlot: 6, inBank: SoundPadBank.partyID)
+        s.assignSound(id, toSlot: 3, inBank: SoundPadBank.buildUpID)
+        s.assignSound(id, toSlot: 4, inBank: SoundPadBank.yourDropsID)
+        s.soundBanks.append(SoundPadBank(id: "mine", name: "Mine", slots: [id, "horn-classic"]))
+        XCTAssertTrue(s.removeSoundFromBanks(id))
+        XCTAssertFalse(s.soundBanks.contains { $0.slots.contains(id) }, "gone from every bank, not just the active one")
+        XCTAssertEqual(s.soundBanks[0].slots[0], "")
+        XCTAssertEqual(s.soundBanks[0].slots[6], "")
+        XCTAssertEqual(s.soundBanks[0].slots[1], "siren-dub", "other slots stay")
+        XCTAssertEqual(s.soundBanks[3].slots[1], "horn-classic")
+        XCTAssertFalse(s.removeSoundFromBanks(id), "nothing left to blank")
+        XCTAssertFalse(s.removeSoundFromBanks(""), "an empty ID never matches the empty slots")
+    }
+
+    // MARK: Quantize deck choice
+
+    func testQuantizePrefersThePadsOwnDeckWhenItHasAGrid() {
+        let delays: [DeckID: Double?] = [.a: 0.2, .b: 0.3]
+        let pick = SoundQuantize.choice(preferring: .a, delay: { delays[$0] ?? nil })
+        XCTAssertEqual(pick?.deck, .a)
+        XCTAssertEqual(pick?.delaySeconds ?? -1, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(SoundQuantize.choice(preferring: .b, delay: { delays[$0] ?? nil })?.deck, .b)
+    }
+
+    func testQuantizeSkipsAPlayingDeckWithoutAGridForTheOtherDeckWithOne() {
+        // Deck A is playing but has no confident grid (nil); deck B has one: B's beat is used, not an immediate fire.
+        let delays: [DeckID: Double?] = [.a: nil, .b: 0.25]
+        let pick = SoundQuantize.choice(preferring: .a, delay: { delays[$0] ?? nil })
+        XCTAssertEqual(pick?.deck, .b)
+        XCTAssertEqual(pick?.delaySeconds ?? -1, 0.25, accuracy: 1e-9)
+    }
+
+    func testQuantizeFiresAtOnceOnlyWhenNeitherDeckHasAGrid() {
+        XCTAssertNil(SoundQuantize.choice(preferring: .a, delay: { _ in nil }))
+        // A deck that is on the beat has a grid: delay 0 is a choice, not "no grid".
+        XCTAssertEqual(SoundQuantize.choice(preferring: .a, delay: { $0 == .a ? 0 : nil })?.deck, .a)
+        XCTAssertTrue(StuntTiming.isUsable(grid: BeatGrid(bpm: 120, firstBeatSeconds: 0, confidence: 0.95)))
+        XCTAssertFalse(StuntTiming.isUsable(grid: BeatGrid(bpm: 120, firstBeatSeconds: 0, confidence: 0.2)))
+        XCTAssertFalse(StuntTiming.isUsable(grid: nil))
     }
 
     // MARK: Design rules, read from the view sources
@@ -205,6 +342,20 @@ final class SoundPadViewLogicTests: XCTestCase {
         let pane = try source("Sources/LyraApp/Views/Crate/SoundsPane.swift")
         XCTAssertTrue(pane.contains("FlatTextButton") && pane.contains(".flatChrome()"))
         XCTAssertFalse(pane.contains("hardwareKeycap") || pane.contains("Hardware3DButtonStyle"), "the crate has no keycaps")
+    }
+
+    func testThePadViewsReleaseOnCancelAndFollowTheSoundThatArrives() throws {
+        let pad = try source("Sources/LyraApp/Views/Deck/DeckSoundPad.swift")
+        XCTAssertTrue(pad.contains("@GestureState private var isDown"), "press state resets when the gesture is cancelled")
+        XCTAssertTrue(pad.contains(".onDisappear { padReleased() }"))
+        XCTAssertTrue(pad.contains(".task(id: sound?.id)"), "a sound that arrives on a visible pad lights it")
+        XCTAssertTrue(pad.contains("firedSlot"), "release follows what this view fired, not the current sound")
+        let pane = try source("Sources/LyraApp/Views/Crate/SoundsPane.swift")
+        XCTAssertTrue(pane.contains("throttle(for: .milliseconds(120)") && !pane.contains("debounce("))
+        XCTAssertTrue(pane.contains("onEditingChanged") && pane.contains("persist:"), "the volume saves when the drag ends")
+        let keyboard = try source("Sources/LyraApp/Views/Deck/SoundPadKeyboard.swift")
+        XCTAssertTrue(keyboard.contains("window === consoleWindow") && keyboard.contains("tutorialBlocksPads"))
+        XCTAssertTrue(keyboard.contains("releaseAllPads()"), "losing focus also lets go of mouse-held pads")
     }
 
     func testKeyboardHostGuardsTextFieldsAndOnlyRunsInTheAdvancedConsole() throws {

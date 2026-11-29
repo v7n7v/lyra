@@ -69,6 +69,15 @@ public enum SoundPadKeyboardMap {
     public static func accepts(hasCommandModifier: Bool, isRepeat: Bool) -> Bool {
         !hasCommandModifier && !isRepeat
     }
+
+    /// A lesson that is running blocks the pad keys. There is no finer signal: a lesson's steps do not declare that
+    /// they own the keyboard (they only listen for the learner's actions), so a running lesson keeps the keys to
+    /// itself, which also keeps a stray pad press from being read as part of a step. The picker and the finished card
+    /// do not block.
+    public static func tutorialBlocksPads(_ state: TutorialState) -> Bool {
+        if case .running = state { return true }
+        return false
+    }
 }
 
 /// The words on a sound pad and in the Sounds list.

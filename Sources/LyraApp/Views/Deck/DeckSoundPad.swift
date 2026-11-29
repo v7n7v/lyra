@@ -72,7 +72,14 @@ struct DeckSoundPad: View {
     /// Opens the crate's Sounds pane (an empty pad was clicked).
     let onOpenSounds: () -> Void
 
-    @State private var isDown = false
+    /// True while the pad is pressed. A `GestureState` resets itself when the gesture ends or is cancelled (a
+    /// Ctrl-click context menu opening mid-press, the view going away), which a plain `@State` set in `onEnded` does not.
+    @GestureState private var isDown = false
+    /// The slot this view fired and has not released yet. A release is based on this, not on the current `sound`: the
+    /// sound may have been cleared while the pad was held, and a looping sound must still let go.
+    @State private var firedSlot: Int?
+    /// The press landed on an empty pad: a click that ends normally opens the Sounds pane.
+    @State private var pressedEmpty = false
     @State private var isPlaying = false
     @State private var isDropTargeted = false
 
@@ -96,23 +103,23 @@ struct DeckSoundPad: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !isDown else { return }
-                        isDown = true
-                        if sound != nil { viewModel.firePad(deck, index: index) }
-                    }
+                    .updating($isDown) { _, state, _ in state = true }
                     .onEnded { _ in
-                        isDown = false
-                        if sound != nil { viewModel.releasePad(deck, index: index) } else { onOpenSounds() }
+                        // Only a gesture that ends normally (not a cancelled one) on a pad that was empty at the press.
+                        if pressedEmpty { pressedEmpty = false; onOpenSounds() }
                     }
             )
+            .onChange(of: isDown) { _, down in
+                if down { padPressed() } else { padReleased() }
+            }
+            .onDisappear { padReleased() }
             .onDrop(of: [.plainText], isTargeted: $isDropTargeted) { providers in
                 // A sound goes on this pad; any other text (a song from the crate, a link) is the deck's, as before.
                 SoundDrop.handle(providers, onSound: { id in viewModel.assignSound(id, toSlot: slot) },
                                  otherwise: { text in DeckDrop.handleText(text, on: deck, viewModel: viewModel) })
             }
             .contextMenu { SoundPadMenu.items(viewModel: viewModel, slot: slot, current: sound) }
-            .task { await pollPlaying() }
+            .task(id: sound?.id) { await pollPlaying() }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(sound.map { "Sound pad \(slotLabel): \($0.name)" } ?? "Sound pad \(slotLabel): empty")
             .accessibilityHint(sound == nil ? "Opens the Sounds list" : "Press to play")
@@ -121,6 +128,23 @@ struct DeckSoundPad: View {
             .help(sound.map { "\($0.name) (\($0.category.displayName)). Press to play\($0.holdable ? ", hold to keep it going" : "")" + (keyHint.isEmpty ? "" : " · key \(keyHint)")
                     + ". Right-click to change or clear." }
                   ?? "Empty pad \(slotLabel). Click to pick a sound in the Sounds list, or drag one here.")
+    }
+
+    private func padPressed() {
+        if sound != nil {
+            pressedEmpty = false
+            firedSlot = slot
+            viewModel.firePad(deck, index: index)
+        } else {
+            pressedEmpty = true
+        }
+    }
+
+    /// Lets go of what this view fired, whatever the pad shows now. Never opens the Sounds pane.
+    private func padReleased() {
+        guard firedSlot != nil else { return }
+        firedSlot = nil
+        viewModel.releasePad(deck, index: index)
     }
 
     @ViewBuilder

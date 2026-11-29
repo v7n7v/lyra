@@ -79,6 +79,12 @@ public enum StuntTiming {
         return min(beatSeconds, (1 - fraction) * beatSeconds)
     }
 
+    /// Whether `grid` is good enough to time a start by (the condition `startDelay` applies before it waits).
+    public static func isUsable(grid: BeatGrid?) -> Bool {
+        guard let grid, grid.bpm > 0, grid.bpm.isFinite else { return false }
+        return grid.confidence >= BeatGrid.minimumConfidenceForBeatmatch
+    }
+
     /// Seconds to wait until the deck's next beat (never more than one beat), from its beat grid and playhead.
     /// - Parameters:
     ///   - grid: the deck's beat grid; used only when its confidence reaches
