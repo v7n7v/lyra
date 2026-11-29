@@ -6,7 +6,7 @@ import LyraCore
 /// Settings (spec 2.12): a modal card (680 x 560 dp, `panel.card`, radius 14, flat controls) over a dim layer. It shows
 /// and hides itself from `model.showSettings` (the header's ⋯ menu, the AI DJ connection line and the shortcut set it).
 /// Tabs: General, Audio, AI DJ Mixing, Waveforms, AI DJ, MIDI, About.
-final class SettingsOverlayView: View, @unchecked Sendable {
+final class SettingsOverlayView: View {
     let model: StudioViewModel
     static let cardSize = Size(680, 560)
     static let tabTitles = ["General", "Audio", "AI DJ Mixing", "Waveforms", "AI DJ", "MIDI", "About"]
@@ -32,10 +32,10 @@ final class SettingsOverlayView: View, @unchecked Sendable {
         scroll = OvScroll(content: holder)
         super.init(frame: .zero)
         for v in [titleLabel, doneButton, tabs, scroll] as [View] { addSubview(v) }
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         doneButton.onTap = { [model] in model.showSettings = false }
         tabs.onChange = { [weak self] i in self?.select(i) }
         observer.watch(model)
@@ -50,19 +50,21 @@ final class SettingsOverlayView: View, @unchecked Sendable {
     /// The tab view for `index`, built on first use.
     func tab(_ index: Int) -> any SettingsTab {
         if let t = tabViews[index] { return t }
-        let t: any SettingsTab = onMain {
-            switch index {
-            case 0: return GeneralSettingsTab(model: model)
-            case 1: return AudioSettingsTab(model: model)
-            case 2: return MixingSettingsTab(model: model)
-            case 3: return WaveformSettingsTab(model: model)
-            case 4: return AIDJSettingsTab(model: model)
-            case 5: return MIDISettingsTab(model: model)
-            default: return AboutSettingsTab(model: model)
-            }
-        }
+        let t = makeTab(index)
         tabViews[index] = t
         return t
+    }
+
+    private func makeTab(_ index: Int) -> any SettingsTab {
+        switch index {
+        case 0: return GeneralSettingsTab(model: model)
+        case 1: return AudioSettingsTab(model: model)
+        case 2: return MixingSettingsTab(model: model)
+        case 3: return WaveformSettingsTab(model: model)
+        case 4: return AIDJSettingsTab(model: model)
+        case 5: return MIDISettingsTab(model: model)
+        default: return AboutSettingsTab(model: model)
+        }
     }
 
     func select(_ index: Int) {
@@ -80,22 +82,20 @@ final class SettingsOverlayView: View, @unchecked Sendable {
     }
 
     func refresh() {
-        onMain {
-            let shown = model.showSettings
-            if shown != wasShown {
-                wasShown = shown
-                isHidden = !shown
-                if shown {
-                    tabViews[selectedIndex]?.refresh()
-                    window?.makeFirstResponder(self)
-                } else {
-                    for t in tabViews.values { t.commitPending() }
-                }
+        let shown = model.showSettings
+        if shown != wasShown {
+            wasShown = shown
+            isHidden = !shown
+            if shown {
+                tabViews[selectedIndex]?.refresh()
+                window?.makeFirstResponder(self)
+            } else {
+                for t in tabViews.values { t.commitPending() }
             }
-            guard shown else { return }
-            tabViews[selectedIndex]?.refresh()
-            needsLayout = true
         }
+        guard shown else { return }
+        tabViews[selectedIndex]?.refresh()
+        needsLayout = true
     }
 
     override func layoutSubviews() {
@@ -131,7 +131,7 @@ final class SettingsOverlayView: View, @unchecked Sendable {
     }
 
     override func keyDown(_ e: KeyEvent) -> Bool {
-        if e.keyCode == Key.escape { onMain { model.showSettings = false }; return true }
+        if e.keyCode == Key.escape { model.showSettings = false; return true }
         return false
     }
 }

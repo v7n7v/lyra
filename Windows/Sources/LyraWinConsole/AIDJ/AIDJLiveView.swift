@@ -10,7 +10,7 @@ import LyraCore
 // MARK: - Small pieces
 
 /// A row of tags (height 18, radius 5, mono 10.5 / 600, fill = text colour at 8 %).
-final class OvTagRow: View, OvSizable, @unchecked Sendable {
+final class OvTagRow: View, OvSizable {
     var tags: [(text: String, color: Color)] = [] { didSet { setNeedsDisplay() } }
     init() { super.init(frame: Rect(0, 0, 0, 18)); isHitTestable = false }
     func fittingHeight(width: Double) -> Double { 18 }
@@ -26,7 +26,7 @@ final class OvTagRow: View, OvSizable, @unchecked Sendable {
 }
 
 /// "ENERGY" with the target readout and the set's curve (54 dp tall; a 2 dp "you are here" marker with an 8 dp dot).
-final class AIDJEnergyStrip: View, OvSizable, @unchecked Sendable {
+final class AIDJEnergyStrip: View, OvSizable {
     var points: [ArcPoint] = [] { didSet { setNeedsDisplay() } }
     var fraction = 0.0 { didSet { setNeedsDisplay() } }
     var target = 5.0 { didSet { setNeedsDisplay() } }
@@ -70,7 +70,7 @@ final class AIDJEnergyStrip: View, OvSizable, @unchecked Sendable {
 }
 
 /// NOW / NEXT / PLAN: what is on air, what comes next and how the mix is planned (the readout of the AI DJ key).
-final class AIDJNowNextCard: View, OvSizable, @unchecked Sendable {
+final class AIDJNowNextCard: View, OvSizable {
     struct Row: Equatable { var caption: String; var text: String; var warning = false }
     var rows: [Row] = [] { didSet { if rows != oldValue { invalidateLayoutChain() } } }
     private let pad = 10.0
@@ -105,7 +105,7 @@ final class AIDJNowNextCard: View, OvSizable, @unchecked Sendable {
 }
 
 /// The steering buttons in one flat track (More energy, Chill, Surprise me for a set, Skip, Love).
-final class AIDJSteeringRow: View, OvSizable, @unchecked Sendable {
+final class AIDJSteeringRow: View, OvSizable {
     struct Item { var title: String; var glyph: OvGlyph; var isOn: Bool; var action: () -> Void }
     private var buttons: [OvButton] = []
     var iconsOnly = false { didSet { if iconsOnly != oldValue { relabel() } } }
@@ -157,7 +157,7 @@ final class AIDJSteeringRow: View, OvSizable, @unchecked Sendable {
 
 /// Co-pilot: the next songs the AI proposes, with reasons. Approve queues one; Swap offers three alternatives; Remove
 /// drops it. A countdown shows what happens when it ends.
-final class AIDJCoPilotCard: View, OvSizable, @unchecked Sendable {
+final class AIDJCoPilotCard: View, OvSizable {
     let session: AIDJSessionController
     private let column = OvColumn(spacing: 8, insets: Insets(10), fill: OvStyle.trackFill, cornerRadius: 8)
     private var signature = ""
@@ -172,10 +172,10 @@ final class AIDJCoPilotCard: View, OvSizable, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain { rebuildIfNeeded() }
+        rebuildIfNeeded()
     }
 
-    @MainActor private func rebuildIfNeeded() {
+    private func rebuildIfNeeded() {
         let sig = [session.coPilotCountdown.map(String.init) ?? "-", session.swappingVideoID ?? "-",
                    session.proposals.map(\.id).joined(separator: ","), session.swapOptions.map(\.id).joined(separator: ",")].joined(separator: "|")
         guard sig != signature else { return }
@@ -199,7 +199,7 @@ final class AIDJCoPilotCard: View, OvSizable, @unchecked Sendable {
         invalidateLayoutChain()
     }
 
-    @MainActor private func proposalBlock(_ p: AIDJProposal) -> View {
+    private func proposalBlock(_ p: AIDJProposal) -> View {
         let box = OvColumn(spacing: 3)
         box.add(OvParagraph(p.candidate.title, style: OvStyle.ui(12.5, weight: 600), color: Color(1, 1, 1, 0.92), maxLines: 1))
         box.add(OvParagraph(p.candidate.artist, style: OvStyle.ui(11), color: Color(1, 1, 1, 0.55), maxLines: 1))
@@ -216,7 +216,7 @@ final class AIDJCoPilotCard: View, OvSizable, @unchecked Sendable {
         return box
     }
 
-    @MainActor private func swapBlock() -> View {
+    private func swapBlock() -> View {
         let box = OvColumn(spacing: 4, insets: Insets(8), fill: Color(1, 1, 1, 0.05), cornerRadius: 6)
         box.add(ovSectionTitle("Swap for"))
         for option in session.swapOptions {
@@ -234,7 +234,7 @@ final class AIDJCoPilotCard: View, OvSizable, @unchecked Sendable {
 }
 
 /// Buttons left to right (optionally with a leading text that takes the remaining width).
-final class ButtonRow: View, OvSizable, @unchecked Sendable {
+final class ButtonRow: View, OvSizable {
     var leading: OvParagraph? { didSet { if let l = leading { addSubview(l) } } }
     func add(_ b: OvButton) { addSubview(b) }
     func fittingHeight(width: Double) -> Double { 24 }
@@ -254,7 +254,7 @@ final class ButtonRow: View, OvSizable, @unchecked Sendable {
 // MARK: - Notes and tokens
 
 /// DJ notes: why each song and transition was chosen, and when the AI was unavailable. Newest first; at most 150 dp.
-final class AIDJNotesView: View, OvSizable, @unchecked Sendable {
+final class AIDJNotesView: View, OvSizable {
     private let title = ovSectionTitle("DJ notes")
     private let empty = OvParagraph("Notes about each pick appear here.", style: OvStyle.ui(11.5), color: Color(1, 1, 1, 0.45))
     private let list = OvColumn(spacing: 7)
@@ -316,7 +316,7 @@ final class AIDJNotesView: View, OvSizable, @unchecked Sendable {
 
 // MARK: - The Live tab
 
-final class AIDJLiveView: View, OvSizable, @unchecked Sendable {
+final class AIDJLiveView: View, OvSizable {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
     private let tags = OvTagRow()
@@ -336,10 +336,10 @@ final class AIDJLiveView: View, OvSizable, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         let session = model.aiDJSession
         coPilot = AIDJCoPilotCard(session: session)
         keepingRow.onPick = { [model] g in model.setAIDJContinuationGenre(g) }
@@ -358,55 +358,53 @@ final class AIDJLiveView: View, OvSizable, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let session = model.aiDJSession
-            guard session.isActive else { return }
-            var failed = false
-            if case .failed = session.phase { failed = true }
-            var t: [(String, Color)] = []
-            if session.isQueueDriven {
-                t = model.aiDJLiveQueueTags.map { ($0, OvStyle.secondary) }
-            } else if let r = session.request {
-                t = [(r.genre.displayName.uppercased(), OvStyle.secondary), (r.mode == .coPilot ? "CO-PILOT" : "HANDS-FREE", OvStyle.secondary)]
-            }
-            tags.tags = t
-            status.text = session.statusLine
-            status.color = Color(1, 1, 1, failed ? 0.85 : 0.6)
-
-            // Everything below the status is for a run that is going, not a failed one.
-            failedRow.isHidden = !failed
-            for v in [nowNext, energy, keepingRow, steering, coPilot!, notes, footer] as [View] { v.isHidden = failed }
-            if !failed {
-                nowNext.rows = nowNextRows(session)
-                nowNext.isHidden = nowNext.rows.isEmpty
-                let showsCurve = model.aiDJLiveShowsEnergyCurve
-                energy.isHidden = !showsCurve
-                if showsCurve { energy.points = session.curvePoints; energy.fraction = session.elapsedFraction; energy.target = session.currentTargetEnergy }
-                keepingRow.isHidden = !model.aiDJContinuationPickerIsVisible
-                keepingRow.setGenre(name: model.aiDJContinuationGenreName)
-                var items: [AIDJSteeringRow.Item] = [
-                    .init(title: "More energy", glyph: .energy, isOn: session.energyShift > 0) { session.send(.moreEnergy) },
-                    .init(title: "Chill", glyph: .chill, isOn: session.energyShift < 0) { session.send(.chill) }
-                ]
-                if !session.isQueueDriven {
-                    items.append(.init(title: "Surprise me", glyph: .surprise, isOn: session.surpriseArmed) { session.send(.surpriseMe) })
-                }
-                items.append(.init(title: "Skip", glyph: .skip, isOn: false) { session.send(.skip) })
-                items.append(.init(title: "Love", glyph: .heart, isOn: false) { session.send(.love) })
-                steering.set(items: items, enabled: session.phase == .playing)
-                coPilot.isHidden = !session.isCoPilot
-                if session.isCoPilot { coPilot.refresh() }
-                notes.update(notes: session.notes)
-                tokenLine.text = tokenText(session)
-                tokenLine.isHidden = session.budget == nil
-                stopButton.title = session.isQueueDriven ? "Turn off" : "Stop"
-                stopButton.sizeToFit()
-            }
-            invalidateLayoutChain()
+        let session = model.aiDJSession
+        guard session.isActive else { return }
+        var failed = false
+        if case .failed = session.phase { failed = true }
+        var t: [(String, Color)] = []
+        if session.isQueueDriven {
+            t = model.aiDJLiveQueueTags.map { ($0, OvStyle.secondary) }
+        } else if let r = session.request {
+            t = [(r.genre.displayName.uppercased(), OvStyle.secondary), (r.mode == .coPilot ? "CO-PILOT" : "HANDS-FREE", OvStyle.secondary)]
         }
+        tags.tags = t
+        status.text = session.statusLine
+        status.color = Color(1, 1, 1, failed ? 0.85 : 0.6)
+
+        // Everything below the status is for a run that is going, not a failed one.
+        failedRow.isHidden = !failed
+        for v in [nowNext, energy, keepingRow, steering, coPilot!, notes, footer] as [View] { v.isHidden = failed }
+        if !failed {
+            nowNext.rows = nowNextRows(session)
+            nowNext.isHidden = nowNext.rows.isEmpty
+            let showsCurve = model.aiDJLiveShowsEnergyCurve
+            energy.isHidden = !showsCurve
+            if showsCurve { energy.points = session.curvePoints; energy.fraction = session.elapsedFraction; energy.target = session.currentTargetEnergy }
+            keepingRow.isHidden = !model.aiDJContinuationPickerIsVisible
+            keepingRow.setGenre(name: model.aiDJContinuationGenreName)
+            var items: [AIDJSteeringRow.Item] = [
+                .init(title: "More energy", glyph: .energy, isOn: session.energyShift > 0) { session.send(.moreEnergy) },
+                .init(title: "Chill", glyph: .chill, isOn: session.energyShift < 0) { session.send(.chill) }
+            ]
+            if !session.isQueueDriven {
+                items.append(.init(title: "Surprise me", glyph: .surprise, isOn: session.surpriseArmed) { session.send(.surpriseMe) })
+            }
+            items.append(.init(title: "Skip", glyph: .skip, isOn: false) { session.send(.skip) })
+            items.append(.init(title: "Love", glyph: .heart, isOn: false) { session.send(.love) })
+            steering.set(items: items, enabled: session.phase == .playing)
+            coPilot.isHidden = !session.isCoPilot
+            if session.isCoPilot { coPilot.refresh() }
+            notes.update(notes: session.notes)
+            tokenLine.text = tokenText(session)
+            tokenLine.isHidden = session.budget == nil
+            stopButton.title = session.isQueueDriven ? "Turn off" : "Stop"
+            stopButton.sizeToFit()
+        }
+        invalidateLayoutChain()
     }
 
-    @MainActor private func nowNextRows(_ session: AIDJSessionController) -> [AIDJNowNextCard.Row] {
+    private func nowNextRows(_ session: AIDJSessionController) -> [AIDJNowNextCard.Row] {
         var rows: [AIDJNowNextCard.Row] = []
         if let now = session.nowPlaying {
             rows.append(.init(caption: "NOW", text: now.artist.isEmpty ? now.title : "\(now.title) · \(now.artist)"))
@@ -420,7 +418,7 @@ final class AIDJLiveView: View, OvSizable, @unchecked Sendable {
         return rows
     }
 
-    @MainActor private func tokenText(_ session: AIDJSessionController) -> String {
+    private func tokenText(_ session: AIDJSessionController) -> String {
         guard let budget = session.budget else { return "" }
         let used = AIDJLiveView.grouped(budget.used.total)
         return budget.cap == 0 ? "AI tokens used: \(used)" : "AI tokens used: \(used) of \(AIDJLiveView.grouped(budget.cap))"

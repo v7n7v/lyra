@@ -29,7 +29,10 @@ public final class ConsoleRootView: View {
     public let mixer: MixerView
     public let stage: WaveformStageView
     public let crate: CrateView
+    /// The one AI DJ setup panel: a floating card at the header's AI DJ key that shows itself from `model.aiDJPanel`.
     public let aiDJ: AIDJPanelView
+    /// The 36 dp live strip above the crate (placed per `ConsoleLayoutPlan.aiDJStrip`).
+    public let liveStrip: LiveStripHost
     public let foldedBar: FoldedDecksBar
     public let liteHost = LiteConsoleHost()
     /// Menus and popovers above everything (also the hook for other regions: `console.popupLayer.presentMenu(...)`).
@@ -54,16 +57,17 @@ public final class ConsoleRootView: View {
         stage = WaveformStageView(model: model)
         crate = CrateView(model: model)
         aiDJ = AIDJPanelView(model: model)
+        liveStrip = LiveStripHost(strip: OverlayAdapter.liveStrip(for: model))
         foldedBar = FoldedDecksBar(model: model)
         plan = ConsoleLayoutPlan.make(size: Size(1440, 900), mode: .advanced, requested: .collapsed, userChoseCompact: false, setActive: false)
         super.init(frame: .zero)
-        // Paint order: the regions, then the strip over the stage's neighbours, then Lite, then the popups on top.
-        for v in [header, stage, deckA, mixer, deckB, foldedBar, crate, aiDJ, liteHost] as [View] { addSubview(v) }
+        // Paint order: the regions, the live strip, Lite, the AI DJ setup card (over Lite too), the overlays, then the popups.
+        for v in [header, stage, deckA, mixer, deckB, foldedBar, crate, liveStrip, liteHost, aiDJ] as [View] { addSubview(v) }
         foldedBar.isHidden = true
-        aiDJ.isHidden = true
+        liveStrip.isHidden = true
         liteHost.isHidden = true
         ConsoleOverlays.attach(to: self, model: model)
-        if let lite = OverlayAdapter.liteConsole(for: model) { liteHost.content = lite }
+        liteHost.content = OverlayAdapter.liteConsole(for: model)
         registerAnchors()
         addSubview(popupLayer)
         popupLayer.onClose = { [weak self] in self?.syncNow() }
@@ -95,6 +99,7 @@ public final class ConsoleRootView: View {
         observers.append(model.headerStatus.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
         observers.append(model.movesTarget.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
         observers.append(model.aiDJMerge.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
+        observers.append(model.aiDJPanel.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
         observers.append(model.transitionVisual.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
         observers.append(model.crateShell.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
         observers.append(model.castManager.objectWillChange.sink { [weak self] _ in self?.scheduleSync() })
@@ -127,6 +132,7 @@ public final class ConsoleRootView: View {
         if !foldedBar.isHidden { foldedBar.sync() }
         refreshPopup()
         applyPlanIfNeeded()
+        placeAIDJPanel()
         updateContinuousFrames()
     }
 
@@ -179,7 +185,8 @@ public final class ConsoleRootView: View {
         place(foldedBar, p.folded)
         place(liteHost, p.liteHost)
         place(crate, p.crate)
-        place(aiDJ, p.aiDJStrip)
+        place(liveStrip, p.aiDJStrip)
+        placeAIDJPanel()
         popupLayer.frame = bounds
 
         if swapped, let w = attachedWindow {
@@ -204,6 +211,21 @@ public final class ConsoleRootView: View {
         }
         if p.decks != nil { deckA.sync(); deckB.sync(); mixer.sync() }
         if p.folded != nil { foldedBar.sync() }
+    }
+
+    /// The setup panel's frame: below the header, its left edge under the header's AI DJ key (kept inside the window), tall
+    /// enough for the card. The panel owns its own visibility (`model.aiDJPanel.isOpen`) and passes clicks through outside the card.
+    private func placeAIDJPanel() {
+        header.layoutIfNeeded()   // the key's position is only final once the header has laid out
+        let key = header.aiDJ.convert(.zero, to: self)
+        let margin = ConsoleLayoutPlan.sidePadding
+        let width = AIDJPanelView.width
+        let x = max(margin, min(key.x, bounds.width - margin - width))
+        var y = header.frame.maxY + 6
+        let bottom = bounds.height - ConsoleLayoutPlan.verticalPadding
+        if let h = OverlayAdapter.panelHeight(aiDJ) { y = max(header.frame.maxY + 6, min(y, bottom - h)) }
+        let r = Rect(x, y, width, max(0, bottom - y))
+        if aiDJ.frame != r { aiDJ.frame = r }
     }
 
     // MARK: Frame tick

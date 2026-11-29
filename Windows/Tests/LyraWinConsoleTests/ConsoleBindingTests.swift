@@ -370,6 +370,60 @@ final class ConsoleBindingTests: XCTestCase {
         XCTAssertEqual(model.crateBrowseState, .collapsed)
     }
 
+    // MARK: Overlays
+
+    @MainActor func testLiveStripFillsTheLayoutSlotOnlyWhileARunIsActive() async throws {
+        let (model, console, window) = make(height: 1100)
+        model.queue.addSampleSongs()
+        console.syncNow()
+        XCTAssertTrue(console.liveStrip.isHidden)
+        model.setAIDJ(on: true)
+        console.liveStrip.strip.refresh()
+        console.syncNow()
+        window.rootView.layoutIfNeeded()
+        XCTAssertFalse(console.liveStrip.strip.isHidden)
+        let slot = try XCTUnwrap(console.plan.aiDJStrip)
+        XCTAssertFalse(console.liveStrip.isHidden)
+        XCTAssertEqual(console.liveStrip.frame, slot)
+        XCTAssertEqual(slot.height, AIDJLiveStripView.height)
+        XCTAssertEqual(console.liveStrip.strip.frame.size, slot.size)
+        OverlayEnv.shot(window, "int-live-strip")
+        model.setAIDJ(on: false)
+        console.liveStrip.strip.refresh()
+        console.syncNow()
+        XCTAssertTrue(console.liveStrip.isHidden)
+        XCTAssertTrue(console.liveStrip.strip.isHidden)
+    }
+
+    @MainActor func testTheSetupPanelIsTheOnlyAIDJPanelAndOpensBelowTheHeader() async {
+        let (model, console, window) = make()
+        XCTAssertTrue(console.aiDJ.isHidden)
+        model.aiDJPanel.isOpen = true
+        console.aiDJ.refresh()
+        console.syncNow()
+        window.rootView.layoutIfNeeded()
+        XCTAssertFalse(console.aiDJ.isHidden)
+        XCTAssertGreaterThanOrEqual(console.aiDJ.frame.y, console.header.frame.maxY)
+        XCTAssertGreaterThan(console.aiDJ.preferredHeight, 0)
+        func count(_ v: View) -> Int { (v is AIDJPanelView ? 1 : 0) + v.subviews.reduce(0) { $0 + count($1) } }
+        XCTAssertEqual(count(window.rootView), 1)
+        OverlayEnv.shot(window, "int-aidj-panel")
+        window.dispatchKeyDown(KeyEvent(keyCode: Key.escape))
+        XCTAssertFalse(model.aiDJPanel.isOpen, "Esc reaches the overlays first")
+    }
+
+    @MainActor func testLearnAnchorsAreRegisteredForTheShellControls() async {
+        let (_, console, window) = make()
+        window.rootView.layoutIfNeeded()
+        for a in [TutorialAnchor.aiDJHeaderKey, .headerStatusStrip, .masterVolume, .recordButton, .headerMenu, .aiDJKey, .crossfader,
+                  .deckCard(.a), .deckPlatter(.b), .deckPlay(.a), .deckSync(.b), .deckPitch(.a), .deckBPM(.b), .deckEffectKey(.a)] {
+            XCTAssertNotNil(ConsoleOverlays.anchors.frame(of: a, in: window.rootView), "(a)")
+        }
+        XCTAssertNil(OverlayAdapter.tutorialAnchor(for: .headerCast))
+        XCTAssertNil(OverlayAdapter.tutorialAnchor(for: .deckProgress(.a)))
+        _ = console
+    }
+
     // MARK: Window
 
     @MainActor func testAttachSetsTheTitleAndFrameHooks() async {

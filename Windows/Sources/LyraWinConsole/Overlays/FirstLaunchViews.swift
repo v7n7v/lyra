@@ -7,7 +7,7 @@ import LyraCore
 // one-time tour offer. Until the choice is made the console's shortcuts are disabled (`needsInterfaceModeChoice`).
 
 /// One of the two choice cards: a glyph, the title, a one-line subtitle, a longer detail and a key hint.
-final class ChoiceCard: View, @unchecked Sendable {
+final class ChoiceCard: View {
     let mode: InterfaceMode
     let title: String
     let subtitle: String
@@ -72,7 +72,7 @@ final class ChoiceCard: View, @unchecked Sendable {
 }
 
 /// "How do you want to play?" over the whole window until a mode is chosen.
-final class InterfaceModeChoiceView: View, @unchecked Sendable {
+final class InterfaceModeChoiceView: View {
     let model: StudioViewModel
     private let lite = ChoiceCard(mode: .lite, title: "Let Lyra DJ", subtitle: "Put on music and Lyra mixes it",
                                   detail: "Two decks, a crossfader and a big AI DJ panel. Pick songs, press the AI DJ key.", keyHint: "1")
@@ -85,18 +85,18 @@ final class InterfaceModeChoiceView: View, @unchecked Sendable {
         super.init(frame: .zero)
         addSubview(lite); addSubview(advanced)
         isHidden = true
-        onMain { self.build() }
+        self.build()
     }
 
     /// Chooses the mode (Lite also applies the Lite defaults once) and lets the tour offer follow.
-    @MainActor
+
     static func choose(_ mode: InterfaceMode, model: StudioViewModel) {
         let was = model.needsInterfaceModeChoice
         model.chooseInterfaceModeAtFirstLaunch(mode)
         model.interfaceModeChoiceDidChange(from: was, to: model.needsInterfaceModeChoice)
     }
 
-    @MainActor private func build() {
+    private func build() {
         lite.onTap = { [model] in Self.choose(.lite, model: model) }
         advanced.onTap = { [model] in Self.choose(.advanced, model: model) }
         observer.watch(model)
@@ -107,11 +107,9 @@ final class InterfaceModeChoiceView: View, @unchecked Sendable {
     override var acceptsFirstResponder: Bool { true }
 
     func refresh() {
-        onMain {
-            let show = model.needsInterfaceModeChoice
-            isHidden = !show
-            if show, window?.firstResponder == nil { window?.makeFirstResponder(self) }
-        }
+        let show = model.needsInterfaceModeChoice
+        isHidden = !show
+        if show, window?.firstResponder == nil { window?.makeFirstResponder(self) }
     }
 
     override func layoutSubviews() {
@@ -142,16 +140,16 @@ final class InterfaceModeChoiceView: View, @unchecked Sendable {
 
     override func keyDown(_ e: KeyEvent) -> Bool {
         switch e.keyCode {
-        case Key.escape: onMain { Self.choose(.advanced, model: model) }; return true
-        case 0x31: onMain { Self.choose(.lite, model: model) }; return true      // 1
-        case 0x32: onMain { Self.choose(.advanced, model: model) }; return true  // 2
+        case Key.escape: Self.choose(.advanced, model: model); return true
+        case 0x31: Self.choose(.lite, model: model); return true      // 1
+        case 0x32: Self.choose(.advanced, model: model); return true  // 2
         default: return true   // every other key is disabled until the choice is made
         }
     }
 }
 
 /// "New to DJing? Take the tour": offered once, right after the choice. Not now (or Esc) never offers again.
-final class TourOfferView: View, @unchecked Sendable {
+final class TourOfferView: View {
     let model: StudioViewModel
     private let notNow = OvButton("Not now")
     private let start = OvButton("Start tour", glyph: .play, prominent: true)
@@ -163,10 +161,10 @@ final class TourOfferView: View, @unchecked Sendable {
         self.model = model
         super.init(frame: .zero)
         addSubview(body); addSubview(notNow); addSubview(start)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         body.text = "Lyra plays every feature for you on the real console, with sample songs. About \(TutorialFlow.minutesLabel(model.tourOfferMinutes)); stop any time with Esc. You can find it later under Help or the Learn button."
         notNow.onTap = { [model] in model.tourOffer.decline() }
         start.onTap = { [model] in model.startTourFromOffer() }
@@ -180,17 +178,15 @@ final class TourOfferView: View, @unchecked Sendable {
     override var acceptsFirstResponder: Bool { true }
 
     func refresh() {
-        onMain {
-            let show = model.tourOffer.isVisible && !model.needsInterfaceModeChoice
-            if show == isHidden {
-                isHidden = !show
-                if show {
-                    body.text = "Lyra plays every feature for you on the real console, with sample songs. About \(TutorialFlow.minutesLabel(model.tourOfferMinutes)); stop any time with Esc. You can find it later under Help or the Learn button."
-                    window?.makeFirstResponder(self)
-                }
+        let show = model.tourOffer.isVisible && !model.needsInterfaceModeChoice
+        if show == isHidden {
+            isHidden = !show
+            if show {
+                body.text = "Lyra plays every feature for you on the real console, with sample songs. About \(TutorialFlow.minutesLabel(model.tourOfferMinutes)); stop any time with Esc. You can find it later under Help or the Learn button."
+                window?.makeFirstResponder(self)
             }
-            needsLayout = true
         }
+        needsLayout = true
     }
 
     var cardRect: Rect {
@@ -221,7 +217,7 @@ final class TourOfferView: View, @unchecked Sendable {
     }
 
     override func keyDown(_ e: KeyEvent) -> Bool {
-        if e.keyCode == Key.escape { onMain { model.tourOffer.decline() }; return true }
+        if e.keyCode == Key.escape { model.tourOffer.decline(); return true }
         return false
     }
 }

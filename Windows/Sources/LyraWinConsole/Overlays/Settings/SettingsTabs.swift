@@ -10,7 +10,7 @@ import LyraDSP
 
 // MARK: - General
 
-final class GeneralSettingsTab: View, SettingsTab, @unchecked Sendable {
+final class GeneralSettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
     let interfaceTabs = OvTabs(items: ["Lite", "Advanced"])
@@ -32,7 +32,7 @@ final class GeneralSettingsTab: View, SettingsTab, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
     static func clock(_ seconds: Double) -> String {
@@ -40,7 +40,7 @@ final class GeneralSettingsTab: View, SettingsTab, @unchecked Sendable {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    @MainActor private func build() {
+    private func build() {
         interfaceTabs.frame.width = 176
         interfaceTabs.onChange = { [model] i in model.setInterfaceMode(i == 0 ? .lite : .advanced) }
         column.add(ovCard(0, [OvTitledControl("Interface",
@@ -92,26 +92,24 @@ final class GeneralSettingsTab: View, SettingsTab, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let s = model.settings
-            interfaceTabs.selectedIndex = s.interfaceMode == .lite ? 0 : 1
-            if !startSlider.isDragging { startSlider.value = s.defaultStartOffsetSeconds; startReadout.text = Self.clock(s.defaultStartOffsetSeconds) }
-            for (b, p) in zip(presets.buttons, Self.presetValues) { b.isOn = abs(s.defaultStartOffsetSeconds - p) < 0.1 }
-            pausedRow.isOn = !s.autoPlayOnLoad
-            artRow.isOn = s.platterShowsAlbumArt
-            syncTabs.selectedIndex = Self.syncModes.firstIndex(of: s.syncMode) ?? 0
-            let curve = model.userCrossfaderCurve
-            curveTabs.selectedIndex = CrossfaderCurve.allCases.firstIndex(of: curve) ?? 0
-            curveCaption.text = Self.curveCaption(curve)
-            voiceTabs.selectedIndex = Self.voices.firstIndex(of: s.tutorialVoice) ?? 0
-        }
+        let s = model.settings
+        interfaceTabs.selectedIndex = s.interfaceMode == .lite ? 0 : 1
+        if !startSlider.isDragging { startSlider.value = s.defaultStartOffsetSeconds; startReadout.text = Self.clock(s.defaultStartOffsetSeconds) }
+        for (b, p) in zip(presets.buttons, Self.presetValues) { b.isOn = abs(s.defaultStartOffsetSeconds - p) < 0.1 }
+        pausedRow.isOn = !s.autoPlayOnLoad
+        artRow.isOn = s.platterShowsAlbumArt
+        syncTabs.selectedIndex = Self.syncModes.firstIndex(of: s.syncMode) ?? 0
+        let curve = model.userCrossfaderCurve
+        curveTabs.selectedIndex = CrossfaderCurve.allCases.firstIndex(of: curve) ?? 0
+        curveCaption.text = Self.curveCaption(curve)
+        voiceTabs.selectedIndex = Self.voices.firstIndex(of: s.tutorialVoice) ?? 0
     }
 }
 
 // MARK: - Audio
 
 /// Master and headphone (cue) outputs from the engine's device list, and the buffer note.
-final class AudioSettingsTab: View, SettingsTab, @unchecked Sendable {
+final class AudioSettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
     let masterSelect = OvSelect(items: [])
@@ -122,10 +120,10 @@ final class AudioSettingsTab: View, SettingsTab, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         masterSelect.onSelect = { [weak self] i in
             guard let self, self.devices.indices.contains(i) else { return }
             self.model.selectMasterDevice(self.devices[i].id)
@@ -159,28 +157,26 @@ final class AudioSettingsTab: View, SettingsTab, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            devices = model.outputDevices
-            masterSelect.items = devices.map(\.name)
-            masterSelect.selectedIndex = model.selectedMasterDeviceID.flatMap { id in devices.firstIndex { $0.id == id } }
-            masterSelect.placeholder = devices.isEmpty ? "No output devices found" : "Choose a device"
-            cueSelect.items = ["None"] + devices.map(\.name)
-            cueSelect.selectedIndex = model.selectedCueDeviceID.flatMap { id in devices.firstIndex { $0.id == id }.map { $0 + 1 } } ?? 0
-            var lines: [String] = []
-            for deck in DeckID.allCases {
-                let tap = model.deckState(deck).isTapActive ? "capturing" : "idle"
-                lines.append("Deck \(deck.rawValue): \(model.deckAdapterStatus[deck] ?? tap)")
-            }
-            tapNote.text = lines.joined(separator: "\n")
-            invalidateLayoutChain()
+        devices = model.outputDevices
+        masterSelect.items = devices.map(\.name)
+        masterSelect.selectedIndex = model.selectedMasterDeviceID.flatMap { id in devices.firstIndex { $0.id == id } }
+        masterSelect.placeholder = devices.isEmpty ? "No output devices found" : "Choose a device"
+        cueSelect.items = ["None"] + devices.map(\.name)
+        cueSelect.selectedIndex = model.selectedCueDeviceID.flatMap { id in devices.firstIndex { $0.id == id }.map { $0 + 1 } } ?? 0
+        var lines: [String] = []
+        for deck in DeckID.allCases {
+            let tap = model.deckState(deck).isTapActive ? "capturing" : "idle"
+            lines.append("Deck \(deck.rawValue): \(model.deckAdapterStatus[deck] ?? tap)")
         }
+        tapNote.text = lines.joined(separator: "\n")
+        invalidateLayoutChain()
     }
 }
 
 // MARK: - AI DJ Mixing
 
 /// The AI DJ's mixing setup: the same stored settings the setup panel edits.
-final class MixingSettingsTab: View, SettingsTab, @unchecked Sendable {
+final class MixingSettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
     let queueEnd: AIDJQueueEndSection
@@ -193,10 +189,10 @@ final class MixingSettingsTab: View, SettingsTab, @unchecked Sendable {
         queueEnd = AIDJQueueEndSection(model: model)
         mixing = AIDJMixingSection(model: model)
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         silence.onChange = { [model] on in model.updateAutopilotSettings { $0.skipSilence = on } }
         column.add(ovCard(0, [queueEnd]))
         column.add(ovCard(0, [mixing]))
@@ -210,17 +206,15 @@ final class MixingSettingsTab: View, SettingsTab, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            queueEnd.refresh(); mixing.refresh()
-            silence.isOn = model.settings.autopilot.skipSilence
-            invalidateLayoutChain()
-        }
+        queueEnd.refresh(); mixing.refresh()
+        silence.isOn = model.settings.autopilot.skipSilence
+        invalidateLayoutChain()
     }
 }
 
 // MARK: - Waveforms
 
-final class WaveformSettingsTab: View, SettingsTab, @unchecked Sendable {
+final class WaveformSettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
     let styleTabs = OvTabs(items: WaveformStyle.allCases.map(\.displayName))
@@ -233,10 +227,10 @@ final class WaveformSettingsTab: View, SettingsTab, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         styleTabs.onChange = { [model] i in model.updateWaveformSettings { $0.style = WaveformStyle.allCases[i] } }
         zoomTabs.onChange = { [model] i in
             model.updateWaveformSettings { $0.defaultZoom = Self.zooms[i] }
@@ -258,13 +252,11 @@ final class WaveformSettingsTab: View, SettingsTab, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let w = model.waveformSettings
-            styleTabs.selectedIndex = WaveformStyle.allCases.firstIndex(of: w.style) ?? 0
-            zoomTabs.selectedIndex = Self.zooms.firstIndex(of: w.defaultZoom) ?? 1
-            barNumbers.isOn = w.showBarNumbers
-            mixWindow.isOn = w.showMixWindow
-        }
+        let w = model.waveformSettings
+        styleTabs.selectedIndex = WaveformStyle.allCases.firstIndex(of: w.style) ?? 0
+        zoomTabs.selectedIndex = Self.zooms.firstIndex(of: w.defaultZoom) ?? 1
+        barNumbers.isOn = w.showBarNumbers
+        mixWindow.isOn = w.showMixWindow
     }
 }
 
@@ -272,7 +264,7 @@ final class WaveformSettingsTab: View, SettingsTab, @unchecked Sendable {
 
 /// MIDI devices and one Learn row per control. The Windows MIDI input is not wired yet, so the list shows what the
 /// controller reports (nothing, for now) and the rows behave as they will once it is.
-final class MIDISettingsTab: View, SettingsTab, @unchecked Sendable {
+final class MIDISettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
     private let devices = OvParagraph("", style: OvStyle.ui(12), color: OvStyle.primary)
@@ -284,10 +276,10 @@ final class MIDISettingsTab: View, SettingsTab, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         let strip = OvButtonStrip()
         strip.buttons = [OvButton("Refresh devices") { [model] in model.midiController.refreshDevices() }]
         column.add(ovCard(8, [OvTitleBlock("MIDI devices", "Controllers Lyra can see."), devices, activity, strip]))
@@ -309,24 +301,22 @@ final class MIDISettingsTab: View, SettingsTab, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let midi = model.midiController
-            devices.text = midi.connectedDevices.isEmpty ? "No MIDI devices found." : midi.connectedDevices.joined(separator: "\n")
-            activity.text = midi.lastMIDIActivity
-            for case let row as MIDIRow in rows.subviews {
-                let binding = midi.bindings[row.target]
-                row.bindingText = binding.map { ($0.isNote ? "Note " : "CC ") + "\($0.number) ch \($0.channel + 1)" } ?? "Not bound"
-                row.learn.title = midi.learningTarget == row.target ? "Cancel" : "Learn"
-                row.learn.isOn = midi.learningTarget == row.target
-                row.learn.sizeToFit()
-                row.clear.isHidden = binding == nil
-            }
-            invalidateLayoutChain()
+        let midi = model.midiController
+        devices.text = midi.connectedDevices.isEmpty ? "No MIDI devices found." : midi.connectedDevices.joined(separator: "\n")
+        activity.text = midi.lastMIDIActivity
+        for case let row as MIDIRow in rows.subviews {
+            let binding = midi.bindings[row.target]
+            row.bindingText = binding.map { ($0.isNote ? "Note " : "CC ") + "\($0.number) ch \($0.channel + 1)" } ?? "Not bound"
+            row.learn.title = midi.learningTarget == row.target ? "Cancel" : "Learn"
+            row.learn.isOn = midi.learningTarget == row.target
+            row.learn.sizeToFit()
+            row.clear.isHidden = binding == nil
         }
+        invalidateLayoutChain()
     }
 }
 
-final class MIDIRow: View, @unchecked Sendable {
+final class MIDIRow: View {
     let target: MIDIControlTarget
     let learn = OvButton("Learn")
     let clear = OvButton("Clear")
@@ -353,14 +343,14 @@ final class MIDIRow: View, @unchecked Sendable {
 
 // MARK: - About
 
-final class AboutSettingsTab: View, SettingsTab, @unchecked Sendable {
+final class AboutSettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
 
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
     static var versionText: String {
@@ -369,7 +359,7 @@ final class AboutSettingsTab: View, SettingsTab, @unchecked Sendable {
         return v.map { "Version \($0)" } ?? "Development build"
     }
 
-    @MainActor private func build() {
+    private func build() {
         column.add(ovCard(6, [OvTitleBlock("Lyra for Windows", Self.versionText, titleSize: 16),
                               OvParagraph("A DJ console with an AI DJ. Your music, streaming services and local files, two decks, one mixer.",
                                           style: OvStyle.ui(11.5), color: OvStyle.secondary)]))

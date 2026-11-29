@@ -8,6 +8,7 @@ import LyraCore
 /// Where the Learn Lyra spotlight points. A control registers its view for its `TutorialAnchor` (once, when it is
 /// built); the overlay asks for the frame when it draws, so anchors follow the controls through any layout change.
 /// Several windows are not a concern: one console per process.
+@MainActor
 public final class TutorialAnchorRegistry {
     private struct Entry { weak var view: View? }
     private var entries: [TutorialAnchor: Entry] = [:]
@@ -41,8 +42,9 @@ public final class TutorialAnchorRegistry {
 ///  - `liteConsole(for:)`: the Lite console's content (deck row and Up next strip) to place when `interfaceMode == .lite`.
 ///  - `liveStrip(for:)`: the AI DJ live strip (36 dp tall), shown above the crate while a run is active.
 ///  - `handleEscape(model:)`: call from the console's Esc shortcut first; true means an overlay took it.
+@MainActor
 public enum ConsoleOverlays {
-    nonisolated(unsafe) public static let anchors = TutorialAnchorRegistry()
+    public static let anchors = TutorialAnchorRegistry()
 
     public static func attach(to root: View, model: StudioViewModel) {
         let host = ConsoleOverlayHost(model: model)
@@ -58,7 +60,6 @@ public enum ConsoleOverlays {
 
     /// Esc, in the order the overlays stack: the first-launch choice picks the full console, the tour offer is declined,
     /// Learn Lyra stops (a demo first) and exits, Settings closes, the AI DJ panel closes. False when none was open.
-    @MainActor
     @discardableResult
     public static func handleEscape(model: StudioViewModel) -> Bool {
         if model.needsInterfaceModeChoice {
@@ -89,7 +90,7 @@ public enum ConsoleOverlays {
 /// The transparent layer over the whole console that holds the overlays, bottom to top: Settings, Learn Lyra, the tour
 /// offer, the interface choice. It matches its superview's size every frame (the shell never lays it out) and lets
 /// every click through except where an overlay is showing.
-final class ConsoleOverlayHost: View, @unchecked Sendable {
+final class ConsoleOverlayHost: View {
     let settings: SettingsOverlayView
     let learn: LearnLyraOverlayView
     let tourOffer: TourOfferView
@@ -112,8 +113,13 @@ final class ConsoleOverlayHost: View, @unchecked Sendable {
     override func prepare(graphics: Graphics, scale: Double) {
         if let s = superview {
             if frame != s.bounds { frame = s.bounds }
-            // Stay on top of anything the shell added after attaching.
-            if s.subviews.last !== self { s.addSubview(self) }
+            // Stay on top of anything the shell added after attaching, except the popup layer (menus float above overlays).
+            let last = s.subviews.last
+            let settled = last === self || (last is PopupLayer && s.subviews.dropLast().last === self)
+            if !settled {
+                s.addSubview(self)
+                for p in s.subviews where p is PopupLayer { s.addSubview(p) }
+            }
         }
         layoutIfNeeded()
     }

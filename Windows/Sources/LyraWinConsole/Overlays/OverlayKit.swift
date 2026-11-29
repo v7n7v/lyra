@@ -8,13 +8,8 @@ import WinSDK
 // The flat controls and layout helpers the AI DJ panel and the overlays are built from (spec 1.10: flat and simple
 // everywhere that is not a deck or the mixer; light only inside LEDs). Everything here is main thread only.
 //
-// Concurrency: the toolkit's `View` is not actor isolated and the view model is `@MainActor`, so the views in
-// `AIDJ/` and `Overlays/` are plain classes whose model-facing code is `@MainActor` and entered through
-// `onMain { }` (all UI runs on the main thread).
-
-/// Runs `body` on the main actor from non-isolated view code.
-@inline(__always)
-func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T { MainActor.assumeIsolated(body) }
+// Concurrency: `View` and the view model are `@MainActor`, so the views in `AIDJ/` and `Overlays/` are main-actor
+// classes and call the model directly.
 
 // MARK: - Tokens
 
@@ -88,7 +83,7 @@ final class ModelObserver: @unchecked Sendable {
     private var pending = false
     var onChange: (() -> Void)?
 
-    @MainActor
+
     func watch<O: ObservableObject>(_ object: O) {
         tokens.append(object.objectWillChange.sink { [weak self] _ in self?.schedule() })
     }
@@ -131,12 +126,13 @@ extension View {
 }
 
 /// A view whose height depends on the width it is given (wrapped text, columns of such views).
+@MainActor
 protocol OvSizable: AnyObject {
     func fittingHeight(width: Double) -> Double
 }
 
 /// Wrapped, non-interactive text.
-final class OvParagraph: View, OvSizable, @unchecked Sendable {
+final class OvParagraph: View, OvSizable {
     var text: String { didSet { if text != oldValue { cache = nil; invalidateLayoutChain() } } }
     var style: TextStyle { didSet { cache = nil; invalidateLayoutChain() } }
     var color: Color { didSet { setNeedsDisplay() } }
@@ -174,7 +170,7 @@ final class OvParagraph: View, OvSizable, @unchecked Sendable {
 
 /// A vertical stack: every child gets the full width and its fitting height (a child that is `OvSizable` is asked
 /// for it, others keep their own frame height). Optional fill, border and corner radius draw behind.
-final class OvColumn: View, OvSizable, @unchecked Sendable {
+final class OvColumn: View, OvSizable {
     var spacing: Double { didSet { invalidateLayoutChain() } }
     var insets: Insets { didSet { invalidateLayoutChain() } }
     var fill: Color? { didSet { setNeedsDisplay() } }
@@ -222,29 +218,29 @@ final class OvColumn: View, OvSizable, @unchecked Sendable {
 }
 
 /// A 1 dp rule.
-final class OvRule: View, @unchecked Sendable {
+final class OvRule: View {
     var color = Color(1, 1, 1, 0.07) { didSet { setNeedsDisplay() } }
     init() { super.init(frame: Rect(0, 0, 0, 1)); isHitTestable = false }
     override func draw(_ canvas: Canvas) { canvas.fillRect(bounds, color) }
 }
 
 /// "WHAT TO PLAY": the small caps section title (spec `label.section`).
-func ovSectionTitle(_ text: String) -> Label {
+@MainActor func ovSectionTitle(_ text: String) -> Label {
     let l = Label(text.uppercased(), frame: Rect(0, 0, 0, 14), style: OvStyle.ui(10, weight: 600, spacing: 0.8), color: OvStyle.tertiary)
     return l
 }
 
-func ovFieldLabel(_ text: String) -> Label {
+@MainActor func ovFieldLabel(_ text: String) -> Label {
     Label(text, frame: Rect(0, 0, 0, 16), style: OvStyle.ui(11.5, weight: 500), color: Color(1, 1, 1, 0.7))
 }
 
 /// Wraps `content` so a column lays it out with a fixed height at full width.
-func ovCaption(_ text: String) -> OvParagraph { OvParagraph(text, style: OvStyle.ui(11), color: Color(1, 1, 1, 0.5)) }
+@MainActor func ovCaption(_ text: String) -> OvParagraph { OvParagraph(text, style: OvStyle.ui(11), color: Color(1, 1, 1, 0.5)) }
 
 // MARK: - Scrolling
 
 /// A vertically scrolling container for one content view.
-final class OvScroll: View, @unchecked Sendable {
+final class OvScroll: View {
     let content: View
     private(set) var offset = 0.0
     var contentHeight = 0.0 { didSet { clampOffset(); applyOffset() } }
@@ -396,7 +392,7 @@ enum OvGlyph {
 // MARK: - Buttons
 
 /// A flat text button (spec 1.10): no fill at rest, `row.hover` on hover, `flat.press` pressed, `flat.on` when on.
-final class OvButton: View, @unchecked Sendable {
+final class OvButton: View {
     var title: String { didSet { setNeedsDisplay() } }
     var glyph: OvGlyph? { didSet { setNeedsDisplay() } }
     var isOn = false { didSet { if isOn != oldValue { setNeedsDisplay() } } }
@@ -412,7 +408,7 @@ final class OvButton: View, @unchecked Sendable {
         frame.width = fittingWidth
     }
 
-    nonisolated(unsafe) static let titleStyle = OvStyle.ui(11.5, weight: 500)
+    static let titleStyle = OvStyle.ui(11.5, weight: 500)
 
     var fittingWidth: Double {
         let t: Double = title.isEmpty ? 0 : OvMetrics.width(title, Self.titleStyle)
@@ -468,7 +464,7 @@ final class OvButton: View, @unchecked Sendable {
 // MARK: - Tabs
 
 /// A flat tab group (spec 1.10): a `flat.track` track, radius 8, padding 2; the selected tab is `flat.on`.
-final class OvTabs: View, @unchecked Sendable {
+final class OvTabs: View {
     var items: [String] { didSet { setNeedsDisplay() } }
     var selectedIndex: Int { didSet { if selectedIndex != oldValue { setNeedsDisplay() } } }
     var onChange: ((Int) -> Void)?
@@ -532,7 +528,7 @@ final class OvTabs: View, @unchecked Sendable {
 
 /// A flat slider (spec 1.10): 4 dp track, 14 dp thumb. `onChange` fires while dragging, `onCommit` once when the
 /// drag (or a key press) ends; a slider keeps its position while dragged.
-final class OvSlider: View, @unchecked Sendable {
+final class OvSlider: View {
     var minimum: Double
     var maximum: Double
     var step: Double
@@ -612,7 +608,7 @@ final class OvSlider: View, @unchecked Sendable {
 
 /// A select field: shows the current choice; a click opens a custom-drawn menu (rows 28 dp, `panel.card`, `edge`
 /// border, radius 10, a green LED dot on the selected row) over the window.
-final class OvSelect: View, @unchecked Sendable {
+final class OvSelect: View {
     var items: [String] { didSet { setNeedsDisplay() } }
     var selectedIndex: Int? { didSet { setNeedsDisplay() } }
     /// Shown when nothing is selected.
@@ -659,7 +655,7 @@ final class OvSelect: View, @unchecked Sendable {
 }
 
 /// The open menu: a transparent full-window layer that closes on any click outside the card or on Esc.
-final class OvMenuLayer: View, @unchecked Sendable {
+final class OvMenuLayer: View {
     let items: [String]
     let selected: Int?
     let anchor: Rect
@@ -728,7 +724,7 @@ final class OvMenuLayer: View, @unchecked Sendable {
 // MARK: - Switch row
 
 /// A label with an optional one-line detail and a flat switch at the right.
-final class OvSwitchRow: View, OvSizable, @unchecked Sendable {
+final class OvSwitchRow: View, OvSizable {
     let titleLabel: OvParagraph
     let detailLabel: OvParagraph?
     let toggle = Toggle(frame: Rect(0, 0, 34, 18), isOn: false)

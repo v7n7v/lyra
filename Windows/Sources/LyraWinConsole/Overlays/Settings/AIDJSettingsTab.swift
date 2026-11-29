@@ -7,14 +7,8 @@ import LyraCore
 // (the Windows Credential Manager in the app) and are never shown again: after a save the row says only
 // "Key saved in Windows Credential Manager".
 
-/// Lets a non-Sendable view travel into a main-actor `Task` (the UI is main thread only).
-struct OvUnchecked<T>: @unchecked Sendable {
-    let value: T
-    init(_ value: T) { self.value = value }
-}
-
 /// One key: a password field with Save and Remove. After saving it shows only that a key is saved.
-final class SecretRowView: View, OvSizable, @unchecked Sendable {
+final class SecretRowView: View, OvSizable {
     private(set) var store: any SecretStore
     private(set) var account: AISecretAccount
     let field = TextField(frame: Rect(0, 0, 0, 26), placeholder: "")
@@ -121,7 +115,7 @@ final class SecretRowView: View, OvSizable, @unchecked Sendable {
     }
 }
 
-final class AIDJSettingsTab: View, SettingsTab, @unchecked Sendable {
+final class AIDJSettingsTab: View, SettingsTab {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 12)
 
@@ -159,25 +153,25 @@ final class AIDJSettingsTab: View, SettingsTab, @unchecked Sendable {
     private var drafted = false
     private var shownKind: AIProviderKind?
 
-    static func providerName(_ kind: AIProviderKind) -> String {
+    nonisolated static func providerName(_ kind: AIProviderKind) -> String {
         kind.displayName.replacingOccurrences(of: "this Mac", with: "this PC")
     }
 
     init(model: StudioViewModel) {
         self.model = model
-        let store = onMain { model.aiSecrets }
+        let store = model.aiSecrets
         baseURLRow = OvLabeledRow("Base URL", control: baseURLField)
         modelRow = OvLabeledRow("Model", control: modelField)
-        providerKey = SecretRowView(store: store, account: .aiProvider(onMain { model.settings.aiDJ.provider.kind }), placeholder: "Paste your key")
+        providerKey = SecretRowView(store: store, account: .aiProvider(model.settings.aiDJ.provider.kind), placeholder: "Paste your key")
         youtubeKey = SecretRowView(store: store, account: .youtubeDataAPI, placeholder: "Paste a YouTube Data API key")
         lastFMKey = SecretRowView(store: store, account: .lastFM, placeholder: "Paste a Last.fm API key")
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    private var provider: AIProviderConfig { onMain { model.settings.aiDJ.provider } }
+    private var provider: AIProviderConfig { model.settings.aiDJ.provider }
 
-    @MainActor private func build() {
+    private func build() {
         providerSelect.frame.width = 220
         providerSelect.onSelect = { [weak self] i in self?.selectKind(AIProviderKind.allCases[i]) }
         let providerRow = OvLabeledRow("Provider", control: providerSelect)
@@ -258,43 +252,41 @@ final class AIDJSettingsTab: View, SettingsTab, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let config = provider
-            let kind = config.kind
-            providerSelect.selectedIndex = AIProviderKind.allCases.firstIndex(of: kind)
-            if shownKind != kind {
-                shownKind = kind
-                providerKey.setAccount(.aiProvider(kind), placeholder: kind.requiresKey ? "Paste your \(Self.providerName(kind)) key" : "Key (optional for this server)")
-                keyNote.text = Self.keyNote(kind)
-                modelField.placeholder = kind.modelHint
-                baseURLField.placeholder = kind.defaultBaseURL.isEmpty ? "https://…/v1" : kind.defaultBaseURL
-                drafted = false
-            }
-            if !drafted {
-                drafted = true
-                baseURLField.text = config.effectiveBaseURL
-                modelField.text = config.model
-            }
-            baseURLBox.isHidden = !(kind.baseURLIsPrimary || showsAdvanced)
-            advancedButton.isHidden = kind.baseURLIsPrimary
-            advancedButton.title = showsAdvanced ? "Advanced ▾" : "Advanced ▸"
-            advancedButton.sizeToFit()
-            resetButton.isHidden = kind.defaultBaseURL.isEmpty || baseURLField.text == kind.defaultBaseURL
-            baseURLProblem.message = baseURLProblemText(kind)
-            findButton.title = loadingModels ? "Looking…" : "Find models"
-            findButton.isEnabled = !loadingModels
-            testButton.title = testing ? "Testing…" : "Test"
-            testButton.isEnabled = !testing
-            modelsNote.message = modelsNote.message
-            providerKey.reload()
-            youtubeKey.reload()
-            lastFMKey.reload()
-            let ai = model.settings.aiDJ
-            capTabs.selectedIndex = Self.capValues.firstIndex(of: ai.sessionTokenCap) ?? -1
-            timeoutTabs.selectedIndex = ai.coPilotTimeout == .playAIPick ? 0 : 1
-            keyLock.isOn = ai.keyLockDuringSets
-            invalidateLayoutChain()
+        let config = provider
+        let kind = config.kind
+        providerSelect.selectedIndex = AIProviderKind.allCases.firstIndex(of: kind)
+        if shownKind != kind {
+            shownKind = kind
+            providerKey.setAccount(.aiProvider(kind), placeholder: kind.requiresKey ? "Paste your \(Self.providerName(kind)) key" : "Key (optional for this server)")
+            keyNote.text = Self.keyNote(kind)
+            modelField.placeholder = kind.modelHint
+            baseURLField.placeholder = kind.defaultBaseURL.isEmpty ? "https://…/v1" : kind.defaultBaseURL
+            drafted = false
         }
+        if !drafted {
+            drafted = true
+            baseURLField.text = config.effectiveBaseURL
+            modelField.text = config.model
+        }
+        baseURLBox.isHidden = !(kind.baseURLIsPrimary || showsAdvanced)
+        advancedButton.isHidden = kind.baseURLIsPrimary
+        advancedButton.title = showsAdvanced ? "Advanced ▾" : "Advanced ▸"
+        advancedButton.sizeToFit()
+        resetButton.isHidden = kind.defaultBaseURL.isEmpty || baseURLField.text == kind.defaultBaseURL
+        baseURLProblem.message = baseURLProblemText(kind)
+        findButton.title = loadingModels ? "Looking…" : "Find models"
+        findButton.isEnabled = !loadingModels
+        testButton.title = testing ? "Testing…" : "Test"
+        testButton.isEnabled = !testing
+        modelsNote.message = modelsNote.message
+        providerKey.reload()
+        youtubeKey.reload()
+        lastFMKey.reload()
+        let ai = model.settings.aiDJ
+        capTabs.selectedIndex = Self.capValues.firstIndex(of: ai.sessionTokenCap) ?? -1
+        timeoutTabs.selectedIndex = ai.coPilotTimeout == .playAIPick ? 0 : 1
+        keyLock.isOn = ai.keyLockDuringSets
+        invalidateLayoutChain()
     }
 
     static func keyNote(_ kind: AIProviderKind) -> String {
@@ -305,7 +297,7 @@ final class AIDJSettingsTab: View, SettingsTab, @unchecked Sendable {
         }
     }
 
-    @MainActor private func baseURLProblemText(_ kind: AIProviderKind) -> String {
+    private func baseURLProblemText(_ kind: AIProviderKind) -> String {
         let text = baseURLField.text.trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return kind == .custom ? "Enter the provider's address (ends in /v1 for most)." : "" }
         if case .failure(let error) = Result(catching: { try AIProviderSupport.validatedBaseURL(text) }),
@@ -315,7 +307,7 @@ final class AIDJSettingsTab: View, SettingsTab, @unchecked Sendable {
 
     // MARK: Editing
 
-    @MainActor private func selectKind(_ kind: AIProviderKind) {
+    private func selectKind(_ kind: AIProviderKind) {
         guard kind != provider.kind else { return }
         model.updateSettings { $0.aiDJ.provider = AIProviderConfig(kind: kind, baseURL: "", model: "") }
         models = []
@@ -327,70 +319,64 @@ final class AIDJSettingsTab: View, SettingsTab, @unchecked Sendable {
 
     /// Persists the two text fields (on Return, when focus moves and when the tab closes).
     func commitDrafts() {
-        onMain {
-            guard drafted else { return }
-            let config = provider
-            let url = baseURLField.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let storedURL = url == config.kind.defaultBaseURL ? "" : url
-            let name = String(modelField.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-            if storedURL != config.baseURL || name != config.model {
-                model.updateSettings {
-                    $0.aiDJ.provider.baseURL = storedURL
-                    $0.aiDJ.provider.model = name
-                }
-                testNote.message = ""
-                refresh()
+        guard drafted else { return }
+        let config = provider
+        let url = baseURLField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedURL = url == config.kind.defaultBaseURL ? "" : url
+        let name = String(modelField.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        if storedURL != config.baseURL || name != config.model {
+            model.updateSettings {
+                $0.aiDJ.provider.baseURL = storedURL
+                $0.aiDJ.provider.model = name
             }
+            testNote.message = ""
+            refresh()
         }
     }
 
     func commitPending() { commitDrafts() }
 
-    @MainActor private func runTest() {
+    private func runTest() {
         commitDrafts()
         let config = provider
         let secrets = model.aiSecrets
         testing = true
         testNote.message = ""
         refresh()
-        let me = OvUnchecked(self)
-        Task { @MainActor in
+        Task { @MainActor [self] in
             let result = await AIProviderFactory.testConnection(config: config, secrets: secrets)
-            let tab = me.value
-            tab.model.recordAIDJConnection(result, config: config)
-            tab.testing = false
+            model.recordAIDJConnection(result, config: config)
+            testing = false
             switch result {
-            case .success(let name): tab.testNote.dot = OvStyle.green; tab.testNote.message = "Connected. Model: \(name)"
-            case .failure(let error): tab.testNote.dot = OvStyle.red; tab.testNote.message = error.userMessage
+            case .success(let name): testNote.dot = OvStyle.green; testNote.message = "Connected. Model: \(name)"
+            case .failure(let error): testNote.dot = OvStyle.red; testNote.message = error.userMessage
             }
-            tab.refresh()
+            refresh()
         }
     }
 
-    @MainActor private func findModels() {
+    private func findModels() {
         commitDrafts()
         let config = provider
         let secrets = model.aiSecrets
         loadingModels = true
         modelsNote.message = ""
         refresh()
-        let me = OvUnchecked(self)
-        Task { @MainActor in
+        Task { @MainActor [self] in
             let result = await AIProviderFactory.listModels(config: config, secrets: secrets)
-            let tab = me.value
-            tab.loadingModels = false
+            loadingModels = false
             switch result {
             case .success(let ids):
-                tab.models = Array(ids.prefix(80))
-                tab.modelsNote.dot = nil
-                tab.modelsNote.message = ids.isEmpty ? "The provider returned no models. Type the model name instead."
+                models = Array(ids.prefix(80))
+                modelsNote.dot = nil
+                modelsNote.message = ids.isEmpty ? "The provider returned no models. Type the model name instead."
                                                       : "\(ids.count) models found. Type a name above or pick one from the list."
-                tab.showModelMenu()
+                showModelMenu()
             case .failure(let error):
-                tab.modelsNote.dot = OvStyle.amber
-                tab.modelsNote.message = error.userMessage
+                modelsNote.dot = OvStyle.amber
+                modelsNote.message = error.userMessage
             }
-            tab.refresh()
+            refresh()
         }
     }
 
