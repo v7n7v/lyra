@@ -103,6 +103,78 @@ final class WindowsOutputEngineTests: XCTestCase {
         engine.stop()
     }
 
+    func testBackToBackDeadStreamEventsRaiseOneRecovery() throws {
+        try requireEndpoint()
+        let engine = WindowsOutputEngine()
+        let fired = CallCounter()
+        engine.onDefaultDeviceChanged = { fired.increment() }
+        engine.onDeviceLost = { fired.increment() }
+        try engine.start()
+        // A removed default device raises several events in a row; one recovery is enough.
+        lyra_output_simulate_default_changed()
+        lyra_output_simulate_default_changed()
+        lyra_output_simulate_default_changed()
+        XCTAssertEqual(fired.count, 1)
+        // Recovery reopens the stream; after that a new change is a new event.
+        try engine.start()
+        XCTAssertEqual(engine.streamsCreated, 2)
+        lyra_output_simulate_default_changed()
+        XCTAssertEqual(fired.count, 2)
+        engine.stop()
+    }
+
+    func testAStreamAlreadyOnTheNewDefaultIsNotRestarted() throws {
+        try requireEndpoint()
+        var endpoint: String?
+        for i in 0..<lyra_device_count() {
+            var id = [CChar](repeating: 0, count: 512), name = [CChar](repeating: 0, count: 256)
+            var isDefault: Int32 = 0
+            if lyra_device_info(i, &id, 512, &name, 256, &isDefault) == 0, isDefault != 0 { endpoint = String(cString: id) }
+        }
+        guard let endpoint else { throw XCTSkip("no default device") }
+        let engine = WindowsOutputEngine()
+        let fired = CallCounter()
+        engine.onDefaultDeviceChanged = { fired.increment() }
+        try engine.start()
+        lyra_output_simulate_default_changed_to(endpoint) // the late notification of a change the stream already follows
+        XCTAssertEqual(fired.count, 0)
+        XCTAssertTrue(engine.isRunning)
+        engine.stop()
+    }
+
+    func testDroppingTheLastReferenceFromADefaultChangedCallbackIsSafe() throws {
+        try requireEndpoint()
+        final class Holder: @unchecked Sendable {
+            var engine: WindowsOutputEngine?
+            let dropped = CallCounter()
+        }
+        let holder = Holder()
+        weak var weakEngine: WindowsOutputEngine?
+        do {
+            let engine = WindowsOutputEngine()
+            weakEngine = engine
+            engine.onDefaultDeviceChanged = { [holder] in
+                // Inside the notification dispatch: release the engine's last owner. The event thunk does not
+                // retain, so deinit (and the stream's destroy) runs right here and must not deadlock.
+                holder.engine = nil
+                holder.dropped.increment()
+            }
+            holder.engine = engine
+            try engine.start()
+        }
+        XCTAssertNotNil(weakEngine)
+        lyra_output_simulate_default_changed()
+        XCTAssertEqual(holder.dropped.count, 1)
+        XCTAssertNil(weakEngine)
+        let deadline = Date().addingTimeInterval(3)
+        // The stream's teardown is handed to a worker (the OS callback is not unregistered from inside a callback).
+        while lyra_output_default_followers() > 0 || lyra_output_default_notifications_registered() > 0, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(lyra_output_default_followers(), 0)
+        XCTAssertEqual(lyra_output_default_notifications_registered(), 0)
+    }
+
     func testAnEngineOnAnExplicitDeviceIgnoresDefaultChanges() throws {
         try requireEndpoint()
         guard let device = AudioDeviceManager.outputDevices().first else { throw XCTSkip("no devices") }

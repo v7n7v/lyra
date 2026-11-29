@@ -32,9 +32,12 @@ typedef void (*lyra_render_fn)(void *context, float *interleaved_stereo, uint32_
 
 // Called when the stream stops on its own (DEVICE_LOST / FAILED, on the stream thread) or when the
 // system default changes (DEFAULT_CHANGED, on a COM notification thread, never an audio thread).
-// The callback may call lyra_output_stop and (for DEVICE_LOST / FAILED) lyra_output_destroy -- destroy
-// on the stream thread is deferred until the callback returned -- but must never call
-// lyra_output_start. It must not destroy the stream synchronously from a DEFAULT_CHANGED callback.
+// The callback may call lyra_output_stop and lyra_output_destroy -- destroy on the stream thread is
+// deferred until the callback returned, and destroy from a DEFAULT_CHANGED callback stops the stream and
+// leaves the unregister / free to a worker thread (the OS callback is never unregistered from inside a
+// callback) -- but must never call lyra_output_start. lyra_output_destroy from any other thread waits for
+// callbacks in flight on that stream, so the context passed to the callback stays valid while it runs.
+// DEFAULT_CHANGED is not raised on a stream already open on the new default endpoint.
 enum {
     LYRA_OUTPUT_EVENT_DEVICE_LOST = 1, // AUDCLNT_E_DEVICE_INVALIDATED or the endpoint went away
     LYRA_OUTPUT_EVENT_FAILED = 2,      // any other unrecoverable stream error
@@ -78,6 +81,8 @@ uint32_t lyra_output_endpoint_channels(lyra_output *output);
 // currently registered for it, and whether the OS notification client is registered right now
 // (it is registered while at least one NULL-device stream exists, and unregistered with the last).
 void lyra_output_simulate_default_changed(void);
+// Same, as if `device_id_utf8` became the default: streams already open on that endpoint are not told.
+void lyra_output_simulate_default_changed_to(const char *device_id_utf8);
 int32_t lyra_output_default_followers(void);
 int32_t lyra_output_default_notifications_registered(void);
 

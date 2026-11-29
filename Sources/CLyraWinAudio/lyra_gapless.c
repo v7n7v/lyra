@@ -6,12 +6,15 @@
 //   MP3  the LAME / Xing "Info" tag in the first frame: encoder delay + padding + frame count. The
 //        decoder's own delay (528 + 1 samples, a property of the MPEG decoders, not of the file) comes
 //        on top of the front trim, and the original length is frames * samples-per-frame - delay -
-//        padding. This is the LAME / FFmpeg convention.
-//   MP4  the iTunSMPB iTunes tag (priming, padding, original length) and, without it, the first
+//        padding. This is the LAME / FFmpeg convention. A Xing / Info frame without LAME fields still
+//        costs one silent frame, which is skipped; an iTunSMPB in an ID3v2 COMM frame (iTunes-encoded
+//        MP3s) supplies priming / padding / length when there is no LAME tag (the LAME tag wins).
+//   MP4 the iTunSMPB iTunes tag (priming, padding, original length) and, without it, the first
 //        non-empty entry of the audio track's edit list ('elst': media_time = priming, segment
 //        duration = length).
 //
-// Set LYRA_GAPLESS=0 to disable the trimming (diagnostics).
+// The decoder (lyra_decoder.c) only trusts a declaration that agrees with the duration Media Foundation
+// reports for the file. Set LYRA_GAPLESS=0 to disable the trimming (diagnostics).
 #include "lyra_internal.h"
 #include <string.h>
 #include <stdlib.h>
@@ -29,14 +32,93 @@ static uint64_t rb64(const uint8_t *p) { return ((uint64_t)rb32(p) << 32) | rb32
 
 // MARK: - MP3
 
+static int parse_smpb(const uint8_t *text, size_t n, int64_t *priming, int64_t *padding, int64_t *length);
+
+static uint64_t syncsafe32(const uint8_t *p) {
+    return ((uint64_t)(p[0] & 0x7F) << 21) | ((uint64_t)(p[1] & 0x7F) << 14) | ((uint64_t)(p[2] & 0x7F) << 7) | (p[3] & 0x7F);
+}
+
+// Decodes ID3 text of `encoding` (0 Latin-1, 1 UTF-16 with BOM, 2 UTF-16BE, 3 UTF-8) to ASCII, dropping
+// anything outside 7 bits (the iTunSMPB payload is hex digits and spaces). Stops after a terminator;
+// `*consumed` is the number of input bytes used.
+static size_t id3_ascii(const uint8_t *p, size_t n, int encoding, char *out, size_t cap, size_t *consumed) {
+    size_t o = 0, i = 0;
+    if (encoding == 1 || encoding == 2) {
+        int little = 0;
+        if (encoding == 1 && n >= 2) {
+            if (p[0] == 0xFF && p[1] == 0xFE) { little = 1; i = 2; }
+            else if (p[0] == 0xFE && p[1] == 0xFF) i = 2;
+        }
+        for (; i + 1 < n; i += 2) {
+            unsigned c = little ? (unsigned)(p[i] | (p[i + 1] << 8)) : (unsigned)((p[i] << 8) | p[i + 1]);
+            if (c == 0) { i += 2; break; }
+            if (c < 128 && o + 1 < cap) out[o++] = (char)c;
+        }
+    } else {
+        for (; i < n; i++) {
+            if (p[i] == 0) { i++; break; }
+            if (p[i] < 128 && o + 1 < cap) out[o++] = (char)p[i];
+        }
+    }
+    out[o] = 0;
+    if (consumed) *consumed = i > n ? n : i;
+    return o;
+}
+
+// iTunes-encoded MP3s carry iTunSMPB in an ID3v2 COMM frame (description "iTunSMPB", text like the MP4 tag).
+static int id3_smpb(HANDLE f, uint64_t file_size, const uint8_t *head, int64_t *priming, int64_t *padding, int64_t *length) {
+    int version = head[3];
+    if (version < 2 || version > 4) return 0;
+    uint64_t pos = 10, end = 10 + syncsafe32(head + 6);
+    if (end > file_size) end = file_size;
+    if (version >= 3 && (head[5] & 0x40)) { // extended header: skip it
+        uint8_t eh[4];
+        if (!read_exact(f, pos, eh, 4)) return 0;
+        pos += version == 4 ? syncsafe32(eh) : (uint64_t)rb32(eh) + 4;
+    }
+    size_t header_size = version == 2 ? 6 : 10;
+    for (int guard = 0; pos + header_size <= end && guard < 1024; guard++) {
+        uint8_t fh[10];
+        if (!read_exact(f, pos, fh, (DWORD)header_size) || fh[0] == 0) return 0; // padding after the last frame
+        uint64_t size = version == 2 ? (((uint64_t)fh[3] << 16) | ((uint64_t)fh[4] << 8) | fh[5])
+                       : version == 4 ? syncsafe32(fh + 4) : rb32(fh + 4);
+        if (pos + header_size + size > end) return 0;
+        int comm = version == 2 ? memcmp(fh, "COM", 3) == 0 : memcmp(fh, "COMM", 4) == 0;
+        if (comm && size >= 6 && size <= 4096) {
+            uint8_t body[4096];
+            if (read_exact(f, pos + header_size, body, (DWORD)size)) {
+                char description[32], text[256];
+                size_t used = 0;
+                // body: encoding, language (3 bytes), short description, text
+                id3_ascii(body + 4, (size_t)size - 4, body[0], description, sizeof(description), &used);
+                if (strcmp(description, "iTunSMPB") == 0) {
+                    size_t n = id3_ascii(body + 4 + used, (size_t)size - 4 - used, body[0], text, sizeof(text), NULL);
+                    if (parse_smpb((const uint8_t *)text, n, priming, padding, length) && *priming >= 0 && *length > 0) return 1;
+                }
+            }
+        }
+        pos += header_size + size;
+    }
+    return 0;
+}
+
+// Decoding a file with Media Foundation (measured, see the tests):
+//  - the MP3 decoder drops the first 528 samples of the stream (its own decoder delay), so a plain file
+//    yields frames * spf - 528 samples;
+//  - a Xing / Info frame is decoded as one frame of silence: a tagged file yields (frames + 1) * spf - 528,
+//    and the audio proper starts spf samples later than in the plain file;
+//  - by the LAME convention the first original sample is `delay + 529` samples into the decoded audio,
+//    which in the plain file's output is delay + 1.
 static int parse_mp3(HANDLE f, uint64_t file_size, ly_gapless *g) {
     uint64_t offset = 0;
     uint8_t head[10];
     if (file_size < 10 || !read_exact(f, 0, head, 10)) return 0;
+    int64_t id_priming = 0, id_padding = 0, id_length = 0;
+    int have_id3_smpb = 0;
     if (memcmp(head, "ID3", 3) == 0) {
-        uint64_t tag = ((uint64_t)(head[6] & 0x7F) << 21) | ((uint64_t)(head[7] & 0x7F) << 14) |
-                       ((uint64_t)(head[8] & 0x7F) << 7) | (head[9] & 0x7F);
+        uint64_t tag = syncsafe32(head + 6);
         offset = 10 + tag + ((head[5] & 0x10) ? 10 : 0);
+        have_id3_smpb = id3_smpb(f, file_size, head, &id_priming, &id_padding, &id_length);
     }
     if (offset >= file_size) return 0;
     uint8_t buf[2048];
@@ -60,44 +142,58 @@ static int parse_mp3(HANDLE f, uint64_t file_size, ly_gapless *g) {
     int crc = (buf[i + 1] & 1) == 0;
     uint32_t side = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
     uint32_t tag_at = i + 4 + (crc ? 2 : 0) + side;
-    if (tag_at + 12 > want) return 0;
-    if (memcmp(buf + tag_at, "Xing", 4) != 0 && memcmp(buf + tag_at, "Info", 4) != 0) return 0;
+    int has_info = tag_at + 12 <= want && (memcmp(buf + tag_at, "Xing", 4) == 0 || memcmp(buf + tag_at, "Info", 4) == 0);
+    if (!has_info && !have_id3_smpb) return 0;
 
     static const uint32_t rates[3] = { 44100, 48000, 32000 };
     uint32_t rate = rates[(buf[i + 2] >> 2) & 3];
     if (version == 2) rate /= 2;      // MPEG-2
     else if (version == 0) rate /= 4; // MPEG-2.5
     int64_t spf = mpeg1 ? 1152 : 576;
+    int64_t info_frame = has_info ? spf : 0; // the Info frame's own silent frame in front of the audio
 
-    uint32_t q = tag_at + 4;
-    uint32_t flags = rb32(buf + q);
-    q += 4;
-    int64_t frames = -1;
-    if (flags & 1) { if (q + 4 > want) return 0; frames = rb32(buf + q); q += 4; }
-    if (flags & 2) q += 4;
-    if (flags & 4) q += 100;
-    if (flags & 8) q += 4;
-    if (q + 24 > want) return 0;
-    // LAME extension: 9-byte encoder string, then 12 bytes of tag fields, then delay / padding (12 bits each).
-    if (!((buf[q] >= 'A' && buf[q] <= 'Z') || (buf[q] >= 'a' && buf[q] <= 'z'))) return 0;
-    int64_t delay = ((int64_t)buf[q + 21] << 4) | (buf[q + 22] >> 4);
-    int64_t padding = (((int64_t)buf[q + 22] & 15) << 8) | buf[q + 23];
-    if (delay == 0 && padding == 0) return 0; // the encoder did not record them
-    if (delay > 4000 || padding > 4000) return 0;
+    int64_t frames = -1, delay = 0, padding = 0;
+    int have_lame = 0;
+    if (has_info) {
+        uint32_t q = tag_at + 4;
+        uint32_t flags = rb32(buf + q);
+        q += 4;
+        int ok = 1;
+        if (flags & 1) { if (q + 4 > want) ok = 0; else { frames = rb32(buf + q); q += 4; } }
+        if (flags & 2) q += 4;
+        if (flags & 4) q += 100;
+        if (flags & 8) q += 4;
+        // LAME extension: 9-byte encoder string, then 12 bytes of tag fields, then delay / padding (12 bits each).
+        if (ok && q + 24 <= want && ((buf[q] >= 'A' && buf[q] <= 'Z') || (buf[q] >= 'a' && buf[q] <= 'z'))) {
+            delay = ((int64_t)buf[q + 21] << 4) | (buf[q + 22] >> 4);
+            padding = (((int64_t)buf[q + 22] & 15) << 8) | buf[q + 23];
+            // (0, 0): the encoder did not record them
+            have_lame = !(delay == 0 && padding == 0) && delay <= 4000 && padding <= 4000;
+        }
+    }
 
     g->rate = rate;
-    // Where the first original sample sits in Media Foundation's output (measured, not assumed):
-    //  - MF decodes the Info frame itself as one frame of silence (spf samples), so a tagged file yields
-    //    (frames + 1) * spf - 528 samples;
-    //  - MF's decoder drops the first 528 samples of the stream (its own decoder delay);
-    //  - by the LAME convention the first original sample is `delay + 529` samples after the start of the
-    //    audio (the encoder delay plus the 529 of a conformant decoder).
-    // In MF's output that is spf (the Info frame) + delay + 529 - 528.
-    g->skip_frames = spf + delay + 529 - 528;
     g->length_frames = -1;
-    if (frames > 0) {
-        int64_t length = frames * spf - delay - padding;
-        if (length > 0) g->length_frames = length;
+    g->total_frames = -1;
+    g->total_is_lower_bound = 0;
+    if (have_lame) {
+        // In MF's output the first original sample is spf (the Info frame) + delay + 529 - 528 in.
+        g->skip_frames = spf + delay + 529 - 528;
+        if (frames > 0) {
+            int64_t length = frames * spf - delay - padding;
+            if (length > 0) g->length_frames = length;
+            g->total_frames = frames * spf;
+        }
+    } else if (have_id3_smpb) {
+        // iTunes counts priming from the start of the decoded stream; MF drops 528 of it already.
+        int64_t skip = id_priming - 528;
+        g->skip_frames = info_frame + (skip > 0 ? skip : 0);
+        g->length_frames = id_length;
+        g->total_frames = id_priming + id_padding + id_length;
+    } else {
+        // An Info frame without a LAME extension: nothing is declared except the silent frame to skip.
+        g->skip_frames = info_frame;
+        if (frames > 0) g->total_frames = frames * spf;
     }
     return 1;
 }
@@ -228,6 +324,7 @@ static int parse_moov(span moov, ly_gapless *g) {
                     g->rate = media_scale;
                     g->skip_frames = priming;
                     g->length_frames = length;
+                    g->total_frames = priming + padding + length;
                     return 1;
                 }
             }
@@ -237,6 +334,7 @@ static int parse_moov(span moov, ly_gapless *g) {
         g->rate = media_scale;
         g->skip_frames = edit_media_time;
         g->length_frames = edit_duration > 0 ? (int64_t)((double)edit_duration * (double)media_scale / (double)movie_scale + 0.5) : -1;
+        if (g->length_frames >= 0) { g->total_frames = edit_media_time + g->length_frames; g->total_is_lower_bound = 1; }
         return 1;
     }
     return 0;
@@ -281,6 +379,7 @@ static int parse_mp4(HANDLE f, uint64_t file_size, ly_gapless *g) {
 int ly_read_gapless(const wchar_t *path, ly_gapless *out) {
     memset(out, 0, sizeof(*out));
     out->length_frames = -1;
+    out->total_frames = -1;
     char env[8];
     if (GetEnvironmentVariableA("LYRA_GAPLESS", env, sizeof(env)) > 0 && env[0] == '0') return 0;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,

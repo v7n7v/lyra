@@ -138,9 +138,36 @@ static HRESULT create_reader(const wchar_t *path, IMFSourceReader **reader) {
 
 // Reads the container's declared priming / padding (see lyra_gapless.c) and turns it into frames at the
 // decoder's output rate: a skip at the front and an exact total length.
+//
+// A declaration is only trusted when the stream it describes (priming + length + padding) agrees with the
+// duration Media Foundation reports for the file, to a few percent: a stale or hand-edited tag would
+// otherwise cut real audio. The counts are in samples at the *decoder's* rate, which can differ from the
+// container's timescale (HE-AAC: the mdhd timescale is the core rate while the decoder outputs double), so
+// the rate that makes the declaration fit the duration is the one used to scale it. A declaration that fits
+// no plausible rate is ignored (the file decodes untrimmed).
+static int gapless_fits(const ly_gapless *g, int64_t duration, uint32_t rate) {
+    if (rate == 0) return 0;
+    if (g->total_frames < 0) return 1; // nothing to cross-check (an MP3 with only the silent Info frame)
+    if (g->skip_frames > g->total_frames) return 0;
+    double expected = (double)duration * (double)rate / 1e7;
+    double tolerance = expected * 0.03;
+    if (tolerance < 2304.0) tolerance = 2304.0; // two MP3 / AAC frames: container durations are frame-granular
+    double total = (double)g->total_frames;
+    if (g->total_is_lower_bound) return total <= expected + tolerance && total >= expected - tolerance - 4096.0;
+    return total >= expected - tolerance && total <= expected + tolerance;
+}
+
 static void apply_gapless(lyra_decoder *d, const wchar_t *path) {
     ly_gapless g;
     if (!ly_read_gapless(path, &g) || g.rate == 0 || d->target_rate == 0) return;
+    if (d->duration > 0) {
+        const uint32_t candidates[4] = { g.rate, d->source_rate, g.rate * 2, g.rate / 2 };
+        uint32_t chosen = 0;
+        for (int i = 0; i < 4 && !chosen; i++)
+            if (gapless_fits(&g, d->duration, candidates[i])) chosen = candidates[i];
+        if (!chosen) return; // contradicts the file: decode it untrimmed
+        g.rate = chosen;
+    }
     double scale = (double)d->target_rate / (double)g.rate;
     d->skip_remaining = (int64_t)((double)g.skip_frames * scale + 0.5);
     if (g.length_frames >= 0) {
@@ -271,6 +298,36 @@ static HRESULT verify_output_type(lyra_decoder *d, int *matched) {
     return set_float_stereo_type(d->reader, d->target_rate);
 }
 
+// The longest hole a STREAMTICK gap may be filled with (seconds of silence); anything longer is a bogus
+// timestamp or a broken file and ends the read with an error instead.
+#define LY_MAX_GAP_SECONDS 5
+
+// Hands `frames` interleaved stereo frames (`data`, 8 bytes each) of reader output to the caller: the
+// gapless skip and length limit apply here, so decoded audio and gap filler are trimmed identically. What
+// does not fit `out` (room for `max_frames - *written`) is parked in `pending`.
+static HRESULT emit_frames(lyra_decoder *d, const BYTE *data, int64_t frames, float *out, int64_t max_frames, int64_t *written) {
+    d->pulled += frames;
+    int64_t drop = frames < d->skip_remaining ? frames : d->skip_remaining;
+    d->skip_remaining -= drop;
+    data += drop * 8;
+    frames -= drop;
+    if (d->limit_remaining >= 0) {
+        if (frames >= d->limit_remaining) { frames = d->limit_remaining; d->eos = 1; }
+        d->limit_remaining -= frames;
+    }
+    int64_t direct = frames < max_frames - *written ? frames : max_frames - *written;
+    memcpy(out + *written * 2, data, (size_t)direct * 8);
+    *written += direct;
+    if (frames > direct) {
+        int64_t rest = frames - direct;
+        if (!pending_reserve(d, rest)) return E_OUTOFMEMORY;
+        memcpy(d->pending, data + direct * 8, (size_t)rest * 8);
+        d->pending_count = rest;
+        d->pending_pos = 0;
+    }
+    return S_OK;
+}
+
 int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
     if (!d || !out || max_frames < 0) return (int64_t)E_INVALIDARG;
     int com = ly_com_enter();
@@ -307,14 +364,16 @@ int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
         }
         if ((flags & MF_SOURCE_READERF_STREAMTICK) && !sample) {
             // A gap in the stream: `timestamp` is where data resumes. Keep the timeline aligned by emitting
-            // silence for the hole (a sane cap guards against bogus timestamps).
+            // silence for the hole, through the same trim accounting as decoded audio.
             int64_t expected = (int64_t)((double)d->pulled * 1e7 / (double)d->target_rate);
             int64_t hole = (int64_t)((double)(timestamp - expected) * (double)d->target_rate / 1e7);
-            if (hole > 0 && hole <= (int64_t)d->target_rate * 60 && pending_reserve(d, hole)) {
-                memset(d->pending, 0, (size_t)hole * 2 * sizeof(float));
-                d->pending_count = hole;
-                d->pending_pos = 0;
-                d->pulled += hole;
+            if (hole > (int64_t)d->target_rate * LY_MAX_GAP_SECONDS) { error = MF_E_INVALID_TIMESTAMP; break; }
+            if (hole > 0) {
+                BYTE *silence = (BYTE *)calloc((size_t)hole, 8);
+                if (!silence) { error = E_OUTOFMEMORY; break; }
+                HRESULT filled = emit_frames(d, silence, hole, out, max_frames, &written);
+                free(silence);
+                if (FAILED(filled)) { error = filled; break; }
             }
             continue;
         }
@@ -326,30 +385,8 @@ int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
             DWORD length = 0;
             hr = IMFMediaBuffer_Lock(buffer, &data, NULL, &length);
             if (SUCCEEDED(hr)) {
-                int64_t frames = (int64_t)(length / 8);
-                d->pulled += frames;
-                // Drop the priming at the front and stop at the declared length (gapless trimming).
-                int64_t drop = frames < d->skip_remaining ? frames : d->skip_remaining;
-                d->skip_remaining -= drop;
-                data += drop * 8;
-                frames -= drop;
-                if (d->limit_remaining >= 0) {
-                    if (frames >= d->limit_remaining) { frames = d->limit_remaining; d->eos = 1; }
-                    d->limit_remaining -= frames;
-                }
-                int64_t direct = frames < max_frames - written ? frames : max_frames - written;
-                memcpy(out + written * 2, data, (size_t)direct * 8);
-                written += direct;
-                if (frames > direct) {
-                    int64_t rest = frames - direct;
-                    if (pending_reserve(d, rest)) {
-                        memcpy(d->pending, data + direct * 8, (size_t)rest * 8);
-                        d->pending_count = rest;
-                        d->pending_pos = 0;
-                    } else {
-                        error = E_OUTOFMEMORY;
-                    }
-                }
+                // Drops the priming at the front and stops at the declared length (gapless trimming).
+                error = emit_frames(d, data, (int64_t)(length / 8), out, max_frames, &written);
                 IMFMediaBuffer_Unlock(buffer);
             } else {
                 error = hr;
@@ -423,11 +460,17 @@ int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capa
     wchar_t *normalized = (wchar_t *)malloc((path_len + 1) * sizeof(wchar_t));
     if (!normalized) { ly_com_leave(com); return (int32_t)E_OUTOFMEMORY; }
     for (size_t i = 0; i <= path_len; i++) normalized[i] = path[i] == L'/' ? L'\\' : path[i];
-    HRESULT hr = SHGetPropertyStoreFromParsingName(normalized, NULL, GPS_DEFAULT, &LY_IID_IPropertyStore, (void **)&store);
-    if (FAILED(hr) && wcsncmp(normalized, L"\\\\?\\", 4) == 0 && SUCCEEDED(ly_mf_acquire())) {
+    // LYRA_TAGS_FORCE_MEDIA_SOURCE=1 skips the shell and goes straight to the media-source fallback below
+    // (to exercise it on ordinary paths).
+    char force[8];
+    int force_source = GetEnvironmentVariableA("LYRA_TAGS_FORCE_MEDIA_SOURCE", force, sizeof(force)) > 0 && force[0] == '1';
+    HRESULT hr = force_source ? E_NOTIMPL
+        : SHGetPropertyStoreFromParsingName(normalized, NULL, GPS_DEFAULT, &LY_IID_IPropertyStore, (void **)&store);
+    IMFSourceReader *reader = NULL; // keeps the media source (and so the fallback's property store) alive
+    if (FAILED(hr) && (force_source || wcsncmp(normalized, L"\\\\?\\", 4) == 0) && SUCCEEDED(ly_mf_acquire())) {
         // The shell cannot parse extended-length (beyond MAX_PATH) names; the media source's own property
-        // handler can read the same tags from a file opened by handle.
-        IMFSourceReader *reader = NULL;
+        // handler can read the same tags from a file opened by handle. The store reads through the source,
+        // which the reader shuts down when it is released, so the reader must outlive the reads below.
         if (SUCCEEDED(create_reader(normalized, &reader))) {
             IPropertyStore *via_source = NULL;
             if (SUCCEEDED(IMFSourceReader_GetServiceForStream(reader, MF_SOURCE_READER_MEDIASOURCE, &LY_MF_PROPERTY_HANDLER_SERVICE,
@@ -435,7 +478,6 @@ int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capa
                 store = via_source;
                 hr = S_OK;
             }
-            IMFSourceReader_Release(reader); // the property store stays valid on its own reference
         }
     }
     free(normalized);
@@ -449,6 +491,7 @@ int32_t lyra_read_tags(const wchar_t *path, char *title_utf8, int32_t title_capa
         PropVariantClear(&pv);
         IPropertyStore_Release(store);
     }
+    if (reader) IMFSourceReader_Release(reader);
     ly_com_leave(com);
     return FAILED(hr) ? (int32_t)hr : 0;
 }

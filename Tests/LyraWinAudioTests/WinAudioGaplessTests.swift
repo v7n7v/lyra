@@ -90,6 +90,25 @@ private func id3Header(payload: Int) -> [UInt8] {
         + [UInt8](repeating: 0, count: payload)
 }
 
+/// Any MP3 shipped with software installed on this machine (the VS Code accessibility sounds, a Windows media
+/// file), found without assuming a user name: for tests that need real MP3 audio when no encoder is available.
+private func systemSampleMP3() -> URL? {
+    let env = ProcessInfo.processInfo.environment
+    var roots: [URL] = []
+    for (variable, tail) in [("LOCALAPPDATA", "Programs/Microsoft VS Code"), ("ProgramFiles", "Microsoft VS Code"), ("SystemRoot", "Media")] {
+        if let base = env[variable] { roots.append(URL(fileURLWithPath: base).appendingPathComponent(tail)) }
+    }
+    for root in roots {
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
+        var inspected = 0
+        for case let url as URL in walker {
+            inspected += 1
+            if inspected > 20000 { break }
+            if url.pathExtension.lowercased() == "mp3", (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap({ $0 }) ?? 0 > 2000 { return url }
+        }
+    }
+    return nil
+}
 final class WinGaplessMP3Tests: XCTestCase {
 
     func testMediaFoundationDropsTheMP3DecoderDelayItself() throws {
@@ -100,7 +119,8 @@ final class WinGaplessMP3Tests: XCTestCase {
         let url = dir.appendingPathComponent("plain.mp3")
         try Data(id3Header(payload: 64) + (0..<frames).flatMap { _ in silentFrame() }).write(to: url)
         let decoded = try decodeAll(url.path)
-        XCTAssertEqual(decoded.frames, frames * 1152 - 528)
+        XCTAssertEqual(decoded.frames, frames * 1152 - 528,
+                       "Media Foundation's MP3 decoder no longer drops exactly 528 samples itself: a Media Foundation behaviour change broke the gapless assumptions in lyra_gapless.c")
         XCTAssertEqual(decoded.exactFrames, -1, "no tag: no declared length")
         // Without a LAME / Xing tag nothing more is trimmed.
         XCTAssertEqual(try decodeAll(url.path, gapless: false).frames, decoded.frames)
@@ -118,7 +138,8 @@ final class WinGaplessMP3Tests: XCTestCase {
         let raw = try decodeAll(url.path, gapless: false)
         let trimmed = try decodeAll(url.path)
         print("MP3 gapless: raw=\(raw.frames) trimmed=\(trimmed.frames) declared=\(declared)")
-        XCTAssertEqual(raw.frames, (frames + 1) * 1152 - 528, "MF decodes the Info frame as one silent frame")
+        XCTAssertEqual(raw.frames, (frames + 1) * 1152 - 528,
+                       "Media Foundation no longer decodes the Info frame as one frame of silence (or no longer drops 528 samples): a Media Foundation behaviour change broke the gapless assumptions in lyra_gapless.c")
         XCTAssertEqual(trimmed.frames, declared)
         XCTAssertEqual(trimmed.exactFrames, Int64(declared))
         XCTAssertEqual(Double(trimmed.duration100ns), Double(declared) / 48000 * 1e7, accuracy: 1)
@@ -127,47 +148,83 @@ final class WinGaplessMP3Tests: XCTestCase {
         XCTAssertEqual(Double(at44.frames), Double(declared) * 44100 / 48000, accuracy: 600)
     }
 
-    func testLameTrimKeepsTheAudioAlignedWithTheUntrimmedDecode() throws {
-        // Real MP3 audio (any VS Code accessibility sound) with a synthetic Info frame in front: the trimmed
-        // decode must be exactly the audio-only decode shifted by delay + 1 (529 minus the 528 samples
-        // Media Foundation drops itself; the Info frame's own silent frame is skipped on top).
-        let media = "C:/Users/super/AppData/Local/Programs/Microsoft VS Code/e4c7e7b1d6/resources/app/out/vs/platform/accessibilitySignal/browser/media/break.mp3"
-        guard FileManager.default.fileExists(atPath: media) else { throw XCTSkip("the VS Code sample MP3 is not installed") }
-        var file = [UInt8](try Data(contentsOf: URL(fileURLWithPath: media)))
+    /// A real MF-encoded MP3 (stereo, with real audio content) as raw MPEG frames: ID3 tag and any Xing / Info
+    /// frame stripped, cut after the last whole frame. Nil-skips when this machine has no MP3 encoder.
+    private func encodedMP3Frames(in dir: URL) throws -> (frames: Int, bytes: [UInt8], header: [UInt8], frameBytes: Int, sideInfo: Int) {
+        let rate = 48000, count = 72000
+        var pcm = [UInt8]()
+        var noise: UInt32 = 12345
+        for i in 0..<count {
+            noise = noise &* 1664525 &+ 1013904223
+            let jitter = Double(Int32(bitPattern: noise) >> 20) / 2048 // about +-1
+            let envelope = 0.3 + 0.5 * sin(2 * Double.pi * 3 * Double(i) / Double(rate))
+            let l = 9000 * envelope * sin(2 * Double.pi * 440 * Double(i) / Double(rate)) + 1500 * jitter
+            let r = 7000 * envelope * sin(2 * Double.pi * 660 * Double(i) / Double(rate)) + 1500 * jitter
+            pcm += le16(Int(l)) + le16(Int(r))
+        }
+        let wav = Array("RIFF".utf8) + le32(36 + pcm.count) + Array("WAVEfmt ".utf8) + le32(16) + le16(1) + le16(2) + le32(rate)
+            + le32(rate * 4) + le16(4) + le16(16) + Array("data".utf8) + le32(pcm.count) + pcm
+        let wavURL = dir.appendingPathComponent("tone.wav"), mp3URL = dir.appendingPathComponent("tone.mp3")
+        try Data(wav).write(to: wavURL)
+        let hr = wide(wavURL.path).withUnsafeBufferPointer { a in
+            wide(mp3URL.path).withUnsafeBufferPointer { b in lyra_test_encode(a.baseAddress, b.baseAddress, Int32(LYRA_TEST_CODEC_MP3)) }
+        }
+        var file: [UInt8]
+        if hr == 0 {
+            file = [UInt8](try Data(contentsOf: mp3URL))
+        } else if let sample = systemSampleMP3() {
+            // No MF MP3 encoder on this machine: any real MP3 on it will do (it is only decoded, never shipped).
+            file = [UInt8](try Data(contentsOf: sample))
+        } else {
+            throw XCTSkip("no MP3 encoder (0x\(String(UInt32(bitPattern: hr), radix: 16))) and no sample MP3 on this machine")
+        }
         if file.count > 10, Array(file[0..<3]) == Array("ID3".utf8) {
             let size = (Int(file[6] & 0x7F) << 21) | (Int(file[7] & 0x7F) << 14) | (Int(file[8] & 0x7F) << 7) | Int(file[9] & 0x7F)
             file.removeFirst(10 + size)
         }
         guard file.count > 4, file[0] == 0xFF, (file[1] & 0xE0) == 0xE0 else { throw XCTSkip("unexpected MP3 layout") }
         let header = Array(file[0..<4])
-        guard header[1] & 0xFE == 0xFA else { throw XCTSkip("not MPEG-1 Layer III") }
+        guard header[1] == 0xFB else { throw XCTSkip("not MPEG-1 Layer III without CRC") }
         let sideInfo = header[3] & 0xC0 == 0xC0 ? 17 : 32
         let bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
         let rates = [44100, 48000, 32000]
-        let bitrate = bitrates[Int(header[2] >> 4)] * 1000, rate = rates[Int((header[2] >> 2) & 3)]
-        let frameBytes = 144 * bitrate / rate + Int((header[2] >> 1) & 1)
-        // Count the frames by walking the file.
+        let sampleRate = rates[Int((header[2] >> 2) & 3)]
+        func frameSize(at offset: Int) -> Int {
+            144 * bitrates[Int(file[offset + 2] >> 4)] * 1000 / sampleRate + Int((file[offset + 2] >> 1) & 1)
+        }
+        // Drop an encoder-written Xing / Info frame so the only Info frame is the one the test adds.
+        let first = frameSize(at: 0)
+        if first > 4 + sideInfo + 4, file.count >= first, ["Xing", "Info"].contains(String(decoding: file[(4 + sideInfo)..<(8 + sideInfo)], as: UTF8.self)) {
+            file.removeFirst(first)
+        }
         var frames = 0, offset = 0
-        while offset + 4 <= file.count, file[offset] == 0xFF, (file[offset + 1] & 0xE0) == 0xE0 {
-            let br = bitrates[Int(file[offset + 2] >> 4)] * 1000
-            let size = 144 * br / rate + Int((file[offset + 2] >> 1) & 1)
-            guard size > 4 else { break }
+        while offset + 4 <= file.count, file[offset] == 0xFF, (file[offset + 1] & 0xE0) == 0xE0, file[offset + 1] == 0xFB {
+            let size = frameSize(at: offset)
+            guard size > 4, offset + size <= file.count else { break }
             offset += size
             frames += 1
         }
-        guard frames > 20, offset <= file.count else { throw XCTSkip("could not walk the frames") }
-        file = Array(file[0..<offset])
+        guard frames > 20 else { throw XCTSkip("could not walk the frames") }
+        return (frames, Array(file[0..<offset]), header, frameSize(at: 0), sideInfo)
+    }
 
+    func testLameTrimKeepsTheAudioAlignedWithTheUntrimmedDecode() throws {
+        // Real MP3 audio (made with this machine's MF encoder) with a synthetic Info frame in front: the trimmed
+        // decode must be exactly the audio-only decode shifted by delay + 1 (529 minus the 528 samples
+        // Media Foundation drops itself; the Info frame's own silent frame is skipped on top).
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
+        let mp3 = try encodedMP3Frames(in: dir)
+        let frames = mp3.frames
         let plain = dir.appendingPathComponent("plain.mp3")
         let tagged = dir.appendingPathComponent("tagged.mp3")
-        try Data(file).write(to: plain)
+        try Data(mp3.bytes).write(to: plain)
         let delay = 700, padding = 900
-        try Data(infoFrame(frames: frames, delay: delay, padding: padding, header: header, frameBytes: frameBytes, sideInfo: sideInfo) + file).write(to: tagged)
+        try Data(infoFrame(frames: frames, delay: delay, padding: padding, header: mp3.header, frameBytes: mp3.frameBytes, sideInfo: mp3.sideInfo) + mp3.bytes).write(to: tagged)
 
         let reference = try decodeAll(plain.path)
-        XCTAssertEqual(reference.frames, frames * 1152 - 528)
+        XCTAssertEqual(reference.frames, frames * 1152 - 528,
+                       "a Media Foundation behaviour change broke the gapless assumptions: the MP3 decoder's own 528-sample drop")
         let trimmed = try decodeAll(tagged.path)
         XCTAssertEqual(trimmed.frames, frames * 1152 - delay - padding)
         // Sample-for-sample the reference shifted by delay + 1 (stereo-interleaved indices).
@@ -177,6 +234,131 @@ final class WinGaplessMP3Tests: XCTestCase {
             worst = max(worst, abs(trimmed.samples[i] - reference.samples[2 * shift + i]))
         }
         XCTAssertLessThan(worst, 1e-4)
+    }
+
+    func testInfoFrameWithoutLameFieldsCostsNoSilentFrameOnSilentFrames() throws {
+        // The counting half of the same rule, with synthetic frames (needs neither an encoder nor a sample file).
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frames = 40
+        var info = silentFrame()
+        info.replaceSubrange(21..<25, with: Array("Info".utf8))
+        info.replaceSubrange(25..<29, with: be32(1))
+        info.replaceSubrange(29..<33, with: be32(frames))
+        let url = dir.appendingPathComponent("info-only.mp3")
+        try Data(info + (0..<frames).flatMap { _ in silentFrame() }).write(to: url)
+        XCTAssertEqual(try decodeAll(url.path, gapless: false).frames, (frames + 1) * 1152 - 528,
+                       "a Media Foundation behaviour change broke the gapless assumptions: the Info frame is no longer decoded as one silent frame")
+        XCTAssertEqual(try decodeAll(url.path).frames, frames * 1152 - 528, "same length as the file without the Info frame")
+    }
+
+    func testInfoFrameWithoutLameFieldsIsSkippedAndTheRestIsAlignedWithThePlainDecode() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mp3 = try encodedMP3Frames(in: dir)
+        let frames = mp3.frames
+        let plain = dir.appendingPathComponent("plain.mp3"), tagged = dir.appendingPathComponent("info-only.mp3")
+        try Data(mp3.bytes).write(to: plain)
+        // An Info frame that declares only a frame count (flags = 1): no LAME extension.
+        var info = mp3.header + [UInt8](repeating: 0, count: mp3.frameBytes - 4)
+        let at = 4 + mp3.sideInfo
+        info.replaceSubrange(at..<(at + 4), with: Array("Info".utf8))
+        info.replaceSubrange((at + 4)..<(at + 8), with: be32(1))
+        info.replaceSubrange((at + 8)..<(at + 12), with: be32(frames))
+        try Data(info + mp3.bytes).write(to: tagged)
+
+        let reference = try decodeAll(plain.path)
+        let raw = try decodeAll(tagged.path, gapless: false)
+        XCTAssertEqual(raw.frames, (frames + 1) * 1152 - 528,
+                       "a Media Foundation behaviour change broke the gapless assumptions: the Info frame is no longer decoded as one silent frame")
+        let trimmed = try decodeAll(tagged.path)
+        XCTAssertEqual(trimmed.frames, reference.frames, "the silent Info frame is gone, nothing else is cut")
+        var worst: Float = 0
+        for i in 0..<(trimmed.frames * 2) { worst = max(worst, abs(trimmed.samples[i] - reference.samples[i])) }
+        XCTAssertLessThan(worst, 1e-4)
+    }
+
+    func testITunSMPBInAnID3CommFrameTrimsAnMP3() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mp3 = try encodedMP3Frames(in: dir)
+        let frames = mp3.frames
+        let plain = dir.appendingPathComponent("plain.mp3")
+        try Data(mp3.bytes).write(to: plain)
+        let reference = try decodeAll(plain.path)
+
+        // iTunes convention: priming counts from the start of the decoded stream.
+        let priming = 1105, padding = 800, length = frames * 1152 - priming - padding
+        func smpb(_ priming: Int, _ padding: Int, _ length: Int) -> String {
+            func hex(_ v: Int, _ digits: Int) -> String {
+                let text = String(v, radix: 16, uppercase: true)
+                return String(repeating: "0", count: max(0, digits - text.count)) + text
+            }
+            return " 00000000 \(hex(priming, 8)) \(hex(padding, 8)) \(hex(length, 16)) 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000"
+        }
+        func comm(_ text: String, utf16: Bool = false) -> [UInt8] {
+            var body: [UInt8]
+            if utf16 {
+                let desc: [UInt8] = [0xFF, 0xFE] + Array("iTunSMPB".utf16).flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] } + [0, 0]
+                let value: [UInt8] = [0xFF, 0xFE] + Array(text.utf16).flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] } + [0, 0]
+                body = [1] + Array("eng".utf8) + desc + value
+            } else {
+                body = [0] + Array("eng".utf8) + Array("iTunSMPB".utf8) + [0] + Array(text.utf8)
+            }
+            return Array("COMM".utf8) + be32(body.count) + [0, 0] + body
+        }
+        func id3(_ frames: [UInt8]) -> [UInt8] { Array(id3Header(payload: 0).prefix(6)) + [UInt8((frames.count >> 21) & 0x7F), UInt8((frames.count >> 14) & 0x7F), UInt8((frames.count >> 7) & 0x7F), UInt8(frames.count & 0x7F)] + frames }
+
+        for utf16 in [false, true] {
+            let url = dir.appendingPathComponent("itunes-\(utf16).mp3")
+            // A text frame first, to prove other frames are walked past.
+            let title = Array("TIT2".utf8) + be32(6) + [0, 0] + [0] + Array("Hello".utf8)
+            try Data(id3(title + comm(smpb(priming, padding, length), utf16: utf16)) + mp3.bytes).write(to: url)
+            let trimmed = try decodeAll(url.path)
+            XCTAssertEqual(trimmed.frames, length, "utf16: \(utf16)")
+            XCTAssertEqual(trimmed.exactFrames, Int64(length))
+            // The first kept sample is `priming` into the decoded stream; the reference already lost 528.
+            var worst: Float = 0
+            for i in 0..<(2 * 4000) { worst = max(worst, abs(trimmed.samples[i] - reference.samples[2 * (priming - 528) + i])) }
+            XCTAssertLessThan(worst, 1e-4, "utf16: \(utf16)")
+        }
+
+        // With both, the LAME tag wins.
+        let both = dir.appendingPathComponent("both.mp3")
+        let delay = 576, lamePadding = 1000
+        try Data(id3(comm(smpb(priming, padding, length)))
+                 + infoFrame(frames: frames, delay: delay, padding: lamePadding, header: mp3.header, frameBytes: mp3.frameBytes, sideInfo: mp3.sideInfo)
+                 + mp3.bytes).write(to: both)
+        XCTAssertEqual(try decodeAll(both.path).frames, frames * 1152 - delay - lamePadding)
+    }
+
+    func testAStaleITunSMPBThatContradictsTheAudioIsIgnored() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frames = 60
+        let plain = dir.appendingPathComponent("plain.mp3")
+        let audio = (0..<frames).flatMap { _ in silentFrame() }
+        try Data(id3Header(payload: 64) + audio).write(to: plain)
+        let reference = try decodeAll(plain.path)
+
+        // A COMM tag that declares a length far shorter than the audio (e.g. left over from an edit).
+        let text = " 00000000 00000451 00000100 0000000000000800 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000"
+        let body = [UInt8(0)] + Array("eng".utf8) + Array("iTunSMPB".utf8) + [0] + Array(text.utf8)
+        let comm = Array("COMM".utf8) + be32(body.count) + [0, 0] + body
+        let stale = dir.appendingPathComponent("stale.mp3")
+        let tag = Array("ID3".utf8) + [3, 0, 0, UInt8((comm.count >> 21) & 0x7F), UInt8((comm.count >> 14) & 0x7F), UInt8((comm.count >> 7) & 0x7F), UInt8(comm.count & 0x7F)] + comm
+        try Data(tag + audio).write(to: stale)
+        let decoded = try decodeAll(stale.path)
+        XCTAssertEqual(decoded.frames, reference.frames, "the contradicting declaration is ignored: untrimmed decode")
+        XCTAssertEqual(decoded.exactFrames, -1)
+
+        // The same text, consistent with the audio, is honoured.
+        let ok = " 00000000 00000451 00000100 \(String(format: "%016X", frames * 1152 - 0x451 - 0x100)) 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000"
+        let okBody = [UInt8(0)] + Array("eng".utf8) + Array("iTunSMPB".utf8) + [0] + Array(ok.utf8)
+        let okComm = Array("COMM".utf8) + be32(okBody.count) + [0, 0] + okBody
+        let honoured = dir.appendingPathComponent("honoured.mp3")
+        try Data(Array("ID3".utf8) + [3, 0, 0, UInt8((okComm.count >> 21) & 0x7F), UInt8((okComm.count >> 14) & 0x7F), UInt8((okComm.count >> 7) & 0x7F), UInt8(okComm.count & 0x7F)] + okComm + audio).write(to: honoured)
+        XCTAssertEqual(try decodeAll(honoured.path).frames, frames * 1152 - 0x451 - 0x100)
     }
 }
 
@@ -299,6 +481,58 @@ final class WinGaplessAACTests: XCTestCase {
         XCTAssertEqual(Array(trimmed.samples[0..<2000]), Array(raw.samples[(2 * priming)..<(2 * priming + 2000)]))
         // Setting LYRA_GAPLESS=0 gives the raw decode back (and shows Media Foundation ignores the edit list).
         XCTAssertEqual(try decodeAll(patched.path, gapless: false).frames, raw.frames)
+    }
+
+    func testAStaleITunSMPBThatContradictsTheAudioIsIgnored() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = try encodedM4A(in: dir)
+        let raw = try decodeAll(plain.path)
+        // The file holds ~96000 frames; the tag claims a 40000-frame track (e.g. left over from an edit).
+        let stale = dir.appendingPathComponent("stale.m4a")
+        try patchMP4(try Data(contentsOf: plain), path: ["moov", "udta", "meta", "ilst"],
+                     insert: iTunSMPBAtom(priming: 1024, padding: 232, length: 40000)).write(to: stale)
+        let decoded = try decodeAll(stale.path)
+        XCTAssertEqual(decoded.frames, raw.frames, "a declaration that contradicts the file's duration is ignored")
+        XCTAssertEqual(decoded.exactFrames, -1)
+        XCTAssertEqual(Array(decoded.samples[0..<2000]), Array(raw.samples[0..<2000]))
+    }
+
+    func testTimescaleThatDisagreesWithTheDecoderRateIsScaledByTheDecoderRate() throws {
+        // HE-AAC style: the container timescale is the core rate (24 kHz) while the decoder outputs 48 kHz
+        // and iTunSMPB counts output samples. The synthetic file is the 48 kHz AAC with mdhd / stts rewritten
+        // to a 24 kHz timescale (same real durations).
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = try encodedM4A(in: dir)
+        var bytes = [UInt8](try Data(contentsOf: plain))
+        func find(_ type: String) -> Int? { Data(bytes).range(of: Data(type.utf8))?.upperBound }
+        func u32(_ o: Int) -> Int { Int(bytes[o]) << 24 | Int(bytes[o + 1]) << 16 | Int(bytes[o + 2]) << 8 | Int(bytes[o + 3]) }
+        func put(_ o: Int, _ v: Int) { bytes.replaceSubrange(o..<(o + 4), with: be32(v)) }
+        guard let mdhd = find("mdhd"), bytes[mdhd] == 0, u32(mdhd + 12) == 48000 else { throw XCTSkip("unexpected mdhd") }
+        guard let stts = find("stts") else { throw XCTSkip("no stts") }
+        let entries = u32(stts + 4)
+        for k in 0..<entries {
+            let delta = stts + 8 + k * 8 + 4
+            guard u32(delta) % 2 == 0 else { throw XCTSkip("odd sample delta") }
+            put(delta, u32(delta) / 2)
+        }
+        put(mdhd + 12, 24000)
+        put(mdhd + 16, u32(mdhd + 16) / 2)
+        let halved = dir.appendingPathComponent("halved.m4a")
+        try Data(bytes).write(to: halved)
+        let raw = try decodeAll(halved.path)
+        XCTAssertEqual(raw.sourceRate, 48000, "the decoder still outputs 48 kHz")
+
+        let priming = 1024, length = 95000
+        let tagged = dir.appendingPathComponent("hesbr.m4a")
+        try patchMP4(Data(bytes), path: ["moov", "udta", "meta", "ilst"],
+                     insert: iTunSMPBAtom(priming: priming, padding: 232, length: length)).write(to: tagged)
+        let trimmed = try decodeAll(tagged.path)
+        XCTAssertEqual(trimmed.frames, length, "scaled by the decoder's 48 kHz, not the container's 24 kHz")
+        XCTAssertEqual(Array(trimmed.samples[0..<2000]), Array(raw.samples[(2 * priming)..<(2 * priming + 2000)]))
+        let at44 = try decodeAll(tagged.path, rate: 44100)
+        XCTAssertEqual(Double(at44.frames), Double(length) * 44100 / 48000, accuracy: 700)
     }
 
     func testAACWithoutMetadataIsLeftAlone() throws {
@@ -536,6 +770,20 @@ final class WinDecoderLifecycleTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(hr, 0, "tags readable through an extended-length path (hr 0x\(String(UInt32(bitPattern: hr), radix: 16)))")
         XCTAssertEqual(String(cString: title), "Long Path Title")
         XCTAssertEqual(String(cString: artist), "Long Path Artist")
+
+        // The media-source fallback itself, forced (the shell may or may not parse the long name on this
+        // machine): the tags must be non-empty, i.e. read while the source is still alive.
+        setEnv("LYRA_TAGS_FORCE_MEDIA_SOURCE", "1")
+        defer { setEnv("LYRA_TAGS_FORCE_MEDIA_SOURCE", "") }
+        for path in ["\\\\?\\" + file, m4a.path.replacingOccurrences(of: "/", with: "\\")] {
+            var forcedTitle = [CChar](repeating: 0, count: 64), forcedArtist = [CChar](repeating: 0, count: 64)
+            // The fallback opens the file through the extended-length form, so prefix an ordinary path.
+            let extended = path.hasPrefix("\\\\?\\") ? path : "\\\\?\\" + path
+            let forced = wide(extended).withUnsafeBufferPointer { lyra_read_tags($0.baseAddress, &forcedTitle, 64, &forcedArtist, 64) }
+            XCTAssertGreaterThanOrEqual(forced, 0, "forced media-source tags for \(path)")
+            XCTAssertEqual(String(cString: forcedTitle), "Long Path Title", "forced media-source tags for \(path)")
+            XCTAssertEqual(String(cString: forcedArtist), "Long Path Artist", "forced media-source tags for \(path)")
+        }
     }
 }
 
@@ -658,6 +906,123 @@ final class WinOutputLifecycleTests: XCTestCase {
         XCTAssertEqual(state.pointee.renderCalls, calls, "no callback after the destroy")
         XCTAssertEqual(lyra_output_default_followers(), 0, "the stream left the follower list at destroy")
         // `out` is freed by the stream thread; it must not be touched here.
+    }
+
+    func testDestroyInThePreFillCallbackIsRepeatable() throws {
+        // lyra_output_start is still waiting for the thread when the first render callback destroys the
+        // stream: start must hand the object (and the thread handle) over without touching it again.
+        guard lyra_device_count() > 0 else { throw XCTSkip("no render endpoint") }
+        for round in 0..<20 {
+            let state = UnsafeMutablePointer<CallbackState>.allocate(capacity: 1)
+            state.initialize(to: CallbackState(destroyOnFirstRender: true))
+            var hr: Int32 = 0
+            guard let out = lyra_output_create(nil, 48000, 480, render, event, UnsafeMutableRawPointer(state), &hr) else {
+                state.deallocate()
+                throw XCTSkip("cannot open the default endpoint (0x\(String(UInt32(bitPattern: hr), radix: 16)))")
+            }
+            state.pointee.output = out
+            XCTAssertEqual(lyra_output_start(out), 0, "round \(round)")
+            Thread.sleep(forTimeInterval: 0.08) // the stream thread frees the object
+            state.deallocate()
+        }
+        XCTAssertEqual(lyra_output_default_followers(), 0)
+        XCTAssertEqual(lyra_output_default_notifications_registered(), 0)
+    }
+
+    // MARK: Default-device events and destroy
+
+    private final class EventBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _calls = 0, _finished = 0
+        var output: OpaquePointer?
+        var pause: TimeInterval = 0
+        var destroyInside = false
+        var calls: Int { lock.lock(); defer { lock.unlock() }; return _calls }
+        var finished: Int { lock.lock(); defer { lock.unlock() }; return _finished }
+        func entered() { lock.lock(); _calls += 1; lock.unlock() }
+        func left() { lock.lock(); _finished += 1; lock.unlock() }
+    }
+
+    private let boxEvent: lyra_event_fn = { context, _ in
+        let box = Unmanaged<EventBox>.fromOpaque(context!).takeUnretainedValue()
+        box.entered()
+        if box.pause > 0 { Thread.sleep(forTimeInterval: box.pause) }
+        if box.destroyInside, let out = box.output { lyra_output_destroy(out) }
+        box.left()
+    }
+
+    private let silentRender: lyra_render_fn = { _, buffer, frames in
+        for i in 0..<(2 * Int(frames)) { buffer![i] = 0 }
+    }
+
+    private func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return condition()
+    }
+
+    func testDestroyFromADefaultChangedCallbackDoesNotDeadlockAndUnregisters() throws {
+        guard lyra_device_count() > 0 else { throw XCTSkip("no render endpoint") }
+        let box = EventBox()
+        box.destroyInside = true
+        var hr: Int32 = 0
+        guard let out = lyra_output_create(nil, 48000, 480, silentRender, boxEvent, Unmanaged.passUnretained(box).toOpaque(), &hr) else {
+            throw XCTSkip("cannot open the default endpoint (0x\(String(UInt32(bitPattern: hr), radix: 16)))")
+        }
+        box.output = out
+        XCTAssertEqual(lyra_output_default_followers(), 1)
+        lyra_output_simulate_default_changed() // the callback destroys its own stream from inside the dispatch
+        XCTAssertEqual(box.calls, 1)
+        XCTAssertEqual(box.finished, 1, "the dispatch returned")
+        XCTAssertTrue(waitUntil(3) { lyra_output_default_followers() == 0 && lyra_output_default_notifications_registered() == 0 },
+                      "the deferred destroy took the stream off the list and unregistered the OS callback")
+        lyra_output_simulate_default_changed()
+        XCTAssertEqual(box.calls, 1, "a destroyed stream hears nothing")
+    }
+
+    func testDestroyOnAnotherThreadWaitsForACallbackInFlight() throws {
+        guard lyra_device_count() > 0 else { throw XCTSkip("no render endpoint") }
+        let box = EventBox()
+        box.pause = 0.4
+        var hr: Int32 = 0
+        guard let out = lyra_output_create(nil, 48000, 480, silentRender, boxEvent, Unmanaged.passUnretained(box).toOpaque(), &hr) else {
+            throw XCTSkip("cannot open the default endpoint (0x\(String(UInt32(bitPattern: hr), radix: 16)))")
+        }
+        let dispatcher = DispatchGroup()
+        DispatchQueue.global().async(group: dispatcher) { lyra_output_simulate_default_changed() }
+        XCTAssertTrue(waitUntil(2) { box.calls == 1 }, "the callback is in flight")
+        lyra_output_destroy(out) // must block until the callback returned: its context stays valid while it runs
+        XCTAssertEqual(box.finished, 1, "destroy waited for the in-flight callback")
+        dispatcher.wait()
+        XCTAssertEqual(lyra_output_default_followers(), 0)
+        XCTAssertEqual(lyra_output_default_notifications_registered(), 0)
+    }
+
+    func testDefaultChangedToTheStreamsOwnEndpointIsIgnored() throws {
+        let count = lyra_device_count()
+        guard count > 0 else { throw XCTSkip("no render endpoint") }
+        var defaultID: String?
+        for i in 0..<count {
+            var id = [CChar](repeating: 0, count: 512), name = [CChar](repeating: 0, count: 256)
+            var isDefault: Int32 = 0
+            if lyra_device_info(i, &id, 512, &name, 256, &isDefault) == 0, isDefault != 0 { defaultID = String(cString: id) }
+        }
+        guard let defaultID else { throw XCTSkip("no default endpoint") }
+        let box = EventBox()
+        var hr: Int32 = 0
+        guard let out = lyra_output_create(nil, 48000, 480, silentRender, boxEvent, Unmanaged.passUnretained(box).toOpaque(), &hr) else {
+            throw XCTSkip("cannot open the default endpoint (0x\(String(UInt32(bitPattern: hr), radix: 16)))")
+        }
+        defer { lyra_output_destroy(out) }
+        lyra_output_simulate_default_changed_to(defaultID)
+        XCTAssertEqual(box.calls, 0, "the stream already plays on the new default")
+        lyra_output_simulate_default_changed_to("{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}")
+        XCTAssertEqual(box.calls, 1, "a different endpoint became the default")
+        lyra_output_simulate_default_changed()
+        XCTAssertEqual(box.calls, 2, "an unknown new default is reported to every follower")
     }
 }
 #endif

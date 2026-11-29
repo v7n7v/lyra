@@ -14,9 +14,13 @@ import CLyraWinAudio
 /// it when the chosen device vanished, like the Mac); the cue (pre-listen) engine never does -- if its
 /// headphone device cannot be opened it stays stopped rather than playing the cue out of the main speakers.
 ///
-/// Lifetime: the C callbacks hold a strong reference to the engine while they run, so the last reference
-/// being dropped on the audio thread (a render handler releasing the last owner) only deinitialises the
-/// engine after the callback finished, and the C layer defers freeing the stream until then.
+/// Lifetime: the render callback holds a strong reference while it runs, so the last reference being
+/// dropped on the audio thread (a render handler releasing the last owner) only deinitialises the engine
+/// after the callback finished, and the C layer defers freeing the stream until then. The event callbacks
+/// do not retain: the C layer's `lyra_output_destroy` waits for them, so the engine outlives them.
+///
+/// Recovery events are coalesced: the first event for a stream (device lost, or the default changed)
+/// raises its handler, the rest are dropped until `start()` opens a new stream.
 public final class WindowsOutputEngine: @unchecked Sendable {
 
     public typealias RenderHandler = (_ frameCount: Int, _ output: UnsafeMutablePointer<AudioBufferList>) -> Void
@@ -265,23 +269,35 @@ public final class WindowsOutputEngine: @unchecked Sendable {
 
     // MARK: Audio thread
 
-    // The thunks take a strong reference for the duration of the callback (an atomic retain, no allocation):
-    // if the handler drops the last owner, deinit -- and with it the C stream's deferred destruction and the
-    // scratch free -- happens after the callback has finished with the scratch, not under it.
+    // The render thunk holds a strong reference for the duration of the callback (an atomic retain, no
+    // allocation): if the handler drops the last owner, deinit -- and with it the C stream's deferred
+    // destruction and the scratch free -- happens after the callback has finished with the scratch, not
+    // under it.
     private static let renderThunk: lyra_render_fn = { context, interleaved, frames in
         guard let context, let interleaved else { return }
         let engine = Unmanaged<WindowsOutputEngine>.fromOpaque(context).takeUnretainedValue()
-        engine.render(into: interleaved, frames: Int(frames))
+        withExtendedLifetime(engine) {
+            engine.render(into: interleaved, frames: Int(frames))
+        }
     }
 
+    // The event thunk must NOT retain the engine. If it did and the last other reference went away
+    // meanwhile, the engine would deinit on the COM notification thread (or the stream thread) from inside
+    // the callback and tear the stream down from there. Without a retain, deinit runs on whichever thread
+    // dropped the last reference, and `lyra_output_destroy` there waits for this callback to return, so the
+    // engine outlives the call.
     private static let eventThunk: lyra_event_fn = { context, event in
         guard let context else { return }
-        let engine = Unmanaged<WindowsOutputEngine>.fromOpaque(context).takeUnretainedValue()
-        engine.streamDied.store(true, ordering: .releasing)
-        if event == Int32(LYRA_OUTPUT_EVENT_DEFAULT_CHANGED) {
-            engine.onDefaultDeviceChanged?()
-        } else {
-            engine.onDeviceLost?()
+        Unmanaged<WindowsOutputEngine>.fromOpaque(context)._withUnsafeGuaranteedRef { engine in
+            // The stream is dead from the first event on: further events (a removed default device raises
+            // DEVICE_LOST and DEFAULT_CHANGED back to back) would only schedule the same recovery again.
+            // The flag is cleared when the next `start()` opens a fresh stream.
+            if engine.streamDied.exchange(true, ordering: .acquiringAndReleasing) { return }
+            if event == Int32(LYRA_OUTPUT_EVENT_DEFAULT_CHANGED) {
+                engine.onDefaultDeviceChanged?()
+            } else {
+                engine.onDeviceLost?()
+            }
         }
     }
 

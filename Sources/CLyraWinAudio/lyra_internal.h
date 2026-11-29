@@ -79,7 +79,9 @@ HRESULT ly_open_aiff_reader(const wchar_t *path, struct IMFSourceReader **reader
 typedef struct {
     int64_t skip_frames;   // encoder priming (and decoder delay) to drop from the front
     int64_t length_frames; // the original length without priming / padding, -1 when not declared
-    uint32_t rate;         // the rate the two counts refer to
+    uint32_t rate;         // the rate the counts refer to (the container's own timescale: may be off from the decoder's)
+    int64_t total_frames;  // priming + length + padding as declared (the whole encoded stream), -1 when not known
+    int total_is_lower_bound; // 1: total_frames lacks the padding (an MP4 edit list), so it may fall short of the audio
 } ly_gapless;
 // Returns 1 and fills `out` when the file declares priming (MP3 LAME/Xing tag, MP4 iTunSMPB / edit list).
 int ly_read_gapless(const wchar_t *path, ly_gapless *out);
