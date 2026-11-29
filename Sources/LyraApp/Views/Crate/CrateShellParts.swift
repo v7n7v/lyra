@@ -226,7 +226,7 @@ struct CrateSourcesSidebar: View {
 
     private var sections: [CrateSidebarSection] {
         CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders, counts: results.counts,
-                                     enabledServices: services)
+                                     enabledServices: services, includesSounds: true)
     }
 
     var body: some View {

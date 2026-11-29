@@ -74,7 +74,7 @@ public enum TutorialAnchor: Hashable, Codable, Sendable {
     case aiDJSetup             // the AI DJ setup panel
     case headerMenu            // the header's ⋯ menu (View, Routing, Compact, Settings, Learn)
     case headerStatusStrip     // the header's A ▸ B centre strip
-    case deckEffectKey(DeckID) // the deck's one effect key ("Echo · ½ beat ▾")
+    case deckEffectKey(DeckID) // the deck's one effect key (on / off, with an arrow for its menu)
     case waveformLanes         // the parallel lanes
     case waveformOverview(DeckID)
     case waveformMixWindow     // the AI DJ mix window on the lanes

@@ -66,19 +66,22 @@ enum DeckDrop {
                 else if let data = item as? Data { text = String(data: data, encoding: .utf8) }
                 else { text = nil }
                 guard let text else { return }
-                Task { @MainActor in
-                    // A song dragged out of the crate's table: validated, then loaded like a click on A / B.
-                    if let drag = CrateTrackDrag(dragText: text) {
-                        viewModel.loadCrateTrack(drag, on: deck)
-                        viewModel.noteDeckTouched(deck, kind: .load)
-                    } else {
-                        _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
-                    }
-                }
+                Task { @MainActor in handleText(text, on: deck, viewModel: viewModel) }
             }
             return true
         }
 
         return false
+    }
+
+    /// Dropped text: a song dragged out of the crate's table (validated, then loaded like a click on A / B), or a link.
+    @MainActor
+    static func handleText(_ text: String, on deck: DeckID, viewModel: StudioViewModel) {
+        if let drag = CrateTrackDrag(dragText: text) {
+            viewModel.loadCrateTrack(drag, on: deck)
+            viewModel.noteDeckTouched(deck, kind: .load)
+        } else {
+            _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
+        }
     }
 }

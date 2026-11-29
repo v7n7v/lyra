@@ -213,7 +213,7 @@ public enum CratePlayedRules {
     public static func dimsPlayed(in source: CrateSource) -> Bool {
         switch source {
         case .history, .upNext: return false
-        case .searchEverything, .aiDJPicks, .library, .crate, .folder, .streaming: return true
+        case .searchEverything, .aiDJPicks, .library, .crate, .folder, .streaming, .sounds: return true
         }
     }
 }

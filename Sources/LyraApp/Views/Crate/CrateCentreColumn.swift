@@ -29,6 +29,9 @@ struct CrateCentreColumn: View {
             if let service = shell.source.streamingService {
                 CrateStreamingSource(viewModel: viewModel, service: service)
                     .padding(.horizontal, 14)
+            } else if shell.source == .sounds {
+                SoundsPane(viewModel: viewModel)
+                    .padding(.horizontal, 14)
             } else {
                 songs
             }
@@ -147,7 +150,7 @@ private struct CrateEmptyState: View {
             return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to the queue are listed here.", false)
         case .crate:
             return ("tray", "This crate is empty", "Drag songs onto it in the sidebar, or use Add to Crate on a song.", false)
-        case .streaming:
+        case .streaming, .sounds:
             return ("music.note", "", "", false)
         }
     }
