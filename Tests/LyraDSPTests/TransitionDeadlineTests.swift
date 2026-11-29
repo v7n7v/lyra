@@ -287,6 +287,48 @@ final class AutopilotEndRuleTests: XCTestCase {
     }
 }
 
+// MARK: - The safety net with a beat-matched stream coming in
+
+@MainActor
+final class AutopilotEndRuleStreamLeadTests: XCTestCase {
+    // A streaming incoming song with a known grid (common once the pre-scan has learned it) is planned beat-matched,
+    // with a 12 s muted run-up. When the outgoing song's end then turns out to be inside the last 15 s (its silent tail
+    // measured late, a length corrected late), the safety net's short gridless plan has no run-up of its own: placed
+    // on the replaced plan's 12 s run-up it started ~13 s late and ran past the end.
+    func testTheSafetyNetUsesItsOwnRunUpNotTheReplacedPlansStreamLead() async throws {
+        let rig = Rig()
+        rig.controller.beatMatchStreamingIncoming = true
+        let a = rig.add("Alpha", duration: 300, analysis: makeAnalysis(bpm: 128, key: "8A", duration: 300))
+        rig.add("Bravo", local: false, duration: 200, analysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64))
+        rig.host.streamGrids[.b] = (bpm: 126, first: 0.31)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 185
+        let loaded = await rig.run(timeout: 30) { rig.host.log.contains { $0.hasPrefix("load Bravo on B") } }
+        XCTAssertTrue(loaded)
+        XCTAssertTrue(rig.host.armRecords.isEmpty, "not armed yet")
+        let loadLine = try XCTUnwrap(rig.host.log.first { $0.hasPrefix("load Bravo on B") })
+        let loadedAt = Double(loadLine.components(separatedBy: " at ").last!)!
+        XCTAssertLessThan(loadedAt, BeatGrid(bpm: 126, firstBeatSeconds: 0.31, confidence: 0.9).time(ofBeat: 56) - 11,
+                          "the plan was beat-matched with the stream's run-up")
+
+        // The audio turns out to end at 200 s (a silent tail measured late) and the deck is at 185: 15 s are left.
+        rig.host.decks[.a]?.position = 185
+        var known = try XCTUnwrap(rig.provider.cache[a.trackID])
+        known.loudness = LoudnessInfo(integratedLUFS: -10, peakDBFS: -1, audibleStartSeconds: nil, audibleEndSeconds: 200)
+        rig.provider.cache[a.trackID] = known
+        let markFrame = rig.host.frame
+        let ok = await rig.run(timeout: 10) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(ok)
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        XCTAssertLessThanOrEqual(arm.recipe.lengthBeats, 8, "the safety net's short transition")
+        XCTAssertFalse(arm.recipe.requiresBeatMatch)
+        XCTAssertLessThan(Double(Int64(arm.startFrame) - Int64(markFrame)) / 48000, 4, "started at once, not after 12 s")
+        let start = arm.positionOutgoing + Double(Int64(arm.startFrame) - Int64(arm.frame)) / 48000 * arm.rateOutgoing
+        let end = start + arm.recipe.lengthBeats * arm.framesPerBeat / 48000 * arm.rateOutgoing
+        XCTAssertLessThan(end, 195, "finished well before the audio ends (\(start)...\(end))")
+    }
+}
+
 final class PreScanPrerollTests: XCTestCase {
     func testStreamGetsTheLongerScanPrerollOnlyWhenOn() {
         XCTAssertEqual(AutopilotController.prerollSeconds(base: 45, streamIncoming: true, streamScanPreroll: 240), 240)

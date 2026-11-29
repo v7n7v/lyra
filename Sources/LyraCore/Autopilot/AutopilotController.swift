@@ -1013,10 +1013,16 @@ public final class AutopilotController: ObservableObject {
         // plan earlier, shortens it when it no longer fits, and starts a short one at once inside the last seconds.
         if endRule, let end = outEnd.end {
             let incomingReady = loaded?.itemID == next.id && loaded?.deck == idle && !loading
-            let lead = geometry.triggerLead(streamLead: streamLeadWall(p), latency: streamStartLatencySeconds, stream: streamIncoming)
-                + 0.3 + (incomingReady ? 0 : max(0, deadlineLoadAllowanceSeconds))
+            let allowance = 0.3 + (incomingReady ? 0 : max(0, deadlineLoadAllowanceSeconds))
+            // Each candidate plan needs its own run-up: a gridless or immediate plan has no muted stream lead, while
+            // the plan it replaces may have had one (beat-matched into a stream with a known grid).
+            let leadFor: (Prep) -> Double = { [unowned self] q in
+                computeGeometry(q, positionSeconds: pos.current, rate: rate, sampleRate: sr)
+                    .triggerLead(streamLead: streamLeadWall(q), latency: streamStartLatencySeconds, stream: streamIncoming)
+                    + allowance
+            }
             let enforced = enforceEndRule(p, positionSeconds: pos.current, rate: rate, end: end,
-                                          duration: outEnd.duration, leadWall: lead)
+                                          duration: outEnd.duration, leadWall: leadFor)
             if enforced.plan != p.plan || enforced.immediate != p.immediate {
                 p = enforced
                 prep = p
@@ -1314,9 +1320,16 @@ public final class AutopilotController: ObservableObject {
     ///   - end: the outgoing song's effective end (audible end or duration), track seconds.
     ///   - duration: the outgoing song's duration (for re-planning).
     private func enforceEndRule(_ p: Prep, positionSeconds position: Double, rate: Double, end: Double,
-                                duration: Double, leadWall: Double) -> Prep {
+                                duration: Double, leadWall: (Prep) -> Double) -> Prep {
         let guardSeconds = max(0, endGuardSeconds)
-        let earliestActivation = position + max(0, leadWall) * rate
+        /// The earliest track second `q` can activate: each candidate with its own run-up (`leadWall`).
+        func earliestActivation(_ q: Prep) -> Double { position + max(0, leadWall(q)) * rate }
+        /// The safety net's plan, placed on its own run-up (a gridless plan has no stream lead; its shape does not
+        /// depend on where it starts, so a first build tells the run-up).
+        func immediate() -> Prep {
+            let probe = immediatePrep(p, earliestTrackSeconds: position, end: end, rate: rate)
+            return immediatePrep(p, earliestTrackSeconds: earliestActivation(probe), end: end, rate: rate)
+        }
         func activation(_ q: Prep) -> Double {
             q.plan.outgoingStartSeconds + Self.activationBeat(of: q.plan.recipe) * q.trackSecondsPerBeat
         }
@@ -1329,7 +1342,7 @@ public final class AutopilotController: ObservableObject {
         // Safety net: inside the last seconds with nothing running. An immediate plan already made is kept.
         if TransitionDeadline.mustStartNow(position: position, duration: end, audibleEnd: nil, transitionRunning: false,
                                            guardSeconds: guardSeconds) {
-            return p.immediate ? p : immediatePrep(p, earliestTrackSeconds: earliestActivation, end: end, rate: rate)
+            return p.immediate ? p : immediate()
         }
         if p.immediate || fits(p) { return p }
 
@@ -1353,7 +1366,7 @@ public final class AutopilotController: ObservableObject {
                 var moved = q
                 moved.plan = Self.movedPlan(q.plan, toStartSeconds: start, grid: grid, secondsPerBeat: q.trackSecondsPerBeat,
                                             guardSeconds: guardSeconds)
-                if activation(moved) >= earliestActivation - 1e-6, fits(moved) { return moved }
+                if activation(moved) >= earliestActivation(moved) - 1e-6, fits(moved) { return moved }
             }
             return nil
         }
@@ -1363,7 +1376,7 @@ public final class AutopilotController: ObservableObject {
 
         // 2. Shorter: as many whole bars as fit between the earliest start and the deadline (two bars at least).
         let spb = max(0.01, p.trackSecondsPerBeat)
-        let earliestStart = earliestActivation - Self.activationBeat(of: p.plan.recipe) * spb
+        let earliestStart = earliestActivation(p) - Self.activationBeat(of: p.plan.recipe) * spb
         if let available = TransitionDeadline.availableLength(from: earliestStart, duration: end, audibleEnd: nil,
                                                               guardSeconds: guardSeconds) {
             let fitBeats = (available / spb / 4).rounded(.down) * 4
@@ -1383,7 +1396,7 @@ public final class AutopilotController: ObservableObject {
         }
 
         // 3. Nothing fits: start a short, safe transition as soon as possible.
-        return immediatePrep(p, earliestTrackSeconds: earliestActivation, end: end, rate: rate)
+        return immediate()
     }
 
     /// The end-of-song safety net's plan: without grids, at most two bars, starting at `earliestTrackSeconds`.
