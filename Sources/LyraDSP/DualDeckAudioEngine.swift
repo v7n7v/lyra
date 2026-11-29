@@ -1,7 +1,13 @@
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
+#if canImport(CoreAudio)
 import CoreAudio
+#endif
+#if canImport(AudioToolbox)
 import AudioToolbox
+#endif
 import Synchronization
 import LyraCore
 
@@ -55,10 +61,32 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let cueRing = SPSCRingBuffer(capacityFrames: Int(sampleRate * 2))
     private let castRing = SPSCRingBuffer(capacityFrames: 48000 * 2)
 
+#if os(Windows)
+    private let masterEngine = WindowsOutputEngine()
+    private let cueEngine = WindowsOutputEngine()
+    private var masterSourceInstalled = false
+    private var cueSourceInstalled = false
+
+    /// Output stream health for the master device (Windows).
+    public struct OutputStats: Sendable {
+        /// Periods in which the endpoint buffer had already run dry.
+        public let underruns: UInt64
+        public let periodFrames: Int
+        public let bufferFrames: Int
+        /// Frames delivered to the master render callback since the stream was created.
+        public let renderedFrames: UInt64
+    }
+
+    public var outputStats: OutputStats {
+        OutputStats(underruns: masterEngine.underrunCount, periodFrames: masterEngine.periodFrames,
+                    bufferFrames: masterEngine.bufferFrames, renderedFrames: masterEngine.renderedFrames)
+    }
+#else
     private let masterEngine = AVAudioEngine()
     private let cueEngine = AVAudioEngine()
     private var masterSourceNode: AVAudioSourceNode?
     private var cueSourceNode: AVAudioSourceNode?
+#endif
 
     // Control state (guarded by stateLock; render copies it out briefly).
     private let stateLock = NSLock()
@@ -207,6 +235,16 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     /// notification, so a once-a-second watchdog also restarts the output if the clock stops advancing.
     private func installInterruptionRecovery() {
         guard configurationObservers.isEmpty else { return }
+#if os(Windows)
+        for engine in [masterEngine, cueEngine] {
+            engine.onDeviceLost = { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.recoverOutput() }
+                }
+            }
+        }
+        configurationObservers.append(NSObject()) // marks the handlers as installed
+#else
         for engine in [masterEngine, cueEngine] {
             let token = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
@@ -215,6 +253,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             }
             configurationObservers.append(token)
         }
+#endif
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self] in
@@ -468,6 +507,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         cueActive.store(true, ordering: .relaxed)
     }
 
+#if os(Windows)
+    private func applyOutputDevice(_ deviceID: AudioDeviceID, to engine: WindowsOutputEngine) throws {
+        try engine.setDevice(deviceID)
+    }
+#else
     private func applyOutputDevice(_ deviceID: AudioDeviceID, to engine: AVAudioEngine) throws {
         guard let audioUnit = engine.outputNode.audioUnit else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_Uninitialized), userInfo: [
@@ -489,6 +533,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             ])
         }
     }
+#endif
 
     // MARK: - Recording & Cast Tap
 
@@ -553,6 +598,31 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 2, interleaved: false)!
     }
 
+#if os(Windows)
+    private func installMasterSourceIfNeeded() {
+        guard !masterSourceInstalled else { return }
+        masterSourceInstalled = true
+        masterEngine.renderHandler = { [weak self] frameCount, audioBufferList in
+            guard let self else {
+                Self.silence(audioBufferList)
+                return
+            }
+            self.renderMaster(frameCount: frameCount, output: audioBufferList)
+        }
+    }
+
+    private func installCueSourceIfNeeded() {
+        guard !cueSourceInstalled else { return }
+        cueSourceInstalled = true
+        cueEngine.renderHandler = { [weak self] frameCount, audioBufferList in
+            guard let self else {
+                Self.silence(audioBufferList)
+                return
+            }
+            self.renderCue(frameCount: frameCount, output: audioBufferList)
+        }
+    }
+#else
     private func installMasterSourceIfNeeded() {
         guard masterSourceNode == nil else { return }
         let node = AVAudioSourceNode(format: Self.stereoFormat) { [weak self] _, _, frameCount, audioBufferList in
@@ -584,6 +654,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         cueEngine.connect(node, to: cueEngine.mainMixerNode, format: Self.stereoFormat)
         cueEngine.mainMixerNode.outputVolume = 1
     }
+#endif
 
     private static func silence(_ audioBufferList: UnsafeMutablePointer<AudioBufferList>) {
         let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Synchronization
 
 /// Records the Master Bus to a timestamped `.wav` in

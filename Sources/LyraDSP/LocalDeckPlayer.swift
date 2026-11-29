@@ -1,6 +1,13 @@
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
+#if canImport(AudioToolbox)
 import AudioToolbox
+#endif
+#if os(Windows)
+import CLyraWinAudio
+#endif
 import Synchronization
 import LyraCore
 
@@ -207,6 +214,70 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     /// Decodes and resamples the whole file straight into one pre-sized buffer (audit #4: the PCM exists once,
     /// not as an array plus a copy). Refuses files longer than `maxDuration`.
     static func decodePCM(url: URL, targetSampleRate: Double, maxDuration: Double) throws -> LocalDecodedBuffer {
+#if os(Windows)
+        // Media Foundation decodes (and resamples) straight to interleaved stereo Float32 at the target rate.
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: url])
+        }
+        var hr: Int32 = 0
+        let rate = UInt32(targetSampleRate.rounded())
+        guard let decoder = lyraWithWidePath(url, { lyra_decoder_open($0, rate, &hr) }) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioFileStreamError_UnsupportedFileType), userInfo: [
+                NSLocalizedDescriptionKey: "LocalDeckPlayer: cannot decode \(url.lastPathComponent) (HRESULT 0x\(String(UInt32(bitPattern: hr), radix: 16, uppercase: true)))"
+            ])
+        }
+        defer { lyra_decoder_close(decoder) }
+        var sourceRate: UInt32 = 0, sourceChannels: UInt32 = 0
+        var duration100ns: Int64 = 0
+        lyra_decoder_source_info(decoder, &sourceRate, &sourceChannels, &duration100ns)
+        let sourceSeconds = Double(duration100ns) / 10_000_000
+        if sourceSeconds > maxDuration {
+            throw LoadError.tooLong(fileName: url.lastPathComponent, seconds: sourceSeconds, limitSeconds: maxDuration)
+        }
+
+        // Sized from the duration plus slack; an unknown or under-reported duration grows the buffer by a
+        // quarter at a time, up to the cap.
+        let chunk = 16_384
+        let maxFrames = Int((maxDuration * targetSampleRate).rounded(.up)) + chunk
+        var capacity = sourceSeconds > 0
+            ? min(maxFrames, Int((sourceSeconds * targetSampleRate).rounded(.up)) + chunk + 4096)
+            : min(maxFrames, Int(targetSampleRate * 60))
+        var storage = UnsafeMutablePointer<Float>.allocate(capacity: capacity * 2)
+        var written = 0
+        var handedOff = false
+        defer { if !handedOff { storage.deallocate() } }
+
+        while true {
+            if capacity - written < chunk, capacity < maxFrames {
+                let grown = min(maxFrames, max(written + chunk, capacity + capacity / 4))
+                let bigger = UnsafeMutablePointer<Float>.allocate(capacity: grown * 2)
+                bigger.initialize(from: storage, count: written * 2)
+                storage.deallocate()
+                storage = bigger
+                capacity = grown
+            }
+            let room = min(chunk, capacity - written)
+            guard room > 0 else {
+                throw LoadError.tooLong(fileName: url.lastPathComponent,
+                                        seconds: Double(written) / targetSampleRate,
+                                        limitSeconds: maxDuration)
+            }
+            let frames = lyra_decoder_read(decoder, storage + written * 2, Int64(room))
+            if frames < 0 {
+                throw lyraWinAudioError("Decoding \(url.lastPathComponent) failed", hresult: Int32(truncatingIfNeeded: frames))
+            }
+            if frames == 0 { break }
+            written += Int(frames)
+        }
+
+        guard written > 0 else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioFileStreamError_UnsupportedFileType), userInfo: [
+                NSLocalizedDescriptionKey: "LocalDeckPlayer: decoded zero frames from \(url.lastPathComponent)"
+            ])
+        }
+        handedOff = true
+        return LocalDecodedBuffer(owning: storage, capacityFrames: capacity, frameCount: written)
+#else
         let file = try AVAudioFile(forReading: url)
         let sourceFormat = file.processingFormat
         let totalFrames = file.length
@@ -310,6 +381,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         }
         handedOff = true
         return LocalDecodedBuffer(owning: storage, capacityFrames: capacity, frameCount: written)
+#endif
     }
 
     private static func makePrepared(url: URL, buffer: LocalDecodedBuffer, sampleRate: Double,
@@ -809,6 +881,9 @@ public final class LocalDeckPlayer: @unchecked Sendable {
     }
 
     private static func loadCommonTags(url: URL) async -> MetadataTags {
+#if os(Windows)
+        return readMetadataSync(url: url)
+#else
         var tags = MetadataTags()
         let asset = AVURLAsset(url: url)
         guard let items = try? await asset.load(.commonMetadata) else { return tags }
@@ -821,11 +896,21 @@ public final class LocalDeckPlayer: @unchecked Sendable {
             }
         }
         return tags
+#endif
     }
 
     /// Synchronous title/artist for the synchronous `load(url:)`: AudioToolbox's info dictionary (ID3 and the
     /// container's own tags), which reads the file directly instead of waiting on a task.
     static func readMetadataSync(url: URL) -> MetadataTags {
+#if os(Windows)
+        var title = [CChar](repeating: 0, count: 1024)
+        var artist = [CChar](repeating: 0, count: 1024)
+        let status = lyraWithWidePath(url) { lyra_read_tags($0, &title, 1024, &artist, 1024) }
+        guard status >= 0 else { return MetadataTags() }
+        let titleText = title.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let artistText = artist.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        return MetadataTags(title: titleText.isEmpty ? nil : titleText, artist: artistText.isEmpty ? nil : artistText)
+#else
         var fileID: AudioFileID?
         guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &fileID) == noErr, let fileID else { return MetadataTags() }
         defer { AudioFileClose(fileID) }
@@ -835,6 +920,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
               let dictionary = info?.takeRetainedValue() as? [String: Any] else { return MetadataTags() }
         return MetadataTags(title: dictionary[kAFInfoDictionary_Title] as? String,
                             artist: dictionary[kAFInfoDictionary_Artist] as? String)
+#endif
     }
 
     /// One-shot hand-off of the tags to a continuation: the first `finish` wins, whether it comes before or

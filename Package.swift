@@ -6,12 +6,26 @@ import PackageDescription
 let package = Package(
     name: "Lyra",
     products: [
-        .library(name: "LyraCore", targets: ["LyraCore"])
+        .library(name: "LyraCore", targets: ["LyraCore"]),
+        .library(name: "LyraDSP", targets: ["LyraDSP"])
     ],
     targets: [
         .target(
             name: "LyraCore",
             path: "Sources/LyraCore"
+        ),
+        .target(
+            name: "LyraDSP",
+            dependencies: ["LyraCore", "CLyraWinAudio"],
+            path: "Sources/LyraDSP",
+            // Process taps arrive in phase P2 and Google Cast in phase P4; the Windows stand-ins for the
+            // first two live in Sources/LyraDSP/Windows.
+            exclude: ["AudioDeviceManager.swift", "ProcessTapCapture.swift", "GoogleCastManager.swift"]
+        ),
+        .executableTarget(
+            name: "LyraWinMixCheck",
+            dependencies: ["LyraDSP", "LyraCore"],
+            path: "Sources/LyraWinMixCheck"
         ),
         .target(
             name: "CLyraWinAudio",
@@ -30,6 +44,11 @@ let package = Package(
             name: "LyraCoreTests",
             dependencies: ["LyraCore"],
             path: "Tests/LyraCoreTests"
+        ),
+        .testTarget(
+            name: "LyraWinDSPTests",
+            dependencies: ["LyraDSP", "LyraCore"],
+            path: "Tests/LyraWinDSPTests"
         ),
         .testTarget(
             name: "LyraWinAudioTests",
