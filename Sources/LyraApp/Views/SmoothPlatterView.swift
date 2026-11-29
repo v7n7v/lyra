@@ -366,7 +366,7 @@ public final class SmoothPlatterNSView: NSView {
         strobeDotsLayer.contentsGravity = .resizeAspect
         root.addSublayer(strobeDotsLayer)
 
-        // Glowing LED strobe rim ring around outer housing
+        // LED strobe rim ring (a crisp line, no glow) around the outer housing
         strobeRimRingLayer.fillColor = nil
         strobeRimRingLayer.lineWidth = 1.3
         root.addSublayer(strobeRimRingLayer)
@@ -771,7 +771,7 @@ public final class SmoothPlatterNSView: NSView {
         ctx.setLineWidth(1.2)
         ctx.strokeEllipse(in: rect.insetBy(dx: 1.8, dy: 1.8))
 
-        // Razor-sharp luminous 12 o'clock turntable needle marker
+        // Razor-sharp 12 o'clock turntable needle marker
         let markerW: CGFloat = 4.5
         let markerH: CGFloat = 17.0
         let markerRect = CGRect(
@@ -781,12 +781,10 @@ public final class SmoothPlatterNSView: NSView {
             height: markerH
         )
         let markerPath = CGPath(roundedRect: markerRect, cornerWidth: markerW * 0.5, cornerHeight: markerW * 0.5, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 4.0, color: currentAccentColor.withAlphaComponent(0.9).cgColor)
+        // LIGHT RULE: a crisp marker, no glow around it.
         ctx.addPath(markerPath)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fillPath()
-        ctx.restoreGState()
         ctx.addPath(markerPath)
         ctx.setStrokeColor(currentAccentColor.withAlphaComponent(0.9).cgColor)
         ctx.setLineWidth(0.8)

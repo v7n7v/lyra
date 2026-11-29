@@ -1,75 +1,76 @@
 import Foundation
 
 // Learn Lyra: the Lite console lessons. They use only Lite controls (liteDeck, liteTempoFix, liteCrossfader,
-// liteAutopilot, liteMixNow, liteStyle, liteUpNext) and the shared crate, and only actions Lite allows.
+// liteAutopilot (the Lite AI DJ key), liteMixNow, liteStyle, liteUpNext) and the shared crate anchors, and only
+// actions Lite allows.
 
 extension TutorialCatalog {
     // MARK: Let Lyra DJ
 
+    // The ids keep their old names ("lite-autopilot", "keep-playing"): learners' finished lessons are stored by id.
     static let liteAutopilot = TutorialLesson(
         id: "lite-autopilot", title: "Let Lyra DJ",
-        summary: "Queue a few songs and let Autopilot mix them for you.",
+        summary: "Queue a few songs and let the AI DJ mix them for you.",
         console: .lite, minutes: 4, symbol: "wand.and.stars",
         steps: [
             TutorialStep(
-                id: "meet", title: "Meet Autopilot",
-                body: "Autopilot plays your queue and blends from one song into the next, like a DJ would. You only choose the songs.",
+                id: "meet", title: "Meet the AI DJ",
+                body: "The AI DJ plays your queue and blends from one song into the next, like a DJ would. You only choose the songs.",
                 anchor: .liteAutopilot,
+                setup: [.setCrateOpen(false)],
                 demo: [
                     .spotlight(.liteAutopilot),
-                    .caption("Autopilot plays and mixes your queue for you"),
+                    .caption("The AI DJ plays and mixes your queue for you"),
                     .wait(seconds: 3),
-                    .caption("Start and Stop live on this panel"),
+                    .caption("Its key turns it on and off"),
                     .wait(seconds: 2),
                 ]),
             TutorialStep(
                 id: "queue", title: "Add songs to the queue",
-                body: "The queue is your playlist. Press the add-to-queue button (a list with a plus) on a song in Local Files, and Autopilot plays the queue in order.",
-                anchor: .localFiles,
+                body: "The queue is your playlist, called Up next. Hover a song in the crate and press its + key, or select it and press Return, and the AI DJ plays the queue in order.",
+                anchor: .crateSongTable,
                 setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
                     .caption("Adding three sample songs to the queue"),
                     .queueSamples([lostUtopia, ascend, flyingTemple]),
-                    .selectCrateTab(.queue),
                     .wait(seconds: 3),
-                    .spotlight(.queueList),
+                    .spotlight(.crateUpNext),
                     .caption("They will play in this order"),
                     .wait(seconds: 3),
-                    .selectCrateTab(.localFiles),
-                    .spotlight(.localFiles),
-                    .caption("Your turn: add a song from Local Files"),
+                    .spotlight(.crateSongTable),
+                    .caption("Your turn: add a song with its + key"),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.queued, instruction: "Press the add-to-queue button (a list with a plus)")),
+                goal: TutorialGoal(.queued, instruction: "Press the + key on a song to add it to Up next")),
             TutorialStep(
-                id: "keep-playing", title: "Keep playing",
-                body: "When the queue runs out, Keep playing adds songs from your History and Local Files, so the music never stops. Switch it off if you want silence at the end.",
-                anchor: .keepPlaying,
-                setup: [.setCrateOpen(true), .selectCrateTab(.queue)],
+                id: "keep-playing", title: "When the queue ends",
+                body: "When the queue runs out, the AI DJ keeps going with songs like the ones you just heard, so the music never stops. Click the \"When it ends\" line under Up next to make it stop instead.",
+                anchor: .crateWhenQueueEnds,
+                setup: [.setCrateOpen(true)],
                 demo: [
-                    .spotlight(.keepPlaying),
-                    .caption("Keep playing: when it is on, the music never runs dry"),
+                    .spotlight(.crateWhenQueueEnds),
+                    .caption("Keep going: the music never runs dry"),
                     .wait(seconds: 4),
-                    .caption("Switch it off if you want silence at the end"),
+                    .caption("One click switches it to stop at the end"),
                     .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.keepPlayingChanged, instruction: "Click Keep playing")),
+                goal: TutorialGoal(.keepPlayingChanged, instruction: "Click the When it ends line")),
             TutorialStep(
-                id: "start", title: "Press Start",
-                body: "The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue.",
+                id: "start", title: "Turn on the AI DJ",
+                body: "The song on Deck A is near its end. Press the AI DJ key and it mixes into the next song in your queue.",
                 anchor: .liteAutopilot,
-                setup: [.setAutopilot(false)] + deckAOnly + [
+                setup: [.setCrateOpen(false), .setAIDJ(false)] + deckAOnly + [
                     .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
                     nearEnd(lostUtopia, .a, before: 38),
                 ],
                 demo: [
                     .caption("Adding one more song to follow"),
                     .queueSamples([ascend]),
-                    .setAutopilot(false),
+                    .setAIDJ(false),
                     nearEnd(lostUtopia, .a, before: 38),
                     .play(.a),
-                    .caption("Starting Autopilot near the end of a song"),
-                    .setAutopilot(true),
+                    .caption("Turning on the AI DJ near the end of a song"),
+                    .setAIDJ(true),
                     .wait(seconds: 8),
                     .spotlight(.liteAutopilot),
                     .caption("Lyra gets the next song ready"),
@@ -78,14 +79,14 @@ extension TutorialCatalog {
                     .caption("Now it blends: the crossfader slides by itself"),
                     .wait(seconds: 18),
                 ],
-                goal: TutorialGoal(.autopilotStarted, instruction: "Press Start on the Autopilot panel")),
+                goal: TutorialGoal(.autopilotStarted, instruction: "Press the AI DJ key")),
             TutorialStep(
                 id: "stop", title: "Stop any time",
-                body: "Stop ends the automatic mixing, but the song playing now keeps playing. Press Start again whenever you like.",
+                body: "Press the AI DJ key again to end the automatic mixing. The song playing now keeps playing, and you can turn it on again whenever you like.",
                 anchor: .liteAutopilot,
                 demo: [
-                    .caption("Stopping Autopilot"),
-                    .setAutopilot(false),
+                    .caption("Turning the AI DJ off"),
+                    .setAIDJ(false),
                     .wait(seconds: 3),
                     .caption("The song keeps playing until you pause it"),
                     .pause(.a),
@@ -93,7 +94,7 @@ extension TutorialCatalog {
                     .glideCrossfader(to: -1, seconds: 0.5),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.autopilotStopped, instruction: "Press Stop on the Autopilot panel")),
+                goal: TutorialGoal(.autopilotStopped, instruction: "Press the AI DJ key again")),
         ])
 
     // MARK: Mix now and transition styles
@@ -240,11 +241,11 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "why", title: "Why it matters",
-                body: "Autopilot uses this number to line songs up. A right reading means cleaner blends.",
+                body: "The AI DJ uses this number to line songs up. A right reading means cleaner blends.",
                 anchor: .liteTempoFix(.a),
                 demo: [
                     .spotlight(.liteTempoFix(.a)),
-                    .caption("Autopilot lines up songs using this number"),
+                    .caption("The AI DJ lines up songs using this number"),
                     .wait(seconds: 3),
                     .caption("A right reading means a smoother blend"),
                     .wait(seconds: 3),
@@ -304,8 +305,8 @@ extension TutorialCatalog {
                 ],
                 goal: TutorialGoal(.crossfaderMoved, instruction: "Drag the crossfader to the right")),
             TutorialStep(
-                id: "autopilot", title: "Autopilot does it for you",
-                body: "During a blend, Autopilot moves the crossfader by itself. You can still grab it any time.",
+                id: "ai-dj", title: "The AI DJ does it for you",
+                body: "During a blend, the AI DJ moves the crossfader by itself. You can still grab it any time.",
                 anchor: .liteCrossfader,
                 setup: mixNowSetup,
                 demo: [

@@ -161,6 +161,72 @@ public enum ServicePageScripts {
         }
         """
 
+    // MARK: Crate sidebar hiding (crate web views only)
+
+    /// The streaming sites sit inside Lyra's crate, whose own sources sidebar already does the navigating, so
+    /// each site's own left navigation (YouTube Music guide, Spotify "Your Library" / main nav, Apple Music
+    /// sidebar) is hidden too: at 1320x840 the centre column is about 745 pt wide and those columns would
+    /// take a large share of it. Unlike the player bars these do not depend on the page being silent. The
+    /// rules are CSS only (nothing is removed from the DOM), they zero the layout variable that reserves the
+    /// column where the site has one, and they are injected through the same crate-only scripts as the
+    /// player-bar rules (`crateHideCSS(for:)`), never by the deck helpers or the AI DJ's hidden search page.
+    /// Search, sign-in, consent and the top bars are never touched.
+    public static let youtubeMusicCrateHideSidebarCSS = """
+        /* \(crateHideMarker) sidebar */
+        tp-yt-app-drawer#guide,
+        ytmusic-guide-renderer,
+        #guide-wrapper,
+        ytmusic-app-layout > [slot="guide"],
+        #mini-guide {
+          display: none !important;
+        }
+        ytmusic-app-layout {
+          --ytmusic-guide-width: 0px !important;
+          --ytmusic-mini-guide-width: 0px !important;
+        }
+        ytmusic-app-layout #content,
+        ytmusic-app-layout > [slot="content"] {
+          margin-left: 0 !important;
+          padding-left: 0 !important;
+        }
+        """
+
+    /// Spotify: hide the left navigation / library column and give its grid column back.
+    public static let spotifyCrateHideSidebarCSS = """
+        /* \(crateHideMarker) sidebar */
+        .Root__nav-bar,
+        [data-testid="left-sidebar"] {
+          display: none !important;
+        }
+        html,
+        .Root__top-container {
+          --left-sidebar-width: 0px !important;
+          --panel-gap: 0px !important;
+        }
+        """
+
+    /// Apple Music: hide the sidebar. The page lays the sidebar out beside the content, so it needs no
+    /// layout variable.
+    public static let appleMusicCrateHideSidebarCSS = """
+        /* \(crateHideMarker) sidebar */
+        [data-testid="navigation"],
+        [data-testid="sidebar"],
+        .app-container > .navigation,
+        amp-sidebar {
+          display: none !important;
+        }
+        """
+
+    /// Every crate-only hide rule for `service` (player bar while silent plus the site's own sidebar): the
+    /// stylesheet the crate page scripts inject.
+    public static func crateHideCSS(for service: StreamingService) -> String {
+        switch service {
+        case .youtubeMusic: return youtubeMusicCrateHidePlayerBarCSS + "\n" + youtubeMusicCrateHideSidebarCSS
+        case .spotify: return spotifyCrateHidePlayerBarCSS + "\n" + spotifyCrateHideSidebarCSS
+        case .appleMusic: return appleMusicCrateHidePlayerBarCSS + "\n" + appleMusicCrateHideSidebarCSS
+        }
+    }
+
     private static func assemble(config: String) -> String {
         "(() => {\n  'use strict';\n  if (window.__lyraLibraryInstalled) return;\n  window.__lyraLibraryInstalled = true;\n"
             + config + sharedBody + "\n" + crateAudibleJS + "\n})();\n"
@@ -177,7 +243,7 @@ public enum ServicePageScripts {
       const HOST = 'music.apple.com';
       const ID_RE = /[?&]i=(\d{1,12}|i\.[A-Za-z0-9]{6,40})(?![A-Za-z0-9.])|\/song\/(?:[^\/?#]+\/)?(\d{1,12})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '.songs-list-row, [data-testid="track-list-item"]';
-      const CRATE_HIDE_CSS = `\#(appleMusicCrateHidePlayerBarCSS)`;
+      const CRATE_HIDE_CSS = `\#(appleMusicCrateHidePlayerBarCSS)\n\#(appleMusicCrateHideSidebarCSS)`;
 
       function rowID(row) {
         const links = row.querySelectorAll('a[href]');
@@ -252,7 +318,7 @@ public enum ServicePageScripts {
       const HOST = 'open.spotify.com';
       const ID_RE = /\/track\/([A-Za-z0-9]{22})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '[data-testid="tracklist-row"]';
-      const CRATE_HIDE_CSS = `\#(spotifyCrateHidePlayerBarCSS)`;
+      const CRATE_HIDE_CSS = `\#(spotifyCrateHidePlayerBarCSS)\n\#(spotifyCrateHideSidebarCSS)`;
 
       function rowID(row) {
         const links = row.querySelectorAll('a[href*="/track/"]');

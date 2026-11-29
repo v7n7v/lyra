@@ -36,19 +36,21 @@ public enum RankerFeatureMath {
     // MARK: Features
 
     /// 1 - |energy - target| / 9 (energy and target are 1...10); 0.5 when the energy is unknown.
+    /// The term lives in `MixFit`, shared with the crate's best-fit sort.
     public static func energyFit(energy: Double?, target: Double) -> Double {
-        guard let energy, energy.isFinite, target.isFinite else { return neutral }
-        return clamp01(1 - abs(energy - target) / 9)
+        MixFit.energyTerm(energy: energy, target: target)
     }
 
     /// Tempo fit against the previous song, allowing half and double time: within 3 % gives 1, decaying
-    /// linearly to 0 at 25 %. 0.5 when either tempo is unknown.
+    /// linearly to 0 at 25 %. 0.5 when either tempo is unknown. The term lives in `MixFit`.
     public static func tempoFit(previousBPM: Double?, candidateBPM: Double?) -> Double {
-        guard let p = previousBPM, let c = candidateBPM, p.isFinite, c.isFinite, p > 0, c > 0 else { return neutral }
-        let error = [0.5, 1.0, 2.0].map { abs(c / (p * $0) - 1) }.min() ?? 1
-        if error <= 0.03 { return 1 }
-        if error >= 0.25 { return 0 }
-        return 1 - (error - 0.03) / (0.25 - 0.03)
+        MixFit.tempoTerm(previousBPM: previousBPM, candidateBPM: candidateBPM)
+    }
+
+    /// Camelot key fit of `candidate` after `previous` (`MixFit.keyTerm`): 0.5 unless both keys have a
+    /// detector confidence of at least 0.3.
+    public static func keyFit(previous: MusicalKey?, candidate: MusicalKey?) -> Double {
+        MixFit.keyTerm(from: previous, to: candidate)
     }
 
     /// 0 when the artist is among the last 3 of `recentArtists` (newest last), 0.5 among the last 6, else 1.

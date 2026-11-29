@@ -126,12 +126,10 @@ public final class CandidateRanker: CandidateRanking {
         return candidates.indices.map { i in
             let c = candidates[i]
             let analysis = analysisLookup?(c.videoID)
-            let key: Double
-            if profile.usesKeyMatching, let a = previousKey, let b = analysis?.key, min(a.confidence, b.confidence) >= 0.3 {
-                key = RankerFeatureMath.clamp01(HarmonicRules.effectiveCompatibility(from: a, to: b))
-            } else {
-                key = RankerFeatureMath.neutral
-            }
+            // The key term is MixFit's (shared with the crate); genres without key matching stay neutral.
+            let key = profile.usesKeyMatching
+                ? RankerFeatureMath.keyFit(previous: previousKey, candidate: analysis?.key)
+                : RankerFeatureMath.neutral
             return RankerFeatures(
                 popularity: popularity[i],
                 energyFit: RankerFeatureMath.energyFit(energy: analysis?.energy?.score ?? c.estimatedEnergy,

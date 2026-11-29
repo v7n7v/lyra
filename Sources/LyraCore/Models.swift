@@ -159,6 +159,13 @@ public struct TrackMemory: Codable, Sendable, Equatable {
     }
 }
 
+extension TrackMemory {
+    /// Overhaul FROZEN (scaffold): true when a waveform has been learned for this track (a stream played here).
+    /// E2's crate index reads it for `TrackRecord.hasWaveform`; E3 keeps it true for learned tracks when learned
+    /// waveforms move to the full-resolution format (old 360-slice entries included).
+    public var hasLearnedWaveform: Bool { learnedWaveform?.isEmpty == false }
+}
+
 /// Crossfader response curve.
 public enum CrossfaderCurve: String, Codable, CaseIterable, Sendable {
     case smoothBlend = "Blend"

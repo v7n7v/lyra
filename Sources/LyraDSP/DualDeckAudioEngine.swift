@@ -838,6 +838,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             liveTracker(for: chain).process(left: left, right: right, frameCount: frameCount)
             liveLoudness(for: chain).process(left: left, right: right, frameCount: frameCount)
             liveKeyEnergy(for: chain).process(left: left, right: right, frameCount: frameCount)
+            liveWaveform(for: chain).process(left: left, right: right, frameCount: frameCount)
         }
 
         let trimGain = powf(10, params.trimDB / 20)
@@ -1016,6 +1017,15 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let liveKeyEnergyA = LiveKeyEnergyAnalyzer(sampleRate: DualDeckAudioEngine.sampleRate)
     private let liveKeyEnergyB = LiveKeyEnergyAnalyzer(sampleRate: DualDeckAudioEngine.sampleRate)
 
+    /// Full-resolution waveform learners for the two tap decks (E3): the render thread measures, the main actor drains.
+    private let liveWaveformA = LiveWaveformCapture(sampleRate: DualDeckAudioEngine.sampleRate)
+    private let liveWaveformB = LiveWaveformCapture(sampleRate: DualDeckAudioEngine.sampleRate)
+
+    @inline(__always)
+    private func liveWaveform(for chain: DeckChain) -> LiveWaveformCapture {
+        chain === chainA ? liveWaveformA : liveWaveformB
+    }
+
     @inline(__always)
     private func tapReader(for chain: DeckChain) -> DriftCompensatedReader {
         chain === chainA ? tapReaderA : tapReaderB
@@ -1066,6 +1076,18 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         (deck == .a ? liveTrackerA : liveTrackerB).reset()
         (deck == .a ? liveLoudnessA : liveLoudnessB).reset()
         (deck == .a ? liveKeyEnergyA : liveKeyEnergyB).reset()
+        resetLiveWaveform(for: deck)
+    }
+
+    /// Columns of a stream deck's waveform measured since the last call (oldest first, 150 per second of audio
+    /// that went through the tap). Main actor; the render thread never waits for it.
+    public func drainLiveWaveform(for deck: DeckID, limit: Int = Int.max) -> [WaveformColumn] {
+        (deck == .a ? liveWaveformA : liveWaveformB).drain(limit: limit)
+    }
+
+    /// Starts the deck's live waveform measurement over (a new track is loading).
+    public func resetLiveWaveform(for deck: DeckID) {
+        (deck == .a ? liveWaveformA : liveWaveformB).reset()
     }
 
     /// Backlog, applied rate ratio, and resync/underrun counters of a tap deck's reader.

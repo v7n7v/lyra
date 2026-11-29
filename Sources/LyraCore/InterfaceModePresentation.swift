@@ -1,6 +1,7 @@
 import Foundation
 
-/// Pure presentation rules for the Lite and Advanced consoles (M2). Kept in LyraCore so the mapping
+/// Pure presentation rules for the Lite and Advanced consoles (M2). The Lite crate's layout rules are at
+/// the end of this file (`LiteCrateLayout`, `LiteCrateSources`). Kept in LyraCore so the mapping
 /// between what the Lite console shows and what the engine stores is unit-testable.
 
 /// The four transition-style words the Lite console shows, and how they map onto the stored
@@ -115,7 +116,7 @@ public enum InterfaceModePresentation {
         }
     }
 
-    /// The Lite defaults: Autopilot style Auto, never-dry queue and silence trim on.
+    /// The Lite defaults: AI DJ style Auto, "when the queue ends: keep going" and silence trim on.
     /// Applied once, when the user picks Lite at first launch.
     public static func applyLiteDefaults(to autopilot: inout AutopilotSettings) {
         autopilot.style = .smart
@@ -138,7 +139,7 @@ public enum InterfaceModePresentation {
     }
 }
 
-/// The plain-language status line on the Lite Autopilot panel, built from the controller's phase.
+/// The plain-language status line on the Lite AI DJ panel, built from the Autopilot controller's phase (the AI DJ's hands).
 public struct LiteAutopilotReadout: Equatable, Sendable {
     public var title: String
     public var detail: String?
@@ -162,13 +163,13 @@ public struct LiteAutopilotReadout: Equatable, Sendable {
 
     public static func make(enabled: Bool, phase: AutopilotPhase, summary: String?) -> LiteAutopilotReadout {
         guard enabled else {
-            return LiteAutopilotReadout(title: "AUTOPILOT OFF", detail: "Press Start and Lyra mixes your queue")
+            return LiteAutopilotReadout(title: "AI DJ OFF", detail: "Press the AI DJ key and Lyra mixes your queue")
         }
         switch phase {
         case .off:
             return LiteAutopilotReadout(title: "STARTING", detail: nil)
         case .waitingForTracks:
-            return LiteAutopilotReadout(title: "WAITING FOR TRACKS", detail: "Add songs from the Library")
+            return LiteAutopilotReadout(title: "WAITING FOR TRACKS", detail: "Add songs from the crate")
         case .playing(let secondsToMix):
             if let secondsToMix {
                 return LiteAutopilotReadout(title: "NEXT MIX IN \(clock(secondsToMix))", detail: summary)
@@ -185,5 +186,57 @@ public struct LiteAutopilotReadout: Equatable, Sendable {
         case .recovering(let reason):
             return LiteAutopilotReadout(title: "RECOVERING", detail: reason, isWarning: true)
         }
+    }
+}
+
+// MARK: - Lite crate (overhaul ownership: L1, wave 3)
+
+// menu where the Advanced console has the sidebar. Pure rules, so the mapping from the stored crate state to what the
+// Lite console draws is unit-testable. The views live in `LyraApp/Views/Lite/`.
+
+/// What the Lite console draws for a stored crate height (`StudioViewModel.crateBrowseState`).
+///
+/// The Lite console has no waveform stage, so Browse never has to turn into Full for lack of rows (the Advanced
+/// console's `CrateBrowseRules.effectiveState` does, on a short window). Lite shows what was asked for:
+///  - collapsed: the two deck cards with the AI DJ panel between them, the Up next tiles and the crate's one-line strip;
+///  - browse: the decks folded into one line and the crate under it (search, songs, Up next);
+///  - full: the crate alone under the header (a streaming site gets the whole height; the menu's "Sign-In Studio"
+///    asks for it). The decks' keys stay on the keyboard.
+public struct LiteCrateLayout: Equatable, Sendable {
+    /// The stored request, shown as is.
+    public var state: CrateBrowseState
+    /// The two deck cards, the AI DJ panel and the Up next tiles are drawn (the crate is collapsed).
+    public var showsDecks: Bool
+    /// The one-line folded decks are drawn above the open crate.
+    public var showsFoldedDecks: Bool
+
+    /// The folded deck line's height (the same as the Advanced console's).
+    public static let foldedBarHeight: Double = 40
+
+    public static func make(requested: CrateBrowseState) -> LiteCrateLayout {
+        LiteCrateLayout(state: requested,
+                        showsDecks: requested == .collapsed,
+                        showsFoldedDecks: requested == .browse)
+    }
+
+    /// The song table's optional columns in Lite: neither (crate plan §7).
+    public static let tableColumns: (waveform: Bool, energy: Bool) = (waveform: false, energy: false)
+}
+
+/// The Lite source menu: the sidebar's rows in one list, with the current choice named on the menu's button.
+public enum LiteCrateSources {
+    /// The name the menu's button shows for `source`: its row's title, else "Search everything" (a crate that was
+    /// deleted, a folder that is gone, a service that was removed).
+    public static func title(for source: CrateSource, in sections: [CrateSidebarSection]) -> String {
+        for section in sections {
+            if let row = section.rows.first(where: { $0.source == source }) { return row.title }
+        }
+        return "Search everything"
+    }
+
+    /// A menu row's text: the title and, when the source counts songs, the count ("History  12").
+    public static func menuTitle(for row: CrateSidebarRow) -> String {
+        guard let count = row.count else { return row.title }
+        return "\(row.title)  \(count)"
     }
 }

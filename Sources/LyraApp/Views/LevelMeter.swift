@@ -94,6 +94,8 @@ private final class HardwareVUMeterNSView: NSView {
     private static let idleFrameRate = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
 
     private let troughLayer = CALayer()
+    /// The panel's light catching the lower-right lip of the recess the meter sits in.
+    private let troughLipLayer = CALayer()
     private let troughShadeLayer = CAGradientLayer()
     private var segments: [[CALayer]] = [[], []]
     private var layoutKey = ""
@@ -125,8 +127,10 @@ private final class HardwareVUMeterNSView: NSView {
         layerContentsRedrawPolicy = .never
         guard let root = layer else { return }
         troughLayer.backgroundColor = NSColor(srgbRed: 0.02, green: 0.022, blue: 0.028, alpha: 0.92).cgColor
-        troughLayer.borderColor = NSColor.white.withAlphaComponent(0.09).cgColor
+        troughLayer.borderColor = NSColor.black.withAlphaComponent(0.85).cgColor
         troughLayer.borderWidth = 0.75
+        troughLipLayer.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        root.addSublayer(troughLipLayer)
         troughShadeLayer.colors = [NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
         troughShadeLayer.locations = [0, 0.35]
         root.addSublayer(troughLayer)
@@ -186,6 +190,8 @@ private final class HardwareVUMeterNSView: NSView {
         let corner = min(6.0, min(w, h) * 0.35)
         troughLayer.frame = bounds
         troughLayer.cornerRadius = corner
+        troughLipLayer.frame = bounds.offsetBy(dx: 0.5, dy: 0.5)
+        troughLipLayer.cornerRadius = corner
         troughShadeLayer.frame = bounds
         troughShadeLayer.cornerRadius = corner
         troughShadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
@@ -195,16 +201,12 @@ private final class HardwareVUMeterNSView: NSView {
             segments[ch].forEach { $0.removeFromSuperlayer() }
             segments[ch] = (0..<segmentCount).map { idx in
                 let seg = CALayer()
-                seg.actions = ["backgroundColor": NSNull(), "shadowOpacity": NSNull(), "frame": NSNull(),
+                // Light stays inside the segment: no shadow layer of any kind (no bloom, no halo).
+                seg.actions = ["backgroundColor": NSNull(), "frame": NSNull(),
                                "position": NSNull(), "bounds": NSNull()]
                 seg.frame = segmentRect(channel: ch, index: idx, w: w, h: h)
                 seg.cornerRadius = min(1.2, min(seg.frame.width, seg.frame.height) * 0.4)
-                seg.shadowPath = CGPath(roundedRect: seg.bounds, cornerWidth: seg.cornerRadius, cornerHeight: seg.cornerRadius, transform: nil)
-                seg.shadowOffset = .zero
-                seg.shadowRadius = 2.2
-                seg.shadowOpacity = 0
                 seg.backgroundColor = palette(forIndex: idx).off
-                seg.shadowColor = palette(forIndex: idx).lit
                 layer?.addSublayer(seg)
                 return seg
             }
@@ -290,16 +292,11 @@ private final class HardwareVUMeterNSView: NSView {
         let seg = segments[ch][idx]
         let colors = palette(forIndex: idx)
         if active {
-            seg.backgroundColor = colors.lit
-            seg.shadowColor = colors.lit
-            seg.shadowOpacity = 0   // lit segments stay crisp: no light into the neighbouring pixels
+            seg.backgroundColor = colors.lit   // lit segments stay crisp: no light into the neighbouring pixels
         } else if peak {
             seg.backgroundColor = peakColor
-            seg.shadowColor = peakColor
-            seg.shadowOpacity = 0
         } else {
             seg.backgroundColor = colors.off
-            seg.shadowOpacity = 0
         }
     }
 }

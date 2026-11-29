@@ -11,6 +11,8 @@ struct DeckSeekModifier: ViewModifier {
     let onSeek: (Double) -> Void
     /// Hit area height around the bar.
     var hitHeight: CGFloat = 18
+    /// A second tooltip sentence for bars with more behind them ("Right-click for mix points").
+    var extraHelp: String = ""
 
     @State private var dragFraction: Double?
     @State private var hoverFraction: Double?
@@ -68,7 +70,7 @@ struct DeckSeekModifier: ViewModifier {
                 }
             }
         }
-        .help(duration > 0 ? "Click or drag to jump to a point in the song" : "")
+        .help(duration > 0 ? "Click or drag to jump to a point in the song" + (extraHelp.isEmpty ? "" : " · \(extraHelp)") : "")
     }
 
     static func fraction(_ x: CGFloat, width: CGFloat) -> Double {
@@ -84,7 +86,7 @@ struct DeckSeekModifier: ViewModifier {
 
 extension View {
     /// Click or drag on this progress bar to seek. `duration` 0 disables it.
-    func deckSeekable(duration: Double, accent: Color, onSeek: @escaping (Double) -> Void) -> some View {
-        modifier(DeckSeekModifier(duration: duration, accent: accent, onSeek: onSeek))
+    func deckSeekable(duration: Double, accent: Color, extraHelp: String = "", onSeek: @escaping (Double) -> Void) -> some View {
+        modifier(DeckSeekModifier(duration: duration, accent: accent, onSeek: onSeek, extraHelp: extraHelp))
     }
 }

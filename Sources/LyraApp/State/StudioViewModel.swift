@@ -55,6 +55,8 @@ public struct DeckUIState: Equatable {
     public var waveformHistory: [WaveformSlice]
     public var localOverview: LocalTrackOverview? = nil
     public var learnedWaveform: [WaveformSlice]? = nil
+    /// Full-resolution waveform (overhaul C7; E3 fills it, the stage reads it). nil until analysed or learned.
+    public var waveform: WaveformData? = nil
     public var hotCues: [Int: HotCue] = [:]
     public var manualBPM: Double? = nil
     public var isAgentConnected: Bool = false
@@ -105,6 +107,7 @@ public struct DeckUIState: Equatable {
             && lhs.localOverview?.path == rhs.localOverview?.path
             && lhs.localOverview?.duration == rhs.localOverview?.duration
             && lhs.learnedWaveform == rhs.learnedWaveform
+            && lhs.waveform == rhs.waveform
             && lhs.tempoMultiplier == rhs.tempoMultiplier
             && lhs.bpmOverride == rhs.bpmOverride
             && lhs.songRange == rhs.songRange
@@ -184,6 +187,25 @@ public final class StudioViewModel: ObservableObject {
 
     // AI DJ (M8). The session is built on first use (StudioViewModel+AIDJ.swift, B5); keys live in the Keychain (B1).
     let aiSecrets = KeychainStore()
+
+    // MARK: Overhaul package stores (scaffold C0, FROZEN names)
+    // One store per overhaul package, so builders never edit this file: each class lives in that package's own
+    // StudioViewModel+<Package>.swift and only its owner adds members. See docs/plans/overhaul-ownership.md.
+
+    /// E1: AI DJ merge bookkeeping (continuation state).
+    public let aiDJMerge = AIDJMergeState()
+    /// E2: the track index, crates and analysis on import.
+    public let trackLibrary = TrackLibraryModel()
+    /// E3: waveform analysis, cache and stream learning.
+    public let waveforms = WaveformLibraryModel()
+    /// U1: the moves row's target deck.
+    public let movesTarget = MovesTargetModel()
+    /// U2: the header's transient status message.
+    public let headerStatus = HeaderStatusModel()
+    /// U4: lane zoom and hover readout.
+    public let waveformStage = WaveformStageModel()
+    /// U5: crate source, search text and filters.
+    public let crateShell = CrateShellModel()
     public private(set) lazy var aiDJSession: AIDJSessionController = makeAIDJSession()
     /// AI DJ connection: a tiny test request runs when a key is saved, the provider changes, and at launch.
     @Published var aiDJConnection: AIDJConnectionStatus = .notConfigured
@@ -246,9 +268,6 @@ public final class StudioViewModel: ObservableObject {
     private var lastHandshakeAttempt: [DeckID: Date] = [:]
     var transportGraceUntil: [DeckID: Date] = [:]
     private var lastPublishedPlayheadAt: [DeckID: Date] = [:]
-    private var learningBuffers: [DeckID: [WaveformSlice]] = [:]
-    private var learningBufferDirty: [DeckID: Bool] = [.a: false, .b: false]
-    private var lastLearnedPublishAt: [DeckID: Date] = [:]
     var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
     var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
     var liveDeckParams: [DeckID: DeckChannelParams] = [.a: DeckChannelParams(), .b: DeckChannelParams()]
@@ -333,6 +352,8 @@ public final class StudioViewModel: ObservableObject {
         #if DEBUG || LYRA_DEV_HOOKS
         // Debug-only test hooks (compiled out of release builds):
         //   LYRA_AUTOLOAD_A / LYRA_AUTOLOAD_B=<audio file>  load + play a local file
+        //   LYRA_QA_LOAD_PAUSED=1                                the autoloads load paused (silent screenshots
+        //                                                        of loaded decks); LYRA_AUTOPLAY still presses play
         //   LYRA_AUTOPLAY=1                                      press play on loaded decks
         let env = ProcessInfo.processInfo.environment
         let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
@@ -474,14 +495,16 @@ public final class StudioViewModel: ObservableObject {
             }
         }
         if !autoloads.isEmpty {
+            let autoloadPlays = env["LYRA_QA_LOAD_PAUSED"] == nil
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(4))
                 for (deck, path) in autoloads {
-                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: true)
+                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: autoloadPlays)
                 }
             }
         }
         #endif
+        crateCoreDidStart()   // crate core (E2): seed the track index, open the crates file (+CrateCore)
     }
 
     public func shutdown() {
@@ -493,6 +516,7 @@ public final class StudioViewModel: ObservableObject {
         queue.flush()
         persistLearnedWaveformIfNeeded(for: .a)
         persistLearnedWaveformIfNeeded(for: .b)
+        crateCoreWillShutdown()   // crate core (E2): flush the crates file, stop import analysis (+CrateCore)
         castManager.stopCasting()
         castManager.stopDiscovery()
         isAutoTransitioning = false
@@ -798,10 +822,7 @@ public final class StudioViewModel: ObservableObject {
                 state.params.trimDB = memory.trimDB
             }
         }
-        if let saved = memory.learnedWaveform, saved.count == 360 {
-            learningBuffers[deck] = saved
-            learningBufferDirty[deck] = false
-        }
+        restoreLearnedWaveformBuffer(for: deck, saved: memory.learnedWaveform)
         liveDeckParams[deck] = deckState(deck).params
     }
 
@@ -1083,6 +1104,9 @@ public final class StudioViewModel: ObservableObject {
                              autoPlay: autoPlay, startAt: startAt)
             return
         }
+        // Crate core (E2): brackets the hand-off to the deck helper (+CrateCore).
+        crateCoreDeckLoadWillBegin(deck)
+        defer { crateCoreDeckLoadDidFinish(deck) }
 
         // Protected streams are never recorded: close a running recording before this track's audio arrives.
         if isRecording, !service.allowsMixRecording {
@@ -1090,9 +1114,7 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Recording stopped: \(service.displayName) tracks are live playback only"
         }
         persistLearnedWaveformIfNeeded(for: deck)
-        learningBuffers[deck] = nil
-        learningBufferDirty[deck] = false
-        lastLearnedPublishAt[deck] = nil
+        resetWaveformLearning(for: deck)
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
         deckAdapterStatus[deck] = nil
@@ -1161,11 +1183,12 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Ignored an invalid YouTube video ID"
             return
         }
+        // Crate core (E2): brackets the hand-off to the deck helper (+CrateCore).
+        crateCoreDeckLoadWillBegin(deck)
+        defer { crateCoreDeckLoadDidFinish(deck) }
         deckAdapterStatus[deck] = nil
         persistLearnedWaveformIfNeeded(for: deck)
-        learningBuffers[deck] = nil
-        learningBufferDirty[deck] = false
-        lastLearnedPublishAt[deck] = nil
+        resetWaveformLearning(for: deck)
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
 
@@ -1378,6 +1401,8 @@ public final class StudioViewModel: ObservableObject {
     /// installs it on the engine and publishes the deck. A stale decode is dropped without touching the engine.
     func decodeAndPublishLocal(deck: DeckID, url: URL, generation: Int,
                                autoPlay: Bool?, startAt: Double?) async -> LocalLoadOutcome {
+        // Crate core (E2): ends the load `resetDeckForLocalLoad` began, on every outcome (+CrateCore).
+        defer { crateCoreDeckLoadDidFinish(deck) }
         let engine = self.engine
         let decoded: Result<PreparedLocalTrack, any Error> = await Task.detached(priority: .userInitiated) {
             do {
@@ -1441,6 +1466,8 @@ public final class StudioViewModel: ObservableObject {
 
     /// State reset shared by every local load (manual and autopilot) before the file is decoded.
     func resetDeckForLocalLoad(_ deck: DeckID) {
+        // Crate core (E2): a local load begins; `decodeAndPublishLocal` (which always follows) ends it (+CrateCore).
+        crateCoreDeckLoadWillBegin(deck)
         // Audit #1: a stream left on this deck must not keep playing unseen behind the local track (for Apple
         // Music / Spotify the hidden helper would also keep holding the account's single stream).
         let previous = deckState(deck)
@@ -1451,9 +1478,7 @@ public final class StudioViewModel: ObservableObject {
         }
         if deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
         persistLearnedWaveformIfNeeded(for: deck)
-        learningBuffers[deck] = nil
-        learningBufferDirty[deck] = false
-        lastLearnedPublishAt[deck] = nil
+        resetWaveformLearning(for: deck)
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
         deckLoadGeneration[deck, default: 0] += 1
@@ -1497,6 +1522,7 @@ public final class StudioViewModel: ObservableObject {
             state.manualBPM = nil
         }
         applyStoredMemory(for: deck, trackID: track.id)
+        waveformDidLoadLocalTrack(deck: deck, url: url, overview: overview)
         engine.updateDeckParams(deck, deckState(deck).params)
         cueStore.recordHistory(deck: deck, track: track)
         history = cueStore.recentHistory(limit: 100)
@@ -1543,10 +1569,14 @@ public final class StudioViewModel: ObservableObject {
             }
         }
 
+        var added: [URL] = []
         for url in discovered where !localLibraryFiles.contains(url) {
             localLibraryFiles.append(url)
+            added.append(url)
         }
         localLibraryFiles.sort { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+        // Crate core (E2): index and analyse the new files (+CrateCore).
+        if !added.isEmpty { crateCoreDidAddLocalFiles(added) }
     }
 
     // MARK: Agents
@@ -2191,55 +2221,6 @@ public final class StudioViewModel: ObservableObject {
             if currentState.isPlaying {
                 recordLearnedWaveformSlice(for: deck, slice: slice, now: now)
             }
-        }
-    }
-
-    private func recordLearnedWaveformSlice(for deck: DeckID, slice: WaveformSlice, now: Date) {
-        let (playheadTime, duration) = telemetry.playhead(for: deck)
-        guard duration > 5.0, playheadTime >= 0 else { return }
-
-        var buffer = learningBuffers[deck] ?? Array(repeating: WaveformSlice(), count: 360)
-        if buffer.count != 360 {
-            buffer = Array(repeating: WaveformSlice(), count: 360)
-        }
-
-        let idx = min(359, max(0, Int((playheadTime / duration) * 360.0)))
-        let existing = buffer[idx]
-        if existing.peak < 0.005 || slice.peak > existing.peak {
-            buffer[idx] = WaveformSlice(
-                low: max(existing.low, slice.low),
-                mid: max(existing.mid, slice.mid),
-                high: max(existing.high, slice.high),
-                peak: max(existing.peak, slice.peak)
-            )
-            learningBuffers[deck] = buffer
-            learningBufferDirty[deck] = true
-        }
-
-        if learningBufferDirty[deck] == true,
-           now.timeIntervalSince(lastLearnedPublishAt[deck] ?? .distantPast) >= 2.5 {
-            lastLearnedPublishAt[deck] = now
-            modifyDeck(deck) { state in
-                state.learnedWaveform = buffer
-            }
-        }
-    }
-
-    func persistLearnedWaveformIfNeeded(for deck: DeckID) {
-        guard learningBufferDirty[deck] == true,
-              let buffer = learningBuffers[deck],
-              let track = deckState(deck).track,
-              !track.id.isEmpty,
-              !deckState(deck).isLocalMode else { return }
-        cueStore.setLearnedWaveform(
-            trackID: track.id,
-            title: track.title,
-            artist: track.artist,
-            slices: buffer
-        )
-        learningBufferDirty[deck] = false
-        modifyDeck(deck) { state in
-            state.learnedWaveform = buffer
         }
     }
 

@@ -6,7 +6,7 @@ import Foundation
 //  - Plain words; a term gets a few-word explanation the first time it matters.
 //  - Second person; a body is at most three sentences and 240 characters; a title at most 40.
 //  - Captions (the subtitle a demo shows) are at most 60 characters; a demo with actions has one.
-//  - A demo lasts 4-30 s (Autopilot blends up to 45 s) and leaves the console in a sensible state.
+//  - A demo lasts 4-30 s (AI DJ blends up to 45 s) and leaves the console in a sensible state.
 //  - Lessons never clear the learner's queue and only touch hot cues / mix points on the sample songs.
 //  - Streaming (sign-in, service panes, YouTube search) is explained, never automated.
 public enum TutorialCatalog {
@@ -19,10 +19,12 @@ public enum TutorialCatalog {
         liteCrossfader,
         advancedTour,
         advancedDecks,
+        advancedWaveforms,
         advancedCues,
         advancedMixer,
         advancedEffects,
         advancedAutopilot,
+        advancedBrowse,
         advancedSetList,
         advancedOutputs,
     ]
@@ -67,7 +69,7 @@ extension TutorialCatalog {
         + [.loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false)]
 
     /// Deck A playing mid-song, Deck B loaded and waiting: what Mix now needs (heard from the start).
-    static let mixNowSetup: [TutorialAction] = [.setAutopilot(false)] + deckAOnly + [
+    static let mixNowSetup: [TutorialAction] = [.setAIDJ(false)] + deckAOnly + [
         .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
         .seek(.a, seconds: 60),
         .loadSample(sampleID: ascend, deck: .b, autoPlay: false),
@@ -79,8 +81,8 @@ extension TutorialCatalog {
 extension TutorialCatalog {
     static let welcome = TutorialLesson(
         id: "welcome", title: "Welcome to Lyra",
-        summary: "What Lyra is, the two consoles and where to find help.",
-        console: .both, minutes: 2, symbol: "hand.wave",
+        summary: "What Lyra is, the two consoles, the AI DJ and where to find help.",
+        console: .both, minutes: 3, symbol: "hand.wave",
         steps: [
             TutorialStep(
                 id: "hello", title: "Welcome to Lyra",
@@ -93,22 +95,36 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "two-consoles", title: "Two consoles, one switch",
-                body: "Lite is the simple console: two songs, a crossfader and Autopilot. Advanced is the full DJ console. Switch here any time; the music keeps playing.",
+                body: "Lite is the simple console: two songs, a crossfader and the AI DJ. Advanced is the full DJ console. Switch in the ⋯ menu, under View, any time; the music keeps playing.",
                 anchor: .modeSwitch,
                 demo: [
                     .spotlight(.modeSwitch),
-                    .caption("Lite on the left: simple and calm"),
+                    .caption("Lite is simple and calm"),
                     .wait(seconds: 3),
-                    .caption("Advanced on the right: every DJ control"),
+                    .caption("Advanced has every DJ control"),
                     .wait(seconds: 3),
+                    .caption("Switch in the ⋯ menu, under View"),
+                    .wait(seconds: 2),
+                ]),
+            TutorialStep(
+                id: "ai-dj", title: "Meet the AI DJ",
+                body: "The AI DJ plays your songs and mixes them for you. Click its key at the top to open the setup: what to play, how to mix, and what happens when the queue ends. Its light shows when it is on.",
+                anchor: .aiDJHeaderKey,
+                demo: [
+                    .spotlight(.aiDJHeaderKey),
+                    .caption("The AI DJ key opens the AI DJ setup"),
+                    .wait(seconds: 3),
+                    .spotlight(.headerStatusStrip),
+                    .caption("This strip shows what plays now, then what is next"),
+                    .wait(seconds: 4),
                 ]),
             TutorialStep(
                 id: "learn-button", title: "Learn is always here",
-                body: "Press Learn to pick a lesson, repeat one, or watch the whole tour. Press Esc to leave the tutorial at any moment.",
+                body: "Open the ⋯ menu and choose Learn Lyra to pick a lesson, repeat one, or watch the whole tour. Press Esc to leave the tutorial at any moment.",
                 anchor: .learnButton,
                 demo: [
                     .spotlight(.learnButton),
-                    .caption("Learn opens the lesson list any time"),
+                    .caption("The ⋯ menu opens Learn Lyra any time"),
                     .wait(seconds: 3),
                     .caption("Esc leaves the tutorial and keeps the music going"),
                     .wait(seconds: 2),
@@ -124,87 +140,93 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "settings", title: "Settings",
-                body: "Settings holds your preferences: how songs load, Deck SYNC, Autopilot defaults and the effect bank. Open it any time to change them.",
+                body: "Settings, in the ⋯ menu, holds your preferences: how songs load, Deck SYNC, the waveform colours, the AI DJ connection and the effect bank. Open it any time to change them.",
                 anchor: .settingsButton,
                 demo: [
                     .spotlight(.settingsButton),
-                    .caption("Settings: loading, Deck SYNC, Autopilot and effects"),
+                    .caption("Settings: loading, SYNC, waveforms, AI DJ and effects"),
                     .wait(seconds: 4),
                 ]),
         ])
 
     static let yourMusic = TutorialLesson(
-        id: "your-music", title: "Your music",
-        summary: "The crate: streaming tabs, Local Files, History and loading a song onto a deck.",
-        console: .both, minutes: 4, symbol: "square.stack",
+        id: "your-music", title: "Find music",
+        summary: "The crate: sources, one search, the fit lights, and loading a song onto a deck.",
+        console: .both, minutes: 5, symbol: "square.stack",
         steps: [
             TutorialStep(
                 id: "crate", title: "The crate",
-                body: "The crate is the drawer at the bottom that holds all your music. Click its arrow to open it or close it.",
-                anchor: .crate,
-                setup: [.setCrateOpen(true)],
+                body: "The crate holds all your music. Closed, it is one line at the bottom with a search field and what plays next. Click its arrow, or press ⌘L, to open it.",
+                anchor: .crateCollapsedStrip,
+                setup: [.setCrateOpen(false)],
                 demo: [
-                    .caption("The crate holds all your music"),
-                    .wait(seconds: 2),
-                    .setCrateOpen(false),
-                    .caption("Click the arrow to close it"),
-                    .wait(seconds: 2),
+                    .spotlight(.crateCollapsedStrip),
+                    .caption("Closed: one line with search and Up next"),
+                    .wait(seconds: 3),
                     .setCrateOpen(true),
-                    .caption("And again to open it"),
-                    .wait(seconds: 2),
+                    .spotlight(.crate),
+                    .caption("Open: the songs, and Up next on the right"),
+                    .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.crateOpened, instruction: "Close the crate, then open it again")),
+                goal: TutorialGoal(.crateOpened, instruction: "Click the arrow to open the crate")),
             TutorialStep(
-                id: "tabs", title: "Four tabs",
-                body: "Streaming shows your music services. Local Files lists songs on your Mac. History remembers what you played, and Queue is your play order.",
-                anchor: .crateTabs,
+                id: "sources", title: "Where songs come from",
+                body: "A source decides which songs the list shows: Search everything, Up next, History, your Library, your crates and your streaming sites. Pick one on the left, or in the menu at the top in Lite.",
+                anchor: .crateSources,
                 setup: [.setCrateOpen(true)],
                 demo: [
-                    .selectCrateTab(.streaming),
-                    .caption("Streaming: your music services"),
-                    .wait(seconds: 3),
-                    .selectCrateTab(.localFiles),
-                    .caption("Local Files: songs on your Mac"),
-                    .wait(seconds: 3),
                     .selectCrateTab(.history),
                     .caption("History: songs you already played"),
                     .wait(seconds: 3),
                     .selectCrateTab(.queue),
-                    .caption("Queue: what plays next"),
+                    .caption("Up next: what plays next"),
+                    .wait(seconds: 3),
+                    .selectCrateTab(.streaming),
+                    .caption("Streaming: your music sites"),
                     .wait(seconds: 3),
                     .selectCrateTab(.localFiles),
+                    .caption("Library: the songs on your Mac"),
+                    .wait(seconds: 3),
                 ],
-                goal: TutorialGoal(.crateTabChanged, instruction: "Click a different tab")),
+                goal: TutorialGoal(.crateTabChanged, instruction: "Pick a different source")),
             TutorialStep(
-                id: "streaming", title: "Streaming and signing in",
-                body: "Streaming tabs show services like YouTube Music, Spotify and Apple Music. You sign in yourself, inside the tab; Lyra never signs in for you.",
-                anchor: .crateServiceMenu,
-                setup: [.setCrateOpen(true), .selectCrateTab(.streaming)],
-                demo: [
-                    .spotlight(.crateServiceMenu),
-                    .caption("This menu picks the service for the tab"),
-                    .wait(seconds: 3),
-                    .spotlight(.crateSearch),
-                    .caption("Switch between your library and search"),
-                    .wait(seconds: 3),
-                    .spotlight(.cratePaneToggle),
-                    .caption("Show one tab or two side by side"),
-                    .wait(seconds: 3),
-                ]),
-            TutorialStep(
-                id: "local-files", title: "Local Files",
-                body: "Local Files lists the songs on your Mac; the five sample songs are already here. Use Add Files, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.",
-                anchor: .localFiles,
+                id: "search", title: "Find a song with ⌘K",
+                body: "Press ⌘K, or click the search field, and type. One search looks through your Library, History, crates and YouTube Music. Esc clears it.",
+                anchor: .crateSearch,
                 setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
-                    .spotlight(.localFiles),
-                    .caption("Add Files, or drop songs onto this list"),
+                    .spotlight(.crateSearch),
+                    .caption("Typing a few letters finds the song"),
+                    .searchCrate("temple"),
+                    .wait(seconds: 3),
+                    .spotlight(.crateSongTable),
+                    .caption("Flying Temple is in the results"),
+                    .wait(seconds: 3),
+                    .spotlight(.crateSearch),
+                    .caption("Clear the field to see every song again"),
+                    .searchCrate(""),
+                    .wait(seconds: 2),
+                ],
+                goal: TutorialGoal(.searched, instruction: "Press ⌘K and type a song name")),
+            TutorialStep(
+                id: "fit", title: "Will it mix well?",
+                body: "Each row shows tempo and key. The small lights say how well a song mixes with the one playing: green fits, amber is close, grey does not fit. Tempo is green within 2 percent.",
+                anchor: .crateSongTable,
+                setup: samplesInLocalFiles + deckAOnly + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
+                demo: [
+                    .seek(.a, seconds: 30),
+                    .play(.a),
+                    .spotlight(.crateSongTable),
+                    .caption("The lights compare each song with Deck A"),
                     .wait(seconds: 4),
+                    .caption("Green fits, amber is close, grey does not fit"),
+                    .wait(seconds: 4),
+                    .pause(.a),
                 ]),
             TutorialStep(
                 id: "load", title: "Load a song onto a deck",
-                body: "Each song has a Deck A and a Deck B button. Press one to load the song there.",
-                anchor: .localFiles,
+                body: "Hover a song and press its A or B key to load it on that deck. Return adds it to Up next. You can also drag a song onto a deck.",
+                anchor: .crateSongTable,
                 setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
                 demo: [
                     .caption("Loading Starting Over onto Deck A"),
@@ -214,17 +236,40 @@ extension TutorialCatalog {
                     .loadSample(sampleID: flyingTemple, deck: .b, autoPlay: false),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.loaded, instruction: "Press Deck A or Deck B on any song in the list")),
+                goal: TutorialGoal(.loaded, instruction: "Press A or B on any song in the list")),
+            TutorialStep(
+                id: "local-files", title: "Your Library",
+                body: "Your Library lists the songs on your Mac; the five sample songs are already here. Add files or a folder from the + menu, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.",
+                anchor: .localFiles,
+                setup: samplesInLocalFiles + [.setCrateOpen(true), .selectCrateTab(.localFiles)],
+                demo: [
+                    .spotlight(.localFiles),
+                    .caption("Add files, or drop songs onto this list"),
+                    .wait(seconds: 4),
+                ]),
+            TutorialStep(
+                id: "streaming", title: "Streaming and signing in",
+                body: "Streaming sites like YouTube Music, Spotify and Apple Music sit in the sources list. You sign in yourself, inside the page; Lyra never signs in for you.",
+                anchor: .crateSources,
+                setup: [.setCrateOpen(true)],
+                demo: [
+                    .spotlight(.crateSources),
+                    .caption("Each streaming site is a source of its own"),
+                    .wait(seconds: 3),
+                    .spotlight(.crateSearch),
+                    .caption("The one search also finds YouTube Music songs"),
+                    .wait(seconds: 3),
+                ]),
             TutorialStep(
                 id: "history", title: "History",
-                body: "History lists songs you played, newest first. You can load any of them again with the same deck buttons.",
+                body: "History lists songs you played, newest first. Each row has the same A and B keys, so you can load any of them again.",
                 anchor: .historyList,
                 setup: [.setCrateOpen(true), .selectCrateTab(.history)],
                 demo: [
                     .spotlight(.historyList),
                     .caption("Everything you played is listed here"),
                     .wait(seconds: 3),
-                    .caption("Deck A or Deck B on a row plays it again"),
+                    .caption("A or B on a row plays it again"),
                     .wait(seconds: 2.5),
                 ]),
         ])
@@ -239,7 +284,9 @@ extension TutorialAnchor {
         switch self {
         case .modeSwitch, .learnButton, .settingsButton, .masterVolume,
              .crate, .crateTabs, .crateServiceMenu, .crateSearch, .cratePaneToggle, .localFiles,
-             .historyList, .queueList, .keepPlaying, .smartOrder:
+             .historyList, .queueList, .keepPlaying, .smartOrder,
+             .aiDJHeaderKey, .aiDJSetup, .headerMenu, .headerStatusStrip,
+             .crateCollapsedStrip, .crateSources, .crateSongTable, .crateUpNext, .crateWhenQueueEnds:
             return .both
         case .liteDeck, .liteTempoFix, .liteCrossfader, .liteAutopilot, .liteMixNow, .liteStyle, .liteUpNext:
             return .lite
@@ -247,7 +294,8 @@ extension TutorialAnchor {
              .deckCard, .deckPlay, .deckPlatter, .deckBPM, .deckTempoFix, .deckSync, .deckPitch, .deckHotCues,
              .deckMixPoints, .deckFX,
              .mixerEQ, .mixerFilter, .mixerTrim, .channelFader, .headphoneCue, .crossfader, .crossfaderCurve,
-             .mixNow, .autopilotRow, .transitionBars, .tempoMode, .performanceBar, .xyPad, .waveformStage:
+             .mixNow, .autopilotRow, .transitionBars, .tempoMode, .performanceBar, .xyPad, .waveformStage,
+             .aiDJKey, .aiDJSkip, .deckEffectKey, .waveformLanes, .waveformOverview, .waveformMixWindow, .foldedDecks:
             return .advanced
         }
     }
@@ -263,9 +311,9 @@ extension TutorialAction {
         case .tapTempo: return .tapBPM
         case .glideEQ, .glideFilter, .resetMixer: return .eqFilter
         case .mixNow: return .mixNow
-        case .setAutopilot: return .autopilot
+        case .setAutopilot, .setAIDJ: return .autopilot
         case .play, .pause: return .playPause
-        case .setCrateOpen, .selectCrateTab: return .library
+        case .setCrateOpen, .selectCrateTab, .searchCrate: return .library
         default: return nil
         }
     }
@@ -275,7 +323,7 @@ extension TutorialAction {
     var isAdvancedOnly: Bool {
         switch self {
         case .glideChannelFader, .setCrossfaderCurve, .nudgeBPM, .roundBPM, .resetBPM, .sync,
-             .setMixPointHere, .clearMixPoints, .setTransitionBars, .setTempoMode, .smartOrder:
+             .setMixPointHere, .clearMixPoints, .setTransitionBars, .setTempoMode, .smartOrder, .setWaveformZoom:
             return true
         default:
             return impliedConsoleAction.map { InterfaceModePresentation.hiddenInLite.contains($0) } ?? false
