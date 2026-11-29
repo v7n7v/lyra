@@ -21,7 +21,7 @@ enum LiteClock {
 // MARK: - Deck card
 
 /// Artwork stand-in (88 dp, radius 16): the artwork is not loaded in Lite yet, so a quiet tile with a note glyph.
-private final class LiteArtwork: View, @unchecked Sendable {
+private final class LiteArtwork: View {
     var tint = OvStyle.blue { didSet { setNeedsDisplay() } }
     init() { super.init(frame: Rect(0, 0, 88, 88)); isHitTestable = false }
     override func draw(_ canvas: Canvas) {
@@ -35,7 +35,7 @@ private final class LiteArtwork: View, @unchecked Sendable {
 }
 
 /// The deck card progress: a 5 dp bar with the elapsed time at the left and "LEFT m:ss" at the right (click to seek).
-private final class LiteProgress: View, @unchecked Sendable {
+private final class LiteProgress: View {
     var elapsed = 0.0 { didSet { setNeedsDisplay() } }
     var duration = 0.0 { didSet { setNeedsDisplay() } }
     var accent = OvStyle.blue
@@ -64,7 +64,7 @@ private final class LiteProgress: View, @unchecked Sendable {
 }
 
 /// The BPM pill ("124.0 BPM", mono 20 / 700).
-private final class LiteBPMPill: View, @unchecked Sendable {
+private final class LiteBPMPill: View {
     var text = "--" { didSet { setNeedsDisplay() } }
     init() { super.init(frame: Rect(0, 0, 150, 40)); isHitTestable = false }
     override func draw(_ canvas: Canvas) {
@@ -79,7 +79,7 @@ private final class LiteBPMPill: View, @unchecked Sendable {
 }
 
 /// A small status pill ("DECK A", "ON AIR", "NOW PLAYING"), optionally with a dot.
-private final class LitePill: View, @unchecked Sendable {
+private final class LitePill: View {
     var text: String { didSet { setNeedsDisplay() } }
     var dot: Color? { didSet { setNeedsDisplay() } }
     var litDot = true
@@ -100,7 +100,7 @@ private final class LitePill: View, @unchecked Sendable {
 
 /// One deck: pills, now playing, progress, the play key and the BPM badge with its ÷2 / ×2 keys. No platter, hot cues,
 /// effects, SYNC or tempo fader.
-final class LiteDeckCardView: View, @unchecked Sendable {
+final class LiteDeckCardView: View {
     let model: StudioViewModel
     let deck: DeckID
     private let accent: Color
@@ -130,10 +130,10 @@ final class LiteDeckCardView: View, @unchecked Sendable {
         deckPill = LitePill("DECK \(deck.rawValue)", dot: deck == .a ? OvStyle.blue : Theme.accentB)
         super.init(frame: .zero)
         for v in [deckPill, onAir, status, art, titleLabel, artistLabel, progress, playKey, halfKey, doubleKey, bpm, nextBadge] as [View] { addSubview(v) }
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         playKey.onRelease = { [model, deck] in model.togglePlayPause(deck) }
         halfKey.onRelease = { [model, deck] in model.setTempoMultiplier(deck, TempoFixKey.half.multiplier(afterPressingFrom: model.tempoMultiplier(for: deck))) }
         doubleKey.onRelease = { [model, deck] in model.setTempoMultiplier(deck, TempoFixKey.double.multiplier(afterPressingFrom: model.tempoMultiplier(for: deck))) }
@@ -151,41 +151,39 @@ final class LiteDeckCardView: View, @unchecked Sendable {
     }
 
     func refresh() {
-        onMain {
-            let state = model.deckState(deck)
-            let hasTrack = state.track != nil && state.track?.title.isEmpty == false
-            let gains = CrossfaderMath.gains(position: model.masterParams.crossfader, curve: model.masterParams.crossfaderCurve)
-            let gain = deck == .a ? gains.0 : gains.1
-            let isOnAir = gain > 0.08 && state.params.channelFader > 0.05
-            var next = false
-            if let preview = model.autopilotReadoutPreview { next = preview.nextDeck == deck }
-            else if model.autopilotIsEnabled, let nextID = model.autopilotNextTrackID, let id = state.track?.id { next = nextID == id && !isOnAir }
+        let state = model.deckState(deck)
+        let hasTrack = state.track != nil && state.track?.title.isEmpty == false
+        let gains = CrossfaderMath.gains(position: model.masterParams.crossfader, curve: model.masterParams.crossfaderCurve)
+        let gain = deck == .a ? gains.0 : gains.1
+        let isOnAir = gain > 0.08 && state.params.channelFader > 0.05
+        var next = false
+        if let preview = model.autopilotReadoutPreview { next = preview.nextDeck == deck }
+        else if model.autopilotIsEnabled, let nextID = model.autopilotNextTrackID, let id = state.track?.id { next = nextID == id && !isOnAir }
 
-            shownTitle = hasTrack ? (state.track?.title ?? "Untitled Track") : "No Track Loaded"
-            titleLabel.text = shownTitle
-            if let s = model.deckAdapterStatus[deck] { artistLabel.text = s; artistLabel.color = OvStyle.amber }
-            else if let t = state.track { artistLabel.text = t.artist.isEmpty ? "Unknown Artist" : t.artist; artistLabel.color = OvStyle.secondary }
-            else { artistLabel.text = "Pick a song from the crate below"; artistLabel.color = OvStyle.secondary }
-            shownStatus = state.isPlaying ? "NOW PLAYING" : (state.track == nil ? "EMPTY" : (next ? "UP NEXT" : "CUED"))
-            status.text = shownStatus
-            onAir.isHidden = !(state.isPlaying && isOnAir)
-            nextBadge.isHidden = !next || state.isPlaying
-            progress.elapsed = state.currentTime
-            progress.duration = state.duration
+        shownTitle = hasTrack ? (state.track?.title ?? "Untitled Track") : "No Track Loaded"
+        titleLabel.text = shownTitle
+        if let s = model.deckAdapterStatus[deck] { artistLabel.text = s; artistLabel.color = OvStyle.amber }
+        else if let t = state.track { artistLabel.text = t.artist.isEmpty ? "Unknown Artist" : t.artist; artistLabel.color = OvStyle.secondary }
+        else { artistLabel.text = "Pick a song from the crate below"; artistLabel.color = OvStyle.secondary }
+        shownStatus = state.isPlaying ? "NOW PLAYING" : (state.track == nil ? "EMPTY" : (next ? "UP NEXT" : "CUED"))
+        status.text = shownStatus
+        onAir.isHidden = !(state.isPlaying && isOnAir)
+        nextBadge.isHidden = !next || state.isPlaying
+        progress.elapsed = state.currentTime
+        progress.duration = state.duration
 
-            playKey.legend = state.isPlaying ? "PAUSE" : "PLAY"
-            playKey.isOn = state.isPlaying
-            playKey.showsLED = true
-            playKey.isEnabled = state.track != nil
+        playKey.legend = state.isPlaying ? "PAUSE" : "PLAY"
+        playKey.isOn = state.isPlaying
+        playKey.showsLED = true
+        playKey.isEnabled = state.track != nil
 
-            let multiplier = model.tempoMultiplier(for: deck)
-            halfKey.showsLED = TempoFixKey.half.isLit(for: multiplier)
-            doubleKey.showsLED = TempoFixKey.double.isLit(for: multiplier)
-            halfKey.isEnabled = hasTrack; doubleKey.isEnabled = hasTrack
-            shownBPM = model.effectiveBPM(deck).map { $0 > 0 ? String(format: "%.1f", $0) : "—" } ?? "—"
-            bpm.text = shownBPM
-            invalidateLayoutChain()
-        }
+        let multiplier = model.tempoMultiplier(for: deck)
+        halfKey.showsLED = TempoFixKey.half.isLit(for: multiplier)
+        doubleKey.showsLED = TempoFixKey.double.isLit(for: multiplier)
+        halfKey.isEnabled = hasTrack; doubleKey.isEnabled = hasTrack
+        shownBPM = model.effectiveBPM(deck).map { $0 > 0 ? String(format: "%.1f", $0) : "—" } ?? "—"
+        bpm.text = shownBPM
+        invalidateLayoutChain()
     }
 
     override func layoutSubviews() {
@@ -223,7 +221,7 @@ final class LiteDeckCardView: View, @unchecked Sendable {
 // MARK: - Centre column
 
 /// The crossfader card (64 dp tall): A, the fader, B.
-final class LiteCrossfaderCard: View, @unchecked Sendable {
+final class LiteCrossfaderCard: View {
     let model: StudioViewModel
     let fader = Fader(frame: Rect(0, 0, 0, 44), orientation: .horizontal, minimum: -1, maximum: 1, value: 0, defaultValue: 0,
                       fillMode: .none, capAccent: Theme.accentB)
@@ -233,16 +231,16 @@ final class LiteCrossfaderCard: View, @unchecked Sendable {
         super.init(frame: .zero)
         addSubview(fader)
         fader.onChange = { [model] v in
-            MainActor.assumeIsolated { model.updateMasterParamsLive(isFinal: false) { $0.crossfader = Float(v) } }
+            model.updateMasterParamsLive(isFinal: false) { $0.crossfader = Float(v) }
         }
         fader.onGestureEnded = { [model, weak fader] in
             let v = Float(fader?.value ?? 0)
-            MainActor.assumeIsolated { model.updateMasterParamsLive(isFinal: true) { $0.crossfader = v } }
+            model.updateMasterParamsLive(isFinal: true) { $0.crossfader = v }
         }
     }
 
     func refresh() {
-        onMain { if fader.value != Double(model.masterParams.crossfader) { fader.value = Double(model.masterParams.crossfader) } }
+        if fader.value != Double(model.masterParams.crossfader) { fader.value = Double(model.masterParams.crossfader) }
     }
 
     override func layoutSubviews() {
@@ -258,7 +256,7 @@ final class LiteCrossfaderCard: View, @unchecked Sendable {
 }
 
 /// The readout window: "MIX IN 1:25" and the plan (mono title, one or more detail lines).
-private final class LiteReadout: View, @unchecked Sendable {
+private final class LiteReadout: View {
     var title = "" { didSet { setNeedsDisplay() } }
     var detail = "" { didSet { setNeedsDisplay() } }
     var accent = OvStyle.secondary { didSet { setNeedsDisplay() } }
@@ -283,7 +281,7 @@ private final class LiteReadout: View, @unchecked Sendable {
 }
 
 /// The AI DJ panel of the centre column: key, Mix now, the four transition words with a one-line explanation.
-final class LiteAIDJPanelView: View, @unchecked Sendable {
+final class LiteAIDJPanelView: View {
     let model: StudioViewModel
     private let statusBar = LED(frame: Rect(0, 0, 14, 3), color: OvStyle.green, isOn: false, shape: .bar)
     private let titleLabel = Label("AI DJ", style: Theme.text(11, weight: 700, spacing: 1.2), color: Color(1, 1, 1, 0.6))
@@ -300,10 +298,10 @@ final class LiteAIDJPanelView: View, @unchecked Sendable {
         self.model = model
         super.init(frame: .zero)
         for v in [statusBar, titleLabel, readout, aiDJKey, mixNowKey, transitionsLabel, explanation] as [View] { addSubview(v) }
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         aiDJKey.onChange = { [model] _ in model.toggleAIDJ() }
         mixNowKey.onRelease = { [model] in model.mixNow() }
         for word in LiteTransitionStyle.allCases {
@@ -323,26 +321,24 @@ final class LiteAIDJPanelView: View, @unchecked Sendable {
     }
 
     func refresh() {
-        onMain {
-            let on = model.autopilotReadoutPreview?.enabled ?? model.isAIDJOn
-            statusBar.isOn = on
-            titleLabel.color = Color(1, 1, 1, on ? 0.95 : 0.6)
-            aiDJKey.isOn = on
-            let readoutModel = LiteAutopilotReadout.make(enabled: on, phase: model.autopilotReadoutPreview?.phase ?? model.autopilot.phase,
-                                                         summary: model.autopilotReadoutPreview?.summary ?? model.autopilot.planSummary)
-            readout.title = readoutModel.title
-            readoutTitle = readoutModel.title
-            readout.detail = readoutModel.detail ?? ""
-            readout.progress = readoutModel.progress
-            readout.accent = readoutModel.isWarning ? OvStyle.amber : (on ? OvStyle.green : Color(1, 1, 1, 0.55))
-            let canMix = model.mixNowAvailable
-            mixNowKey.isEnabled = canMix
-            mixNowKey.isOn = model.isAutoTransitioning
-            let word = LiteTransitionStyle(style: model.settings.autopilot.style)
-            selectedStyle = word
-            for (key, w) in zip(styleKeys, LiteTransitionStyle.allCases) { key.isOn = w == word }
-            explanation.text = word.detail
-        }
+        let on = model.autopilotReadoutPreview?.enabled ?? model.isAIDJOn
+        statusBar.isOn = on
+        titleLabel.color = Color(1, 1, 1, on ? 0.95 : 0.6)
+        aiDJKey.isOn = on
+        let readoutModel = LiteAutopilotReadout.make(enabled: on, phase: model.autopilotReadoutPreview?.phase ?? model.autopilot.phase,
+                                                     summary: model.autopilotReadoutPreview?.summary ?? model.autopilot.planSummary)
+        readout.title = readoutModel.title
+        readoutTitle = readoutModel.title
+        readout.detail = readoutModel.detail ?? ""
+        readout.progress = readoutModel.progress
+        readout.accent = readoutModel.isWarning ? OvStyle.amber : (on ? OvStyle.green : Color(1, 1, 1, 0.55))
+        let canMix = model.mixNowAvailable
+        mixNowKey.isEnabled = canMix
+        mixNowKey.isOn = model.isAutoTransitioning
+        let word = LiteTransitionStyle(style: model.settings.autopilot.style)
+        selectedStyle = word
+        for (key, w) in zip(styleKeys, LiteTransitionStyle.allCases) { key.isOn = w == word }
+        explanation.text = word.detail
     }
 
     override func layoutSubviews() {
@@ -370,7 +366,7 @@ final class LiteAIDJPanelView: View, @unchecked Sendable {
 }
 
 /// The 412 dp centre column.
-final class LiteCenterColumnView: View, @unchecked Sendable {
+final class LiteCenterColumnView: View {
     static let width = 412.0
     let crossfader: LiteCrossfaderCard
     let aiDJ: LiteAIDJPanelView
@@ -394,7 +390,7 @@ final class LiteCenterColumnView: View, @unchecked Sendable {
 // MARK: - Up next
 
 /// A queue tile (262 x 62): number, title, artist and the pin.
-private final class LiteQueueTile: View, @unchecked Sendable {
+private final class LiteQueueTile: View {
     var number = 0 { didSet { setNeedsDisplay() } }
     var title = "" { didSet { setNeedsDisplay() } }
     var artist = "" { didSet { setNeedsDisplay() } }
@@ -412,7 +408,7 @@ private final class LiteQueueTile: View, @unchecked Sendable {
 }
 
 /// "UP NEXT", the first queue tiles and "Manage" (92 dp). The crate's Up next column is where the queue is managed.
-final class LiteUpNextStripView: View, @unchecked Sendable {
+final class LiteUpNextStripView: View {
     static let height = 92.0
     let model: StudioViewModel
     private let caption = Label("UP NEXT", style: OvStyle.ui(10, weight: 700, spacing: 0.8), color: OvStyle.tertiary)
@@ -426,10 +422,10 @@ final class LiteUpNextStripView: View, @unchecked Sendable {
         self.model = model
         super.init(frame: .zero)
         addSubview(caption); addSubview(manage); addSubview(empty)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         manage.onTap = { [model] in model.selectCrateSource(.upNext) }
         observer.watch(model.queue)
         observer.onChange = { [weak self] in self?.refresh() }
@@ -438,19 +434,17 @@ final class LiteUpNextStripView: View, @unchecked Sendable {
     }
 
     func refresh() {
-        onMain {
-            let items = Array(model.queue.upcoming.prefix(8))
-            queueTitles = items.map(\.title)
-            tiles.forEach { $0.removeFromSuperview() }
-            tiles = items.enumerated().map { i, item in
-                let t = LiteQueueTile()
-                t.number = i + 1; t.title = item.title; t.artist = item.artist; t.pinned = item.pinned
-                addSubview(t)
-                return t
-            }
-            empty.isHidden = !items.isEmpty
-            needsLayout = true
+        let items = Array(model.queue.upcoming.prefix(8))
+        queueTitles = items.map(\.title)
+        tiles.forEach { $0.removeFromSuperview() }
+        tiles = items.enumerated().map { i, item in
+            let t = LiteQueueTile()
+            t.number = i + 1; t.title = item.title; t.artist = item.artist; t.pinned = item.pinned
+            addSubview(t)
+            return t
         }
+        empty.isHidden = !items.isEmpty
+        needsLayout = true
     }
 
     override func layoutSubviews() {
@@ -471,7 +465,7 @@ final class LiteUpNextStripView: View, @unchecked Sendable {
 
 /// The Lite console content: the deck row (a deck card either side of the centre column) and the 92 dp Up next strip.
 /// The deck row takes the height left over (340 dp or more); the strip sits under it, 10 dp below.
-public final class LiteConsoleView: View, @unchecked Sendable {
+public final class LiteConsoleView: View {
     public let model: StudioViewModel
     public static let stripHeight = 92.0
     public static let centerWidth = 412.0
@@ -491,12 +485,10 @@ public final class LiteConsoleView: View, @unchecked Sendable {
         upNext = LiteUpNextStripView(model: model)
         super.init(frame: .zero)
         for v in [deckA, center, deckB, upNext] as [View] { addSubview(v) }
-        onMain {
-            observer.watch(model)
-            observer.watch(model.autopilot)
-            observer.onChange = { [weak self] in self?.center.refresh() }
-            center.refresh()
-        }
+        observer.watch(model)
+        observer.watch(model.autopilot)
+        observer.onChange = { [weak self] in self?.center.refresh() }
+        center.refresh()
     }
 
     /// The frames of the parts for a content frame of `size` (pure, for the shell and tests).

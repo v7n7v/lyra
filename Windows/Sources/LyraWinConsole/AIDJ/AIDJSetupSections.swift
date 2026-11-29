@@ -8,7 +8,7 @@ import LyraCore
 // through `StudioViewModel.updateAIDJSetup` / `updateAIDJRequest`; nothing is stored here.
 
 /// A section view the panel can refresh from the model and ask to store a field still being edited.
-protocol AIDJSection: View, OvSizable, Sendable {
+protocol AIDJSection: View, OvSizable {
     func refresh()
     /// Stores what is still being edited (a bias slider's draft); called before a start and when the panel closes.
     func commitPending()
@@ -21,7 +21,7 @@ extension AIDJSection {
 // MARK: - A labelled choice
 
 /// "Style" label, a tab group of choices and a one-line caption (Mac `AIDJSetupChoice`).
-final class AIDJChoiceRow<Value: Hashable>: View, OvSizable, @unchecked Sendable {
+final class AIDJChoiceRow<Value: Hashable>: View, OvSizable {
     private let label: Label?
     let tabs: OvTabs
     private let captionView = ovCaption("")
@@ -72,7 +72,7 @@ final class AIDJChoiceRow<Value: Hashable>: View, OvSizable, @unchecked Sendable
 
 /// "Classic ... Modern": a slider that keeps its position in a draft while it is dragged and stores once when the drag
 /// ends (and when a start is about to read it or the panel closes); see `AIDJBiasDraft`.
-final class AIDJBiasRow: View, @unchecked Sendable {
+final class AIDJBiasRow: View {
     private let leftLabel: Label
     private let rightLabel: Label
     let slider = OvSlider(minimum: -1, maximum: 1, value: 0, fillsFromCenter: true)
@@ -124,7 +124,7 @@ final class AIDJBiasRow: View, @unchecked Sendable {
 
 // MARK: - What to play
 
-final class AIDJWhatToPlaySection: View, AIDJSection, @unchecked Sendable {
+final class AIDJWhatToPlaySection: View, AIDJSection {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 10)
     private let pickCard = OvColumn(spacing: 12, insets: Insets(12), fill: OvStyle.trackFill, cornerRadius: 9)
@@ -145,10 +145,10 @@ final class AIDJWhatToPlaySection: View, AIDJSection, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         let all = AIDJGenre.allCases
         sourceRow = AIDJChoiceRow(label: nil, options: AIDJSetupPanelModel.sources, name: AIDJSetupPanelModel.sourceTitle) { [model] kind in
             model.updateAIDJSetup { $0.source = kind }
@@ -199,46 +199,42 @@ final class AIDJWhatToPlaySection: View, AIDJSection, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func commitPending() {
-        onMain {
-            model.commitAIDJVibe()
-            eraRow.commitIfChanged()
-            styleRow.commitIfChanged()
-        }
+        model.commitAIDJVibe()
+        eraRow.commitIfChanged()
+        styleRow.commitIfChanged()
     }
 
     func refresh() {
-        onMain {
-            let setup = model.aiDJSetup
-            let request = setup.request
-            sourceRow.update(selection: setup.source, caption: AIDJSetupPanelModel.sourceCaption(setup.source))
-            let isPick = setup.source == .pickForMe
-            pickCard.isHidden = !isPick
-            if isPick {
-                genreRowA.update(selection: request.genre, caption: nil)
-                genreRowB.update(selection: request.genre, caption: nil)
-                lengthRow.update(selection: request.lengthMinutes, caption: nil)
-                modeRow.update(selection: request.mode, caption: AIDJSetupPanelModel.modeCaption(request.mode))
-                explicitRow.isOn = request.allowExplicit
-                eraRow.storedDidChange(to: request.eraBias)
-                styleRow.storedDidChange(to: request.styleBias)
-                styleRow.isHidden = !AIDJSetupPanelModel.showsStyleBias(for: request.genre)
-                if !vibeField.isFirstResponder {
-                    let editor = model.aiDJSetupEditor
-                    if !editor.drafted { model.aiDJSetupPanelDidAppear() }
-                    if vibeField.text != editor.vibeDraft { vibeField.text = editor.vibeDraft }
-                }
+        let setup = model.aiDJSetup
+        let request = setup.request
+        sourceRow.update(selection: setup.source, caption: AIDJSetupPanelModel.sourceCaption(setup.source))
+        let isPick = setup.source == .pickForMe
+        pickCard.isHidden = !isPick
+        if isPick {
+            genreRowA.update(selection: request.genre, caption: nil)
+            genreRowB.update(selection: request.genre, caption: nil)
+            lengthRow.update(selection: request.lengthMinutes, caption: nil)
+            modeRow.update(selection: request.mode, caption: AIDJSetupPanelModel.modeCaption(request.mode))
+            explicitRow.isOn = request.allowExplicit
+            eraRow.storedDidChange(to: request.eraBias)
+            styleRow.storedDidChange(to: request.styleBias)
+            styleRow.isHidden = !AIDJSetupPanelModel.showsStyleBias(for: request.genre)
+            if !vibeField.isFirstResponder {
+                let editor = model.aiDJSetupEditor
+                if !editor.drafted { model.aiDJSetupPanelDidAppear() }
+                if vibeField.text != editor.vibeDraft { vibeField.text = editor.vibeDraft }
             }
-            let note = model.aiDJSetupRunningNote
-            runningNote.text = note ?? ""
-            runningNote.isHidden = note == nil
-            invalidateLayoutChain()
         }
+        let note = model.aiDJSetupRunningNote
+        runningNote.text = note ?? ""
+        runningNote.isHidden = note == nil
+        invalidateLayoutChain()
     }
 }
 
 // MARK: - Mixing
 
-final class AIDJMixingSection: View, AIDJSection, @unchecked Sendable {
+final class AIDJMixingSection: View, AIDJSection {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 14)
     private var styleRow: AIDJChoiceRow<TransitionStyle>!
@@ -249,10 +245,10 @@ final class AIDJMixingSection: View, AIDJSection, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         styleRow = AIDJChoiceRow(label: "Style", options: AIDJSetupPanelModel.styles, name: AIDJSetupPanelModel.styleName) { [model] s in
             model.updateAIDJSetup { $0.mixing.style = s }
         }
@@ -276,19 +272,17 @@ final class AIDJMixingSection: View, AIDJSection, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let mixing = model.aiDJSetup.mixing
-            styleRow.update(selection: mixing.style, caption: AIDJSetupPanelModel.styleCaption(mixing.style))
-            blendRow.update(selection: AIDJMixingSetup.nearestBlendChoice(to: mixing.blendBeats), caption: AIDJSetupPanelModel.blendCaption)
-            tempoRow.update(selection: mixing.tempoMode, caption: AIDJSetupPanelModel.tempoCaption(mixing.tempoMode))
-            arcRow.update(selection: mixing.arc, caption: AIDJSetupPanelModel.arcCaption(mixing.arc))
-        }
+        let mixing = model.aiDJSetup.mixing
+        styleRow.update(selection: mixing.style, caption: AIDJSetupPanelModel.styleCaption(mixing.style))
+        blendRow.update(selection: AIDJMixingSetup.nearestBlendChoice(to: mixing.blendBeats), caption: AIDJSetupPanelModel.blendCaption)
+        tempoRow.update(selection: mixing.tempoMode, caption: AIDJSetupPanelModel.tempoCaption(mixing.tempoMode))
+        arcRow.update(selection: mixing.arc, caption: AIDJSetupPanelModel.arcCaption(mixing.arc))
     }
 }
 
 // MARK: - When the queue ends
 
-final class AIDJQueueEndSection: View, AIDJSection, @unchecked Sendable {
+final class AIDJQueueEndSection: View, AIDJSection {
     let model: StudioViewModel
     private let column = OvColumn(spacing: 10)
     private var endRow: AIDJChoiceRow<AIDJQueueEndBehavior>!
@@ -297,10 +291,10 @@ final class AIDJQueueEndSection: View, AIDJSection, @unchecked Sendable {
     init(model: StudioViewModel) {
         self.model = model
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         endRow = AIDJChoiceRow(label: nil, options: AIDJSetupPanelModel.queueEnds, name: AIDJSetupPanelModel.queueEndName) { [model] c in
             model.updateAIDJSetup { $0.whenQueueEnds = c }
         }
@@ -316,19 +310,17 @@ final class AIDJQueueEndSection: View, AIDJSection, @unchecked Sendable {
     override func layoutSubviews() { column.frame = bounds }
 
     func refresh() {
-        onMain {
-            let behavior = model.aiDJSetup.whenQueueEnds
-            endRow.update(selection: behavior,
-                          caption: AIDJSetupPanelModel.queueEndCaption(behavior, genre: model.aiDJMerge.lastGenreGuess.genre?.displayName))
-            keepingRow.isHidden = !(behavior == .keepGoing && model.aiDJContinuationPickerIsVisible)
-            keepingRow.setGenre(name: model.aiDJContinuationGenreName)
-            invalidateLayoutChain()
-        }
+        let behavior = model.aiDJSetup.whenQueueEnds
+        endRow.update(selection: behavior,
+                      caption: AIDJSetupPanelModel.queueEndCaption(behavior, genre: model.aiDJMerge.lastGenreGuess.genre?.displayName))
+        keepingRow.isHidden = !(behavior == .keepGoing && model.aiDJContinuationPickerIsVisible)
+        keepingRow.setGenre(name: model.aiDJContinuationGenreName)
+        invalidateLayoutChain()
     }
 }
 
 /// "Keeping it: <genre>" with a menu: "Read the genre from the songs" and the six genres (queue run only).
-final class AIDJKeepingItRow: View, OvSizable, @unchecked Sendable {
+final class AIDJKeepingItRow: View, OvSizable {
     private let label = ovFieldLabel("Keeping it")
     private let select: OvSelect
     var onPick: ((AIDJGenre?) -> Void)?

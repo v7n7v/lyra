@@ -5,7 +5,7 @@ import LyraCore
 
 /// The setup's connection line (Mac: `AIDJConnectionLine`): an LED and what it means, with Retry / Settings / Open
 /// Settings when something is wrong. The words come from the model's `AIDJConnectionLine`.
-final class AIDJConnectionLineView: View, OvSizable, @unchecked Sendable {
+final class AIDJConnectionLineView: View, OvSizable {
     private let led = LED(frame: Rect(0, 0, 9, 9), color: OvStyle.green, isOn: false)
     private let headline = Label("", style: OvStyle.ui(12, weight: 600), color: Color(1, 1, 1, 0.88))
     private let detail = OvParagraph("", style: OvStyle.ui(11), color: Color(1, 1, 1, 0.58))
@@ -73,7 +73,7 @@ final class AIDJConnectionLineView: View, OvSizable, @unchecked Sendable {
 /// Placement: the shell gives it a frame at the header's AI DJ key; the card is `AIDJPanelView.width` wide and
 /// `preferredHeight` tall (anchored at the top-left of the frame); everything else in the frame is transparent to the
 /// mouse.
-public final class AIDJPanelView: View, @unchecked Sendable {
+public final class AIDJPanelView: View {
     public let model: StudioViewModel
     public static let width = 460.0
     public static let maxBodyHeight = 520.0
@@ -101,10 +101,10 @@ public final class AIDJPanelView: View, @unchecked Sendable {
         self.model = model
         scroll = OvScroll(content: body)
         super.init(frame: .zero)
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         for v in [statusLED, titleLabel, detailLabel, primary, closeButton, tabs, ruleTop, scroll, ruleBottom, connection] as [View] { addSubview(v) }
         setupColumn = OvColumn(spacing: 20)
         let what = AIDJWhatToPlaySection(model: model)
@@ -140,10 +140,10 @@ public final class AIDJPanelView: View, @unchecked Sendable {
     // MARK: Model -> view
 
     public func refresh() {
-        onMain { refreshFromModel() }
+        refreshFromModel()
     }
 
-    @MainActor private func refreshFromModel() {
+    private func refreshFromModel() {
         let panel = model.aiDJPanel
         let open = panel.isOpen
         if open != wasOpen {
@@ -240,7 +240,7 @@ public final class AIDJPanelView: View, @unchecked Sendable {
     }
 
     public override func keyDown(_ e: KeyEvent) -> Bool {
-        if e.keyCode == Key.escape { onMain { model.aiDJPanel.isOpen = false }; return true }
+        if e.keyCode == Key.escape { model.aiDJPanel.isOpen = false; return true }
         return false
     }
 }

@@ -10,7 +10,7 @@ import LyraCore
 ///
 /// The shell places it above the crate (`AIDJStripModel.showsStripAboveCrate` says when there is room) and can ask for
 /// it with `ConsoleOverlays.liveStrip(for:)`.
-public final class AIDJLiveStripView: View, @unchecked Sendable {
+public final class AIDJLiveStripView: View {
     public let model: StudioViewModel
     public static let height = 36.0
 
@@ -31,10 +31,10 @@ public final class AIDJLiveStripView: View, @unchecked Sendable {
     public init(model: StudioViewModel) {
         self.model = model
         super.init(frame: Rect(0, 0, 0, Self.height))
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         for v in [led, headline, panelButton, stopButton] as [View] { addSubview(v) }
         panelButton.onTap = { [model] in model.openAIDJLivePanel() }
         stopButton.onTap = { [model] in model.aiDJSession.stop() }
@@ -45,9 +45,9 @@ public final class AIDJLiveStripView: View, @unchecked Sendable {
         refresh()
     }
 
-    public func refresh() { onMain { refreshFromModel() } }
+    public func refresh() { refreshFromModel() }
 
-    @MainActor private func refreshFromModel() {
+    private func refreshFromModel() {
         let session = model.aiDJSession
         isHidden = !session.isActive
         guard session.isActive else { signature = ""; return }
@@ -116,7 +116,7 @@ public final class AIDJLiveStripView: View, @unchecked Sendable {
         return l
     }
 
-    @MainActor private func buildDecision(_ m: AIDJStripModel, _ session: AIDJSessionController) -> [View] {
+    private func buildDecision(_ m: AIDJStripModel, _ session: AIDJSessionController) -> [View] {
         var out: [View] = []
         func tag(_ seconds: Int) -> View {
             let t = StripTag(text: "\(seconds) s", color: OvStyle.amber)
@@ -187,7 +187,7 @@ public final class AIDJLiveStripView: View, @unchecked Sendable {
 }
 
 /// A small tag on the strip (the co-pilot countdown): height 18, radius 5, mono 10.5 / 600, fill = text colour at 8 %.
-final class StripTag: View, @unchecked Sendable {
+final class StripTag: View {
     let text: String
     let color: Color
     init(text: String, color: Color) {

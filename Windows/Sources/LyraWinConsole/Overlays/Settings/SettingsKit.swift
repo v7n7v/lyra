@@ -6,7 +6,7 @@ import LyraCore
 // Building blocks of the Settings tabs: cards, a title with its explanation, a title with a control at the right.
 
 /// One tab of Settings: a column that can re-read the model.
-protocol SettingsTab: View, OvSizable, Sendable {
+protocol SettingsTab: View, OvSizable {
     func refresh()
     /// Stores what is still being edited (called when the tab or the window closes).
     func commitPending()
@@ -17,14 +17,14 @@ extension SettingsTab {
 }
 
 /// A settings card: `flat.track` fill, radius 10, padding 14.
-func ovCard(_ spacing: Double = 10, _ children: [View] = []) -> OvColumn {
+@MainActor func ovCard(_ spacing: Double = 10, _ children: [View] = []) -> OvColumn {
     let c = OvColumn(spacing: spacing, insets: Insets(14), fill: OvStyle.trackFill, cornerRadius: 10)
     for v in children { c.add(v) }
     return c
 }
 
 /// A title (13 / 600) with an optional explanation (11) under it.
-final class OvTitleBlock: View, OvSizable, @unchecked Sendable {
+final class OvTitleBlock: View, OvSizable {
     let title: OvParagraph
     let detail: OvParagraph?
 
@@ -49,7 +49,7 @@ final class OvTitleBlock: View, OvSizable, @unchecked Sendable {
 }
 
 /// A title block at the left and a fixed-size control at the right.
-final class OvTitledControl: View, OvSizable, @unchecked Sendable {
+final class OvTitledControl: View, OvSizable {
     let block: OvTitleBlock
     let control: View
     let controlWidth: Double
@@ -74,7 +74,7 @@ final class OvTitledControl: View, OvSizable, @unchecked Sendable {
 }
 
 /// A labelled row: a short label (68 dp) and a control filling the rest.
-final class OvLabeledRow: View, OvSizable, @unchecked Sendable {
+final class OvLabeledRow: View, OvSizable {
     let label: Label
     let control: View
     var labelWidth: Double
@@ -105,7 +105,7 @@ final class OvLabeledRow: View, OvSizable, @unchecked Sendable {
 }
 
 /// A row of buttons that wraps never: left to right.
-final class OvButtonStrip: View, OvSizable, @unchecked Sendable {
+final class OvButtonStrip: View, OvSizable {
     var buttons: [OvButton] = [] { didSet { oldValue.forEach { $0.removeFromSuperview() }; buttons.forEach { addSubview($0) }; setNeedsLayout() } }
     var spacing = 4.0
     init() { super.init(frame: Rect(0, 0, 0, 24)) }
@@ -117,7 +117,7 @@ final class OvButtonStrip: View, OvSizable, @unchecked Sendable {
 }
 
 /// A one-line message with a status dot (6 dp, in the status colour): test results and problems. Plain text, no light.
-final class OvNote: View, OvSizable, @unchecked Sendable {
+final class OvNote: View, OvSizable {
     private let text: OvParagraph
     var dot: Color? { didSet { setNeedsDisplay() } }
 

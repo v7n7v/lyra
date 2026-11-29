@@ -67,7 +67,7 @@ enum LearnGeometry {
 
 /// The dim layer with a rounded cut-out and a 1.5 dp `led.blue` ring. One even-odd path, redrawn only when the step, the
 /// spotlight or the window size changes; the cut-out glides between steps over 280 ms. Never takes a click.
-final class LearnSpotlightView: View, @unchecked Sendable {
+final class LearnSpotlightView: View {
     private(set) var cutout: Rect?
     /// The last cut-out shown, so a spotlight that appears after a gap glides from where it was.
     private(set) var lastCutout: Rect?
@@ -111,7 +111,7 @@ final class LearnSpotlightView: View, @unchecked Sendable {
 
 // MARK: - The card
 
-private final class CardHeaderRow: View, OvSizable, @unchecked Sendable {
+private final class CardHeaderRow: View, OvSizable {
     let caption = Label("", style: OvStyle.ui(9.5, weight: 700, spacing: 0.9), color: Color(1, 1, 1, 0.5))
     let sub = Label("", style: OvStyle.ui(11, weight: 500), color: Color(1, 1, 1, 0.62))
     let voice = OvButton("", glyph: .speaker)
@@ -139,7 +139,7 @@ private final class CardHeaderRow: View, OvSizable, @unchecked Sendable {
 }
 
 /// A 4 dp progress bar (the tour).
-private final class CardProgress: View, OvSizable, @unchecked Sendable {
+private final class CardProgress: View, OvSizable {
     var value = 0.0 { didSet { setNeedsDisplay() } }
     init() { super.init(frame: Rect(0, 0, 0, 4)); isHitTestable = false }
     func fittingHeight(width: Double) -> Double { 4 }
@@ -150,7 +150,7 @@ private final class CardProgress: View, OvSizable, @unchecked Sendable {
 }
 
 /// "Try it: ..." with the goal LED (12 x 3, green when met) and "Nice!" once it is.
-private final class CardGoalRow: View, OvSizable, @unchecked Sendable {
+private final class CardGoalRow: View, OvSizable {
     let led = LED(frame: Rect(0, 0, 12, 3), color: OvStyle.green, isOn: false, shape: .bar)
     let text = OvParagraph("", style: OvStyle.ui(12.5, weight: 600), color: Color(1, 1, 1, 0.92))
     init() { super.init(frame: .zero); addSubview(led); addSubview(text); isHitTestable = false }
@@ -164,7 +164,7 @@ private final class CardGoalRow: View, OvSizable, @unchecked Sendable {
 }
 
 /// Back at the left; the other buttons at the right.
-private final class CardButtonRow: View, OvSizable, @unchecked Sendable {
+private final class CardButtonRow: View, OvSizable {
     var left: [OvButton] = []
     var right: [OvButton] = []
     func fittingHeight(width: Double) -> Double { 28 }
@@ -183,7 +183,7 @@ private final class CardButtonRow: View, OvSizable, @unchecked Sendable {
 }
 
 /// The coach card: 340 wide, radius 14, fill `#15171B`, a 0.75 dp hairline, no blur.
-final class LearnCardView: View, OvSizable, @unchecked Sendable {
+final class LearnCardView: View, OvSizable {
     static let width = 340.0
     let model: StudioViewModel
     private let column = OvColumn(spacing: 10, insets: Insets(14), fill: Color(hex: 0x15171B), border: Color(1, 1, 1, 0.12), cornerRadius: 14)
@@ -204,7 +204,7 @@ final class LearnCardView: View, OvSizable, @unchecked Sendable {
 
     override func keyDown(_ e: KeyEvent) -> Bool {
         if e.keyCode == Key.escape {
-            onMain { model.tutorial.stopDemo(); model.tutorial.exit() }
+            model.tutorial.stopDemo(); model.tutorial.exit()
             return true
         }
         return false
@@ -213,29 +213,27 @@ final class LearnCardView: View, OvSizable, @unchecked Sendable {
     /// Rebuilds the card for the session's state when it changed. Returns whether the card is showing anything.
     @discardableResult
     func refresh() -> Bool {
-        onMain {
-            let session = model.tutorial
-            let voice = model.settings.tutorialVoice
-            let sig = "\(session.state)|\(session.caption ?? "-")|\(voice.rawValue)|\(session.console.rawValue)"
-            if sig == signature { return column.subviews.isEmpty == false }
-            signature = sig
-            column.subviews.forEach { $0.removeFromSuperview() }
-            buttonTitles = []
-            switch session.state {
-            case .running(let lessonID, let stepIndex, let demoPlaying, let goalMet, let tour):
-                guard let lesson = session.lessons.first(where: { $0.id == lessonID }), lesson.steps.indices.contains(stepIndex) else { return false }
-                buildStep(session, lesson, lesson.steps[stepIndex], stepIndex, demoPlaying, goalMet, tour)
-            case .finished(let lessonID):
-                buildFinished(session, lessonID)
-            case .idle, .picker:
-                return false
-            }
-            invalidateLayoutChain()
-            return true
+        let session = model.tutorial
+        let voice = model.settings.tutorialVoice
+        let sig = "\(session.state)|\(session.caption ?? "-")|\(voice.rawValue)|\(session.console.rawValue)"
+        if sig == signature { return column.subviews.isEmpty == false }
+        signature = sig
+        column.subviews.forEach { $0.removeFromSuperview() }
+        buttonTitles = []
+        switch session.state {
+        case .running(let lessonID, let stepIndex, let demoPlaying, let goalMet, let tour):
+            guard let lesson = session.lessons.first(where: { $0.id == lessonID }), lesson.steps.indices.contains(stepIndex) else { return false }
+            buildStep(session, lesson, lesson.steps[stepIndex], stepIndex, demoPlaying, goalMet, tour)
+        case .finished(let lessonID):
+            buildFinished(session, lessonID)
+        case .idle, .picker:
+            return false
         }
+        invalidateLayoutChain()
+        return true
     }
 
-    @MainActor private func buildStep(_ session: TutorialSession, _ lesson: TutorialLesson, _ step: TutorialStep, _ stepIndex: Int,
+    private func buildStep(_ session: TutorialSession, _ lesson: TutorialLesson, _ step: TutorialStep, _ stepIndex: Int,
                                       _ demoPlaying: Bool, _ goalMet: Bool, _ tour: Bool) {
         let tourLessons = session.lessons(for: session.console)
         let tourIndex = tourLessons.firstIndex { $0.id == lesson.id } ?? 0
@@ -290,7 +288,7 @@ final class LearnCardView: View, OvSizable, @unchecked Sendable {
         buttonTitles = ([back] + right).map(\.title)
     }
 
-    @MainActor private func buildFinished(_ session: TutorialSession, _ lessonID: String) {
+    private func buildFinished(_ session: TutorialSession, _ lessonID: String) {
         let lesson = session.lessons.first { $0.id == lessonID }
         let ids = session.lessons(for: session.console).map(\.id)
         let next = TutorialFlow.nextLessonID(after: lessonID, in: ids).flatMap { id in session.lessons.first { $0.id == id } }
@@ -316,7 +314,7 @@ final class LearnCardView: View, OvSizable, @unchecked Sendable {
 
 // MARK: - The picker
 
-private final class LessonRowView: View, @unchecked Sendable {
+private final class LessonRowView: View {
     let lesson: TutorialLesson
     let done: Bool
     let note: String?
@@ -352,7 +350,7 @@ private final class LessonRowView: View, @unchecked Sendable {
 
 /// The lesson list: "Learn Lyra", the tour row, the narration voice, the lessons for the console on screen (and, below,
 /// the other console's, which switch over when started), progress and Reset progress. A modal card over a dim layer.
-final class LearnPickerView: View, @unchecked Sendable {
+final class LearnPickerView: View {
     let model: StudioViewModel
     static let cardSize = Size(560, 640)
     private let title = Label("Learn Lyra", style: Theme.text(20, weight: 700), color: .white)
@@ -371,7 +369,7 @@ final class LearnPickerView: View, @unchecked Sendable {
         scroll = OvScroll(content: content)
         super.init(frame: .zero)
         for v in [title, subtitle, closeButton, scroll, footerLabel, resetButton] as [View] { addSubview(v) }
-        onMain { self.build() }
+        self.build()
     }
 
     var cardRect: Rect {
@@ -379,7 +377,7 @@ final class LearnPickerView: View, @unchecked Sendable {
         return Rect((bounds.width - w) / 2, (bounds.height - h) / 2, w, h)
     }
 
-    @MainActor private func build() {
+    private func build() {
         closeButton.onTap = { [model] in model.tutorial.exit() }
         resetButton.onTap = { [model] in model.tutorial.resetProgress() }
         voiceTabs.onChange = { [model] i in
@@ -395,23 +393,21 @@ final class LearnPickerView: View, @unchecked Sendable {
 
     /// Rebuilds the list for the session and the console on screen.
     func refresh() {
-        onMain {
-            let session = model.tutorial
-            let showing = session.state == .picker
-            if showing == isHidden {
-                isHidden = !showing
-                if showing { window?.makeFirstResponder(self) }
-            }
-            guard showing else { signature = ""; return }
-            let current = model.interfaceMode
-            let sig = "\(current.rawValue)|\(session.completedLessons.sorted().joined(separator: ","))|\(model.settings.tutorialVoice.rawValue)"
-            guard sig != signature else { return }
-            signature = sig
-            rebuild(session, current)
+        let session = model.tutorial
+        let showing = session.state == .picker
+        if showing == isHidden {
+            isHidden = !showing
+            if showing { window?.makeFirstResponder(self) }
         }
+        guard showing else { signature = ""; return }
+        let current = model.interfaceMode
+        let sig = "\(current.rawValue)|\(session.completedLessons.sorted().joined(separator: ","))|\(model.settings.tutorialVoice.rawValue)"
+        guard sig != signature else { return }
+        signature = sig
+        rebuild(session, current)
     }
 
-    @MainActor private func rebuild(_ session: TutorialSession, _ current: InterfaceMode) {
+    private func rebuild(_ session: TutorialSession, _ current: InterfaceMode) {
         content.subviews.forEach { $0.removeFromSuperview() }
         let other: InterfaceMode = current == .lite ? .advanced : .lite
         let currentLessons = session.lessons(for: current)
@@ -481,13 +477,13 @@ final class LearnPickerView: View, @unchecked Sendable {
     }
 
     override func keyDown(_ e: KeyEvent) -> Bool {
-        if e.keyCode == Key.escape { onMain { model.tutorial.exit() }; return true }
+        if e.keyCode == Key.escape { model.tutorial.exit(); return true }
         return false
     }
 }
 
 /// "Watch the full tour": a flat row with a blue outline.
-private final class TourRow: View, @unchecked Sendable {
+private final class TourRow: View {
     let minutes: Int
     var onTap: (() -> Void)?
     private var hovering = false
@@ -512,7 +508,7 @@ private final class TourRow: View, @unchecked Sendable {
 
 /// Mounts the picker, the spotlight and the card over the console and keeps them in step with `model.tutorial`. It also
 /// keeps `tutorial.console` in step with the console on screen.
-final class LearnLyraOverlayView: View, @unchecked Sendable {
+final class LearnLyraOverlayView: View {
     let model: StudioViewModel
     let picker: LearnPickerView
     let spotlight = LearnSpotlightView()
@@ -528,10 +524,10 @@ final class LearnLyraOverlayView: View, @unchecked Sendable {
         super.init(frame: .zero)
         isHitTestable = false
         for v in [spotlight, card, picker] as [View] { addSubview(v) }
-        onMain { self.build() }
+        self.build()
     }
 
-    @MainActor private func build() {
+    private func build() {
         observer.watch(model.tutorial)
         observer.watch(model)
         observer.onChange = { [weak self] in self?.refresh() }
@@ -542,34 +538,30 @@ final class LearnLyraOverlayView: View, @unchecked Sendable {
     }
 
     func refresh() {
-        onMain {
-            let session = model.tutorial
-            if session.console != model.interfaceMode { session.console = model.interfaceMode }
-            var running = false, showing = false
-            switch session.state {
-            case .running: running = true; showing = true
-            case .finished: showing = true
-            case .idle, .picker: break
-            }
-            let has = showing && card.refresh()
-            isShowingCard = has
-            spotlight.isHidden = !running
-            card.isHidden = !has
-            if has && !cardWasShowing { window?.makeFirstResponder(card) }
-            cardWasShowing = has
-            picker.refresh()
-            updateSpotlight()
-            needsLayout = true
-            setNeedsDisplay()
+        let session = model.tutorial
+        if session.console != model.interfaceMode { session.console = model.interfaceMode }
+        var running = false, showing = false
+        switch session.state {
+        case .running: running = true; showing = true
+        case .finished: showing = true
+        case .idle, .picker: break
         }
+        let has = showing && card.refresh()
+        isShowingCard = has
+        spotlight.isHidden = !running
+        card.isHidden = !has
+        if has && !cardWasShowing { window?.makeFirstResponder(card) }
+        cardWasShowing = has
+        picker.refresh()
+        updateSpotlight()
+        needsLayout = true
+        setNeedsDisplay()
     }
 
     /// The cut-out for the session's spotlight anchor (nil when it is not on screen: the card then centres).
     func currentCutout() -> Rect? {
-        onMain {
-            guard model.tutorial.state.isRunning, let anchor = model.tutorial.spotlight else { return nil }
-            return LearnGeometry.cutout(anchor: ConsoleOverlays.anchors.frame(of: anchor, in: self), container: bounds.size)
-        }
+        guard model.tutorial.state.isRunning, let anchor = model.tutorial.spotlight else { return nil }
+        return LearnGeometry.cutout(anchor: ConsoleOverlays.anchors.frame(of: anchor, in: self), container: bounds.size)
     }
 
     private func updateSpotlight() { spotlight.setTarget(currentCutout()) }
@@ -585,7 +577,7 @@ final class LearnLyraOverlayView: View, @unchecked Sendable {
         guard isShowingCard else { return }
         let size = Size(LearnCardView.width, card.fittingHeight(width: LearnCardView.width))
         let target = spotlight.cutout ?? currentCutout()
-        let placement = LearnGeometry.placement(container: bounds.size, cutout: onMain { model.tutorial.state.isRunning } ? target : nil, card: size)
+        let placement = LearnGeometry.placement(container: bounds.size, cutout: model.tutorial.state.isRunning ? target : nil, card: size)
         card.frame = Rect(placement.origin.x, placement.origin.y, size.width, size.height)
     }
 }
