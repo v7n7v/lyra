@@ -86,6 +86,30 @@ void lyra_output_simulate_default_changed_to(const char *device_id_utf8);
 int32_t lyra_output_default_followers(void);
 int32_t lyra_output_default_notifications_registered(void);
 
+// MARK: - Per-process loopback capture (Windows 10 2004+)
+
+// Called on the capture's MMCSS thread with each packet of what the target process (tree) renders, as
+// interleaved stereo float32 at 48 kHz (AUDCLNT_BUFFERFLAGS_SILENT packets arrive as zeros). Must not
+// block; the pointer is valid only during the call.
+typedef void (*lyra_capture_fn)(void *context, const float *interleaved_stereo, uint32_t frames);
+
+typedef struct lyra_loopback lyra_loopback;
+
+// Starts capturing process `pid` (plus its child processes when `include_tree` is nonzero). `ev` (may be
+// NULL) gets LYRA_OUTPUT_EVENT_DEVICE_LOST / FAILED on the capture thread if the stream dies. Returns NULL
+// on failure (invalid / exited PID, unsupported OS, ...) with the HRESULT in *hr_out.
+lyra_loopback *lyra_loopback_start(uint32_t pid, int32_t include_tree, lyra_capture_fn cb, lyra_event_fn ev,
+                                   void *ctx, int32_t *hr_out);
+// Stops, joins the capture thread and frees the object (NULL is ignored); read the counters before. Safe
+// from the capture / event callback itself: the thread then frees the object after the callback returned.
+void lyra_loopback_stop(lyra_loopback *loopback);
+uint64_t lyra_loopback_frames(lyra_loopback *loopback);           // frames delivered so far
+uint64_t lyra_loopback_discontinuities(lyra_loopback *loopback);  // packets flagged DATA_DISCONTINUITY
+// Diagnostics: packets drained, the largest packet in frames, and packets flagged SILENT.
+uint64_t lyra_loopback_packets(lyra_loopback *loopback);
+uint32_t lyra_loopback_max_packet_frames(lyra_loopback *loopback);
+uint64_t lyra_loopback_silent_packets(lyra_loopback *loopback);
+
 // MARK: - Decoding
 
 typedef struct lyra_decoder lyra_decoder;

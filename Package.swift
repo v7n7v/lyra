@@ -18,9 +18,15 @@ let package = Package(
             name: "LyraDSP",
             dependencies: ["LyraCore", "CLyraWinAudio"],
             path: "Sources/LyraDSP",
-            // Process taps arrive in phase P2 and Google Cast in phase P4; the Windows stand-ins for the
-            // first two live in Sources/LyraDSP/Windows.
+            // Google Cast arrives in phase P4; the Windows versions of the device manager and the process
+            // tap live in Sources/LyraDSP/Windows.
             exclude: ["AudioDeviceManager.swift", "ProcessTapCapture.swift", "GoogleCastManager.swift"]
+        ),
+        // Plays a quiet sine for N seconds; the process-tap tests capture its audio.
+        .executableTarget(
+            name: "LyraWinToneHelper",
+            dependencies: ["CLyraWinAudio"],
+            path: "Sources/LyraWinToneHelper"
         ),
         .executableTarget(
             name: "LyraWinMixCheck",
@@ -36,6 +42,7 @@ let package = Package(
                 .linkedLibrary("mfreadwrite"),
                 .linkedLibrary("mfuuid"),
                 .linkedLibrary("avrt"),
+                .linkedLibrary("mmdevapi"),
                 .linkedLibrary("propsys"),
                 .linkedLibrary("shell32")
             ]
@@ -77,12 +84,12 @@ let package = Package(
         ),
         .testTarget(
             name: "LyraWinDSPTests",
-            dependencies: ["LyraDSP", "LyraCore", "CLyraWinAudio", "CLyraWinAudioTestSupport"],
+            dependencies: ["LyraDSP", "LyraCore", "CLyraWinAudio", "CLyraWinAudioTestSupport", "LyraWinToneHelper"],
             path: "Tests/LyraWinDSPTests"
         ),
         .testTarget(
             name: "LyraWinAudioTests",
-            dependencies: ["CLyraWinAudio", "CLyraWinAudioTestSupport"],
+            dependencies: ["CLyraWinAudio", "CLyraWinAudioTestSupport", "LyraWinToneHelper"],
             path: "Tests/LyraWinAudioTests"
         )
     ]
