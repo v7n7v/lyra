@@ -55,6 +55,13 @@ public final class CrateShellModel: ObservableObject {
     /// outside) can be told apart from it.
     var fullRequestedFromShell = false
 
+    // Windows additions: state the Mac keeps in SwiftUI `@State` or statics of the console views.
+
+    /// Smart Order is running (the Up next header's key shows it lit; a second press is ignored).
+    @Published public internal(set) var isOrdering = false
+    /// The launch state (crate collapsed) was applied; once per launch (Mac: a static of the console view).
+    var launchStateApplied = false
+
     /// Results, counts and the streaming half of the one search (see `CrateResultsModel`). A separate store, so typing
     /// refreshes the table and the result line, not every view that reads the shell.
     public let results = CrateResultsModel()

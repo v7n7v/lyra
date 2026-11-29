@@ -215,6 +215,18 @@ public final class StudioViewModel: ObservableObject {
     public let waveformStage = WaveformStageModel()
     /// U5: crate source, search text and filters.
     public let crateShell = CrateShellModel()
+
+    // Windows: state the Mac keeps in SwiftUI `@State` or process-wide singletons of the console views. Each is
+    // created for its own view model (so tests and a second model never share it) over the model's preferences.
+    /// The AI DJ setup popover: open or not, and on which tab (+AIDJSetupPanel).
+    public let aiDJPanel = AIDJPanelState()
+    /// The setup panel's vibe draft and remembered style bias (+AIDJSetupPanel).
+    public let aiDJSetupEditor = AIDJSetupEditor()
+    /// The first-launch "take the tour" offer (TutorialEntry.swift; Mac: `TutorialTourOffer.shared`).
+    public private(set) lazy var tourOffer = TutorialTourOffer(defaults: defaults)
+    /// The Streaming crate's persisted pane layout (CrateLayoutStore.swift; Mac: `CrateLayoutStore.shared`).
+    public private(set) lazy var crateLayoutStore = CrateLayoutStore(defaults: defaults)
+
     public private(set) lazy var aiDJSession: AIDJSessionController = makeAIDJSession()
     /// AI DJ connection: a tiny test request runs when a key is saved, the provider changes, and at launch.
     @Published public var aiDJConnection: AIDJConnectionStatus = .notConfigured

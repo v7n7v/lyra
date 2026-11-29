@@ -50,6 +50,9 @@ public final class StudioAppLifecycle {
     public func applicationDidFinishLaunching() {
         installTerminationSignalHandlers()
         viewModel.start()
+        // `LyraStudioApp`'s `.onAppear` does both: the header strip follows the status line, and (after a moment) the
+        // one-time tip for users upgrading past the AI DJ merge is shown.
+        viewModel.startHeaderStatus()
     }
 
     /// `applicationShouldTerminateAfterLastWindowClosed` returned true on the Mac.
