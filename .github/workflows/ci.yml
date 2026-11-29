@@ -1,0 +1,83 @@
+name: CI
+
+# Lyra is one repository with three Swift packages (docs/plans/windows-port-plan.md §4):
+#   Core/      shared by both systems (LyraCore, LyraDSPCore, LyraStyle, LyraStreamingAdapters)
+#   ./         the Mac app (depends on Core/)
+#   Windows/   the Windows app (depends on Core/)
+# A change to Core/ merges only when both jobs pass.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: macOS (Core + Mac app)
+    # The Xcode 27 image (arm64, macOS 27): the toolchain the app is developed with (Swift 6.4).
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Core tests
+        run: swift test --package-path Core
+      - name: Mac app tests
+        run: swift test
+      - name: Release build has no warnings
+        run: |
+          status=0
+          for pkg in Core .; do
+            log="release-$(basename "$pkg").log"
+            if ! swift build -c release --package-path "$pkg" >"$log" 2>&1; then
+              cat "$log"; echo "Release build failed: $pkg"; status=1; continue
+            fi
+            count=$(grep -c "warning:" "$log" || true)
+            echo "Release warnings in $pkg: $count"
+            if [ "$count" != "0" ]; then grep "warning:" "$log" | sort -u | head -50; status=1; fi
+          done
+          exit $status
+
+  windows:
+    name: Windows (Core + Windows app)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    # Advisory until the Windows session's Core pull request adds its shims (VDSPCompat and friends) and this job is green:
+    # that pull request removes this line, and from then on a red Windows job blocks.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift 6.4.3 for Windows
+        uses: compnerd/gha-setup-swift@main
+        with:
+          branch: swift-6.4.3-release
+          tag: 6.4.3-RELEASE
+      - name: MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Toolchain
+        run: swift --version
+      - name: Build and test (no audio device or desktop on hosted runners)
+        shell: pwsh
+        run: |
+          if (Test-Path Windows/Scripts/ci.ps1) {
+            pwsh -File Windows/Scripts/ci.ps1 -NoDevice
+          } else {
+            swift build --build-system native --package-path Core --build-tests
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # A whole-target --filter fails with Windows error 206 (command line too long): run letter slices.
+            foreach ($f in 'LyraCoreTests\.[A-L]', 'LyraCoreTests\.[M-Z]', 'LyraDSPCoreTests\.[A-L]', 'LyraDSPCoreTests\.[M-Z]') {
+              swift test --build-system native --package-path Core --skip-build --filter $f
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }

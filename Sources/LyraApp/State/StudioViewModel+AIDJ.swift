@@ -35,7 +35,8 @@ final class AIDJAppState {
 }
 
 // The session frames each set's JSONL file (ai_sessions/*.jsonl) through `AIDJSessionLogging`.
-extension AIDJDecisionLog: AIDJSessionLogging {}
+// `@retroactive`: both live in LyraCore, which is now another package (Core), so the compiler asks for the marker.
+extension AIDJDecisionLog: @retroactive AIDJSessionLogging {}
 
 private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
 

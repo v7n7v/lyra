@@ -2,6 +2,23 @@ import Foundation
 import CoreAudio
 import LyraCore
 
+/// Describes a macOS CoreAudio output device for Master or Headphone Cue routing.
+public struct AudioDeviceInfo: Identifiable, Hashable, Sendable {
+    public let id: AudioDeviceID
+    public let uid: String
+    public let name: String
+    public let outputChannels: Int
+    public let sampleRate: Double
+
+    public init(id: AudioDeviceID, uid: String, name: String, outputChannels: Int, sampleRate: Double) {
+        self.id = id
+        self.uid = uid
+        self.name = name
+        self.outputChannels = outputChannels
+        self.sampleRate = sampleRate
+    }
+}
+
 public struct AudioProcessInfo: Sendable, Equatable, Hashable {
     public let objectID: AudioObjectID
     public let pid: Int32

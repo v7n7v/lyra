@@ -1,25 +1,27 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// The Mac app. The shared code lives in the `Core` package (Core/README.md); nothing here builds on Windows.
 let package = Package(
     name: "Lyra",
     platforms: [
         .macOS("26.0")
     ],
     products: [
-        .library(name: "LyraCore", targets: ["LyraCore"]),
         .library(name: "LyraDSP", targets: ["LyraDSP"]),
         .executable(name: "LyraAgent", targets: ["LyraAgent"]),
         .executable(name: "Lyra", targets: ["LyraApp"])
     ],
+    dependencies: [
+        .package(path: "Core")
+    ],
     targets: [
         .target(
-            name: "LyraCore",
-            path: "Sources/LyraCore"
-        ),
-        .target(
             name: "LyraDSP",
-            dependencies: ["LyraCore"],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraDSPCore", package: "Core")
+            ],
             path: "Sources/LyraDSP",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
@@ -30,7 +32,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "LyraAgent",
-            dependencies: ["LyraCore"],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraStreamingAdapters", package: "Core")
+            ],
             path: "Sources/LyraAgent",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -39,7 +44,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "LyraApp",
-            dependencies: ["LyraCore", "LyraDSP"],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraStyle", package: "Core"),
+                "LyraDSP"
+            ],
             path: "Sources/LyraApp",
             linkerSettings: [
                 .linkedFramework("SwiftUI"),
@@ -53,7 +62,12 @@ let package = Package(
         ),
         .testTarget(
             name: "LyraDSPTests",
-            dependencies: ["LyraCore", "LyraDSP", "LyraAgent"],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraDSPCore", package: "Core"),
+                .product(name: "LyraStreamingAdapters", package: "Core"),
+                "LyraDSP"
+            ],
             path: "Tests/LyraDSPTests"
         )
     ]

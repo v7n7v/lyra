@@ -1,4 +1,5 @@
 import SwiftUI
+import LyraStyle
 
 // Quiet, flat controls for the Library / crate area. The deck and mixer keep their hardware keycaps (they are
 // the instrument); the crate is a browser, and its keycaps, pills and LED underlines read as clutter
@@ -6,9 +7,9 @@ import SwiftUI
 
 /// Fill used by the flat controls: selected > pressed > hover > none.
 private func flatFill(isOn: Bool, pressed: Bool, hovering: Bool) -> Color {
-    if isOn { return Color.white.opacity(0.13) }
-    if pressed { return Color.white.opacity(0.10) }
-    if hovering { return Color.white.opacity(0.06) }
+    if isOn { return Color.white.opacity(FlatControlStyle.selectedFill) }
+    if pressed { return Color.white.opacity(FlatControlStyle.pressedFill) }
+    if hovering { return Color.white.opacity(FlatControlStyle.hoverFill) }
     return .clear
 }
 
@@ -33,7 +34,7 @@ private struct FlatButtonBody: View {
         configuration.label
             .foregroundStyle(foreground)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: FlatControlStyle.cornerRadius, style: .continuous)
                     .fill(flatFill(isOn: isOn, pressed: configuration.isPressed, hovering: hovering && isEnabled))
             )
             .contentShape(Rectangle())
@@ -41,9 +42,9 @@ private struct FlatButtonBody: View {
     }
 
     private var foreground: Color {
-        if !isEnabled { return Color.white.opacity(0.28) }
+        if !isEnabled { return Color.white.opacity(FlatControlStyle.disabledLabel) }
         if prominent { return StudioPalette.ledBlue }
-        return isOn || hovering ? Color.white.opacity(0.95) : Color.white.opacity(0.62)
+        return isOn || hovering ? Color.white.opacity(FlatControlStyle.highlightedLabel) : Color.white.opacity(FlatControlStyle.normalLabel)
     }
 }
 
@@ -54,9 +55,9 @@ struct FlatChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(isOn || hovering ? Color.white.opacity(0.95) : Color.white.opacity(0.62))
+            .foregroundStyle(isOn || hovering ? Color.white.opacity(FlatControlStyle.highlightedLabel) : Color.white.opacity(FlatControlStyle.normalLabel))
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: FlatControlStyle.cornerRadius, style: .continuous)
                     .fill(flatFill(isOn: isOn, pressed: false, hovering: hovering))
             )
             .contentShape(Rectangle())
@@ -77,17 +78,17 @@ struct FlatTab: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: FlatControlStyle.tabSpacing) {
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+                    Image(systemName: symbol).font(.system(size: FlatControlStyle.tabSymbolSize, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: isOn ? .semibold : .medium))
+                    .font(.system(size: FlatControlStyle.tabFontSize, weight: isOn ? .semibold : .medium))
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.horizontal, 10)
-            .frame(height: 24)
+            .padding(.horizontal, FlatControlStyle.tabHorizontalPadding)
+            .frame(height: FlatControlStyle.controlHeight)
         }
         .buttonStyle(FlatButtonStyle(isOn: isOn))
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -99,9 +100,9 @@ struct FlatTabGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(spacing: 2) { content }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.045)))
+        HStack(spacing: FlatControlStyle.groupSpacing) { content }
+            .padding(FlatControlStyle.groupPadding)
+            .background(RoundedRectangle(cornerRadius: FlatControlStyle.groupCornerRadius, style: .continuous).fill(Color.white.opacity(FlatControlStyle.groupTrackWhite)))
     }
 }
 
@@ -115,8 +116,8 @@ struct FlatIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
-                .frame(width: 26, height: 24)
+                .font(.system(size: FlatControlStyle.iconSize, weight: .semibold))
+                .frame(width: FlatControlStyle.iconButtonWidth, height: FlatControlStyle.controlHeight)
         }
         .buttonStyle(FlatButtonStyle(isOn: isOn))
         .help(help)
@@ -136,20 +137,20 @@ struct FlatTextButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: FlatControlStyle.tabSpacing) {
                 if let tint {
-                    Circle().fill(tint).frame(width: 6, height: 6)
+                    Circle().fill(tint).frame(width: FlatControlStyle.tintDotSize, height: FlatControlStyle.tintDotSize)
                 }
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+                    Image(systemName: symbol).font(.system(size: FlatControlStyle.tabSymbolSize, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: FlatControlStyle.textButtonFontSize, weight: .medium))
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
+            .padding(.horizontal, FlatControlStyle.textButtonHorizontalPadding)
+            .frame(height: FlatControlStyle.controlHeight)
         }
         .buttonStyle(FlatButtonStyle(isOn: isOn))
         .help(help ?? title)
@@ -164,11 +165,11 @@ struct FlatTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-            .foregroundStyle(tint ?? Color.white.opacity(0.78))
-            .padding(.horizontal, 7)
-            .frame(height: 18)
-            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill((tint ?? .white).opacity(0.08)))
+            .font(.system(size: FlatControlStyle.tagFontSize, weight: .semibold, design: .monospaced))
+            .foregroundStyle(tint ?? Color.white.opacity(FlatControlStyle.tagLabelWhite))
+            .padding(.horizontal, FlatControlStyle.tagHorizontalPadding)
+            .frame(height: FlatControlStyle.tagHeight)
+            .background(RoundedRectangle(cornerRadius: FlatControlStyle.tagCornerRadius, style: .continuous).fill((tint ?? .white).opacity(FlatControlStyle.tagFillAlpha)))
             .fixedSize()
     }
 }
@@ -179,16 +180,16 @@ struct FlatSearchField: View {
     @Binding var text: String
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: FlatControlStyle.tabSpacing) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.45))
+                .font(.system(size: FlatControlStyle.tabSymbolSize, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(FlatControlStyle.searchIconWhite))
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: FlatControlStyle.searchFontSize))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+        .padding(.horizontal, FlatControlStyle.textButtonHorizontalPadding)
+        .frame(height: FlatControlStyle.controlHeight)
+        .background(RoundedRectangle(cornerRadius: FlatControlStyle.cornerRadius, style: .continuous).fill(Color.white.opacity(FlatControlStyle.searchFillWhite)))
     }
 }
