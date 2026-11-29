@@ -20,23 +20,47 @@ final class CaptureLatencyTests: XCTestCase {
         return try XCTUnwrap(service.liveAnalysis(for: item, on: .a)?.grid)
     }
 
+    #if os(Windows)
+    func testNoLatencyKeepsTheBeatOnThePlayhead() async throws {
+        let g = try grid(latency: 0, rate: 1)
+        XCTAssertEqual(g.bpm, 120, accuracy: 1e-9)
+        XCTAssertEqual(g.firstBeatSeconds, 0, accuracy: 1e-9)
+    }
+    #else
     func testNoLatencyKeepsTheBeatOnThePlayhead() throws {
         let g = try grid(latency: 0, rate: 1)
         XCTAssertEqual(g.bpm, 120, accuracy: 1e-9)
         XCTAssertEqual(g.firstBeatSeconds, 0, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testLatencyMovesTheGridBackBySongTime() async throws {
+        // A beat heard now left the player 0.1 s ago: at 1x the beat is at 89.9 s, so beats fall on .4 / .9.
+        XCTAssertEqual(try grid(latency: 0.1, rate: 1).firstBeatSeconds, 0.4, accuracy: 1e-9)
+    }
+    #else
     func testLatencyMovesTheGridBackBySongTime() throws {
         // A beat heard now left the player 0.1 s ago: at 1x the beat is at 89.9 s, so beats fall on .4 / .9.
         XCTAssertEqual(try grid(latency: 0.1, rate: 1).firstBeatSeconds, 0.4, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testAtTwiceTheSpeedTheSameDelayIsTwiceTheSong() async throws {
+        // Pre-scan at 2x: 120 BPM heard is 120 BPM of song played twice as fast; 0.1 s of delay is 0.2 s of song.
+        let g = try grid(latency: 0.1, rate: 2)
+        XCTAssertEqual(g.bpm, 120, accuracy: 1e-9)
+        XCTAssertEqual(g.firstBeatSeconds, 0.3, accuracy: 1e-9)
+    }
+    #else
     func testAtTwiceTheSpeedTheSameDelayIsTwiceTheSong() throws {
         // Pre-scan at 2x: 120 BPM heard is 120 BPM of song played twice as fast; 0.1 s of delay is 0.2 s of song.
         let g = try grid(latency: 0.1, rate: 2)
         XCTAssertEqual(g.bpm, 120, accuracy: 1e-9)
         XCTAssertEqual(g.firstBeatSeconds, 0.3, accuracy: 1e-9)
     }
+    #endif
 
     func testTheEngineReportsTheReaderBacklogPlusTheCapturePath() {
         let engine = DualDeckAudioEngine()
