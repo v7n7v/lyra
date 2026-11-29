@@ -39,6 +39,16 @@ Concept image: [crate](../mockups/crate.png).
 
 Opening and closing animates the deck fold on the render server (layer transforms only), at 120 Hz.
 
+**Docked** (owner feedback, 2026-11-28: no empty space under the decks). Collapsed on a tall window, when the room under
+the full decks and the mixer (after the stage, the decks, the AI DJ live strip while a set runs, and the gaps) is at
+least 200 pt, the strip grows into the whole crate (search, sources, songs, Up next) in that room; the decks keep their
+full size. Below about 340 pt Up next is the rail. `CrateShellLayout.dockPlan` decides from measured heights: in
+practice docked from a 1156 pt console (1198 with a live set; the standard stage below 1060 leaves too little).
+Controls, flat with labels: the docked or open crate's header has **Expand** (Docked → Browse → Full; Full shows
+**Shrink**) and **Hide list** (chevron down: only the decks; remembered in settings). The strip's left end has the mirror
+**Show list** (chevron up), which docks the crate where it fits and opens Browse where it does not. Esc still collapses
+one level (Browse / Full → collapsed). Strip ↔ docked is a cut.
+
 ### Inside the crate
 
 Three columns:

@@ -103,3 +103,42 @@ struct CompactConsoleLayout: Layout {
         return (decks, dock, strip)
     }
 }
+
+// MARK: - Collapsed console from 920 pt (the strip or the docked crate)
+
+/// The collapsed console under the stage: the decks and the mixer at their own height on top (never squeezed), then
+/// what goes under them in exactly the room left: the docked crate (with the AI DJ live strip above it while a set
+/// runs, `CrateShellLayout.dockPlan`), or the live-strip gap and the 40 pt crate strip at the bottom. The region always
+/// takes the height it is offered, whatever the crate's own minimum, so the console's measurement of it never depends
+/// on the crate.
+struct DockedConsoleLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        if let height = proposal.height, height.isFinite { return CGSize(width: width, height: height) }
+        let decks = Self.decksHeight(subviews, width: width)
+        return CGSize(width: width, height: decks + CGFloat(CrateShellLayout.dockGap + CrateShellLayout.dockMinHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = bounds.width
+        let decks = Self.decksHeight(subviews, width: width)
+        let crateY = decks + CGFloat(CrateShellLayout.dockGap)
+        let crateHeight = max(0, bounds.height - crateY)
+        for subview in subviews {
+            switch subview[CompactConsoleRoleKey.self] {
+            case .decks:
+                subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: width, height: decks))
+            default:
+                subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY + crateY), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: width, height: crateHeight))
+            }
+        }
+    }
+
+    /// The decks and the mixer at their ideal height.
+    private static func decksHeight(_ subviews: Subviews, width: CGFloat) -> CGFloat {
+        subviews.first { $0[CompactConsoleRoleKey.self] == .decks }?
+            .sizeThatFits(ProposedViewSize(width: width, height: nil)).height ?? 0
+    }
+}
