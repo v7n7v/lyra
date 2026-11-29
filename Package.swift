@@ -2,7 +2,7 @@
 import PackageDescription
 
 #if os(Windows)
-// Windows port (phase P0): only the portable core and its tests are declared.
+// Windows port: the portable core, the WASAPI / Media Foundation layer, and their tests.
 let package = Package(
     name: "Lyra",
     products: [
@@ -13,10 +13,28 @@ let package = Package(
             name: "LyraCore",
             path: "Sources/LyraCore"
         ),
+        .target(
+            name: "CLyraWinAudio",
+            path: "Sources/CLyraWinAudio",
+            linkerSettings: [
+                .linkedLibrary("ole32"),
+                .linkedLibrary("mfplat"),
+                .linkedLibrary("mfreadwrite"),
+                .linkedLibrary("mfuuid"),
+                .linkedLibrary("avrt"),
+                .linkedLibrary("propsys"),
+                .linkedLibrary("shell32")
+            ]
+        ),
         .testTarget(
             name: "LyraCoreTests",
             dependencies: ["LyraCore"],
             path: "Tests/LyraCoreTests"
+        ),
+        .testTarget(
+            name: "LyraWinAudioTests",
+            dependencies: ["CLyraWinAudio"],
+            path: "Tests/LyraWinAudioTests"
         )
     ]
 )
