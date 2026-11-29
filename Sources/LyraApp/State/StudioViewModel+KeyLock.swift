@@ -64,6 +64,9 @@ extension StudioViewModel {
     private func applyKeyLock(_ on: Bool) {
         for deck in DeckID.allCases {
             engine.localPlayer(for: deck).keyLockEnabled = on
+            // A running silent pre-scan keeps the pitch pinned (its analysis needs true frequencies at 2x); it puts
+            // the user's key lock back when it ends.
+            if preScan.sessions[deck]?.isRunning == true { continue }
             server(for: deck)?.send(.setKeyLock(on))
         }
     }

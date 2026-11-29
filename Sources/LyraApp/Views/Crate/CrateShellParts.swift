@@ -11,11 +11,14 @@ import LyraDSP
 
 // MARK: - Collapsed strip
 
-/// One 40 pt line: search (⌘K), Up next with the next song's name, BPM, key and fit light, the AI DJ countdown, the
-/// counts, and a quiet line while files are being analysed. Clicking it (or the search field, or ⌘K) opens Browse.
+/// One 40 pt line: "Show list", search (⌘K), Up next with the next song's name, BPM, key and fit light, the AI DJ
+/// countdown, the counts, and a quiet line while files are being analysed. "Show list" (or Up next, the search field,
+/// ⌘K) shows the docked crate when it fits under the decks (`canDock`), else opens Browse.
 @MainActor
 struct CrateCollapsedStrip: View {
     let viewModel: StudioViewModel
+    /// The collapsed Advanced console has room for the docked crate (Lite never docks: its list opens Browse).
+    var canDock = false
     @ObservedObject private var shell: CrateShellModel
     @ObservedObject private var queue: QueueModel
     @ObservedObject private var aiDJ: AIDJMergeState
@@ -24,8 +27,9 @@ struct CrateCollapsedStrip: View {
     @State private var fitTick = 0
     @State private var libraryCount = 0
 
-    init(viewModel: StudioViewModel) {
+    init(viewModel: StudioViewModel, canDock: Bool = false) {
         self.viewModel = viewModel
+        self.canDock = canDock
         self.shell = viewModel.crateShell
         self.queue = viewModel.queue
         self.aiDJ = viewModel.aiDJMerge
@@ -37,7 +41,7 @@ struct CrateCollapsedStrip: View {
         let _ = fitTick
         let next = nextRow()
         HStack(spacing: 12) {
-            FlatIconButton(symbol: "chevron.up", help: "Open the crate (⌘K to search)") { open(nil) }
+            CrateListToggleButton(isListShown: false, docks: canDock) { open(nil) }
 
             CrateSearchField(text: $shell.searchText, focusRequest: $shell.searchFocusRequested,
                              onFocus: { viewModel.openCrateSearch() },
@@ -100,9 +104,7 @@ struct CrateCollapsedStrip: View {
     }
 
     private func open(_ source: CrateSource?) {
-        withCrateRegionSwap {
-            if let source { viewModel.selectCrateSource(source) } else { viewModel.crateBrowseState = .browse }
-        }
+        withCrateRegionSwap { viewModel.showCrateList(source, canDock: canDock) }
     }
 
     private func nextRow() -> UpNextRow? {
@@ -127,6 +129,62 @@ struct CrateCollapsedStrip: View {
             .fixedSize()
             .help(card.detail)
         }
+    }
+}
+
+// MARK: - Crate header buttons
+
+/// A flat crate control with an icon and a short, always-visible label on a soft fill (the crate's height controls:
+/// Show list / Hide list, Expand / Shrink). Flat, like the rest of the crate: no keycap.
+struct CrateLabeledButton: View {
+    let title: String
+    let symbol: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .bold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(CrateStyle.primaryText)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+        }
+        .buttonStyle(FlatButtonStyle())
+        .fixedSize()
+        .help(help)
+        .accessibilityLabel(title)
+        .accessibilityHint(help)
+    }
+}
+
+/// The list's show / hide control. The strip's "Show list" (chevron up, on its left) and the open crate's "Hide list"
+/// (chevron down, on the header's right) are the same button, mirrored.
+struct CrateListToggleButton: View {
+    /// The list is on screen (the docked or open crate): the button hides it.
+    let isListShown: Bool
+    /// Strip only: "Show list" docks the crate under the decks (else it opens Browse).
+    var docks = true
+    let action: () -> Void
+
+    var body: some View {
+        CrateLabeledButton(
+            title: isListShown ? "Hide list" : "Show list",
+            symbol: isListShown ? "chevron.down" : "chevron.up",
+            help: isListShown
+                ? "Hide the list and show only the decks (Show list brings it back)"
+                : (docks ? "Show the list under the decks (⌘K to search)"
+                         : "Open the list: the decks fold into one line (⌘K to search)"),
+            action: action)
     }
 }
 

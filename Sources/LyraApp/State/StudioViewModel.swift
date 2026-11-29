@@ -198,6 +198,10 @@ public final class StudioViewModel: ObservableObject {
     public let trackLibrary = TrackLibraryModel()
     /// E3: waveform analysis, cache and stream learning.
     public let waveforms = WaveformLibraryModel()
+    /// Silent pre-scan of upcoming streams (StudioViewModel+PreScan.swift).
+    public let preScan = PreScanCoordinator()
+    /// The pre-scan's progress per deck in whole percent (the status chip's "SCANNING 43%"); nil when none runs.
+    @Published public internal(set) var preScanProgress: [DeckID: Int] = [:]
     /// U1: the moves row's target deck.
     public let movesTarget = MovesTargetModel()
     /// U2: the header's transient status message.
@@ -267,7 +271,7 @@ public final class StudioViewModel: ObservableObject {
     private var handshakeQueue: [DeckID] = []
     private var lastHandshakeAttempt: [DeckID: Date] = [:]
     var transportGraceUntil: [DeckID: Date] = [:]
-    private var lastPublishedPlayheadAt: [DeckID: Date] = [:]
+    var lastPublishedPlayheadAt: [DeckID: Date] = [:]
     var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
     var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
     var liveDeckParams: [DeckID: DeckChannelParams] = [.a: DeckChannelParams(), .b: DeckChannelParams()]
@@ -510,6 +514,7 @@ public final class StudioViewModel: ObservableObject {
     public func shutdown() {
         // First: helpers about to be terminated below must never be respawned.
         stopAgentRecovery()
+        preScanShutdown()
         autopilot.stop()
         // Quitting clears the queue: each launch starts with an empty set list (the owner's choice).
         queue.clear()
@@ -648,6 +653,7 @@ public final class StudioViewModel: ObservableObject {
     private func handleAgentEvent(_ event: AgentEvent) {
         switch event {
         case .ready(let deck, let pid):
+            preScanHelperRestarted(deck)   // a new helper has no media: a scan that was running is over
             agentPIDs[deck] = pid
             modifyDeck(deck) { state in
                 state.isAgentConnected = true
@@ -675,6 +681,9 @@ public final class StudioViewModel: ObservableObject {
             // still navigating); it must not touch the deck. Older helpers send no service: accepted.
             if let reportedService, let loadedService = currentState.track?.source.streamingService,
                reportedService != loadedService { return }
+            // A silent pre-scan owns the deck: its reports feed the scan, never the deck's transport or playhead.
+            if preScanHandlesReport(deck: deck, isPlaying: isPlaying, currentTime: currentTime, duration: duration,
+                                    playbackRate: playbackRate, title: title, videoID: videoID) { return }
             if isPlaying, deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
 
             let effectiveDuration = duration > 0 ? duration : currentState.duration
@@ -847,6 +856,7 @@ public final class StudioViewModel: ObservableObject {
         liveDeckParams[deck] = updated
         engine.updateDeckParams(deck, updated)
         tutorialNoteDeckParams(deck, from: old, to: updated, isFinal: isFinal)
+        if old.channelFader != updated.channelFader || old.cueEnabled != updated.cueEnabled { preScanMixerChanged() }
 
         let discreteChanged = old.killHigh != updated.killHigh
             || old.killMid != updated.killMid
@@ -873,6 +883,7 @@ public final class StudioViewModel: ObservableObject {
         liveMasterParams = updated
         engine.updateMasterParams(updated)
         tutorialNoteMasterParams(from: old, to: updated, isFinal: isFinal)
+        if old.crossfader != updated.crossfader || old.crossfaderCurve != updated.crossfaderCurve { preScanMixerChanged() }
 
         let oldOnAirA = old.crossfader < 0.95
         let newOnAirA = updated.crossfader < 0.95
@@ -903,9 +914,12 @@ public final class StudioViewModel: ObservableObject {
             }
         } else {
             let shouldPlay = !state.isPlaying
+            // A silent pre-scan stops first and puts the deck back on its cue point, paused: it sends play itself
+            // once the helper is there and the gate is off, so the first note is heard.
+            let scanOwnsDeck = preScanInterrupt(deck, .play, playing: shouldPlay)
             modifyDeck(deck) { $0.isPlaying = shouldPlay }
             transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
-            server(for: deck)?.send(shouldPlay ? .play : .pause)
+            if !(scanOwnsDeck && shouldPlay) { server(for: deck)?.send(shouldPlay ? .play : .pause) }
             if shouldPlay {
                 updateCastMetadataIfActive(for: deck)
             } else {
@@ -917,6 +931,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func seek(_ deck: DeckID, to seconds: Double) {
         let clamped = max(0, seconds)
+        preScanInterrupt(deck, .seek, time: clamped)
         telemetry.updatePlayhead(deck: deck, currentTime: clamped, duration: deckState(deck).duration)
         lastPublishedPlayheadAt[deck] = Date()
         agentPlayheadStamp[deck] = nil
@@ -934,6 +949,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func setPlaybackRateLive(_ deck: DeckID, rate: Double, isFinal: Bool) {
         let clamped = min(1.5, max(0.5, rate))
+        preScanInterrupt(deck, .tempo, rate: clamped)
         if (activePitchBend[deck] ?? 0) == 0 {
             basePlaybackRate[deck] = clamped
         }
@@ -976,6 +992,7 @@ public final class StudioViewModel: ObservableObject {
     /// Momentary pitch-bend nudge (`±deltaRate` while held, `0` on release).
     public func setPitchBend(_ deck: DeckID, deltaRate: Double) {
         if abs(deltaRate) > 0.0001 {
+            preScanInterrupt(deck, .tempo, rate: min(1.5, max(0.5, (basePlaybackRate[deck] ?? 1) + deltaRate)))
             if (activePitchBend[deck] ?? 0) == 0 {
                 basePlaybackRate[deck] = telemetry.playbackRate(for: deck)
             }
@@ -1004,13 +1021,19 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerHotCue(_ deck: DeckID, slot: Int) {
         let state = deckState(deck)
+        let scanOwnsDeck: Bool
+        if let cue = state.hotCues[slot] {
+            scanOwnsDeck = preScanInterrupt(deck, .cue, time: cue.positionSeconds, playing: true)
+        } else {
+            scanOwnsDeck = preScanInterrupt(deck, .cue)
+        }
         if let cue = state.hotCues[slot] {
             seek(deck, to: cue.positionSeconds)
             if state.isLocalMode {
                 engine.localPlayer(for: deck).isPlaying = true
                 modifyDeck(deck) { $0.isPlaying = true }
-            } else {
-                server(for: deck)?.send(.play)
+            } else if !scanOwnsDeck {
+                server(for: deck)?.send(.play)   // (a scan that still owns the deck sends play once its gate is off)
             }
             reportTutorial(.hotCueTriggered, deck: deck)
         } else {
@@ -1099,6 +1122,7 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Ignored an invalid \(service.displayName) track ID"
             return
         }
+        preScanInterrupt(deck, .load, load: true)
         if service == .youtubeMusic {
             loadYouTubeTrack(deck: deck, videoID: trackID, title: title, artist: artist, artworkURL: artworkURL,
                              autoPlay: autoPlay, startAt: startAt)
@@ -1183,6 +1207,7 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "Ignored an invalid YouTube video ID"
             return
         }
+        preScanInterrupt(deck, .load, load: true)
         // Crate core (E2): brackets the hand-off to the deck helper (+CrateCore).
         crateCoreDeckLoadWillBegin(deck)
         defer { crateCoreDeckLoadDidFinish(deck) }
@@ -1466,6 +1491,7 @@ public final class StudioViewModel: ObservableObject {
 
     /// State reset shared by every local load (manual and autopilot) before the file is decoded.
     func resetDeckForLocalLoad(_ deck: DeckID) {
+        preScanInterrupt(deck, .load, load: true)
         // Crate core (E2): a local load begins; `decodeAndPublishLocal` (which always follows) ends it (+CrateCore).
         crateCoreDeckLoadWillBegin(deck)
         // Audit #1: a stream left on this deck must not keep playing unseen behind the local track (for Apple
@@ -2066,6 +2092,11 @@ public final class StudioViewModel: ObservableObject {
     }
 
     private func performSingleDeckHandshake(_ deck: DeckID) async {
+        // Every re-tap comes through here (relock, the 1.5 s tap watchdog, a changed audio process). Re-attaching stops
+        // the old tap before the new one starts, and in that gap the helper is heard on the speakers: a silent
+        // pre-scan on the deck is stopped first and the helper paused before anything is touched.
+        await preScanQuietBeforeRetap(deck)
+        guard !Task.isCancelled, !deckState(deck).isLocalMode, agentPIDs[deck] != nil else { return }
         let otherDeck: DeckID = deck == .a ? .b : .a
         let otherClaimed = Set(engine.tappedObjectIDs(for: otherDeck))
         let ownExisting = Set(engine.tappedObjectIDs(for: deck))
@@ -2168,6 +2199,7 @@ public final class StudioViewModel: ObservableObject {
 
         applyTelemetry(snapshot.deckA, slice: snapshot.latestSliceA, deck: .a)
         applyTelemetry(snapshot.deckB, slice: snapshot.latestSliceB, deck: .b)
+        preScanTick()
     }
 
     private func applyTelemetry(_ meter: DeckMeterSnapshot, slice: WaveformSlice, deck: DeckID) {
@@ -2218,7 +2250,7 @@ public final class StudioViewModel: ObservableObject {
                     state.isTapActive = expectedTapActive
                 }
             }
-            if currentState.isPlaying {
+            if currentState.isPlaying || preScanOwnsDeck(deck) {
                 recordLearnedWaveformSlice(for: deck, slice: slice, now: now)
             }
         }

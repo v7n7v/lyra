@@ -105,6 +105,8 @@ public final class LiveWaveformCapture: @unchecked Sendable {
     // the filters and then sets `handledGen`. `drain` returns nothing while they differ.
     private let requestedGen = Atomic<UInt64>(0)
     private let handledGen = Atomic<UInt64>(0)
+    /// Pre-scan time scale (song seconds per tap second, as Double bits), applied by the worker with the next reset.
+    private let requestedTimeScale = Atomic<UInt64>(Double(1).bitPattern)
 
     /// Columns per second of the output (150).
     public static var columnsPerSecond: Double { WaveformData.columnsPerSecond }
@@ -125,7 +127,8 @@ public final class LiveWaveformCapture: @unchecked Sendable {
         mono.initialize(repeating: 0, count: Self.chunkFrames)
         workScratch = .allocate(capacity: Self.chunkFrames)
         workScratch.initialize(repeating: 0, count: Self.chunkFrames)
-        producedCapacity = engine.maximumColumns(forFrames: Self.chunkFrames)
+        // Room for the most columns one chunk can finish at the largest pre-scan time scale.
+        producedCapacity = engine.maximumColumns(forFrames: Self.chunkFrames) * Int(WaveformColumnEngine.maximumTimeScale.rounded(.up))
         produced = .allocate(capacity: producedCapacity * WaveformData.bytesPerColumn)
         produced.initialize(repeating: 0, count: producedCapacity * WaveformData.bytesPerColumn)
     }
@@ -166,7 +169,7 @@ public final class LiveWaveformCapture: @unchecked Sendable {
         let requested = requestedGen.load(ordering: .acquiring)
         if requested != handledGen.load(ordering: .relaxed) {
             ring.discardAll()
-            engine.reset()
+            engine.setTimeScale(Double(bitPattern: requestedTimeScale.load(ordering: .acquiring)))
             columnsLock.lock()
             pending.removeAll(keepingCapacity: true)
             columnsLock.unlock()
@@ -242,6 +245,15 @@ public final class LiveWaveformCapture: @unchecked Sendable {
     public func reset() {
         _ = requestedGen.wrappingAdd(1, ordering: .acquiringAndReleasing)
         wake()
+    }
+
+    /// Pre-scan (feature/prescan): the audio that follows plays `scale` song seconds per second (2 while a scan plays
+    /// the song at 2x). Columns are then cut every 1/150 s of SONG, i.e. 150 x `scale` per second of tap audio, so a
+    /// drained column always covers one song column. Restarts the measurement like `reset()`.
+    public func setTimeScale(_ scale: Double) {
+        let clamped = scale.isFinite ? min(WaveformColumnEngine.maximumTimeScale, max(0.25, scale)) : 1
+        requestedTimeScale.store(clamped.bitPattern, ordering: .releasing)
+        reset()
     }
 
     /// Takes the columns finished since the last call (oldest first). Empty while a reset is pending.

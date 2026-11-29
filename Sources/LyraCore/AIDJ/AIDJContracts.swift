@@ -677,6 +677,13 @@ public struct AdviceContext: Sendable {
 public protocol AIDJTransitionAdvising: AutopilotTransitionAdvisor {
     func prepare(outgoing: QueueItem, incoming: QueueItem, context: AdviceContext) async
     func reset()
+    /// Drops the advice prepared for any pair with one of these queue items (a song's analysis improved, e.g. a
+    /// silent pre-scan learned its beat grid), so the next `prepare` reads the new analysis.
+    func forgetAdvice(involving itemIDs: Set<UUID>)
+}
+
+public extension AIDJTransitionAdvising {
+    func forgetAdvice(involving itemIDs: Set<UUID>) {}
 }
 
 // MARK: - Decision log (B1 writes it; B4/B5 call it)

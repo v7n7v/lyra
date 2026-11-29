@@ -364,6 +364,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             window.__lyraEndHold = setInterval(() => {
               const v = document.querySelector('#movie_player video, video.html5-main-video, video');
               if (!v || v.paused || !isFinite(v.duration) || v.duration < 5) return;
+              // Never hold an ad (without Premium a pre-roll would freeze 0.3 s before its end and the song
+              // would never start).
+              const ep = document.getElementById('movie_player');
+              if (ep && ep.classList && (ep.classList.contains('ad-showing') || ep.classList.contains('ad-interrupting'))) return;
               if (v.duration - v.currentTime < 0.3) {
                 try { v.pause(); } catch (_) {}
                 const p = document.getElementById('movie_player');
@@ -391,7 +395,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
           try { videoID = new URL(window.location.href).searchParams.get('v'); } catch (e) {}
           let title = titleEl && titleEl.textContent ? titleEl.textContent.trim() : '';
           if (!title && document.title) {
-            title = document.title.replace(/ - YouTube Music$/, '').trim();
+            title = document.title.replace(/ [-|] YouTube Music$/, '').trim();
             if (title === 'YouTube Music') title = '';
           }
           return {
@@ -405,7 +409,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             title: title,
             artist: artistEl && artistEl.textContent ? artistEl.textContent.trim() : '',
             artworkURL: artworkEl ? (artworkEl.src || null) : null,
-            videoID: videoID
+            videoID: videoID,
+            // YouTube marks its player while an ad plays; the media element's time is then the ad's, not the song's.
+            ad: !!(mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting')))
           };
         })()
         """
@@ -438,13 +444,18 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                     // Not at an end: YouTube swapped in its own ID for the same song (song vs. video); adopt it.
                     self.youtubeExpectedVideoID = videoID
                 }
-                if videoID == self.youtubeExpectedVideoID {
+                // During an ad the element's time and duration are the ad's. Report the song's last time instead, so
+                // the app sees song time stand still (the live learners and a silent pre-scan wait, keeping their
+                // song-time mapping) rather than a jump to the ad's 0:00.
+                let isAd = (info["ad"] as? Bool) ?? false
+                if videoID == self.youtubeExpectedVideoID, !isAd {
                     self.youtubeLastTime = currentTime
                     if duration > 0 { self.youtubeLastDuration = duration }
                 }
 
                 var reportedPaused = paused
-                var reportedTime = currentTime
+                var reportedTime = isAd ? self.youtubeLastTime : currentTime
+                let reportedDuration = isAd && self.youtubeLastDuration > 0 ? self.youtubeLastDuration : duration
 
                 // Cue-on-load guard: keep track silent & paused at pendingStartSeconds
                 // until an explicit .play command arrives.
@@ -469,7 +480,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
                 // Avoid spamming identical idle polls while keeping playing
                 // decks responsive (currentTime advances, so those differ).
-                let signature = "\(reportedPaused)|\(reportedTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
+                let signature = "\(reportedPaused)|\(reportedTime)|\(reportedDuration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
                 guard signature != self.lastPlaybackSignature else { return }
                 self.lastPlaybackSignature = signature
 
@@ -477,7 +488,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                     deck: self.deck,
                     isPlaying: !reportedPaused,
                     currentTime: reportedTime,
-                    duration: duration,
+                    duration: reportedDuration,
                     playbackRate: playbackRate,
                     title: title,
                     artist: artist,
@@ -725,6 +736,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             } else {
                 evaluate(ServiceAdapters.adapter(for: currentService).seekScript(seconds: seconds))
             }
+            // Always report where the seek landed, even when nothing else changed (the app may be waiting for exactly
+            // that report, e.g. a silent pre-scan restoring the cue, and reports otherwise go out only on a change).
+            scheduleImmediateStatePoll()
 
         case .setPlaybackRate(let rate):
             guard rate.isFinite, rate > 0 else { return }

@@ -87,9 +87,10 @@ struct StageLaneCard: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            if !input.hasUsableWaveform {
-                // The full-resolution waveform is still being made (or never will be: a stream without the tap):
-                // the previous live lane keeps the deck readable until it arrives.
+            if input.showsLiveFallback {
+                // The full-resolution waveform is still being made (a local file) or never will be (a stream playing
+                // without the tap): the previous live lane keeps the deck readable. A stream that is simply not
+                // learned yet shows the placeholder line and the grid instead (`StageLaneInput.showsMarkings`).
                 SmoothWaveformRepresentable(
                     deck: input.deck, telemetry: telemetry, fallbackHistory: content.fallbackHistory,
                     overview: content.fallbackOverview, currentTime: content.currentTime, duration: input.duration,

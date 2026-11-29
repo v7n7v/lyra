@@ -9,6 +9,9 @@ import LyraDSP
 // peak outer + RMS body, one column per pixel) from the data's overview read, rasterized on a background queue and
 // cached as one CGImage; the played part is dimmed by one black layer and the playhead is a plain white line (no glow).
 // Without `waveform` the legacy 360-slice drawing is unchanged.
+// Streams: the overview uses the same display gain as the lanes (`WaveformDisplayGain`, so a quiet tap-level stream
+// fills the height) and, with `unknownPlaceholder`, draws the quiet centre line where nothing is known yet; with no
+// waveform and no legacy slices at all, one lane-wide line of the same look stands in.
 
 // MARK: - Native 120fps Learned/Overview RGB Scrubber
 
@@ -83,6 +86,9 @@ final class SmoothScrubberNSView: NSView {
     private var waveformTask: Task<Void, Never>?
     private var waveformTaskKey = ""
     private var hasWaveform: Bool { !(waveform?.isEmpty ?? true) }
+    private var gainTracker = WaveformDisplayGain.Tracker()
+    private var unknownPlaceholder = false
+    private let placeholderLine = CALayer()
 
     private let lowColor = NSColor(srgbRed: 0.114, green: 0.420, blue: 1.0, alpha: 0.78).cgColor
     private let midColor = NSColor(srgbRed: 0.063, green: 0.878, blue: 0.627, alpha: 0.86).cgColor
@@ -108,7 +114,9 @@ final class SmoothScrubberNSView: NSView {
         playedLayer.anchorPoint = .zero
         playheadLayer.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
         playheadLayer.anchorPoint = CGPoint(x: 0, y: 0)
-        for l in [backgroundLayer, overviewLayer, playedLayer, playheadLayer] {
+        placeholderLine.backgroundColor = NSColor(white: 1, alpha: CGFloat(WaveformTileRasterizer.placeholderOpacity)).cgColor
+        placeholderLine.isHidden = true
+        for l in [backgroundLayer, placeholderLine, overviewLayer, playedLayer, playheadLayer] {
             l.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull()]
             root.addSublayer(l)
         }
@@ -165,11 +173,20 @@ final class SmoothScrubberNSView: NSView {
 
     /// The full-resolution waveform to draw instead of the legacy slices (nil or empty: legacy). Cheap to call on
     /// every update: the image is only remade when the data, size, style or colour change.
-    func setWaveform(_ data: WaveformData?, style: WaveformStyle, tint: WaveformRGB, playedDimming: Double) {
+    func setWaveform(_ data: WaveformData?, style: WaveformStyle, tint: WaveformRGB, playedDimming: Double,
+                     unknownPlaceholder: Bool = false) {
         let incoming = (data?.isEmpty ?? true) ? nil : data
         let same: Bool
         if let a = waveform, let b = incoming { same = a.sharesStorage(with: b) } else { same = waveform == nil && incoming == nil }
-        if !same { waveformRevision += 1 }
+        if !same {
+            waveformRevision += 1
+            if let incoming {
+                gainTracker.update(proposed: WaveformDisplayGain.gain(for: incoming))
+            } else {
+                gainTracker.reset()
+            }
+        }
+        self.unknownPlaceholder = unknownPlaceholder
         waveform = incoming
         waveformStyle = style
         waveformTint = tint
@@ -220,6 +237,15 @@ final class SmoothScrubberNSView: NSView {
             return
         }
         let slices = overviewSlices ?? []
+        let showLine = unknownPlaceholder && slices.isEmpty
+        if placeholderLine.isHidden == showLine || showLine {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            placeholderLine.isHidden = !showLine
+            let lineHeight = 2 / scale
+            placeholderLine.frame = CGRect(x: 0, y: ((h - lineHeight) * scale / 2).rounded() / scale, width: w, height: lineHeight)
+            CATransaction.commit()
+        }
         var checksum = 0.0
         for (i, s) in slices.enumerated() { checksum += Double(s.peak + s.low * 2 + s.mid * 3 + s.high * 5) * Double(i % 97 + 1) }
         let key = "\(Int(w))x\(Int(h))|\(scale)|\(slices.count)|\(checksum)"
@@ -241,9 +267,12 @@ final class SmoothScrubberNSView: NSView {
         guard let waveform else { return }
         let pixelsWide = max(1, Int((w * scale).rounded()))
         let pixelsHigh = max(1, Int((h * scale).rounded()))
+        let display = WaveformDisplayOptions(gain: gainTracker.applied, unknownPlaceholder: unknownPlaceholder)
         let key = "\(pixelsWide)x\(pixelsHigh)|\(waveformRevision)|\(waveformStyle.rawValue)|\(waveformTint.r),\(waveformTint.g),\(waveformTint.b)"
+            + "|\(display.gain)|\(display.unknownPlaceholder)"
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if !placeholderLine.isHidden { placeholderLine.isHidden = true }
         backgroundLayer.frame = bounds
         overviewLayer.frame = bounds
         playheadLayer.bounds = CGRect(x: 0, y: 0, width: 2, height: h)
@@ -254,7 +283,7 @@ final class SmoothScrubberNSView: NSView {
         let style = waveformStyle, tint = waveformTint
         waveformTask = Task.detached(priority: .userInitiated) { [weak self] in
             let image = WaveformTileRasterizer.overviewImage(data: waveform, pixelsWide: pixelsWide, pixelsHigh: pixelsHigh,
-                                                             style: style, tint: tint)
+                                                             style: style, tint: tint, display: display)
             if Task.isCancelled { return }
             let box = OverviewImageBox(image: image)
             await MainActor.run { [weak self] in

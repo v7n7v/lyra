@@ -56,6 +56,14 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// tell: settings built fresh (a new install) and files written by the merged build start true. Only a file
     /// from before the merge (no AI DJ setup version, or no AI DJ block at all) decodes to false.
     public var mergeTipShown: Bool
+    /// Silent pre-scan (feature/prescan): a streaming song loaded on a deck that is not on air is played once at 2x
+    /// into the analysers only (never to the speakers), so its waveform, beat grid and key are known before it is
+    /// needed. On by default; files written before it existed decode to on.
+    public var scanUpcomingStreams: Bool
+    /// The user hid the crate's list ("Hide list"): the collapsed Advanced console keeps the 40 pt strip even where
+    /// the docked crate would fit under the decks, until the strip's "Show list" opens it again. Older files decode
+    /// to false (the list shows).
+    public var crateListHidden: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -80,7 +88,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         aiDJ: AIDJSettings = AIDJSettings(),
         tutorialVoice: TutorialVoice = .female,
         waveform: WaveformDisplaySettings = WaveformDisplaySettings(),
-        mergeTipShown: Bool = true
+        mergeTipShown: Bool = true,
+        scanUpcomingStreams: Bool = true,
+        crateListHidden: Bool = false
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -101,6 +111,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.tutorialVoice = tutorialVoice
         self.waveform = waveform
         self.mergeTipShown = mergeTipShown
+        self.scanUpcomingStreams = scanUpcomingStreams
+        self.crateListHidden = crateListHidden
     }
 
     public init(from decoder: Decoder) throws {
@@ -131,6 +143,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         // Read before the migration below stamps the version: a file older than the merge still owes its user the tip.
         let fileSetupVersion = c.contains(.aiDJ) ? aiDJ.setupVersion : 0
         let tipShown = (try? c.decodeIfPresent(Bool.self, forKey: .mergeTipShown)) ?? nil
+        let scanStreams = (try? c.decodeIfPresent(Bool.self, forKey: .scanUpcomingStreams)) ?? nil
+        let listHidden = (try? c.decodeIfPresent(Bool.self, forKey: .crateListHidden)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -151,7 +165,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             aiDJ: aiDJ,
             tutorialVoice: voiceName.flatMap(TutorialVoice.init(rawValue:)) ?? .female,
             waveform: waveform,
-            mergeTipShown: tipShown ?? (fileSetupVersion >= AIDJSetupMigration.currentVersion)
+            mergeTipShown: tipShown ?? (fileSetupVersion >= AIDJSetupMigration.currentVersion),
+            scanUpcomingStreams: scanStreams ?? true,
+            crateListHidden: listHidden ?? false
         )
         // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
         // every way of decoding a settings file gives the migrated value.

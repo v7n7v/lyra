@@ -190,6 +190,19 @@ final class WaveformTileRasterizerTests: XCTestCase {
         XCTAssertTrue(b.pixels.allSatisfy { $0 == 0 })
     }
 
+    func testABadScaleNeverTrapsInThePlaceholderMaths() {
+        let data = S.syntheticSong(seconds: 5)
+        for scale in [0.0, -0.01, .nan, .infinity, 1e-300] {
+            for index in [-2, 0, 1] {
+                var request = WaveformTileRequest(tileIndex: index, secondsPerPixel: 0.01, widthPixels: 64,
+                                                  heightPixels: 20, style: .rgb, tint: .deckA)
+                request.secondsPerPixel = scale   // set past the initialiser's own check
+                let b = rasterizer.bitmap(for: request, data: data, display: .standard)
+                XCTAssertTrue(b.width == 64 || b.width == 0, "scale \(scale), tile \(index): \(b.width)")
+            }
+        }
+    }
+
     func testRenderProducesACGImageOfTheRequestedSize() {
         let data = S.syntheticSong(seconds: 10)
         let request = WaveformTileRequest(tileIndex: 1, secondsPerPixel: 0.01, widthPixels: 512, heightPixels: 120,

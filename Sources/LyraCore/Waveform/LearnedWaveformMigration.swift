@@ -85,6 +85,13 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
     private var changed = false          // something was learned since `begin`
     private var stale = true             // `cache` no longer matches `bytes`
     private var cache: WaveformData?
+    /// Mip levels 1... of `bytes`, kept up to date incrementally: a publish rebuilds only the columns over the range
+    /// heard since the last one (`dirty`), so it costs a few hundred columns, not the whole song.
+    private var mips: [[UInt8]] = []
+    /// Base columns changed since `cache` was built.
+    private var dirty: Range<Int>?
+    /// The column count changed (begin, a grown stream): the next build is a full one.
+    private var structureChanged = true
 
     public init() {}
 
@@ -100,7 +107,7 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
     public var current: WaveformData? {
         guard trackID != nil else { return nil }
         if stale || cache == nil {
-            cache = WaveformData(duration: max(duration, Double(filled.count) / WaveformData.columnsPerSecond), bytes: bytes)
+            cache = buildCurrent()
             stale = false
         }
         return cache
@@ -108,6 +115,9 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
 
     public func begin(trackID: String, duration: Double, existing: WaveformData?) {
         self.trackID = trackID
+        mips = []
+        dirty = nil
+        structureChanged = true
         self.duration = duration.isFinite ? max(0, duration) : 0
         changed = false
         stale = true
@@ -150,6 +160,7 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
                 let grown = min(WaveformData.maximumColumns, max(index + 1, filled.count + filled.count / 8 + 150))
                 bytes.append(contentsOf: repeatElement(0, count: (grown - filled.count) * WaveformData.bytesPerColumn))
                 filled.append(contentsOf: repeatElement(false, count: grown - filled.count))
+                structureChanged = true
             }
             // Silence is what an unheard column already is, and it never replaces one that was heard.
             if column == .silent { continue }
@@ -161,7 +172,11 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
                 differs = true
             }
             filled[index] = true
-            if differs { changed = true; stale = true }
+            if differs {
+                changed = true
+                stale = true
+                dirty = dirty.map { min($0.lowerBound, index)..<max($0.upperBound, index + 1) } ?? index..<(index + 1)
+            }
         }
     }
 
@@ -170,12 +185,64 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
             trackID = nil
             bytes = []
             filled = []
+            mips = []
+            dirty = nil
+            structureChanged = true
             cache = nil
             stale = true
             changed = false
         }
         guard trackID != nil, changed, filled.contains(true) else { return nil }
         return WaveformData(duration: max(duration, Double(filled.count) / WaveformData.columnsPerSecond), bytes: bytes)
+    }
+
+    /// The waveform of `bytes`: a full build after a structural change, else only the mip columns over `dirty`.
+    private func buildCurrent() -> WaveformData {
+        let totalDuration = max(duration, Double(filled.count) / WaveformData.columnsPerSecond)
+        let cps = WaveformData.columnsPerSecond
+        let base = WaveformData.Level(columnsPerSecond: cps, bytes: bytes)
+        if structureChanged || bytes.count > WaveformData.maximumColumns * WaveformData.bytesPerColumn {
+            let full = WaveformData(duration: totalDuration, bytes: bytes)
+            mips = full.levels.dropFirst().map(\.bytes)
+            structureChanged = false
+            dirty = nil
+            return full
+        }
+        if let changedColumns = dirty {
+            var range = changedColumns
+            var sourceCount = base.columnCount
+            for level in 0..<mips.count {
+                let nextCount = (sourceCount + 1) / 2
+                let lower = range.lowerBound / 2
+                let upper = min(nextCount, (range.upperBound + 1) / 2)
+                if lower < upper {
+                    if level == 0 {
+                        bytes.withUnsafeBufferPointer { src in
+                            mips[0].withUnsafeMutableBufferPointer { dst in
+                                WaveformData.fillMip(from: src, count: sourceCount, into: dst, columns: lower..<upper)
+                            }
+                        }
+                    } else {
+                        let source = mips[level - 1]
+                        source.withUnsafeBufferPointer { src in
+                            mips[level].withUnsafeMutableBufferPointer { dst in
+                                WaveformData.fillMip(from: src, count: sourceCount, into: dst, columns: lower..<upper)
+                            }
+                        }
+                    }
+                }
+                range = lower..<max(lower, upper)
+                sourceCount = nextCount
+            }
+            dirty = nil
+        }
+        var levels = [base]
+        var rate = cps
+        for level in mips {
+            rate /= 2
+            levels.append(WaveformData.Level(columnsPerSecond: rate, bytes: level))
+        }
+        return WaveformData(duration: totalDuration, prebuiltLevels: levels)
     }
 
     /// True when columns were learned since `begin` or the last `markPersisted()`.

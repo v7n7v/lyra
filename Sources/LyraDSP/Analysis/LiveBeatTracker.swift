@@ -115,6 +115,12 @@ public final class LiveBeatTracker: @unchecked Sendable {
     private var idleTicks = 0
     private var lastEstimate: LiveBeatEstimate?
     private var tempoLock = TempoLock()
+    /// Song seconds per second of tap audio (pre-scan, feature/prescan): 1 for live play, 2 while a pre-scan plays
+    /// the song at 2x. The onset history stays on the tap clock (hops of 512 frames); the analysis reads it at the
+    /// SONG hop rate (`hopRate / timeScale`), so its tempo search (70...180 BPM) and octave prior look at the song's
+    /// own tempo instead of the doubled one. The published estimate keeps its contract: tempo in playing time (song
+    /// tempo x scale) on the tap frame clock, which `AnalysisService` divides by the deck's rate as before.
+    private var timeScale: Double = 1
 
     private let published = Mutex<LiveBeatEstimate?>(nil)
 
@@ -188,6 +194,16 @@ public final class LiveBeatTracker: @unchecked Sendable {
     /// frame clock keeps running so previously returned frames stay comparable.
     public func reset() {
         queue.sync { resetOnQueue() }
+    }
+
+    /// Sets the song-seconds-per-tap-second ratio of the audio that follows and drops the history (onsets heard at
+    /// another ratio would mix two tempos). Any thread except the render thread.
+    public func setTimeScale(_ scale: Double) {
+        let clamped = scale.isFinite ? Swift.min(4, Swift.max(0.25, scale)) : 1
+        queue.sync {
+            timeScale = clamped
+            resetOnQueue()
+        }
     }
 
     /// Drains pending onsets and re-analyses synchronously. The timer does the
@@ -316,14 +332,16 @@ public final class LiveBeatTracker: @unchecked Sendable {
         }
         guard history.count >= minAnalysisHops else { return published.withLock { $0 } }
 
-        guard let free = LiveBeatAnalyzer.analyze(onsets: history, firstHop: historyFirstHop, hopRate: hopRate) else {
+        // The history is on the tap clock; at a pre-scan's 2x each hop holds twice the song time.
+        let songHopRate = hopRate / timeScale
+        guard let free = LiveBeatAnalyzer.analyze(onsets: history, firstHop: historyFirstHop, hopRate: songHopRate) else {
             lastEstimate = nil
             published.withLock { $0 = nil }
             return nil
         }
         // The same analysis on the history as it was `stabilityHops` ago (only when the lock needs it).
         let stabilityHops = Int(TempoLock.stabilitySeconds * hopRate)
-        let history = self.history, firstHop = historyFirstHop, rate = hopRate
+        let history = self.history, firstHop = historyFirstHop, rate = songHopRate
         let minHops = minAnalysisHops
         let decision = tempoLock.decide(
             free: free,
@@ -348,7 +366,8 @@ public final class LiveBeatTracker: @unchecked Sendable {
         let frame = Swift.max(0, (lastHop + 1) * Self.hopFrames - Self.onsetLatencyFrames)
         var phase = (Double(lastHop) - result.beatHop) / result.periodHops
         phase -= phase.rounded(.down)
-        var bpm = result.bpm
+        // The analysis ran on the song clock; the estimate is published in playing time (see `timeScale`).
+        var bpm = result.bpm * timeScale
         var confidence = result.confidence
 
         if let previous = lastEstimate, previous.confidence > 0.3, abs(previous.bpm - bpm) < 0.6 {

@@ -11,6 +11,9 @@ import Combine
 //   playing -> plan (TransitionSelector) -> preroll (load idle deck) -> arm (startTransition on
 //   the engine scheduler) -> transitioning -> finished (adopt final state, swap decks).
 // with the R10 fallbacks (load failure, end-of-track emergency, stalled stream, user pause).
+// End-of-song rule (`TransitionDeadline`, `enforceEndRule`): every Autopilot / AI DJ transition finishes while at least
+// `endGuardSeconds` (15 s) of the outgoing song remain, re-checked every tick (a seek, a late load or a duration that
+// becomes known late), with an immediate short transition as the safety net inside the last 15 s.
 //
 // Timing conventions:
 // - Track time is source seconds at 1.0x; the outgoing deck advances `rate` track-seconds per
@@ -69,6 +72,12 @@ public final class AutopilotController: ObservableObject {
     public weak var analysis: AutopilotAnalysisProviding?
     public let queue: QueueModel
 
+    /// How long before its mix the next song loads: the user's preroll, or the longer pre-scan preroll for a stream.
+    public nonisolated static func prerollSeconds(base: Double, streamIncoming: Bool, streamScanPreroll: Double?) -> Double {
+        guard streamIncoming, let scan = streamScanPreroll, scan.isFinite else { return base }
+        return max(base, scan)
+    }
+
     // MARK: Tunables (public so the app and tests can adjust them)
 
     /// Seconds a stream (YouTube) deck needs between `setPlaying(true)` and audible audio.
@@ -76,8 +85,25 @@ public final class AutopilotController: ObservableObject {
     /// How long a streaming incoming deck plays muted before its start beat, so live beat
     /// tracking can lock (limited by the audio before the incoming start position).
     public var streamLeadSeconds: Double = 12
-    /// With less than this left on the outgoing deck and nothing armed, fall back (R10).
+    /// With less than this left on the outgoing deck and nothing armed, fall back (R10). The Autopilot also counts it
+    /// back from the end-of-song deadline (`endGuardSeconds` before the song's end).
     public var emergencyWindowSeconds: Double = 20
+    /// End-of-song rule (`TransitionDeadline`): every Autopilot / AI DJ transition finishes while at least this many
+    /// seconds of the outgoing song remain (measured from its audible end when a silent tail is known). Not applied
+    /// to a one-shot Mix now (the user mixes by hand).
+    public var endGuardSeconds: Double = TransitionDeadline.guardSeconds
+    /// Extra lead the end-of-song rule allows for loading the incoming deck when it is not loaded yet.
+    public var deadlineLoadAllowanceSeconds: Double = 2
+    /// Preroll for a streaming incoming song while the silent pre-scan is on: the next stream is loaded this long
+    /// before its mix (instead of `prerollSeconds`), so the idle deck has time to scan it at 2x and learn its full
+    /// waveform, beat grid and key before the transition. Nil turns it off (the app sets it from Settings).
+    public var streamScanPrerollSeconds: Double? = nil
+    /// A song that plays this long (audio clock) without ever reporting a length (a live stream) stops blocking the
+    /// plan: it is then treated as `unknownLengthAssumedSeconds` long, counted from where it was when first seen.
+    public var unknownLengthPlanAfterSeconds: Double = 20
+    /// The length assumed for a song that never reports one (see `unknownLengthPlanAfterSeconds`): the mix finishes
+    /// `endGuardSeconds` before that, about five minutes in. A skip (the user's or the AI DJ's) mixes sooner.
+    public var unknownLengthAssumedSeconds: Double = 300
     /// A streaming deck whose position does not advance for this long is considered stalled.
     public var stallTimeoutSeconds: Double = 3
     /// Seconds of audio-clock time the controller aims to leave between a skip request and the
@@ -152,6 +178,13 @@ public final class AutopilotController: ObservableObject {
     private var tail: (deck: DeckID, until: Double)?
     /// A running one-shot Mix now.
     private var oneShot: OneShot?
+    /// The stored analysis an idle streaming song is planned on while the deck's live analysis is provisional (a
+    /// silent pre-scan still learning it): taken once when that starts, so the plan does not follow the scan's
+    /// half-learned grid. Dropped when it ends, which re-plans once on what the scan saved.
+    private var provisionalHold: (deck: DeckID, trackID: String, analysis: TrackAnalysis?)?
+    /// When the current song was first seen playing without a known length, and where it was then
+    /// (`unknownLengthPlanAfterSeconds`).
+    private var unknownLengthSince: (itemID: UUID, at: Double, position: Double)?
 
     public init(queue: QueueModel, settings: AutopilotSettings = AutopilotSettings()) {
         self.queue = queue
@@ -523,6 +556,8 @@ public final class AutopilotController: ObservableObject {
         /// Track seconds per transition beat on the outgoing deck at 1.0x.
         var trackSecondsPerBeat: Double
         var settingsKey: SettingsKey
+        /// The end-of-song safety net built this plan to start at once (short and safe); it is kept as is.
+        var immediate = false
     }
 
     private struct OneShot {
@@ -611,6 +646,8 @@ public final class AutopilotController: ObservableObject {
         appliedTrim.removeAll()
         consumedDeckTracks.removeAll()
         userPickItem = nil
+        provisionalHold = nil
+        unknownLengthSince = nil
     }
 
     private func spawn(_ work: @escaping @MainActor (AutopilotController) async -> Void) {
@@ -858,6 +895,14 @@ public final class AutopilotController: ObservableObject {
     private func currentAnalysis(for item: QueueItem, on deck: DeckID?, host: AutopilotDeckHost) -> TrackAnalysis? {
         let stored = cachedOrKnown(item)
         guard !item.source.isLocal, let deck, host.isLoaded(deck), let provider = analysis else { return stored }
+        if host.analysisIsProvisional(deck) {
+            // A silent pre-scan is learning this deck at 2x: plan on what was stored when it began, not on its
+            // half-learned live grid (a plan that follows it keeps moving the cue, and a moved cue costs the scan).
+            if let held = provisionalHold, held.deck == deck, held.trackID == item.trackID { return held.analysis }
+            provisionalHold = (deck, item.trackID, stored)
+            return stored
+        }
+        if provisionalHold?.deck == deck { provisionalHold = nil }
         return provider.liveAnalysis(for: item, on: deck) ?? stored
     }
 
@@ -920,7 +965,30 @@ public final class AutopilotController: ObservableObject {
         requestAnalysis(item)
         requestAnalysis(next)
 
+        // End-of-song rule (Autopilot / AI DJ only): where the outgoing song's audio ends, and how far away that is.
+        let outAnalysis = currentAnalysis(for: item, on: deck, host: host)
+        let endRule = oneShot == nil
+        var outEnd = Self.outgoingEnd(item: item, analysis: outAnalysis, deckDuration: pos.duration)
+        if outEnd.end == nil, let assumed = assumedLength(item: item, position: pos.current, now: now) {
+            // A live stream that never reports a length: plan against an assumed one rather than never mixing.
+            outEnd = OutgoingEnd(duration: assumed, audibleEnd: nil)
+        } else if outEnd.end != nil {
+            unknownLengthSince = nil
+        }
+        // The length the planner works with: the deck's, else the assumed one.
+        let outDuration = pos.duration > 0 ? pos.duration : outEnd.duration
+        let toEnd = outEnd.end.map { max(0, ($0 - pos.current) / rate) } ?? .infinity
+        if endRule, outEnd.end == nil, !skipRequested {
+            // A stream that has not reported its length: nothing can be placed against its end yet (a plan now
+            // would start at once). Planning begins as soon as the duration is known, or after
+            // `unknownLengthPlanAfterSeconds` against an assumed length.
+            discardPrep()
+            publish(.playing(secondsToMix: nil), now: now)
+            return
+        }
+
         let emergencyWindow = remaining <= emergencyWindowSeconds
+            || (endRule && toEnd <= emergencyWindowSeconds + max(0, endGuardSeconds))
         // Mix now plans at once when both analyses are known, else after a short wait for the local ones.
         let ready = (skipRequested && oneShot == nil) || emergencyWindow || (analysisKnown(item) && analysisKnown(next))
             || (oneShot.map { now >= $0.analysisDeadline } ?? false)
@@ -930,7 +998,6 @@ public final class AutopilotController: ObservableObject {
         }
 
         // Inputs for the planner.
-        let outAnalysis = currentAnalysis(for: item, on: deck, host: host)
         let incLoadedHere = loaded?.itemID == next.id && loaded?.deck == idle
         let incAnalysis = currentAnalysis(for: next, on: incLoadedHere ? idle : nil, host: host)
         let bothLocal = item.source.isLocal && next.source.isLocal
@@ -944,7 +1011,7 @@ public final class AutopilotController: ObservableObject {
         if prep == nil || prep?.key != key || prep?.outgoing != deck,
            !keepPlanDespiteAnalysisJitter(newKey: key, deck: deck, positionSeconds: pos.current, rate: rate, sampleRate: sr) {
             let plan = makePlan(out: item, inc: next, outA: planOut, incA: planInc,
-                                outDuration: pos.duration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
+                                outDuration: outDuration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
                                 rate: rate, bothLocal: bothLocal)
             let spb = 60.0 / max(1, planOut?.grid?.bpm ?? 120)
             var p = Prep(outgoing: deck, incoming: idle, outgoingItem: item, incomingItem: next, plan: plan, key: key,
@@ -954,7 +1021,7 @@ public final class AutopilotController: ObservableObject {
                 // A streaming incoming deck also needs its muted run-up before the start beat.
                 p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate,
                                 leadWall: skipLeadSeconds + streamLeadWall(p),
-                                duration: pos.duration, pullEarlier: true)
+                                duration: outDuration, pullEarlier: true)
             }
             prep = p
             setSummary(summaryText(p))
@@ -967,21 +1034,48 @@ public final class AutopilotController: ObservableObject {
         // Planned start already passed (joined late, user seek, slow load): shift to the next phrase.
         if geometry.toActivation < -0.25 {
             p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate,
-                            leadWall: max(geometry.armLead, 1.0) + 0.5, duration: pos.duration)
+                            leadWall: max(geometry.armLead, 1.0) + 0.5, duration: outDuration)
             prep = p
             setSummary(summaryText(p))
             geometry = computeGeometry(p, positionSeconds: pos.current, rate: rate, sampleRate: sr)
         }
 
-        // Preroll: load the next track on the idle deck.
         let streamIncoming = !next.source.isLocal
+        // End-of-song rule: finish at least `endGuardSeconds` before the outgoing song's (audible) end. Pulls a late
+        // plan earlier, shortens it when it no longer fits, and starts a short one at once inside the last seconds.
+        if endRule, let end = outEnd.end {
+            let incomingReady = loaded?.itemID == next.id && loaded?.deck == idle && !loading
+            let allowance = 0.3 + (incomingReady ? 0 : max(0, deadlineLoadAllowanceSeconds))
+            // Each candidate plan needs its own run-up: a gridless or immediate plan has no muted stream lead, while
+            // the plan it replaces may have had one (beat-matched into a stream with a known grid).
+            let leadFor: (Prep) -> Double = { [unowned self] q in
+                computeGeometry(q, positionSeconds: pos.current, rate: rate, sampleRate: sr)
+                    .triggerLead(streamLead: streamLeadWall(q), latency: streamStartLatencySeconds, stream: streamIncoming)
+                    + allowance
+            }
+            let enforced = enforceEndRule(p, positionSeconds: pos.current, rate: rate, end: end,
+                                          duration: outEnd.duration, leadWall: leadFor)
+            if enforced.plan != p.plan || enforced.immediate != p.immediate {
+                p = enforced
+                prep = p
+                setSummary(summaryText(p))
+                geometry = computeGeometry(p, positionSeconds: pos.current, rate: rate, sampleRate: sr)
+            }
+        }
+
+        // Preroll: load the next track on the idle deck.
         let trigger = geometry.triggerLead(streamLead: streamLeadWall(p), latency: streamStartLatencySeconds, stream: streamIncoming)
-        let shouldLoad = geometry.toActivation <= max(settings.prerollSeconds, trigger + 3) || p.skip || emergencyWindow
+        // The early pre-scan preroll is pointless when the on-air song is of the same one-stream-per-account service
+        // (Spotify to Spotify, Apple Music to Apple Music): the idle deck can't play beside it, so no scan can run.
+        let preroll = Self.prerollSeconds(base: settings.prerollSeconds,
+                                          streamIncoming: streamIncoming && !Self.isNoOverlapPair(item, next),
+                                          streamScanPreroll: streamScanPrerollSeconds)
+        let shouldLoad = geometry.toActivation <= max(preroll, trigger + 3) || p.skip || emergencyWindow
         if shouldLoad, !loading {
             if let l = loaded, l.itemID == next.id, l.deck == idle {
                 let wanted = loadStartSeconds(p)
                 if abs(wanted - l.startAt) > 0.001 {
-                    host.seek(idle, to: wanted)
+                    host.recue(idle, to: wanted)   // not a user seek: a pre-scan on the deck carries on
                     loaded?.startAt = wanted
                 }
                 applyTrim(host, deck: idle, analysis: incAnalysis)
@@ -1123,14 +1217,20 @@ public final class AutopilotController: ObservableObject {
         return PlannerTrack(id: item.trackID, title: item.title, artist: item.artist, durationSeconds: d, analysis: analysis)
     }
 
+    /// - Parameter lengthCapBeats: the end-of-song rule's hard cap on the transition's length (nil = none).
     private func makePlan(out: QueueItem, inc: QueueItem, outA: TrackAnalysis?, incA: TrackAnalysis?,
-                          outDuration: Double, incDuration: Double, rate: Double, bothLocal: Bool) -> TransitionPlan {
+                          outDuration: Double, incDuration: Double, rate: Double, bothLocal: Bool,
+                          lengthCapBeats: Double? = nil) -> TransitionPlan {
         var constraints = TransitionConstraints()
         constraints.maxSyncRange = bothLocal ? settings.localSyncRange : 0.08
         // M7: the preference is 8...64 beats. An Autopilot skip ("move on, next phrase") never exceeds 16;
         // Mix now uses the chosen length (it starts now, but the user picked how long the blend lasts).
         let preferred = max(8, min(64, settings.preferredLengthBeats.isFinite ? settings.preferredLengthBeats : 32))
         constraints.maxLengthBeats = (skipRequested && oneShot == nil) ? min(16, preferred) : preferred
+        if let cap = lengthCapBeats, cap.isFinite {
+            constraints.maxLengthBeats = max(8, min(constraints.maxLengthBeats, cap))
+            constraints.lengthCapBeats = max(4, cap)
+        }
         constraints.tempoMode = settings.tempoMode
         // Plan §4: one stream per account (Spotify, Apple Music): the pair must never overlap. The selector then
         // allows only a quick cut or an echo out, with no pre-roll and no beat-matching into the stream.
@@ -1198,23 +1298,195 @@ public final class AutopilotController: ObservableObject {
     private func retimedPrep(_ p: Prep, host: AutopilotDeckHost, positionSeconds: Double, rate: Double,
                              leadWall: Double, duration: Double, pullEarlier: Bool = false) -> Prep {
         var q = p
+        q.immediate = false
         let earliest = positionSeconds + leadWall * rate
         if let shifted = Self.retimeToPhrase(p.plan, out: p.outgoingAnalysis, earliestTrackSeconds: earliest, duration: duration) {
             q.plan = shifted
             return q
         }
         // Fall back to a plan without grids, then start it at the earliest moment.
+        return gridlessPrep(p, earliestTrackSeconds: earliest, duration: duration, rate: rate, exactly: pullEarlier)
+    }
+
+    /// `p` re-planned without grids (the user's mix points kept) and started no earlier than `earliestTrackSeconds`
+    /// (exactly then with `exactly`). `duration` is where the outgoing audio ends.
+    private func gridlessPrep(_ p: Prep, earliestTrackSeconds earliest: Double, duration: Double, rate: Double,
+                              lengthCapBeats: Double? = nil, exactly: Bool) -> Prep {
+        var q = p
+        q.immediate = false
         let bothLocal = p.outgoingItem.source.isLocal && p.incomingItem.source.isLocal
         let gridlessOut = Self.gridless(p.outgoingAnalysis)
         let incomingMixPoints = Self.mixPointsOnly(p.incomingAnalysis)
         var fallback = makePlan(out: p.outgoingItem, inc: p.incomingItem, outA: gridlessOut, incA: incomingMixPoints,
                                 outDuration: duration, incDuration: p.incomingItem.durationSeconds ?? 0,
-                                rate: rate, bothLocal: bothLocal)
+                                rate: rate, bothLocal: bothLocal, lengthCapBeats: lengthCapBeats)
         q.outgoingAnalysis = gridlessOut
         q.incomingAnalysis = incomingMixPoints
         fallback = Self.startNoEarlier(fallback, earliestTrackSeconds: earliest, secondsPerBeat: q.trackSecondsPerBeat,
-                                       duration: duration, exactly: pullEarlier)
+                                       duration: duration, exactly: exactly)
         q.plan = fallback
+        return q
+    }
+
+    // MARK: End-of-song rule
+
+    /// Where the outgoing song ends: its duration (the deck's, else the queue item's or the analysis's; 0 = unknown)
+    /// and its measured audible end (a silent tail), when the analysis has one.
+    struct OutgoingEnd: Equatable {
+        var duration: Double
+        var audibleEnd: Double?
+        var end: Double? { TransitionDeadline.effectiveEnd(duration: duration, audibleEnd: audibleEnd) }
+    }
+
+    nonisolated static func outgoingEnd(item: QueueItem, analysis: TrackAnalysis?, deckDuration: Double) -> OutgoingEnd {
+        var duration = deckDuration.isFinite && deckDuration > 0 ? deckDuration : 0
+        if duration <= 0, let d = item.durationSeconds, d.isFinite, d > 0 { duration = d }
+        if duration <= 0, let d = analysis?.durationSeconds, d.isFinite, d > 0 { duration = d }
+        return OutgoingEnd(duration: duration, audibleEnd: analysis?.loudness?.audibleEndSeconds)
+    }
+
+    /// The length assumed for `item` when it never reported one: nil until it has played `unknownLengthPlanAfterSeconds`
+    /// (audio clock) with no length, then where it was first seen plus `unknownLengthAssumedSeconds` (a live stream has
+    /// no end of its own; mixing out after a few minutes is the safe default). A skip does not wait for it.
+    private func assumedLength(item: QueueItem, position: Double, now: Double) -> Double? {
+        if unknownLengthSince?.itemID != item.id {
+            unknownLengthSince = (item.id, now, position.isFinite ? max(0, position) : 0)
+        }
+        guard let since = unknownLengthSince, now - since.at >= max(0, unknownLengthPlanAfterSeconds) else { return nil }
+        return since.position + max(60, unknownLengthAssumedSeconds)
+    }
+
+    /// Applies `TransitionDeadline` to the upcoming transition (Autopilot / AI DJ runs). A plan that already ends
+    /// `endGuardSeconds` before `end` is returned untouched (an earlier phrase, mix-out or outro stays). A later one is
+    /// pulled back to the latest start that fits (bar or phrase aligned on a confident grid). When even that is
+    /// sooner than the controller can arm (`leadWall` wall seconds from now), the transition is re-planned shorter,
+    /// down to two bars. When nothing fits, or the song is already inside its last `endGuardSeconds`, a short, safe
+    /// transition (a quick blend, or an echo out / cut where nothing may overlap) starts as soon as possible.
+    /// - Parameters:
+    ///   - end: the outgoing song's effective end (audible end or duration), track seconds.
+    ///   - duration: the outgoing song's duration (for re-planning).
+    private func enforceEndRule(_ p: Prep, positionSeconds position: Double, rate: Double, end: Double,
+                                duration: Double, leadWall: (Prep) -> Double) -> Prep {
+        let guardSeconds = max(0, endGuardSeconds)
+        /// The earliest track second `q` can activate: each candidate with its own run-up (`leadWall`).
+        func earliestActivation(_ q: Prep) -> Double { position + max(0, leadWall(q)) * rate }
+        /// The safety net's plan, placed on its own run-up (a gridless plan has no stream lead; its shape does not
+        /// depend on where it starts, so a first build tells the run-up).
+        func immediate() -> Prep {
+            let probe = immediatePrep(p, earliestTrackSeconds: position, end: end, rate: rate)
+            return immediatePrep(p, earliestTrackSeconds: earliestActivation(probe), end: end, rate: rate)
+        }
+        func activation(_ q: Prep) -> Double {
+            q.plan.outgoingStartSeconds + Self.activationBeat(of: q.plan.recipe) * q.trackSecondsPerBeat
+        }
+        func length(_ q: Prep) -> Double { q.plan.recipe.lengthBeats * q.trackSecondsPerBeat }
+        func fits(_ q: Prep) -> Bool {
+            TransitionDeadline.fits(start: q.plan.outgoingStartSeconds, length: length(q), duration: end, audibleEnd: nil,
+                                    guardSeconds: guardSeconds)
+        }
+
+        // Safety net: inside the last seconds with nothing running. An immediate plan already made is kept.
+        if TransitionDeadline.mustStartNow(position: position, duration: end, audibleEnd: nil, transitionRunning: false,
+                                           guardSeconds: guardSeconds) {
+            return p.immediate ? p : immediate()
+        }
+        if p.immediate || fits(p) { return p }
+
+        /// `q` moved to the latest start that fits it (snapped, else the plain deadline), unless that is too soon.
+        func movedToDeadline(_ q: Prep) -> Prep? {
+            let grid = Self.confidentGrid(q.outgoingAnalysis)
+            let phrases = q.outgoingAnalysis?.phrases?.phraseStartBeats ?? []
+            var starts: [Double] = []
+            if let snapped = TransitionDeadline.latestStart(duration: end, audibleEnd: nil, length: length(q), grid: grid,
+                                                            phraseStartBeats: phrases,
+                                                            entryOffsetBeats: q.plan.layout.audibleEntryBeat,
+                                                            guardSeconds: guardSeconds) {
+                starts.append(snapped)
+            }
+            if let raw = TransitionDeadline.deadline(duration: end, audibleEnd: nil, length: length(q), guardSeconds: guardSeconds),
+               grid == nil || grid.map({ $0.beatIndex(at: raw).rounded(.down) >= 0 }) == true {
+                // On a grid, the latest whole beat (rounding to the nearest beat could land after the deadline).
+                starts.append(grid.map { $0.time(ofBeat: $0.beatIndex(at: raw).rounded(.down)) } ?? raw)
+            }
+            for start in starts {
+                var moved = q
+                moved.plan = Self.movedPlan(q.plan, toStartSeconds: start, grid: grid, secondsPerBeat: q.trackSecondsPerBeat,
+                                            guardSeconds: guardSeconds)
+                if activation(moved) >= earliestActivation(moved) - 1e-6, fits(moved) { return moved }
+            }
+            return nil
+        }
+
+        // 1. The same transition, earlier.
+        if let moved = movedToDeadline(p) { return moved }
+
+        // 2. Shorter: as many whole bars as fit between the earliest start and the deadline (two bars at least).
+        let spb = max(0.01, p.trackSecondsPerBeat)
+        let earliestStart = earliestActivation(p) - Self.activationBeat(of: p.plan.recipe) * spb
+        if let available = TransitionDeadline.availableLength(from: earliestStart, duration: end, audibleEnd: nil,
+                                                              guardSeconds: guardSeconds) {
+            let fitBeats = (available / spb / 4).rounded(.down) * 4
+            if fitBeats >= TransitionDeadline.minimumLengthBeats, fitBeats * spb >= TransitionDeadline.minimumLengthSeconds,
+               fitBeats < p.plan.recipe.lengthBeats {
+                var shorter = p
+                let bothLocal = p.outgoingItem.source.isLocal && p.incomingItem.source.isLocal
+                shorter.plan = makePlan(out: p.outgoingItem, inc: p.incomingItem, outA: p.outgoingAnalysis,
+                                        incA: p.incomingAnalysis, outDuration: duration,
+                                        incDuration: p.incomingItem.durationSeconds ?? 0, rate: rate, bothLocal: bothLocal,
+                                        lengthCapBeats: fitBeats)
+                if var moved = movedToDeadline(shorter) {
+                    moved.plan.warnings.append("Shortened to \(Int(moved.plan.recipe.lengthBeats)) beats: the outgoing song is ending")
+                    return moved
+                }
+            }
+        }
+
+        // 3. Nothing fits: start a short, safe transition as soon as possible.
+        return immediate()
+    }
+
+    /// The end-of-song safety net's plan: without grids, at most two bars, starting at `earliestTrackSeconds`.
+    private func immediatePrep(_ p: Prep, earliestTrackSeconds: Double, end: Double, rate: Double) -> Prep {
+        var q = gridlessPrep(p, earliestTrackSeconds: earliestTrackSeconds, duration: end, rate: rate,
+                             lengthCapBeats: TransitionDeadline.minimumLengthBeats, exactly: true)
+        q.immediate = true
+        q.plan.warnings.append("Started at once: the outgoing song is about to end")
+        return q
+    }
+
+    /// The outgoing grid when it is trustworthy enough to place a transition on (bar and phrase snapping).
+    nonisolated static func confidentGrid(_ a: TrackAnalysis?) -> BeatGrid? {
+        guard let grid = a?.grid, grid.bpm > 0, grid.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return nil }
+        return grid
+    }
+
+    /// `plan` with transition beat 0 moved to `start` (track seconds; to the nearest grid beat when `grid` is given).
+    /// Everything else (kind, length, recipe, incoming entry) is kept.
+    nonisolated static func movedPlan(_ plan: TransitionPlan, toStartSeconds start: Double, grid: BeatGrid?,
+                                      secondsPerBeat: Double, guardSeconds: Double) -> TransitionPlan {
+        var q = plan
+        let drop = plan.layout.audibleEntryBeat
+        if let grid {
+            let beat0 = grid.beatIndex(at: start).rounded()
+            if plan.outgoingStartBeat != nil { q.outgoingStartBeat = beat0 }
+            q.outgoingStartSeconds = grid.time(ofBeat: beat0)
+            q.outgoingEntrySeconds = grid.time(ofBeat: beat0 + drop)
+            switch plan.mixPoint {
+            case .beatMatched(_, _, let inBeat, let inSeconds):
+                q.mixPoint = .beatMatched(outgoingBeat: Int((beat0 + drop).rounded()), outgoingSeconds: q.outgoingEntrySeconds,
+                                          incomingBeat: inBeat, incomingSeconds: inSeconds)
+            case .nonBeatmatched(_, let inSeconds):
+                q.mixPoint = .nonBeatmatched(outgoingSeconds: q.outgoingEntrySeconds, incomingSeconds: inSeconds)
+            }
+        } else {
+            q.outgoingStartSeconds = start
+            q.outgoingEntrySeconds = start + drop * secondsPerBeat
+            switch plan.mixPoint {
+            case .beatMatched(_, _, _, let inSeconds), .nonBeatmatched(_, let inSeconds):
+                q.mixPoint = .nonBeatmatched(outgoingSeconds: q.outgoingEntrySeconds, incomingSeconds: inSeconds)
+            }
+        }
+        q.warnings.append("Moved earlier: it ends at least \(Int(guardSeconds.rounded())) s before the outgoing song does")
         return q
     }
 

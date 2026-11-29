@@ -147,6 +147,8 @@ struct WaveformStageBody: View {
         input.isLocal = state.isLocalMode
         input.rate = state.playbackRate
         input.zoom = zoom
+        input.isStream = isStream(state)
+        input.tapActive = state.isTapActive
         return input
     }
 
@@ -165,7 +167,14 @@ struct WaveformStageBody: View {
         input.mixWindows = mixWindows(deck)
         input.isPlaying = state.isPlaying
         input.isLocal = state.isLocalMode
+        input.unknownPlaceholder = isStream(state)
         return input
+    }
+
+    /// A stream is loaded: what has not been heard yet is unknown (drawn as the quiet placeholder line).
+    private func isStream(_ state: DeckUIState) -> Bool {
+        guard let track = state.track, track.source != .empty else { return false }
+        return !state.isLocalMode
     }
 
     private func hasLearnedSlices(_ state: DeckUIState) -> Bool {
@@ -188,7 +197,7 @@ struct WaveformStageBody: View {
                                    dense: denseLabels)
         let content = StageLaneCardContent(
             label: label,
-            fallbackHistory: input.hasUsableWaveform ? [] : (deck == .a ? telemetry.waveformHistoryA : telemetry.waveformHistoryB),
+            fallbackHistory: !input.showsLiveFallback ? [] : (deck == .a ? telemetry.waveformHistoryA : telemetry.waveformHistoryB),
             fallbackOverview: state.localOverview,
             currentTime: state.currentTime,
             expanded: expanded
@@ -197,11 +206,13 @@ struct WaveformStageBody: View {
                              accent: accent, onDrop: { [weak vm] drag in vm?.loadCrateTrack(drag, on: deck) })
     }
 
-    /// A short note while the full-resolution waveform is on its way (the old live lane shows meanwhile).
+    /// A short note while the full-resolution waveform is on its way: a local file being analysed, a stream being
+    /// learned from the tap, or a stream not heard yet.
     private func status(_ state: DeckUIState, input: StageLaneInput) -> String? {
-        guard state.track != nil, !input.hasUsableWaveform else { return nil }
-        if state.isLocalMode { return "ANALYSING" }
-        return state.isTapActive ? "LEARNING" : "STREAM"
+        guard state.track != nil else { return nil }
+        if state.isLocalMode { return input.hasUsableWaveform ? nil : "ANALYSING" }
+        if state.isTapActive && state.isPlaying { return "LEARNING" }
+        return input.hasUsableWaveform ? nil : "NOT LEARNED YET"
     }
 
     private func actions(_ deck: DeckID, input: StageLaneInput) -> StageLaneActions {

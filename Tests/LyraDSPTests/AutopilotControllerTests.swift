@@ -187,6 +187,14 @@ final class FakeHost: AutopilotDeckHost {
         let duration = decks[deck]?.duration ?? 0
         decks[deck]?.position = min(max(0, seconds), duration)
     }
+    /// Decks whose live analysis is provisional (a silent pre-scan learning them).
+    var provisionalDecks: Set<DeckID> = []
+    func analysisIsProvisional(_ deck: DeckID) -> Bool { provisionalDecks.contains(deck) }
+    func recue(_ deck: DeckID, to seconds: Double) {
+        log.append("recue \(deck.rawValue) \(String(format: "%.3f", seconds))")
+        let duration = decks[deck]?.duration ?? 0
+        decks[deck]?.position = min(max(0, seconds), duration)
+    }
     func setRate(_ deck: DeckID, _ rate: Double) {
         setRateLog.append((deck, rate, frame))
         decks[deck]?.rate = rate

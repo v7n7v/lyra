@@ -40,6 +40,14 @@ public final class AIDJTransitionAdvisor: AIDJTransitionAdvising {
         order.removeAll()
     }
 
+    public func forgetAdvice(involving itemIDs: Set<UUID>) {
+        guard !itemIDs.isEmpty else { return }
+        let stale = cache.keys.filter { itemIDs.contains($0.outgoing) || itemIDs.contains($0.incoming) }
+        guard !stale.isEmpty else { return }
+        for key in stale { cache[key] = nil }
+        order.removeAll { key in stale.contains(key) }
+    }
+
     public func prepare(outgoing: QueueItem, incoming: QueueItem, context: AdviceContext) async {
         let key = PairKey(outgoing: outgoing.id, incoming: incoming.id)
         if cache[key] != nil { return }

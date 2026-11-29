@@ -52,6 +52,10 @@ public struct TransitionConstraints: Sendable, Equatable {
     /// incoming's own rate 1.0), there are no tempo-ramp blends, and every other pair gets a non-synced
     /// kind (crossfade / echo out / cut ...). `.sync` keeps the matched tempo after a blend (no glide back).
     public var tempoMode: AutopilotTempoMode = .syncThenGlide
+    /// Hard cap on every kind's length in beats (blends, slams and FX alike). The end-of-song rule
+    /// (`TransitionDeadline`) sets it when a transition must be shortened to finish before the outgoing song's end;
+    /// kinds that can't be made that short are dropped. `.infinity` (default) = no cap.
+    public var lengthCapBeats: Double = .infinity
     public init() {}
 
     /// Relative tempo difference below which two tracks count as already in sync when no track may change tempo.
@@ -196,7 +200,9 @@ public enum TransitionSelector {
             if isBlend(kind) {
                 length = min(length, max(8, c.maxLengthBeats), ofKind.map(\.length).max() ?? length)
             }
+            length = min(length, c.lengthCapBeats)
             picked.length = RecipeFactory.layout(kind: kind, lengthBeats: length).lengthBeats
+            guard picked.length <= c.lengthCapBeats + 1e-9 else { continue }
             return picked
         }
         return nil
@@ -250,7 +256,7 @@ public enum TransitionSelector {
             if !resolved {
                 // A plain crossfade needs no beat-matched mix point; a no-overlap pair can't overlap at all.
                 let fallbackKind: TransitionKind = constraints.noOverlap ? .echoOut : .crossfade
-                let fallbackLength = fallbackKind == .crossfade ? crossfadeLength(constraints) : 16
+                let fallbackLength = fallbackKind == .crossfade ? crossfadeLength(constraints) : min(16, constraints.lengthCapBeats)
                 let what = fallbackKind == .crossfade ? "a crossfade" : "an echo out"
                 warnings.append("No beat-matched \(choice.kind.rawValue) fits; falling back to \(what)")
                 choice = TransitionChoice(kind: fallbackKind, lengthBeats: fallbackLength, midsCut: false,
@@ -297,7 +303,8 @@ public enum TransitionSelector {
     /// Length of a plain crossfade: the longest blend the caller allows (its preferred length), 8...32 beats.
     /// (It used to be half of that, at most 16: an 8-beat fade of two streams sounded like a cut.)
     static func crossfadeLength(_ constraints: TransitionConstraints) -> Double {
-        RecipeFactory.layout(kind: .crossfade, lengthBeats: min(32, max(8, constraints.maxLengthBeats))).lengthBeats
+        RecipeFactory.layout(kind: .crossfade,
+                             lengthBeats: min(32, max(8, min(constraints.maxLengthBeats, constraints.lengthCapBeats)))).lengthBeats
     }
 
     private static func assemble(choice: TransitionChoice, layout: RecipeLayout, mix: MixPoint,
@@ -513,6 +520,19 @@ public enum TransitionSelector {
         if c.noOverlap { out = out.filter { allowsNoOverlap($0.kind) } }
         // Hold native / sync: nothing may ramp a tempo (a ramp ends at the incoming native tempo; the safety alternates above keep the list non-empty).
         if c.tempoMode != .syncThenGlide { out = out.filter { $0.kind != .tempoRampBlend } }
+        // End-of-song rule: every kind as short as the cap allows; a kind that can't be that short is dropped (the
+        // quick cut, 4 beats, always survives a cap of two bars or more).
+        if c.lengthCapBeats.isFinite {
+            let cap = c.lengthCapBeats
+            let capped = out.compactMap { candidate -> Candidate? in
+                var x = candidate
+                x.length = RecipeFactory.layout(kind: x.kind, lengthBeats: min(x.length, cap)).lengthBeats
+                return x.length <= cap + 1e-9 ? x : nil
+            }
+            out = capped.isEmpty
+                ? [Candidate(kind: .quickCut, length: 4, weight: 0.2, reason: "the outgoing song is ending: cut on the one")]
+                : capped
+        }
         return out
     }
 

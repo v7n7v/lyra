@@ -992,6 +992,21 @@ public final class AIDJSessionController: ObservableObject {
         }
     }
 
+    /// A song's stored analysis improved (a silent pre-scan learned a stream's beat grid, key or energy): advice
+    /// prepared for pairs with it was based on the old analysis ("no beat grid on one of the songs"), so it is
+    /// dropped and prepared again from the new one.
+    public func analysisDidImprove(trackID: String) {
+        guard !trackID.isEmpty, let host else { return }
+        var sequence: [QueueItem] = []
+        if let currentItem { sequence.append(currentItem) }
+        sequence.append(contentsOf: host.queue.upcoming)
+        let ids = Set(sequence.filter { $0.trackID == trackID }.map(\.id))
+        guard !ids.isEmpty else { return }
+        preparedPairs = preparedPairs.filter { key in !ids.contains { key.contains($0.uuidString) } }
+        advisor?.forgetAdvice(involving: ids)
+        prepareAdvice()
+    }
+
     private func momentsInLast10Minutes() -> Int {
         let cutoff = now().addingTimeInterval(-600)
         return momentTimes.filter { $0 >= cutoff }.count

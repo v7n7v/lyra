@@ -169,28 +169,46 @@ public struct WaveformData: Sendable, Equatable {
             let nextCount = (count + 1) / 2
             var out = [UInt8](repeating: 0, count: nextCount * bytesPerColumn)
             current.bytes.withUnsafeBufferPointer { src in
-                for i in 0..<nextCount {
-                    let a = 2 * i * bytesPerColumn
-                    let hasB = 2 * i + 1 < count
-                    let b = a + bytesPerColumn
-                    let o = i * bytesPerColumn
-                    for k in 0..<bytesPerColumn {
-                        let va = src[a + k]
-                        if !hasB {
-                            out[o + k] = va
-                        } else if k % 2 == 0 {
-                            out[o + k] = max(va, src[b + k])                    // peaks
-                        } else {
-                            let x = decode(va), y = decode(src[b + k])          // RMS
-                            out[o + k] = encode(sqrtf((x * x + y * y) / 2))
-                        }
-                    }
+                out.withUnsafeMutableBufferPointer { dst in
+                    fillMip(from: src, count: count, into: dst, columns: 0..<nextCount)
                 }
             }
             current = Level(columnsPerSecond: current.columnsPerSecond / 2, bytes: out)
             result.append(current)
         }
         return result
+    }
+
+    /// Writes columns `columns` of the next mip level of `src` (a level of `count` columns) into `dst`: column i
+    /// joins source columns 2i and 2i+1 (peak = max, RMS = quadratic mean). Shared by the full build above and the
+    /// stream learner's incremental update, so both give the same bytes.
+    static func fillMip(from src: UnsafeBufferPointer<UInt8>, count: Int, into dst: UnsafeMutableBufferPointer<UInt8>,
+                        columns: Range<Int>) {
+        for i in columns {
+            let a = 2 * i * bytesPerColumn
+            let hasB = 2 * i + 1 < count
+            let b = a + bytesPerColumn
+            let o = i * bytesPerColumn
+            for k in 0..<bytesPerColumn {
+                let va = src[a + k]
+                if !hasB {
+                    dst[o + k] = va
+                } else if k % 2 == 0 {
+                    dst[o + k] = max(va, src[b + k])                    // peaks
+                } else {
+                    let x = decode(va), y = decode(src[b + k])          // RMS
+                    dst[o + k] = encode(sqrtf((x * x + y * y) / 2))
+                }
+            }
+        }
+    }
+
+    /// A waveform from levels that are already built (the stream learner keeps its mip levels up to date itself).
+    /// `levels` must be what `mipLevels(from: levels[0])` would give.
+    init(duration: Double, prebuiltLevels levels: [Level]) {
+        self.version = Self.formatVersion
+        self.duration = duration.isFinite && duration > 0 ? duration : 0
+        self.levels = levels
     }
 
     /// The coarsest level that still has at least one column per pixel at `columnsPerPixel` (measured at full

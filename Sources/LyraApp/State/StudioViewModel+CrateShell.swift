@@ -56,6 +56,9 @@ public final class CrateShellModel: ObservableObject {
     /// Set by the crate's own Full button, so the "Sign-In Studio" menu command (which toggles the same flag from
     /// outside) can be told apart from it.
     var fullRequestedFromShell = false
+    /// The collapsed Advanced console has room for the docked crate under the decks (`CrateShellLayout.dockFits`):
+    /// ⌘K shows the docked crate instead of folding the decks. Kept current by the console, false once it is gone.
+    var dockFits = false
 
     /// Results, counts and the streaming half of the one search (see `CrateResultsModel`). A separate store, so typing
     /// refreshes the table and the result line, not every view that reads the shell.
@@ -70,6 +73,7 @@ public final class CrateShellModel: ObservableObject {
     private var cachedQueueChanges: AnyPublisher<Void, Never>?
     private var cachedLibraryCount: AnyPublisher<Int, Never>?
     private var cachedEnabledServices: AnyPublisher<[StreamingService], Never>?
+    private var cachedSetActive: AnyPublisher<Bool, Never>?
 
     /// Shared change publishers for views that re-read on a change (`onReceive` in a view body must not build a new
     /// publisher on every redraw; the console redraws at the deck publish rate). Each drops the replayed first value.
@@ -99,6 +103,15 @@ public final class CrateShellModel: ObservableObject {
         let shared = viewModel.queue.$items.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
         cachedQueueChanges = shared
         return shared
+    }
+
+    /// Whether an AI DJ set is active (replays the current value, then only changes): the docked crate leaves room for
+    /// the live strip.
+    func aiDJSetActiveChanges(for viewModel: StudioViewModel) -> AnyPublisher<Bool, Never> {
+        if let cachedSetActive { return cachedSetActive }
+        let publisher = viewModel.aiDJSession.$phase.map { $0 != .off }.removeDuplicates().eraseToAnyPublisher()
+        cachedSetActive = publisher
+        return publisher
     }
 
     /// The local library's song count (replays the current value to a new subscriber, then only changes).
@@ -161,24 +174,63 @@ extension StudioViewModel {
         }
     }
 
-    /// ⌘K / ⌘F: opens the crate in Browse with the cursor in the search field, on Search everything.
+    /// ⌘K / ⌘F: the cursor in the search field, on Search everything. A collapsed console with room under the decks
+    /// shows the docked crate (again, if the list was hidden); otherwise the crate opens in Browse.
     public func openCrateSearch() {
-        if crateBrowseState == .collapsed { crateBrowseState = .browse }
+        if crateBrowseState == .collapsed {
+            if crateShell.dockFits {
+                if crateListHidden { updateSettings { $0.crateListHidden = false } }
+            } else {
+                crateBrowseState = .browse
+            }
+        }
         if crateShell.source.streamingService != nil { selectCrateSource(.searchEverything) }
         crateShell.searchFocusRequested = true
     }
 
-    /// Esc: collapses the crate.
+    /// Esc: collapses the crate (to the docked crate where it fits, else the strip).
     public func collapseCrate() {
         crateBrowseState = .collapsed
     }
 
-    /// Chooses a sidebar source. Opens the crate when it is collapsed. The streaming sources and the three lists the
-    /// old tabs showed also set `selectedLibraryTab`, which the sign-in flows and the lessons still read.
+    /// The user hid the crate's list (stored): the collapsed console keeps the strip even where the docked crate fits.
+    public var crateListHidden: Bool { settings.crateListHidden }
+
+    /// "Hide list": only the decks. The docked crate goes back to the strip; Browse and Full collapse to the decks.
+    /// Remembered, so a tall window keeps the strip until "Show list".
+    public func hideCrateList() {
+        withCrateRegionSwap {
+            if !crateListHidden { updateSettings { $0.crateListHidden = true } }
+            if crateBrowseState != .collapsed { crateBrowseState = .collapsed }
+        }
+    }
+
+    /// "Show list" (the strip's control, its Up next button): the docked crate when it fits under the decks
+    /// (`canDock`), else Browse. `source` chooses a source first.
+    public func showCrateList(_ source: CrateSource? = nil, canDock: Bool) {
+        withCrateRegionSwap {
+            if crateListHidden { updateSettings { $0.crateListHidden = false } }
+            if let source { pickCrateSource(source) }
+            if crateBrowseState == .collapsed, !canDock { crateBrowseState = .browse }
+        }
+    }
+
+    /// Chooses a sidebar source. Opens the crate when it is collapsed to the strip (the docked crate is already
+    /// open). The streaming sources and the three lists the old tabs showed also set `selectedLibraryTab`, which the
+    /// sign-in flows and the lessons still read.
     public func selectCrateSource(_ source: CrateSource) {
+        pickCrateSource(source)
+        // Decided from the layout data and the stored flags, not from the docked crate having appeared: ⌘K shows the
+        // list again and picks Search everything in the same turn, before the docked crate is on screen.
+        if CrateShellLayout.pickingASourceOpensBrowse(requested: crateBrowseState, dockFits: crateShell.dockFits,
+                                                      listHidden: crateListHidden) {
+            crateBrowseState = .browse
+        }
+    }
+
+    private func pickCrateSource(_ source: CrateSource) {
         crateShell.select(source)
         if let tab = Self.libraryTab(for: source), selectedLibraryTab != tab { selectedLibraryTab = tab }
-        if crateBrowseState == .collapsed { crateBrowseState = .browse }
     }
 
     /// The legacy tab a source stands for (nil for sources the old tabs did not have).
