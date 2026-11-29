@@ -15,6 +15,8 @@ $ErrorActionPreference = 'Stop'
 if (-not $Folder) { $Folder = Join-Path (Split-Path -Parent $PSScriptRoot) '.dist/Lyra' }
 $Folder = (Resolve-Path $Folder).Path
 $failed = $false
+$script:CheckDataDir = Join-Path ([IO.Path]::GetTempPath()) ("lyra-verify-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $script:CheckDataDir | Out-Null
 
 function Start-CleanProcess([string]$Exe, [string[]]$Arguments) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -28,6 +30,9 @@ function Start-CleanProcess([string]$Exe, [string[]]$Arguments) {
     foreach ($name in 'SDKROOT', 'VCINSTALLDIR', 'VCToolsInstallDir', 'VCToolsRedistDir', 'INCLUDE', 'LIB', 'LIBPATH', 'WindowsSdkDir') {
         $psi.Environment.Remove($name) | Out-Null
     }
+    # Throwaway data and WebView2 folders, so the check never writes into the user's real Lyra data.
+    $psi.Environment['LYRA_DATA_DIR'] = $script:CheckDataDir
+    $psi.Environment['LYRA_WEBVIEW2_USER_DATA'] = Join-Path $script:CheckDataDir 'WebView2'
     return [System.Diagnostics.Process]::Start($psi)
 }
 
@@ -66,6 +71,8 @@ if (-not $agent.WaitForExit(30000)) {
     if ($agent.ExitCode -ne 0) { $failed = $true; Write-Host '  FAIL: non-zero exit.' }
 }
 if (-not $parent.HasExited) { Stop-Process -Id $parent.Id -Force }
+Start-Sleep -Milliseconds 500   # let the helper's WebView2 processes release the throwaway profile
+Remove-Item -Recurse -Force $script:CheckDataDir -ErrorAction SilentlyContinue
 
 if ($failed) { throw 'Clean-PATH verification failed.' }
 Write-Host 'Clean-PATH verification passed.'
