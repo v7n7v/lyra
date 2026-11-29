@@ -29,6 +29,8 @@ public final class PreScanCoordinator {
     var lastStartCheck: [DeckID: Double] = [:]
     /// The scan's song clock at the moment it stopped learning, used by the final save.
     var persistClock: [DeckID: PreScanClock] = [:]
+    /// The time scale last sent to each deck's learners (absent: 1). Whatever way a scan ends, it goes back to 1.
+    var appliedTimeScale: [DeckID: Double] = [:]
 
     public init() {}
 }
@@ -176,16 +178,53 @@ extension StudioViewModel {
 
     /// Stops the deck's scan before a user (or AI DJ) action on it. Pass what the action is about to do: `time` for
     /// a seek or a hot cue, `playing` for play, `rate` for a tempo change, `load` for another song. The deck goes
-    /// back to its cue point (or `time`) at its own rate first, so play never starts from the scan position; the
-    /// gate stays on until the helper reports that position. No-op when no scan owns the deck.
+    /// back to its cue point (or `time`) at its own rate, paused, first, so play never starts from the scan position;
+    /// the gate stays on until the helper reports that position.
+    /// - Returns: true when the scan still owns the deck afterwards. It then sends play itself once the gate is off
+    ///   (when `playing` asked for it), so the caller must not send play to the helper. False when no scan owns it.
+    @discardableResult
     func preScanInterrupt(_ deck: DeckID, _ reason: PreScanAbortReason, time: Double? = nil, playing: Bool? = nil,
-                          rate: Double? = nil, load: Bool = false) {
-        guard var session = preScan.sessions[deck], session.isActive else { return }
+                          rate: Double? = nil, load: Bool = false) -> Bool {
+        guard var session = preScan.sessions[deck], session.isActive else { return false }
         let commands = session.abort(reason, now: CACurrentMediaTime(), time: time, playing: playing, rate: rate, load: load)
         preScan.sessions[deck] = session
         apply(commands, session: session, deck: deck)
         finishIfEnded(deck)
         if preScanProgress[deck] != nil { preScanProgress[deck] = nil }
+        return preScanOwnsDeck(deck)
+    }
+
+    /// The AI DJ re-cued the deck while a scan owns it: the scan carries on and goes back to `time` when it ends
+    /// (an AI DJ re-cue is not a user seek and must not cost the scan its one try). Returns false when no scan owns
+    /// the deck (the caller seeks normally).
+    func preScanRetarget(_ deck: DeckID, time: Double) -> Bool {
+        guard var session = preScan.sessions[deck], session.isActive else { return false }
+        let commands = session.retarget(time: time, now: CACurrentMediaTime())
+        preScan.sessions[deck] = session
+        apply(commands, session: session, deck: deck)
+        return true
+    }
+
+    /// Called before the deck's process tap is re-attached (relock, the tap watchdog, a changed audio process).
+    /// Re-attaching stops the old tap before the new one starts, and in that gap the helper is heard on the
+    /// speakers: a running scan is stopped first and the re-tap waits for the helper to report itself paused
+    /// (`PreScanPolicy.retapDecision`).
+    func preScanQuietBeforeRetap(_ deck: DeckID) async {
+        let started = CACurrentMediaTime()
+        while !Task.isCancelled {
+            let session = preScan.sessions[deck]
+            let decision = PreScanPolicy.retapDecision(phase: session?.phase,
+                                                       helperPaused: session?.restoreReportedPaused ?? false,
+                                                       waitedSeconds: CACurrentMediaTime() - started)
+            switch decision {
+            case .proceed:
+                return
+            case .stopScan:
+                preScanInterrupt(deck, .tapLost)
+            case .wait:
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
     }
 
     /// The deck's helper restarted: the new helper has no media, so the scan ends and the gate lifts now.
@@ -235,19 +274,37 @@ extension StudioViewModel {
             case .seek(let seconds):
                 server(for: deck)?.send(.seek(seconds: seconds))
             case .play:
+                if !session.isActive {
+                    // The restore settled and the deck is to play (play was pressed during the scan): the gate is off
+                    // and the helper sits paused at the cue, so its first note is heard. Its next reports may still say
+                    // paused; the grace keeps the deck's play state.
+                    transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
+                    modifyDeck(deck) { $0.isPlaying = true }
+                }
                 server(for: deck)?.send(.play)
             case .pause:
                 server(for: deck)?.send(.pause)
             case .setTimeScale(let scale):
-                engine.setLiveAnalysisTimeScale(scale, for: deck)
-                waveforms.columnCursors[deck] = nil
-                waveforms.lastDrainAt[deck] = nil
+                applyLiveTimeScale(scale, deck: deck)
             case .persist:
                 preScan.persistClock[deck] = session.endClock
                 persistPreScan(deck)
                 preScan.persistClock[deck] = nil
+            case .requestReport:
+                server(for: deck)?.send(.requestState)
+            case .discardTapBacklog:
+                engine.discardTapBacklog(deck)
+            case .restartAnalysers:
+                engine.restartLiveBeatAndKeyEnergy(for: deck)
             }
         }
+    }
+
+    private func applyLiveTimeScale(_ scale: Double, deck: DeckID) {
+        engine.setLiveAnalysisTimeScale(scale, for: deck)
+        preScan.appliedTimeScale[deck] = scale == 1 ? nil : scale
+        waveforms.columnCursors[deck] = nil
+        waveforms.lastDrainAt[deck] = nil
     }
 
     /// Saves what the scan learned exactly as a played song is saved: the full-resolution waveform to the learned
@@ -276,8 +333,13 @@ extension StudioViewModel {
         preScan.ownGainAtStart[deck] = nil
         preScan.expectedReportID[deck] = nil
         preScan.persistClock[deck] = nil
-        // Belt and braces: a finished session always leaves the gate off.
-        if engine.isPreScanGated(deck) { engine.setPreScanGate(deck, silenced: false) }
+        // Belt and braces: a finished session always leaves the learners at 1x and the gate off, whatever way it ended
+        // (the next song on this deck must never be analysed at the scan's time scale).
+        if preScan.appliedTimeScale[deck] != nil { applyLiveTimeScale(1, deck: deck) }
+        if engine.isPreScanGated(deck) {
+            engine.discardTapBacklog(deck)
+            engine.setPreScanGate(deck, silenced: false)
+        }
         // The reports the scan swallowed never reached the deck: ask for a fresh one (the helper re-sends its state).
         server(for: deck)?.send(.requestState)
         if preScanProgress[deck] != nil { preScanProgress[deck] = nil }

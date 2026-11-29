@@ -90,6 +90,15 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     /// buttons, effects or a running transition say. Lock-free; read once per render callback.
     private let preScanGateA = Atomic<Bool>(false)
     private let preScanGateB = Atomic<Bool>(false)
+    /// Set by `discardTapBacklog`; the render thread (the tap ring's only reader) drops the queued tap audio.
+    private let preScanDiscardA = Atomic<Bool>(false)
+    private let preScanDiscardB = Atomic<Bool>(false)
+    /// Render thread only: the gate's current gain. It drops to 0 at once when the gate goes on and rises back to 1
+    /// over `gateReleaseSeconds` when it lifts, so the release never clicks.
+    private var rtGateGainA: Float = 1
+    private var rtGateGainB: Float = 1
+    private static let gateReleaseSeconds: Double = 0.005
+    private static let gateReleaseStep = Float(1 / (gateReleaseSeconds * sampleRate))
     private let masterPeakLeft = Atomic<Float>(0)
     private let masterPeakRight = Atomic<Float>(0)
     private let castStreamingActive = Atomic<Bool>(false)
@@ -630,10 +639,15 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         let deckBPM_B = rtBPMB
 
         let cueIsActive = cueActive.load(ordering: .relaxed)
+        // A pending backlog discard is handled before the gate is read: the gate lifts only after it is requested.
+        if preScanDiscardA.exchange(false, ordering: .acquiringAndReleasing) { discardTapBacklogOnRenderThread(chainA) }
+        if preScanDiscardB.exchange(false, ordering: .acquiringAndReleasing) { discardTapBacklogOnRenderThread(chainB) }
         let gatedA = preScanGateA.load(ordering: .acquiring)
         let gatedB = preScanGateB.load(ordering: .acquiring)
         let passA: Float = gatedA ? 0 : 1
         let passB: Float = gatedB ? 0 : 1
+        if gatedA { rtGateGainA = 0 }
+        if gatedB { rtGateGainB = 0 }
 
         var rendered = 0
         while rendered < frameCount {
@@ -663,6 +677,12 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
                     chain: chainB, isLocal: bIsLocal, params: piece.b, bpm: bpmB, gated: gatedB,
                     left: deckBLeft.baseAddress! + pos, right: deckBRight.baseAddress! + pos, frameCount: n
                 )
+                if !gatedA, rtGateGainA < 1 {
+                    Self.rampGateRelease(&rtGateGainA, left: deckALeft.baseAddress! + pos, right: deckARight.baseAddress! + pos, frameCount: n)
+                }
+                if !gatedB, rtGateGainB < 1 {
+                    Self.rampGateRelease(&rtGateGainB, left: deckBLeft.baseAddress! + pos, right: deckBRight.baseAddress! + pos, frameCount: n)
+                }
 
                 // Crossfader and channel faders are interpolated per sample between the piece's
                 // start and end values (constant when nothing is automated).
@@ -796,6 +816,25 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             bpm: bpm, beatFraction: params.fxBeatFraction
         )
         chain.analyzer.process(left: left, right: right, frameCount: frameCount)
+    }
+
+    /// Pre-scan gate release: scales the deck's buffer by a gain rising linearly to 1 (real-time safe).
+    @inline(__always)
+    private static func rampGateRelease(_ gain: inout Float, left: UnsafeMutablePointer<Float>,
+                                        right: UnsafeMutablePointer<Float>, frameCount: Int) {
+        var g = gain
+        for i in 0..<frameCount {
+            g = min(1, g + gateReleaseStep)
+            left[i] *= g
+            right[i] *= g
+        }
+        gain = g
+    }
+
+    /// Drops the tap audio queued for the deck and restarts its reader (render thread: the ring's only reader).
+    private func discardTapBacklogOnRenderThread(_ chain: DeckChain) {
+        chain.tapRing.discard(frames: chain.tapRing.availableToReadFrames)
+        tapReader(for: chain).reset()
     }
 
     /// C1-continuous soft-clipper: linear up to ±0.85, smoothly saturates toward ±1.0 above.
@@ -1022,6 +1061,13 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         (deck == .a ? liveWaveformA : liveWaveformB).drain(limit: limit)
     }
 
+    /// Pre-scan: drops what the deck's beat tracker and key/energy analyser heard (an ad played in the middle of the
+    /// song), keeping the tracker's time scale. The waveform capture and loudness are left alone.
+    public func restartLiveBeatAndKeyEnergy(for deck: DeckID) {
+        (deck == .a ? liveTrackerA : liveTrackerB).reset()
+        (deck == .a ? liveKeyEnergyA : liveKeyEnergyB).reset()
+    }
+
     /// Starts the deck's live waveform measurement over (a new track is loading).
     public func resetLiveWaveform(for deck: DeckID) {
         (deck == .a ? liveWaveformA : liveWaveformB).reset()
@@ -1036,6 +1082,17 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             preScanGateA.store(silenced, ordering: .releasing)
         } else {
             preScanGateB.store(silenced, ordering: .releasing)
+        }
+    }
+
+    /// Drops the tap audio still queued between the deck's process tap and the mixer (the ~20 ms backlog), on the
+    /// render thread's next callback. A pre-scan asks for it as its gate lifts on a paused helper, so none of the
+    /// scan's 2x audio can follow the gate out. Any thread.
+    public func discardTapBacklog(_ deck: DeckID) {
+        if deck == .a {
+            preScanDiscardA.store(true, ordering: .releasing)
+        } else {
+            preScanDiscardB.store(true, ordering: .releasing)
         }
     }
 

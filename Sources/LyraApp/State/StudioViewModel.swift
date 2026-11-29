@@ -271,7 +271,7 @@ public final class StudioViewModel: ObservableObject {
     private var handshakeQueue: [DeckID] = []
     private var lastHandshakeAttempt: [DeckID: Date] = [:]
     var transportGraceUntil: [DeckID: Date] = [:]
-    private var lastPublishedPlayheadAt: [DeckID: Date] = [:]
+    var lastPublishedPlayheadAt: [DeckID: Date] = [:]
     var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
     var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
     var liveDeckParams: [DeckID: DeckChannelParams] = [.a: DeckChannelParams(), .b: DeckChannelParams()]
@@ -914,11 +914,12 @@ public final class StudioViewModel: ObservableObject {
             }
         } else {
             let shouldPlay = !state.isPlaying
-            // A silent pre-scan stops first and puts the deck back on its cue point: play starts there.
-            preScanInterrupt(deck, .play, playing: shouldPlay)
+            // A silent pre-scan stops first and puts the deck back on its cue point, paused: it sends play itself
+            // once the helper is there and the gate is off, so the first note is heard.
+            let scanOwnsDeck = preScanInterrupt(deck, .play, playing: shouldPlay)
             modifyDeck(deck) { $0.isPlaying = shouldPlay }
             transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
-            server(for: deck)?.send(shouldPlay ? .play : .pause)
+            if !(scanOwnsDeck && shouldPlay) { server(for: deck)?.send(shouldPlay ? .play : .pause) }
             if shouldPlay {
                 updateCastMetadataIfActive(for: deck)
             } else {
@@ -1020,18 +1021,19 @@ public final class StudioViewModel: ObservableObject {
 
     public func triggerHotCue(_ deck: DeckID, slot: Int) {
         let state = deckState(deck)
+        let scanOwnsDeck: Bool
         if let cue = state.hotCues[slot] {
-            preScanInterrupt(deck, .cue, time: cue.positionSeconds, playing: true)
+            scanOwnsDeck = preScanInterrupt(deck, .cue, time: cue.positionSeconds, playing: true)
         } else {
-            preScanInterrupt(deck, .cue)
+            scanOwnsDeck = preScanInterrupt(deck, .cue)
         }
         if let cue = state.hotCues[slot] {
             seek(deck, to: cue.positionSeconds)
             if state.isLocalMode {
                 engine.localPlayer(for: deck).isPlaying = true
                 modifyDeck(deck) { $0.isPlaying = true }
-            } else {
-                server(for: deck)?.send(.play)
+            } else if !scanOwnsDeck {
+                server(for: deck)?.send(.play)   // (a scan that still owns the deck sends play once its gate is off)
             }
             reportTutorial(.hotCueTriggered, deck: deck)
         } else {
@@ -2090,6 +2092,11 @@ public final class StudioViewModel: ObservableObject {
     }
 
     private func performSingleDeckHandshake(_ deck: DeckID) async {
+        // Every re-tap comes through here (relock, the 1.5 s tap watchdog, a changed audio process). Re-attaching stops
+        // the old tap before the new one starts, and in that gap the helper is heard on the speakers: a silent
+        // pre-scan on the deck is stopped first and the helper paused before anything is touched.
+        await preScanQuietBeforeRetap(deck)
+        guard !Task.isCancelled, !deckState(deck).isLocalMode, agentPIDs[deck] != nil else { return }
         let otherDeck: DeckID = deck == .a ? .b : .a
         let otherClaimed = Set(engine.tappedObjectIDs(for: otherDeck))
         let ownExisting = Set(engine.tappedObjectIDs(for: deck))

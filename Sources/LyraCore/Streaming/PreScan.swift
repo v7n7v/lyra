@@ -7,7 +7,8 @@ import Foundation
 // true) while an engine gate keeps that deck's audio out of master, cue and recording. The tap still feeds the
 // learners, which map what they hear by SONG time (the helper's reported currentTime), so 2x lands correctly.
 // When the scan ends the helper goes back to 1x, seeks back to where the deck was cued and pauses; the gate lifts
-// only once that has settled.
+// only once the helper reports that (paused at the cue), and a deck that should play is sent play only after that,
+// so its first note is heard and nothing of the scan leaks through.
 //
 // This file holds the decisions only (pure value types, no I/O, no clocks of their own): `PreScanPolicy` decides
 // whether a scan may start or must stop, `PreScanRateCheck` verifies the rate the page really plays at, and
@@ -44,6 +45,13 @@ public enum PreScanCommand: Equatable, Sendable {
     case setTimeScale(Double)
     /// Save what was learned (waveform, grid, key, energy) as a fully played song would be saved.
     case persist
+    /// Ask the helper to report its state now (it otherwise reports only when something changed).
+    case requestReport
+    /// Drop the audio still queued between the tap and the deck (scan audio must not leak when the gate lifts).
+    case discardTapBacklog
+    /// Restart the beat tracker and the key/energy analyser (an ad played inside the song: what they heard of it
+    /// must not shape the grid or the key). The time scale stays.
+    case restartAnalysers
 }
 
 // MARK: - Start and stop rules
@@ -116,6 +124,16 @@ public enum PreScanStart: Equatable, Sendable {
     /// Start now; stop when `budgetSeconds` (wall seconds, nil: unlimited) have passed.
     case start(budgetSeconds: Double?)
     case blocked(PreScanBlock)
+}
+
+/// What a process-tap re-attach must do about a pre-scan on the deck (`PreScanPolicy.retapDecision`).
+public enum PreScanRetap: Equatable, Sendable {
+    /// Nothing audible can leak: re-attach now.
+    case proceed
+    /// A scan is playing the song: stop it first (`.tapLost`), then ask again.
+    case stopScan
+    /// The scan is restoring and the helper may still be playing: wait and ask again.
+    case wait
 }
 
 public enum PreScanPolicy {
@@ -212,6 +230,29 @@ public enum PreScanPolicy {
             o += stride
         }
         return Double(heard) / Double(expected)
+    }
+
+    /// Longest a re-tap of a deck waits for its scan to go quiet (the helper paused) before it goes ahead anyway.
+    public static let retapMaximumWaitSeconds: Double = 10
+
+    /// What a process-tap re-attach of a deck must do first. Re-attaching stops the old tap before the new one
+    /// starts, and in that gap the tap's `mutedWhenTapped` does not hold: the helper's own output reaches the speakers.
+    /// So a running scan is stopped first (its restore pauses the helper), and the re-tap waits until the helper
+    /// reports it paused (or the scan has ended, or `retapMaximumWaitSeconds` have passed).
+    /// - Parameters:
+    ///   - phase: the deck's scan phase (nil: no scan).
+    ///   - helperPaused: the helper reported itself paused since the scan began restoring.
+    public static func retapDecision(phase: PreScanPhase?, helperPaused: Bool, waitedSeconds: Double) -> PreScanRetap {
+        guard let phase else { return .proceed }
+        switch phase {
+        case .ended:
+            return .proceed
+        case .verifying, .rewinding, .scanning, .holding:
+            return .stopScan
+        case .restoring:
+            if helperPaused { return .proceed }
+            return waitedSeconds >= retapMaximumWaitSeconds ? .proceed : .wait
+        }
     }
 
     /// True when the song needs no scan: its waveform was heard (nearly) in full and a grid and key are known.
@@ -346,10 +387,15 @@ public struct PreScanSession: Equatable, Sendable {
     public static let endMarginSeconds: Double = 1
     /// A report within this of the target counts as there.
     public static let settleTolerance: Double = 1
-    /// The settled state must hold this long before the gate lifts (the tap ring holds ~20 ms of older audio).
-    public static let settleHoldSeconds: Double = 0.15
+    /// The gate never lifts sooner than this after the restore was sent: a report already on its way from before the
+    /// helper handled the restore can't lift it (the helper's own report after a pause comes ~80 ms later and wins).
+    /// The tap ring's older audio is dropped as the gate lifts (`discardTapBacklog`), so no longer hold is needed.
+    public static let restoreMinimumSeconds: Double = 0.12
     /// Playing with song time not moving for this long means an ad or buffering.
     public static let stallSeconds: Double = 1.2
+    /// Learning resumes after a hold at least this long (an ad rather than a buffering hiccup), or after the song
+    /// jumped back by itself: the beat tracker and key/energy analyser start over (`restartAnalysers`).
+    public static let analyserRestartHoldSeconds: Double = 3
     /// A hold (ad, stall) longer than this gives up.
     public static let maximumHoldSeconds: Double = 90
     /// Paused by the page for this long: ask it to play once.
@@ -362,16 +408,17 @@ public struct PreScanSession: Equatable, Sendable {
     public static let rewindRetrySeconds: Double = 5
     /// Restoring unsettled this long: send the restore again (and then every this long).
     public static let restoreRetrySeconds: Double = 6
-    /// Restoring to a paused deck: after this long a paused report lifts the gate even off target (a paused page is
-    /// silent), so a page that seeks imprecisely can't keep the deck gated.
-    public static let pausedLiftSeconds: Double = 16
+    /// Hard cap on a restore: after this long any paused report lifts the gate, off target or at another rate (a
+    /// paused page is silent), so a page that seeks imprecisely can't keep the deck gated.
+    public static let restoreHardCapSeconds: Double = 8
     /// A report older than this is not extrapolated.
     public static let maximumExtrapolationSeconds: Double = 1.5
 
     public let trackID: String
     public private(set) var phase: PreScanPhase = .verifying
-    /// Where the deck was cued when the scan began (it goes back there).
-    public let restoreTime: Double
+    /// Where the deck goes back to: where it was cued when the scan began, or where the AI DJ re-cued it since
+    /// (`retarget`).
+    public private(set) var restoreTime: Double
     /// The deck's own rate before the scan (it goes back to it).
     public let baseRate: Double
     /// Song time the scan learns from.
@@ -399,11 +446,12 @@ public struct PreScanSession: Equatable, Sendable {
     private var phaseEnteredWall: Double = 0
     private var holdStartedWall: Double?
     private var holdResumeSong: Double = 0
+    /// The hold began with the song jumping back by itself (an ad from 0:00 on another service).
+    private var holdFromJump = false
     private var pausedSinceWall: Double?
     private var replaySent = false
     private var rewindFrom: Double = 0
     private var rewindRetried = false
-    private var settledSinceWall: Double?
     /// When the restore target last changed (reports from before then are stale).
     private var targetSetWall: Double = 0
     private var lastRetryWall: Double = 0
@@ -424,6 +472,12 @@ public struct PreScanSession: Equatable, Sendable {
     public var isActive: Bool {
         if case .ended = phase { return false }
         return true
+    }
+
+    /// Restoring, and the helper has reported itself paused since the restore was sent (it is silent).
+    public var restoreReportedPaused: Bool {
+        guard phase == .restoring, let wall = lastWall, wall > targetSetWall else { return false }
+        return !lastPlaying
     }
 
     /// The scan is playing the song (not yet restoring).
@@ -518,7 +572,9 @@ public struct PreScanSession: Equatable, Sendable {
             guard isPlaying else { return startHold(now: now, resumeAt: songTime) }
             if let previousSong, songTime < previousSong - 1.5 {
                 // Song time went back on its own: an ad (or the page restarted). Wait until the song is back.
-                return startHold(now: now, resumeAt: max(learnedUpTo, previousSong))
+                let commands = startHold(now: now, resumeAt: max(learnedUpTo, previousSong))
+                holdFromJump = true
+                return commands
             }
             if advanced {
                 lastAdvanceWall = now
@@ -532,10 +588,14 @@ public struct PreScanSession: Equatable, Sendable {
         case .holding:
             guard trackMatches else { return abort(.trackChanged, now: now) }
             if isPlaying, advanced, songTime >= holdResumeSong - 0.5 {
+                let heldFor = holdStartedWall.map { now - $0 } ?? 0
+                let restart = holdFromJump || heldFor >= Self.analyserRestartHoldSeconds
                 enter(.scanning, now: now)
                 holdStartedWall = nil
+                holdFromJump = false
                 replaySent = false
                 lastAdvanceWall = now
+                return restart ? [.restartAnalysers] : []
             }
             return []
 
@@ -600,19 +660,44 @@ public struct PreScanSession: Equatable, Sendable {
                 if !t.load { commands.append(.seek(time)) }
             }
             if let playing { t.playing = playing }
-            if let rate { t.rate = rate }
+            if let rate, abs(rate - t.rate) > 1e-6 {
+                t.rate = rate
+                if !t.load { commands.append(.setRate(rate)) }
+            }
             if load { t.load = true }
             if t != old {
                 target = t
-                settledSinceWall = nil
                 targetSetWall = now
                 lastRetryWall = now
+                if !commands.isEmpty { commands.append(.requestReport) }
             }
             return commands
         default:
             let t = PreScanRestoreTarget(time: time ?? restoreTime, playing: playing ?? false,
                                          rate: rate ?? baseRate, load: load)
             return end(.aborted(reason), target: t, now: now)
+        }
+    }
+
+    /// The AI DJ re-cued the deck (its plan moved where the song enters) while the scan owns it. Not a user action:
+    /// the scan carries on and only the place it goes back to changes. While already restoring, the helper is sent
+    /// there at once.
+    public mutating func retarget(time: Double, now: Double) -> [PreScanCommand] {
+        guard time.isFinite else { return [] }
+        let t = max(0, time)
+        switch phase {
+        case .ended:
+            return []
+        case .restoring:
+            guard var target, !target.load, abs(target.time - t) > 0.001 else { return [] }
+            target.time = t
+            self.target = target
+            targetSetWall = now
+            lastRetryWall = now
+            return [.seek(t), .requestReport]
+        case .verifying, .rewinding, .scanning, .holding:
+            restoreTime = t
+            return []
         }
     }
 
@@ -642,6 +727,7 @@ public struct PreScanSession: Equatable, Sendable {
             enter(.holding, now: now)
             holdStartedWall = now
             holdResumeSong = song
+            holdFromJump = false
             replaySent = false
         }
         return []
@@ -669,19 +755,21 @@ public struct PreScanSession: Equatable, Sendable {
         }
         pendingOutcome = outcome
         target = t
-        settledSinceWall = nil
         targetSetWall = now
         lastRetryWall = now
         enter(.restoring, now: now)
         var commands: [PreScanCommand] = []
         // Save first, while the learners still hold what they heard (the time-scale reset below clears them).
         if learnedSomething { commands.append(.persist) }
-        if !t.playing { commands.append(.pause) }
+        // Always paused first, also when the deck is to play: play is sent only once the helper is back at the cue
+        // and the gate is off, so the first note is heard and never cut by the gate (`checkSettled`).
+        commands.append(.pause)
         commands.append(.setRate(t.rate))
         commands.append(.restorePitch)
         if !t.load { commands.append(.seek(t.time)) }
         commands.append(.setTimeScale(1))
         timeScale = 1
+        commands.append(.requestReport)
         return commands
     }
 
@@ -690,48 +778,53 @@ public struct PreScanSession: Equatable, Sendable {
         let waited = now - targetSetWall
         // Only a report that arrived after the target was set says anything about it.
         let fresh = lastWall.map { $0 > targetSetWall } ?? false
-        let settled: Bool
-        if t.load {
-            // The old media is replaced by the load: a report of the new song, a paused page, or 3 s.
-            settled = (fresh && (!lastTrackMatches || !lastPlaying)) || waited >= 3
-        } else if fresh, lastTrackMatches, let song = lastSong {
-            let rateOK = abs(lastRate - t.rate) <= 0.02
-            let there = t.playing
-                ? (lastPlaying && song >= t.time - Self.settleTolerance && song <= t.time + 3)
-                : (!lastPlaying && abs(song - t.time) <= Self.settleTolerance)
-            // A paused page is silent: after a long wait it lifts the gate even off target.
-            let silent = !t.playing && !lastPlaying && waited >= Self.pausedLiftSeconds
-            settled = (rateOK && there) || silent
-        } else {
-            settled = false
-        }
-        if settled {
-            if settledSinceWall == nil { settledSinceWall = now }
-            if let since = settledSinceWall, now - since >= Self.settleHoldSeconds {
-                phase = .ended(pendingOutcome)
-                endClock = nil
-                return [.gate(false)]
+        var lift: [PreScanCommand]?
+        if waited >= Self.restoreMinimumSeconds {
+            if t.load {
+                // The old media is replaced by the load: a report of the new song, a paused page, or 3 s.
+                if (fresh && (!lastTrackMatches || !lastPlaying)) || waited >= 3 { lift = [] }
+            } else if fresh, !lastTrackMatches {
+                // The page moved on to another song by itself (YouTube's autoplay at the song's end): there is
+                // nothing of ours left to put back. Pause it and lift; the deck takes the report as its state.
+                lift = [.pause]
+            } else if fresh, let song = lastSong {
+                let rateOK = abs(lastRate - t.rate) <= 0.02
+                let atCue = !lastPlaying && abs(song - t.time) <= Self.settleTolerance
+                // Hard cap: a paused page is silent, so after a while any paused report lifts the gate.
+                let capped = !lastPlaying && waited >= Self.restoreHardCapSeconds
+                if (rateOK && atCue) || capped { lift = [] }
             }
-            return []
         }
-        settledSinceWall = nil
-        if !t.load, now - lastRetryWall >= Self.restoreRetrySeconds {
-            lastRetryWall = now
-            var commands: [PreScanCommand] = []
-            if !t.playing { commands.append(.pause) }
-            commands.append(.setRate(t.rate))
-            commands.append(.seek(t.time))
+        if var commands = lift {
+            phase = .ended(pendingOutcome)
+            endClock = nil
+            // The helper is paused here: what still sits between the tap and the deck is scan audio.
+            commands += [.discardTapBacklog, .gate(false)]
+            if t.playing, !t.load, lastTrackMatches { commands.append(.play) }
             return commands
+        }
+        if !t.load, now - lastRetryWall >= Self.restoreRetrySeconds {
+            // Sent again. The helper is never asked to play before the gate lifts, so this never moves a deck the
+            // audience hears.
+            lastRetryWall = now
+            return [.pause, .setRate(t.rate), .seek(t.time), .requestReport]
         }
         return []
     }
 
     /// Ends the session at once (the helper restarted, the deck turned local, the app quits): the new state has no
-    /// scanned media, so the gate lifts now.
+    /// scanned media, so the gate lifts now. The learners go back to 1x first (the next song on the deck must not be
+    /// analysed at the scan's time scale).
     public mutating func endImmediately(_ reason: PreScanAbortReason) -> [PreScanCommand] {
         guard isActive else { return [] }
         phase = .ended(.aborted(reason))
         endClock = nil
-        return [.gate(false)]
+        var commands: [PreScanCommand] = []
+        if timeScale != 1 {
+            commands.append(.setTimeScale(1))
+            timeScale = 1
+        }
+        commands += [.discardTapBacklog, .gate(false)]
+        return commands
     }
 }

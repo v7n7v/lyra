@@ -732,6 +732,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             } else {
                 evaluate(ServiceAdapters.adapter(for: currentService).seekScript(seconds: seconds))
             }
+            // Always report where the seek landed, even when nothing else changed (the app may be waiting for exactly
+            // that report, e.g. a silent pre-scan restoring the cue, and reports otherwise go out only on a change).
+            scheduleImmediateStatePoll()
 
         case .setPlaybackRate(let rate):
             guard rate.isFinite, rate > 0 else { return }

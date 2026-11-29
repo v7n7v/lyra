@@ -518,7 +518,7 @@ extension StudioViewModel: AutopilotDeckHost {
 
     public func setPlaying(_ deck: DeckID, _ playing: Bool) {
         guard deckState(deck).track != nil else { return }
-        preScanInterrupt(deck, .aiDJTransition, playing: playing)
+        let scanOwnsDeck = preScanInterrupt(deck, .aiDJTransition, playing: playing)
         if deckState(deck).isLocalMode {
             let player = engine.localPlayer(for: deck)
             player.isPlaying = playing
@@ -526,7 +526,8 @@ extension StudioViewModel: AutopilotDeckHost {
         } else {
             transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
             modifyDeck(deck) { $0.isPlaying = playing }
-            server(for: deck)?.send(playing ? .play : .pause)
+            // A scan still restoring the deck sends play itself once the helper is back at the cue and the gate is off.
+            if !(scanOwnsDeck && playing) { server(for: deck)?.send(playing ? .play : .pause) }
             if !playing { persistLearnedWaveformIfNeeded(for: deck) }
         }
         if playing { updateCastMetadataIfActive(for: deck) }

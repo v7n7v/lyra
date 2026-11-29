@@ -220,12 +220,15 @@ final class PreScanSessionTests: XCTestCase {
         XCTAssertNil(s.learningClock(now: t + 12), "a report older than 1.5 s is not extrapolated")
     }
 
+    /// The commands that lift the gate on a paused helper (and then start it when the deck is to play).
+    private let lift: [PreScanCommand] = [.discardTapBacklog, .gate(false)]
+
     func testFinishSavesThenSeeksBackToTheCueAtTheDecksRateAndLiftsTheGateOnlyWhenSettled() {
         var (s, t) = scanning()
         play(&s, from: t + 0.12, to: t + 98, song: 0.34, rate: 2)
         XCTAssertEqual(s.phase, .scanning)
         let end = s.report(now: t + 99.7, songTime: 199.3, isPlaying: true, reportedRate: 2, duration: 200)
-        XCTAssertEqual(end, [.persist, .pause, .setRate(1.02), .restorePitch, .seek(7), .setTimeScale(1)])
+        XCTAssertEqual(end, [.persist, .pause, .setRate(1.02), .restorePitch, .seek(7), .setTimeScale(1), .requestReport])
         XCTAssertEqual(s.phase, .restoring)
         XCTAssertTrue(s.isActive, "the gate is still on")
 
@@ -234,38 +237,45 @@ final class PreScanSessionTests: XCTestCase {
         XCTAssertEqual(s.report(now: t + 100.0, songTime: 199.5, isPlaying: false, reportedRate: 2, duration: 200), [])
         XCTAssertEqual(s.report(now: t + 100.1, songTime: 7, isPlaying: false, reportedRate: 2, duration: 200), [])
         XCTAssertEqual(s.tick(now: t + 100.4), [])
-        // Paused at the cue at the deck's own rate: the gate lifts after the settle hold.
-        XCTAssertEqual(s.report(now: t + 100.5, songTime: 7.0, isPlaying: false, reportedRate: 1.02, duration: 200), [])
-        XCTAssertEqual(s.tick(now: t + 100.6), [])
-        XCTAssertEqual(s.tick(now: t + 100.7), [.gate(false)])
+        // Paused at the cue at the deck's own rate: the gate lifts on that report, the tap backlog dropped first.
+        XCTAssertEqual(s.report(now: t + 100.5, songTime: 7.0, isPlaying: false, reportedRate: 1.02, duration: 200), lift)
         XCTAssertEqual(s.phase, .ended(.finished))
         XCTAssertFalse(s.isActive)
+        XCTAssertEqual(s.tick(now: t + 100.7), [])
+    }
+
+    func testAReportAlreadyOnItsWayCannotLiftTheGateAtOnce() {
+        var (s, t) = scanning()
+        _ = s.abort(.crossfader, now: t + 1)
+        // A report that left the helper before it handled the restore, reading paused at the cue: too soon to trust.
+        XCTAssertEqual(s.report(now: t + 1.01, songTime: 7, isPlaying: false, reportedRate: 1.02, duration: 200), [])
+        XCTAssertTrue(s.isActive)
+        XCTAssertEqual(s.tick(now: t + 1.13), lift, "the helper's own report after the pause is the one that counts")
     }
 
     func testAbortWithNoActionGoesBackToTheCuePaused() {
         var (s, t) = scanning()
         play(&s, from: t + 0.12, to: t + 5, song: 0.34, rate: 2)
         let commands = s.abort(.crossfader, now: t + 5.1)
-        XCTAssertEqual(commands, [.persist, .pause, .setRate(1.02), .restorePitch, .seek(7), .setTimeScale(1)],
+        XCTAssertEqual(commands, [.persist, .pause, .setRate(1.02), .restorePitch, .seek(7), .setTimeScale(1), .requestReport],
                        "a partial scan keeps what it learned")
         XCTAssertEqual(s.target, PreScanRestoreTarget(time: 7, playing: false, rate: 1.02))
-        _ = s.report(now: t + 5.3, songTime: 7, isPlaying: false, reportedRate: 1.02, duration: 200)
-        XCTAssertEqual(s.tick(now: t + 5.5), [.gate(false)])
+        XCTAssertEqual(s.report(now: t + 5.3, songTime: 7, isPlaying: false, reportedRate: 1.02, duration: 200), lift)
         XCTAssertEqual(s.phase, .ended(.aborted(.crossfader)))
     }
 
-    func testPlayDuringAScanPlaysFromTheCueNotFromTheScanPosition() {
+    func testPlayDuringAScanGoesBackToTheCuePausedFirstThenPlaysOnceTheGateIsOff() {
         var (s, t) = scanning()
         play(&s, from: t + 0.12, to: t + 20, song: 0.34, rate: 2)
         let commands = s.abort(.play, now: t + 20.1, playing: true)
-        XCTAssertEqual(commands, [.persist, .setRate(1.02), .restorePitch, .seek(7), .setTimeScale(1)])
+        XCTAssertEqual(commands, [.persist, .pause, .setRate(1.02), .restorePitch, .seek(7), .setTimeScale(1), .requestReport],
+                       "paused at the cue first: nothing plays while the gate is on")
         // A stale report from the scan position (song ~40 s, playing) never lifts the gate.
         XCTAssertEqual(s.report(now: t + 20.2, songTime: 40.3, isPlaying: true, reportedRate: 1.02, duration: 200), [])
         XCTAssertEqual(s.tick(now: t + 20.5), [])
-        // Playing from the cue at the deck's rate: lifts.
-        _ = s.report(now: t + 20.6, songTime: 7.1, isPlaying: true, reportedRate: 1.02, duration: 200)
-        _ = s.report(now: t + 20.72, songTime: 7.22, isPlaying: true, reportedRate: 1.02, duration: 200)
-        XCTAssertEqual(s.tick(now: t + 20.8), [.gate(false)])
+        // Paused at the cue at the deck's rate: the gate lifts, and only then is the helper sent play (the first note
+        // of the cue is heard, nothing is cut by the gate).
+        XCTAssertEqual(s.report(now: t + 20.6, songTime: 7, isPlaying: false, reportedRate: 1.02, duration: 200), lift + [.play])
         XCTAssertEqual(s.phase, .ended(.aborted(.play)))
     }
 
@@ -273,33 +283,37 @@ final class PreScanSessionTests: XCTestCase {
         var (s, t) = scanning()
         play(&s, from: t + 0.12, to: t + 3, song: 0.34, rate: 2)
         let commands = s.abort(.seek, now: t + 3.1, time: 42)
-        XCTAssertEqual(commands.last, .setTimeScale(1))
+        XCTAssertTrue(commands.contains(.setTimeScale(1)))
         XCTAssertTrue(commands.contains(.seek(42)))
         XCTAssertFalse(commands.contains(.seek(7)))
         // A second seek while restoring moves the target and is sent again; play keeps it playing.
-        XCTAssertEqual(s.abort(.seek, now: t + 3.2, time: 50), [.seek(50)])
+        XCTAssertEqual(s.abort(.seek, now: t + 3.2, time: 50), [.seek(50), .requestReport])
         XCTAssertEqual(s.abort(.play, now: t + 3.3, playing: true), [])
         XCTAssertEqual(s.target, PreScanRestoreTarget(time: 50, playing: true, rate: 1.02))
-        _ = s.report(now: t + 3.5, songTime: 50.05, isPlaying: true, reportedRate: 1.02, duration: 200)
-        XCTAssertEqual(s.tick(now: t + 3.7), [.gate(false)])
+        _ = s.report(now: t + 3.5, songTime: 50.05, isPlaying: false, reportedRate: 1.02, duration: 200)
+        XCTAssertEqual(s.phase, .ended(.aborted(.seek)))
     }
 
     func testATempoChangeStopsTheScanAndSettlesAtTheNewRate() {
         var (s, t) = scanning()
         _ = s.abort(.tempo, now: t + 1, rate: 1.1)
-        _ = s.report(now: t + 1.2, songTime: 7, isPlaying: false, reportedRate: 1.02, duration: 200)
-        XCTAssertEqual(s.tick(now: t + 1.5), [], "not at the new rate yet")
-        _ = s.report(now: t + 1.6, songTime: 7, isPlaying: false, reportedRate: 1.1, duration: 200)
-        XCTAssertEqual(s.tick(now: t + 1.8), [.gate(false)])
+        XCTAssertEqual(s.report(now: t + 1.2, songTime: 7, isPlaying: false, reportedRate: 1.02, duration: 200), [],
+                       "not at the new rate yet")
+        XCTAssertEqual(s.tick(now: t + 1.5), [])
+        XCTAssertEqual(s.report(now: t + 1.6, songTime: 7, isPlaying: false, reportedRate: 1.1, duration: 200), lift)
+        // While restoring, a further tempo change is sent on.
+        var (r, u) = scanning()
+        _ = r.abort(.crossfader, now: u + 1)
+        XCTAssertEqual(r.abort(.tempo, now: u + 1.1, rate: 0.95), [.setRate(0.95), .requestReport])
     }
 
     func testALoadStopsTheScanWithoutSeekingAndSettlesOnTheNewSong() {
         var (s, t) = scanning()
         let commands = s.abort(.load, now: t + 1, rate: 1, load: true)
-        XCTAssertEqual(commands, [.persist, .pause, .setRate(1), .restorePitch, .setTimeScale(1)])
+        XCTAssertEqual(commands, [.persist, .pause, .setRate(1), .restorePitch, .setTimeScale(1), .requestReport])
         XCTAssertEqual(s.tick(now: t + 1.5), [])
-        _ = s.report(now: t + 1.6, songTime: 0, isPlaying: false, reportedRate: 1, duration: 180, trackMatches: false)
-        XCTAssertEqual(s.tick(now: t + 1.8), [.gate(false)])
+        XCTAssertEqual(s.report(now: t + 1.6, songTime: 0, isPlaying: false, reportedRate: 1, duration: 180, trackMatches: false),
+                       lift)
     }
 
     func testAnAdOrAStallHoldsWithTheGateOnAndLearnsNothingUntilTheSongIsBack() {
@@ -364,23 +378,161 @@ final class PreScanSessionTests: XCTestCase {
         XCTAssertEqual(s.target?.time, 7)
     }
 
-    func testAPausedPageLiftsTheGateEvenIfItsSeekIsImprecise() {
+    func testAPausedPageLiftsTheGateEvenIfItsSeekIsImpreciseAfterTheHardCap() {
         var (s, t) = scanning()
         _ = s.abort(.crossfader, now: t + 1)
-        _ = s.report(now: t + 1.2, songTime: 9.5, isPlaying: false, reportedRate: 1.02, duration: 200)
+        XCTAssertEqual(s.report(now: t + 1.2, songTime: 9.5, isPlaying: false, reportedRate: 1.02, duration: 200), [])
         XCTAssertEqual(s.tick(now: t + 5), [])
         let retry = s.tick(now: t + 7.1)
-        XCTAssertEqual(retry, [.pause, .setRate(1.02), .seek(7)], "the restore is sent again")
-        _ = s.report(now: t + 17.2, songTime: 9.5, isPlaying: false, reportedRate: 1.02, duration: 200)
-        XCTAssertEqual(s.tick(now: t + 17.4), [.gate(false)], "a paused page is silent")
+        XCTAssertEqual(retry, [.pause, .setRate(1.02), .seek(7), .requestReport],
+                       "the restore is sent again, and the helper asked to report even if nothing changed")
+        XCTAssertEqual(s.tick(now: t + 8.9), [], "no fresh report since the cap: still gated")
+        XCTAssertEqual(s.report(now: t + 9.1, songTime: 9.5, isPlaying: false, reportedRate: 1.03, duration: 200), lift,
+                       "a paused page is silent: after 8 s any paused report lifts the gate")
     }
 
-    func testEndingAtOnceLiftsTheGate() {
-        var (s, _) = scanning()
-        XCTAssertEqual(s.endImmediately(.helperRestarted), [.gate(false)])
+    func testAPlayingPageNeverLiftsTheGateEvenAfterTheCap() {
+        var (s, t) = scanning()
+        _ = s.abort(.crossfader, now: t + 1)
+        for k in 0..<100 {
+            let wall = t + 1.2 + Double(k) * 0.2
+            XCTAssertEqual(s.report(now: wall, songTime: 9.5 + Double(k) * 0.2, isPlaying: true, reportedRate: 1.02,
+                                    duration: 200).contains(.gate(false)), false)
+            _ = s.tick(now: wall)
+        }
+        XCTAssertTrue(s.isActive, "the helper must never be heard playing scan audio")
+    }
+
+    func testAnotherSongReportedWhileRestoringSettlesWithAPause() {
+        var (s, t) = scanning()
+        _ = s.abort(.play, now: t + 1, playing: true)
+        // YouTube's autoplay moved on to another song: nothing of ours is left to put back.
+        XCTAssertEqual(s.report(now: t + 1.3, songTime: 2, isPlaying: true, reportedRate: 1, duration: 180, trackMatches: false),
+                       [.pause] + lift, "paused and lifted, and not started")
+        XCTAssertFalse(s.isActive)
+    }
+
+    func testEndingAtOnceGoesBackToOneTimesAndLiftsTheGate() {
+        var (s, _) = scanning()   // learning at 2x
+        XCTAssertEqual(s.endImmediately(.helperRestarted), [.setTimeScale(1), .discardTapBacklog, .gate(false)],
+                       "the next song on the deck must not be analysed at the scan's time scale")
         XCTAssertEqual(s.phase, .ended(.aborted(.helperRestarted)))
         XCTAssertEqual(s.endImmediately(.helperRestarted), [])
         XCTAssertEqual(s.abort(.play, now: 9), [])
+        // Before the rate was verified (scale still 1) and while restoring (already put back to 1): no reset.
+        var (fresh, _) = started()
+        XCTAssertEqual(fresh.endImmediately(.load), [.discardTapBacklog, .gate(false)])
+        var (r, t) = scanning()
+        _ = r.abort(.crossfader, now: t + 1)
+        XCTAssertEqual(r.endImmediately(.helperRestarted), [.discardTapBacklog, .gate(false)])
+    }
+
+    func testAnAIDJRecueMovesWhereTheScanGoesBackWithoutStoppingIt() {
+        var (s, t) = scanning()
+        play(&s, from: t + 0.12, to: t + 5, song: 0.34, rate: 2)
+        XCTAssertEqual(s.retarget(time: 31.5, now: t + 5.1), [], "nothing is sent while the scan plays")
+        XCTAssertEqual(s.phase, .scanning, "the scan carries on")
+        XCTAssertEqual(s.restoreTime, 31.5)
+        let end = s.abort(.budget, now: t + 6)
+        XCTAssertTrue(end.contains(.seek(31.5)))
+        XCTAssertFalse(end.contains(.seek(7)))
+        // While restoring, a re-cue sends the helper there and needs a report from after it.
+        XCTAssertEqual(s.retarget(time: 29, now: t + 6.1), [.seek(29), .requestReport])
+        XCTAssertEqual(s.report(now: t + 6.15, songTime: 31.5, isPlaying: false, reportedRate: 1.02, duration: 200), [])
+        XCTAssertEqual(s.report(now: t + 6.4, songTime: 29, isPlaying: false, reportedRate: 1.02, duration: 200), lift)
+        XCTAssertEqual(s.retarget(time: 12, now: t + 7), [], "ended: nothing to do")
+    }
+
+    func testResumingAfterAnAdRestartsTheBeatTrackerAndKeyAnalyserButAShortHiccupDoesNot() {
+        var (s, t) = scanning()
+        play(&s, from: t + 0.12, to: t + 5, song: 0.34, rate: 2)
+        let at = s.learnedUpTo
+        // A short buffering hiccup (1.5 s): learning resumes with what was heard.
+        var wall = t + 5.12
+        while wall < t + 6.8 {
+            _ = s.report(now: wall, songTime: at, isPlaying: true, reportedRate: 2, duration: 200)
+            _ = s.tick(now: wall)
+            wall += 0.12
+        }
+        XCTAssertEqual(s.phase, .holding)
+        XCTAssertEqual(s.report(now: wall, songTime: at + 0.24, isPlaying: true, reportedRate: 2, duration: 200), [])
+        XCTAssertEqual(s.phase, .scanning)
+        // An ad (song time stands still for 6 s): the analysers start over when the song is back.
+        let at2 = at + 0.24
+        wall += 0.12
+        let adStart = wall
+        while wall < adStart + 6 {
+            _ = s.report(now: wall, songTime: at2, isPlaying: true, reportedRate: 2, duration: 200)
+            _ = s.tick(now: wall)
+            wall += 0.12
+        }
+        XCTAssertEqual(s.phase, .holding)
+        XCTAssertEqual(s.report(now: wall, songTime: at2 + 0.24, isPlaying: true, reportedRate: 2, duration: 200),
+                       [.restartAnalysers])
+        // An ad from 0:00 (the song jumped back by itself): also a restart, however short.
+        let song = s.learnedUpTo
+        _ = s.report(now: wall + 0.12, songTime: song + 0.2, isPlaying: true, reportedRate: 2, duration: 200)
+        _ = s.report(now: wall + 0.24, songTime: 0.5, isPlaying: true, reportedRate: 2, duration: 200)
+        XCTAssertEqual(s.phase, .holding)
+        XCTAssertEqual(s.report(now: wall + 0.36, songTime: 2.5, isPlaying: true, reportedRate: 2, duration: 200), [],
+                       "still the ad")
+        XCTAssertEqual(s.report(now: wall + 0.48, songTime: song + 0.3, isPlaying: true, reportedRate: 2, duration: 200),
+                       [.restartAnalysers])
+        XCTAssertEqual(s.phase, .scanning)
+    }
+}
+
+// MARK: - Re-tapping a deck the scan owns
+
+final class PreScanRetapTests: XCTestCase {
+    func testNoScanOrAnEndedScanRetapsAtOnce() {
+        XCTAssertEqual(PreScanPolicy.retapDecision(phase: nil, helperPaused: false, waitedSeconds: 0), .proceed)
+        XCTAssertEqual(PreScanPolicy.retapDecision(phase: .ended(.finished), helperPaused: false, waitedSeconds: 0), .proceed)
+    }
+
+    func testARunningScanIsStoppedFirst() {
+        for phase in [PreScanPhase.verifying, .rewinding, .scanning, .holding] {
+            XCTAssertEqual(PreScanPolicy.retapDecision(phase: phase, helperPaused: false, waitedSeconds: 0), .stopScan)
+            XCTAssertEqual(PreScanPolicy.retapDecision(phase: phase, helperPaused: true, waitedSeconds: 30), .stopScan,
+                           "never re-tapped while the helper plays the song at 2x")
+        }
+    }
+
+    func testWhileRestoringItWaitsForTheHelperToBePaused() {
+        XCTAssertEqual(PreScanPolicy.retapDecision(phase: .restoring, helperPaused: false, waitedSeconds: 0.5), .wait)
+        XCTAssertEqual(PreScanPolicy.retapDecision(phase: .restoring, helperPaused: true, waitedSeconds: 0.5), .proceed)
+        XCTAssertEqual(PreScanPolicy.retapDecision(phase: .restoring, helperPaused: false,
+                                                   waitedSeconds: PreScanPolicy.retapMaximumWaitSeconds), .proceed,
+                       "a tap is not left off for ever")
+    }
+
+    /// Every re-tap (relock, the tap watchdog, a changed audio process) goes through the one handshake, and it quiets
+    /// the scan before it touches the tap (LyraApp is not importable from tests: the source is read as text).
+    func testEveryRetapQuietsTheScanFirst() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/LyraApp/State/StudioViewModel.swift"),
+                                encoding: .utf8)
+        let start = try XCTUnwrap(source.range(of: "private func performSingleDeckHandshake(_ deck: DeckID) async {"))
+        let body = String(source[start.upperBound...].prefix(900))
+        let quiet = try XCTUnwrap(body.range(of: "await preScanQuietBeforeRetap(deck)"))
+        let pulse = try XCTUnwrap(body.range(of: ".pulseAudioHandshake("))
+        XCTAssertLessThan(quiet.lowerBound, pulse.lowerBound, "quieted before the pulse and the re-attach")
+        XCTAssertEqual(source.components(separatedBy: "engine.attachProcessTap(").count - 1, 1,
+                       "the handshake is the only place a deck's tap is attached")
+    }
+
+    func testTheSessionReportsAPausedHelperOnlyFromAFreshReport() {
+        var s = PreScanSession(trackID: "yt-song", duration: 200, restoreTime: 7, baseRate: 1)
+        _ = s.start(now: 0)
+        _ = s.report(now: 0.2, songTime: 0, isPlaying: false, reportedRate: 2, duration: 200)
+        XCTAssertFalse(s.restoreReportedPaused, "not restoring")
+        _ = s.abort(.tapLost, now: 0.5)
+        XCTAssertFalse(s.restoreReportedPaused, "the paused report came before the restore")
+        _ = s.report(now: 0.55, songTime: 3, isPlaying: true, reportedRate: 1, duration: 200)
+        XCTAssertFalse(s.restoreReportedPaused)
+        _ = s.report(now: 0.6, songTime: 3, isPlaying: false, reportedRate: 1, duration: 200)
+        XCTAssertTrue(s.restoreReportedPaused)
     }
 }
 
@@ -534,6 +686,48 @@ final class PreScanGateTests: XCTestCase {
         let after = engine.renderOfflineForTesting(frames: 9600)
         XCTAssertGreaterThan(loudest(Array(after.left.suffix(4800))), 0.05)
         XCTAssertGreaterThan(loudest(engine.lastCueChunkForTesting(frames: 512).left), 0.01)
+    }
+
+    private func engineHearingDeckA() -> DualDeckAudioEngine {
+        let engine = DualDeckAudioEngine()
+        engine.setDeckMode(.a, isLocal: false)
+        engine.setDeckMode(.b, isLocal: false)
+        var params = DeckChannelParams()
+        params.channelFader = 1
+        engine.updateDeckParams(.a, params)
+        var master = MasterMixerParams()
+        master.crossfader = -1
+        engine.updateMasterParams(master)
+        return engine
+    }
+
+    func testTheGateReleaseRampsOverAboutFiveMilliseconds() {
+        let engine = engineHearingDeckA()
+        engine.setPreScanGate(.a, silenced: true)
+        engine.pushTapAudioForTesting(.a, left: tone(9600), right: tone(9600))
+        _ = engine.renderOfflineForTesting(frames: 4800)
+        engine.setPreScanGate(.a, silenced: false)
+        engine.pushTapAudioForTesting(.a, left: tone(9600), right: tone(9600))
+        let out = engine.renderOfflineForTesting(frames: 1440).left
+        let steady = loudest(Array(out[480..<1440]))
+        XCTAssertGreaterThan(steady, 0.1)
+        XCTAssertLessThan(loudest(Array(out[0..<24])), steady * 0.12, "no jump from 0 to the fader value")
+        XCTAssertLessThan(loudest(Array(out[0..<110])), steady * 0.6, "still rising over the first 2 ms")
+        XCTAssertEqual(loudest(Array(out[250..<480])), steady, accuracy: steady * 0.05, "fully open after ~5 ms")
+    }
+
+    func testDiscardingTheBacklogDropsTheScanAudioStillQueued() {
+        let engine = engineHearingDeckA()
+        engine.setPreScanGate(.a, silenced: true)
+        engine.pushTapAudioForTesting(.a, left: tone(9600), right: tone(9600))
+        _ = engine.renderOfflineForTesting(frames: 480)
+        // The scan's audio is still queued when the gate lifts on a paused helper: it is dropped, nothing leaks.
+        engine.discardTapBacklog(.a)
+        engine.setPreScanGate(.a, silenced: false)
+        XCTAssertTrue(engine.renderOfflineForTesting(frames: 4800).left.allSatisfy { $0 == 0 })
+        // What the helper plays next is heard.
+        engine.pushTapAudioForTesting(.a, left: tone(9600), right: tone(9600))
+        XCTAssertGreaterThan(loudest(Array(engine.renderOfflineForTesting(frames: 9600).left.suffix(4800))), 0.05)
     }
 
     func testTheGateOnOneDeckLeavesTheOtherDeckAlone() {
