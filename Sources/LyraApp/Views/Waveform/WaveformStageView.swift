@@ -157,7 +157,9 @@ struct WaveformStageBody: View {
         var input = StageOverviewInput()
         input.deck = deck
         input.waveform = WaveformDataBox(data: state.waveform)
-        input.legacySlices = state.localOverview?.slices ?? (hasLearnedSlices(state) ? state.learnedWaveform : nil)
+        // A stream's 360-slice summary is not drawn: it may be an old full-scale one (2026-11-29). Until real columns
+        // are known the overview shows the placeholder line.
+        input.legacySlices = state.localOverview?.slices
         input.style = settings.style
         input.tint = StageColors.rgb(theme.accent(for: deck))
         input.duration = duration(deck)
@@ -175,11 +177,6 @@ struct WaveformStageBody: View {
     private func isStream(_ state: DeckUIState) -> Bool {
         guard let track = state.track, track.source != .empty else { return false }
         return !state.isLocalMode
-    }
-
-    private func hasLearnedSlices(_ state: DeckUIState) -> Bool {
-        guard let learned = state.learnedWaveform else { return false }
-        return learned.contains { $0.peak > 0.001 || $0.low > 0.001 || $0.mid > 0.001 || $0.high > 0.001 }
     }
 
     // MARK: Lane

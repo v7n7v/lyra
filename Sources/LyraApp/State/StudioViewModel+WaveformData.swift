@@ -33,8 +33,6 @@ public final class WaveformLibraryModel: ObservableObject {
     let learned = LearnedWaveformStore(directory: LearnedWaveformStore.defaultDirectory)
 
     let learners: [DeckID: WaveformStreamLearner] = [.a: WaveformStreamLearner(), .b: WaveformStreamLearner()]
-    /// The legacy 360-slice waveform stored for the track on each deck (migrated when the song length is known).
-    var pendingLegacy: [DeckID: [WaveformSlice]] = [:]
     /// A full-resolution learned waveform read ahead of the first playback tick, with the track it belongs to.
     var preloaded: [DeckID: (trackID: String, waveform: WaveformData)] = [:]
     var lastDrainAt: [DeckID: Date] = [:]
@@ -90,7 +88,6 @@ extension StudioViewModel {
         waveforms.preloadTasks[deck] = nil
         waveforms.generation[deck, default: 0] += 1
         _ = waveforms.learner(for: deck).finish()
-        waveforms.pendingLegacy[deck] = nil
         waveforms.preloaded[deck] = nil
         waveforms.preloadFinished[deck] = nil
         waveforms.lastDrainAt[deck] = nil
@@ -104,12 +101,10 @@ extension StudioViewModel {
     }
 
     /// A stored learned waveform was found for the track loaded on `deck`: keep learning on top of it. The
-    /// full-resolution waveform (a file in the learned store) is read in the background and shown at once; a track
-    /// that only has the old 360-slice summary is upsampled as soon as its length is known.
+    /// full-resolution waveform (a file in the learned store) is read in the background and shown at once. `saved`
+    /// (the old 360-slice summary) is no longer drawn on the lane: a song known only from it starts as "not heard yet"
+    /// and is learned again (by the pre-scan or by playing it).
     func restoreLearnedWaveformBuffer(for deck: DeckID, saved: [WaveformSlice]?) {
-        if let saved, !saved.isEmpty {
-            waveforms.pendingLegacy[deck] = saved
-        }
         guard let trackID = deckState(deck).track?.id, !trackID.isEmpty, !deckState(deck).isLocalMode else { return }
         let generation = waveforms.generation[deck] ?? 0
         let store = waveforms.learned
@@ -236,8 +231,9 @@ extension StudioViewModel {
             age: stamp.map { CACurrentMediaTime() - $0.at })
     }
 
-    /// Starts the learner for `trackID` on top of what is already known: a stored full-resolution waveform, or the
-    /// old 360-slice summary upsampled to full resolution.
+    /// Starts the learner for `trackID` on top of what is already known: a stored full-resolution waveform. The old
+    /// 360-slice summary is never upsampled into it (2026-11-29): its blocky, full-scale columns hid the real ones
+    /// from the display gain and made the song look learned, so the pre-scan skipped it.
     /// Returns nil while the stored waveform is still being read in the background (the caller skips the tick).
     private func beginLearningIfNeeded(deck: DeckID, trackID: String, duration: Double) -> WaveformStreamLearner? {
         let learner = waveforms.learner(for: deck)
@@ -254,9 +250,6 @@ extension StudioViewModel {
         }
         if learner.activeTrackID != nil { _ = learner.finish() }
         waveforms.columnCursors[deck] = nil
-        if existing == nil, let legacy = waveforms.pendingLegacy[deck], !legacy.isEmpty {
-            existing = LearnedWaveformMigration.waveform(fromLegacySlices: legacy, duration: duration)
-        }
         learner.begin(trackID: trackID, duration: duration, existing: existing)
         if existing != nil {
             modifyDeck(deck) { $0.waveform = learner.current }

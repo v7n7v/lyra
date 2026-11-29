@@ -29,10 +29,13 @@ public final class LearnedWaveformStore: @unchecked Sendable {
         "\(WaveformContentHash.fileStem(forTrackID: trackID))-v\(WaveformData.formatVersion).\(WaveformFileStore.fileExtension)"
     }
 
-    /// The learned waveform of `trackID`, nil when none was stored (or it is unreadable).
+    /// The learned waveform of `trackID`, nil when none was stored (or it is unreadable). An upsampled 360-slice
+    /// summary saved by an older build is removed on the way out (`LearnedWaveformMigration.removingLegacyUpsample`);
+    /// a file holding nothing else reads as nil.
     public func waveform(forTrackID trackID: String) -> WaveformData? {
-        guard !trackID.isEmpty else { return nil }
-        return files.read(Self.fileName(forTrackID: trackID))
+        guard !trackID.isEmpty, let stored = files.read(Self.fileName(forTrackID: trackID)) else { return nil }
+        let cleaned = LearnedWaveformMigration.removingLegacyUpsample(from: stored)
+        return LearnedWaveformMigration.hasMeasuredColumns(cleaned) ? cleaned : nil
     }
 
     public func hasWaveform(forTrackID trackID: String) -> Bool {

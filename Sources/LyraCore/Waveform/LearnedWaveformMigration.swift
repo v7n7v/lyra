@@ -56,6 +56,88 @@ public enum LearnedWaveformMigration {
         return WaveformData(duration: duration, bytes: bytes)
     }
 
+    // MARK: Removing upsampled summaries (2026-11-29)
+    //
+    // Until round 2 a stream heard before the overhaul had its 360-slice summary upsampled (`waveform(fromLegacySlices:)`)
+    // as the base the learner built on, and that base was then saved as if it had been measured. It is wrong in three
+    // ways: it is one value per ~0.8 s (blocky), it is normalised to full scale while real tap columns sit 20-30 dB
+    // lower (so the display gain, read from the loudest columns, left the real ones faint), and it made the song look
+    // learned, so the pre-scan never ran. These columns are recognisable: every band's peak is exactly its RMS
+    // + 3 dB (`legacyPeakFactor`), in at least two bands, and the overall peak is at least the RMS. Real audio hits that for a few
+    // columns at most (measured on stored waveforms: never more than 5 in a row); the upsample makes it for thousands.
+
+    /// Shortest run of summary-shaped columns that is treated as an upsampled summary (0.2 s).
+    public static let legacyRunMinimumColumns = 30
+
+    /// For each RMS byte, the peak byte `waveform(fromLegacySlices:)` writes next to it.
+    private static let legacyPeakForRMS: [UInt8] = (0...255).map { value in
+        value == 0 ? 0 : WaveformData.encode(min(1, WaveformData.decode(UInt8(value)) * legacyPeakFactor))
+    }
+
+    /// True when the 8 bytes at `o` have the shape of an upsampled summary column.
+    @inline(__always)
+    static func hasLegacyShape(_ b: UnsafeBufferPointer<UInt8>, at o: Int) -> Bool {
+        guard b[o + 6] > 0, b[o + 6] >= b[o + 7] else { return false }
+        var band = 0
+        var active = 0
+        while band < 3 {
+            let peak = Int(b[o + 2 * band]), rms = Int(b[o + 2 * band + 1])
+            if rms == 0 {
+                if peak != 0 { return false }
+            } else if abs(peak - Int(legacyPeakForRMS[rms])) > 1 {
+                return false
+            } else {
+                active += 1
+            }
+            band += 1
+        }
+        // A steady sine has a 3 dB crest too, so one band alone (a pure tone, its neighbours silent) proves nothing.
+        return active >= 2
+    }
+
+    /// `data` with every run of at least `legacyRunMinimumColumns` upsampled-summary columns turned back into
+    /// "not heard yet" (silent columns). Measured columns are untouched. Returns `data` itself when there is nothing
+    /// to remove.
+    public static func removingLegacyUpsample(from data: WaveformData) -> WaveformData {
+        guard let base = data.levels.first, !base.bytes.isEmpty else { return data }
+        var bytes = base.bytes
+        let stride = WaveformData.bytesPerColumn
+        let count = bytes.count / stride
+        var removed = false
+        bytes.withUnsafeMutableBufferPointer { buffer in
+            let view = UnsafeBufferPointer(buffer)
+            var runStart = -1
+            func close(_ end: Int) {
+                guard runStart >= 0, end - runStart >= legacyRunMinimumColumns else { return }
+                for i in (runStart * stride)..<(end * stride) { buffer[i] = 0 }
+                removed = true
+            }
+            for c in 0..<count {
+                if hasLegacyShape(view, at: c * stride) {
+                    if runStart < 0 { runStart = c }
+                } else {
+                    close(c)
+                    runStart = -1
+                }
+            }
+            close(count)
+        }
+        guard removed else { return data }
+        return WaveformData(duration: data.duration, columnsPerSecond: data.columnsPerSecond, bytes: bytes)
+    }
+
+    /// True when `data` has at least one measured (non-silent) column.
+    public static func hasMeasuredColumns(_ data: WaveformData) -> Bool {
+        guard let base = data.levels.first else { return false }
+        let stride = WaveformData.bytesPerColumn
+        var o = 6
+        while o < base.bytes.count {
+            if base.bytes[o] > 0 { return true }
+            o += stride
+        }
+        return false
+    }
+
     /// The 360-slice summary of a full-resolution waveform, in the legacy scale (band RMS relative to the loudest
     /// RMS in the song, overall peak as is). It keeps the old overview views and `TrackMemory.hasLearnedWaveform`
     /// working, and costs 360 slices in the library file instead of the whole waveform.
