@@ -307,7 +307,10 @@ final class DeckAudioTapTests: XCTestCase {
         let tree = ProcessTree.descendantPIDs(of: pid)
         try tap.startTapping(processObjectIDs: tree.map { AudioObjectID($0) }, pids: tree)
         defer { tap.stop() }
-        Thread.sleep(forTimeInterval: 1.0)
+        // The tap's supervisor notices the page's DRM mode on its own schedule; under a loaded test run that can
+        // take longer than a second, so wait for the state instead of sleeping a fixed time.
+        XCTAssertTrue(wait(timeout: 15) { DirectAudioDecks.isDirect(.a) && tap.isRunning },
+                      "the supervisor should mark the deck direct (source \(tap.activeSource), running \(tap.isRunning))")
         _ = drain(ring, seconds: 0.5)
         probe?.reset()
         let left = drain(ring, seconds: 2.5)
