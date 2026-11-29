@@ -10,17 +10,31 @@ let package = Package(
         .macOS("26.0")
     ],
     products: [
-        .library(name: "LyraCore", targets: ["LyraCore"])
+        .library(name: "LyraCore", targets: ["LyraCore"]),
+        .library(name: "LyraDSPCore", targets: ["LyraDSPCore"])
     ],
     targets: [
         .target(
             name: "LyraCore",
             path: "Sources/LyraCore"
         ),
+        .target(
+            name: "LyraDSPCore",
+            dependencies: ["LyraCore"],
+            path: "Sources/LyraDSPCore",
+            linkerSettings: [
+                .linkedFramework("Accelerate", .when(platforms: [.macOS]))
+            ]
+        ),
         .testTarget(
             name: "LyraCoreTests",
             dependencies: ["LyraCore"],
             path: "Tests/LyraCoreTests"
+        ),
+        .testTarget(
+            name: "LyraDSPCoreTests",
+            dependencies: ["LyraCore", "LyraDSPCore"],
+            path: "Tests/LyraDSPCoreTests"
         )
     ]
 )

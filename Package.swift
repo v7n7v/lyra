@@ -18,7 +18,10 @@ let package = Package(
     targets: [
         .target(
             name: "LyraDSP",
-            dependencies: [.product(name: "LyraCore", package: "Core")],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraDSPCore", package: "Core")
+            ],
             path: "Sources/LyraDSP",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
@@ -52,7 +55,12 @@ let package = Package(
         ),
         .testTarget(
             name: "LyraDSPTests",
-            dependencies: [.product(name: "LyraCore", package: "Core"), "LyraDSP", "LyraAgent"],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraDSPCore", package: "Core"),
+                "LyraDSP",
+                "LyraAgent"
+            ],
             path: "Tests/LyraDSPTests"
         )
     ]
