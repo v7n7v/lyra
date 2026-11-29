@@ -153,6 +153,67 @@ final class SoundPadPlayerTests: XCTestCase {
         XCTAssertEqual(after.left[13000], 0, accuracy: 1e-6, "and the sound ends")
     }
 
+    /// intro 0.1 s | loop 1.0 s | tail 0.9 s (siren-dub's shape): the tail is under 1.5 s, but loop + tail is not.
+    private func installSiren(_ p: SoundPadPlayer) {
+        var s = [Float](repeating: 0.1, count: 4800)
+        s += [Float](repeating: 0.5, count: 48000)
+        s += [Float](repeating: 0.9, count: 43200)
+        p.install(id: "siren", left: s, right: s)
+    }
+
+    func testReleasingInsideAnExplicitLoopPlaysTheFullDesignedTail() {
+        // Released at several points of the loop: the tail after the loop is under 1.5 s, so it is never faded away.
+        for heldFrames in [6000, 20000, 33333, 52000, 60000, 100000] {
+            let p = makePlayer()
+            installSiren(p)
+            p.trigger(id: "siren", slot: 0, loopWhileHeld: true, loopStart: 0.1, loopEnd: 1.1)
+            _ = render(p, frames: heldFrames)
+            p.release(slot: 0)
+            let out = render(p, frames: 120000)
+            XCTAssertEqual(out.left[0], 0.5, accuracy: 1e-5, "released at \(heldFrames): no fade at the release")
+            let tail = out.left.filter { abs($0 - 0.9) < 1e-5 }.count
+            XCTAssertGreaterThan(tail, 43200 - 200, "released at \(heldFrames): the whole 0.9 s tail plays")
+            XCTAssertFalse(p.isSlotPlaying(0))
+        }
+    }
+
+    func testTheTailRuleMeasuresTheTailAfterTheLoopOrWhatIsLeftOfAWholeFileLoop() {
+        XCTAssertEqual(SoundPadPlayer.tailFrames(frames: 144000, pos: 5000, loopEnd: 100800), 43200, "explicit loop: frames - loopEnd")
+        XCTAssertEqual(SoundPadPlayer.tailFrames(frames: 144000, pos: 5000, loopEnd: 144000), 139000, "whole file: frames - pos")
+        XCTAssertEqual(SoundPadPlayer.tailFrames(frames: 144000, pos: 143990, loopEnd: 144000), 10)
+    }
+
+    func testAQuickTapBeforeAQuantizedStartFollowsTheSameReleaseRule() {
+        // A sound with an explicit loop and a short tail, tapped and released while waiting for the beat, plays on
+        // through to the end with no fade, exactly as it would unquantized.
+        let p = makePlayer()
+        installSiren(p)
+        p.trigger(id: "siren", slot: 0, loopWhileHeld: true, startDelayFrames: 4800, loopStart: 0.1, loopEnd: 1.1)
+        _ = render(p, frames: 1000)
+        p.release(slot: 0)
+        let out = render(p, frames: 160000)
+        let tail = out.left.filter { abs($0 - 0.9) < 1e-5 }.count
+        XCTAssertGreaterThan(tail, 43200 - 200, "the full tail plays")
+        XCTAssertEqual(out.left[3800 + 20000], 0.5, accuracy: 1e-5, "no 60 ms fade")
+        XCTAssertFalse(p.isSlotPlaying(0))
+    }
+
+    func testAQuickTapOfAWholeFileLoopBeforeAQuantizedStartFadesALongTail() {
+        // Whole-file loop, 4 s: unquantized, the 4 s tail is faded over 60 ms; quantized, the early release does too.
+        let p = makePlayer()
+        let (l, r) = dc(0.5, frames: 48000 * 4)
+        p.install(id: "pad", left: l, right: r)
+        p.trigger(id: "pad", slot: 0, loopWhileHeld: true, startDelayFrames: 4800)
+        _ = render(p, frames: 1000)
+        p.release(slot: 0)
+        let out = render(p, frames: 12000)
+        XCTAssertTrue(out.left[..<3800].allSatisfy { $0 == 0 }, "silent until the beat")
+        XCTAssertGreaterThan(out.left[3800 + 100], 0.25, "it starts on the beat")
+        XCTAssertLessThan(out.left[3800 + 1500], 0.35, "fading: a long tail is cut short")
+        XCTAssertTrue(out.left[(3800 + 3200)...].allSatisfy { $0 == 0 }, "gone within ~70 ms of starting")
+        XCTAssertFalse(p.isSlotPlaying(0))
+    }
+
     func testBadLoopPointsFallBackToTheWholeFile() {
         let whole = SoundPadPlayer.loopRange(frames: 48000, sampleRate: rate, start: nil, end: nil)
         XCTAssertEqual(whole.start, 0); XCTAssertEqual(whole.end, 48000)
@@ -215,6 +276,19 @@ final class SoundPadPlayerTests: XCTestCase {
         XCTAssertLessThan(out.left.max() ?? 0, 1.0)
         let biggestStep = zip(out.left, out.left.dropFirst()).map { abs($0 - $1) }.max() ?? 0
         XCTAssertLessThan(biggestStep, 0.01)
+    }
+
+    func testRetriggeringDuringAQuantizeWaitLeavesASingleHit() {
+        let p = makePlayer()
+        let (l, r) = dc(0.5, frames: 24000)
+        p.install(id: "s", left: l, right: r)
+        p.trigger(id: "s", slot: 0, loopWhileHeld: false, startDelayFrames: 4800)   // starts at frame 4800
+        _ = render(p, frames: 1000)
+        p.trigger(id: "s", slot: 0, loopWhileHeld: false, startDelayFrames: 3800)   // the same beat again
+        let out = render(p, frames: 8000)
+        XCTAssertTrue(out.left[..<3800].allSatisfy { $0 == 0 }, "silent until the beat")
+        XCTAssertEqual(out.left[3800 + 300], 0.5, accuracy: 1e-5, "one voice, not the old one fading under the new one")
+        XCTAssertEqual(out.left[3800 + 3000], 0.5, accuracy: 1e-5)
     }
 
     func testStopAllSilencesWithinTenMilliseconds() {

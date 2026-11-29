@@ -33,7 +33,10 @@ final class SoundSample: @unchecked Sendable {
 /// in over 3 ms), so nothing clicks. Slot 8 (`previewSlot`) is the Sounds tab's preview.
 ///
 /// Hold behaviour: a holdable sound loops (between its loop points, or the whole file) while its pad is held. On
-/// release it plays on from where it is to the end of the file; only a tail longer than 1.5 s is faded (60 ms).
+/// release it plays on from where it is to the end of the file; only a tail longer than 1.5 s is faded (60 ms). With
+/// explicit loop points the tail is the designed one after the loop (`frames - loopEnd`); a whole-file loop measures
+/// what is left (`frames - pos`). A release that arrives before a quantized start is remembered and applied the
+/// moment the voice starts, so a quick tap sounds the same with and without quantize.
 public final class SoundPadPlayer: @unchecked Sendable {
     public static let slotCount = 8
     public static let previewSlot = 8
@@ -85,6 +88,8 @@ public final class SoundPadPlayer: @unchecked Sendable {
         var slot = -1
         /// Looping while held (cleared on release).
         var looping = false
+        /// The pad was let go before the quantized start; the release rule is applied when the voice starts.
+        var releasedEarly = false
         var loopStart = 0
         var loopEnd = 0
         var startFrame: UInt64 = 0
@@ -281,6 +286,7 @@ public final class SoundPadPlayer: @unchecked Sendable {
                     i = wait
                 }
                 voice.started = true
+                if voice.releasedEarly { Self.applyRelease(&voice, sampleRate: sampleRate) }
             }
             guard let srcL = voice.left, let srcR = voice.right else { voice.active = false; voices[v] = voice; continue }
             while i < frameCount {
@@ -354,8 +360,11 @@ public final class SoundPadPlayer: @unchecked Sendable {
 
     private func start(_ command: Command) {
         let slot = command.slot
-        // Restart: the old voice of this slot fades out under the new one.
-        if let old = mappedVoice(slot) { beginFade(old, seconds: Self.fadeOutSeconds) }
+        // Restart: the old voice of this slot fades out under the new one. One that never started (it is still waiting
+        // for its quantized beat) is dropped outright: fading it would still start it, doubling the hit on the beat.
+        if let old = mappedVoice(slot) {
+            if voices[old].started { beginFade(old, seconds: Self.fadeOutSeconds) } else { voices[old].active = false }
+        }
         slotVoice[slot] = -1
         guard let index = freeVoice() else { return }
         serialCounter &+= 1
@@ -378,17 +387,27 @@ public final class SoundPadPlayer: @unchecked Sendable {
     }
 
     private func releaseSlot(_ slot: Int) {
-        guard let index = mappedVoice(slot), voices[index].looping else { return }
+        guard let index = mappedVoice(slot), voices[index].looping, !voices[index].releasedEarly else { return }
         if !voices[index].started {
-            // Let go before its quantized start: a tap still sounds, played once from its start.
-            voices[index].looping = false
+            // Let go before its quantized start: remember it, and apply the release when the voice starts.
+            voices[index].releasedEarly = true
             return
         }
-        voices[index].looping = false
-        let tail = voices[index].frames - voices[index].pos
-        if Double(tail) > Self.maxNaturalTailSeconds * sampleRate {
-            beginFade(index, seconds: Self.fadeOutSeconds)
+        Self.applyRelease(&voices[index], sampleRate: sampleRate)
+    }
+
+    /// Leaves the loop and plays on; a tail longer than `maxNaturalTailSeconds` is faded. Allocation-free.
+    private static func applyRelease(_ voice: inout Voice, sampleRate: Double) {
+        voice.looping = false
+        if Double(tailFrames(frames: voice.frames, pos: voice.pos, loopEnd: voice.loopEnd)) > maxNaturalTailSeconds * sampleRate {
+            startFade(&voice, seconds: fadeOutSeconds, sampleRate: sampleRate)
         }
+    }
+
+    /// The length of the tail a release leaves: the designed one after an explicit loop (`frames - loopEnd`), or what
+    /// is left of the file for a whole-file loop (`frames - pos`).
+    static func tailFrames(frames: Int, pos: Int, loopEnd: Int) -> Int {
+        loopEnd > 0 && loopEnd < frames ? frames - loopEnd : max(0, frames - pos)
     }
 
     private func stopEverything() {
@@ -406,15 +425,19 @@ public final class SoundPadPlayer: @unchecked Sendable {
     }
 
     private func beginFade(_ index: Int, seconds: Double) {
+        Self.startFade(&voices[index], seconds: seconds, sampleRate: sampleRate)
+    }
+
+    private static func startFade(_ voice: inout Voice, seconds: Double, sampleRate: Double) {
         let step = Float(1.0 / max(1.0, seconds * sampleRate))
-        if voices[index].fading {
-            voices[index].fadeStep = max(voices[index].fadeStep, step)
+        if voice.fading {
+            voice.fadeStep = max(voice.fadeStep, step)
         } else {
-            voices[index].fading = true
-            voices[index].fadeGain = 1
-            voices[index].fadeStep = step
+            voice.fading = true
+            voice.fadeGain = 1
+            voice.fadeStep = step
         }
-        voices[index].looping = false
+        voice.looping = false
     }
 
     /// An idle voice; with none, the quietest fading one, else the oldest.
