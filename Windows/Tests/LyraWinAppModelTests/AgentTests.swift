@@ -70,11 +70,17 @@ final class AgentTests: XCTestCase {
         // The tap handshake: after `ready` a streaming deck attaches to the helper's root PID (about 1.8 s later).
         // Process-loopback capture exists on Windows, so the streaming deck's tap (`engine.attachProcessTap(deck:rootPID:)`)
         // attaches to the live helper process: the deck reports it, remembers the PID and the engine is capturing.
-        await waitUntil(20, "tap attached on deck B") { model.deckB.isTapActive }
-        XCTAssertTrue(model.deckB.isTapActive)
-        XCTAssertEqual(model.deckBTapPID, pidB)
-        XCTAssertTrue(model.engine.isTapActive(for: .b))
-        XCTAssertEqual(model.engine.tappedPIDs(for: .b).first, pidB)
+        // Loopback capture needs a render endpoint: a machine without one (a hosted CI runner) can't attach a tap, so
+        // only the tap checks are skipped there; everything before and the shutdown checks below still run.
+        if AudioDeviceManager.outputDevices().isEmpty {
+            print("No render endpoint on this machine: skipping the tap checks (loopback capture needs one).")
+        } else {
+            await waitUntil(20, "tap attached on deck B") { model.deckB.isTapActive }
+            XCTAssertTrue(model.deckB.isTapActive)
+            XCTAssertEqual(model.deckBTapPID, pidB)
+            XCTAssertTrue(model.engine.isTapActive(for: .b))
+            XCTAssertEqual(model.engine.tappedPIDs(for: .b).first, pidB)
+        }
 
         model.shutdown()
         await waitUntil(15, "helpers stopped") { !ProcessTree.isProcessAlive(pidA) && !ProcessTree.isProcessAlive(pidB) }
