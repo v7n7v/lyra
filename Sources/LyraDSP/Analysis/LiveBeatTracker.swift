@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Synchronization
 
 // MARK: - Estimate

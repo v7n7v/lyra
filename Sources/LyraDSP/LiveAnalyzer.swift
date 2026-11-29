@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import LyraCore
 
 /// Real-time analyzer: peak/RMS via vDSP, 3-band FFT energy, lightweight BPM estimate.
