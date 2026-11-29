@@ -27,6 +27,7 @@ public final class ConsoleRootView: View {
         super.init(frame: .zero)
         for v in [header, stage, deckA, mixer, deckB, crate, aiDJ] as [View] { addSubview(v) }
         aiDJ.isHidden = true
+        ConsoleOverlays.attach(to: self, model: model)
     }
 
     /// Placeholder geometry until the shell layout (spec §2) lands.
