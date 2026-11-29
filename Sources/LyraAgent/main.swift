@@ -422,7 +422,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 let currentTime = (info["currentTime"] as? NSNumber)?.doubleValue ?? 0
                 let duration = (info["duration"] as? NSNumber)?.doubleValue ?? 0
                 let playbackRate = (info["playbackRate"] as? NSNumber)?.doubleValue ?? 1
-                if let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
+                let isAd = (info["ad"] as? Bool) ?? false
+                // An ad plays at its own rate: Lyra's rate (a pre-scan's 2x, a beat-matched 1.02) is put back once the
+                // song resumes (the page resets the rate then, and the 'ratechange' hook or this poll re-applies it).
+                if !isAd, let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
                     self.handle(.setPlaybackRate(want))
                 }
                 self.reapplyKeyLockIfNeeded()
@@ -447,7 +450,6 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 // During an ad the element's time and duration are the ad's. Report the song's last time instead, so
                 // the app sees song time stand still (the live learners and a silent pre-scan wait, keeping their
                 // song-time mapping) rather than a jump to the ad's 0:00.
-                let isAd = (info["ad"] as? Bool) ?? false
                 if videoID == self.youtubeExpectedVideoID, !isAd {
                     self.youtubeLastTime = currentTime
                     if duration > 0 { self.youtubeLastDuration = duration }
@@ -455,7 +457,11 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
                 var reportedPaused = paused
                 var reportedTime = isAd ? self.youtubeLastTime : currentTime
-                let reportedDuration = isAd && self.youtubeLastDuration > 0 ? self.youtubeLastDuration : duration
+                // A pre-roll ad (before the song's own length is known) reports no length rather than the ad's: a 30 s
+                // ad must not pass for a 30 s song (the pre-scan's start check, the AI DJ's end rule).
+                let reportedDuration = isAd ? max(0, self.youtubeLastDuration) : duration
+                // The rate Lyra asked for, not the ad's, so the app does not keep re-sending it during the ad.
+                let reportedRate = isAd ? (self.desiredPlaybackRate ?? playbackRate) : playbackRate
 
                 // Cue-on-load guard: keep track silent & paused at pendingStartSeconds
                 // until an explicit .play command arrives.
@@ -480,7 +486,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
                 // Avoid spamming identical idle polls while keeping playing
                 // decks responsive (currentTime advances, so those differ).
-                let signature = "\(reportedPaused)|\(reportedTime)|\(reportedDuration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
+                let signature = "\(reportedPaused)|\(reportedTime)|\(reportedDuration)|\(reportedRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
                 guard signature != self.lastPlaybackSignature else { return }
                 self.lastPlaybackSignature = signature
 
@@ -489,7 +495,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                     isPlaying: !reportedPaused,
                     currentTime: reportedTime,
                     duration: reportedDuration,
-                    playbackRate: playbackRate,
+                    playbackRate: reportedRate,
                     title: title,
                     artist: artist,
                     artworkURL: (artworkURL?.isEmpty == true) ? nil : artworkURL,
@@ -751,15 +757,20 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
               window.__lyraRate = \(rate);
               const v = \(mediaLookupJS);
               if (!v) return;
+              // A YouTube ad keeps its own rate (Lyra's rate comes back with the song).
+              const inAd = () => {
+                const mp = document.getElementById('movie_player');
+                return !!(mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting')));
+              };
               if (!v.__lyraRateHook) {
                 v.__lyraRateHook = true;
                 v.addEventListener('ratechange', () => {
                   const want = window.__lyraRate;
-                  if (want && Math.abs(v.playbackRate - want) > 1e-4) { v.playbackRate = want; }
+                  if (want && !inAd() && Math.abs(v.playbackRate - want) > 1e-4) { v.playbackRate = want; }
                   \(Self.keyLockAssertJS)
                 });
               }
-              if (Math.abs(v.playbackRate - \(rate)) > 1e-4) { v.playbackRate = \(rate); }
+              if (!inAd() && Math.abs(v.playbackRate - \(rate)) > 1e-4) { v.playbackRate = \(rate); }
             })();
             """)
 
