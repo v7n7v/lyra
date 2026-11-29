@@ -26,6 +26,9 @@ extension DeckAgent {
             youtubeExpectedVideoID = Self.isValidVideoID(videoID) ? videoID : nil
             youtubeLastTime = 0
             youtubeLastDuration = 0
+            youtubeAdShowing = false
+            youtubeSongTime = 0
+            youtubeSongDuration = 0
 
             let target: URL?
             if Self.isValidVideoID(videoID) {
@@ -112,6 +115,7 @@ extension DeckAgent {
             } else {
                 evaluate(ServiceAdapters.adapter(for: currentService).seekScript(seconds: seconds))
             }
+            scheduleImmediateStatePoll()
 
         case .setPlaybackRate(let rate):
             guard rate.isFinite, rate > 0 else { return }
@@ -127,12 +131,13 @@ extension DeckAgent {
               if (!v.__lyraRateHook) {
                 v.__lyraRateHook = true;
                 v.addEventListener('ratechange', () => {
+                  if (\(Self.adShowingJS)) return;   // an ad's element keeps its own rate
                   const want = window.__lyraRate;
                   if (want && Math.abs(v.playbackRate - want) > 1e-4) { v.playbackRate = want; }
                   \(Self.keyLockAssertJS)
                 });
               }
-              if (Math.abs(v.playbackRate - \(rate)) > 1e-4) { v.playbackRate = \(rate); }
+              if (!\(Self.adShowingJS) && Math.abs(v.playbackRate - \(rate)) > 1e-4) { v.playbackRate = \(rate); }
             })();
             """)
 
@@ -532,9 +537,14 @@ extension DeckAgent {
 
     // MARK: Key lock
 
+    /// JavaScript expression: true while YouTube's player shows an ad (`#movie_player` has `ad-showing` or
+    /// `ad-interrupting`). Rate and key lock are not forced on an ad's element.
+    static let adShowingJS = "(() => { const p = document.getElementById('movie_player'); "
+        + "return !!(p && p.classList && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))); })()"
+
     /// Statement run inside a media-element event handler (where `v` is the element): re-asserts the wanted key
     /// lock. A no-op until the app has set one (`window.__lyraKeyLock` is then not a boolean).
-    static let keyLockAssertJS = "if (typeof window.__lyraKeyLock === 'boolean') { const kl = window.__lyraKeyLock; "
+    static let keyLockAssertJS = "if (!" + adShowingJS + " && typeof window.__lyraKeyLock === 'boolean') { const kl = window.__lyraKeyLock; "
         + "if (v.preservesPitch !== kl) { v.preservesPitch = kl; } "
         + "if ('webkitPreservesPitch' in v && v.webkitPreservesPitch !== kl) { v.webkitPreservesPitch = kl; } }"
 

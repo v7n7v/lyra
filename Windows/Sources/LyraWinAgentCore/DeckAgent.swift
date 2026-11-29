@@ -48,6 +48,12 @@ public final class DeckAgent: @unchecked Sendable {
     var youtubeExpectedVideoID: String?
     var youtubeLastTime: Double = 0
     var youtubeLastDuration: Double = 0
+    /// YouTube ads: whether `#movie_player` showed an ad at the last poll (internal: the shared `AgentEvent.playbackState`
+    /// has no `ad` field on this branch), and the song's last known time / duration, which are reported while the ad
+    /// runs (0 until a song has reported a duration).
+    var youtubeAdShowing = false
+    var youtubeSongTime: Double = 0
+    var youtubeSongDuration: Double = 0
     /// Bumped by every load / sign-in so late async work (seek, self-test, metadata) can tell it is stale.
     var loadToken = 0
     /// A non-YouTube navigation is under way: run `pendingAfterLoadScript` and the post-load steps at didFinish.

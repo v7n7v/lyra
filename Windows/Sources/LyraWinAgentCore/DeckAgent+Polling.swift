@@ -68,7 +68,10 @@ extension DeckAgent {
             title = document.title.replace(/ [-|] YouTube Music$/, '').trim();
             if (title === 'YouTube Music') title = '';
           }
+          // An ad runs in the same player: its element's time, duration and rate are not the song's.
+          const ad = !!(mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting')));
           return {
+            ad: ad,
             paused: !isPlaying,
             currentTime: el && isFinite(el.currentTime) ? el.currentTime : 0,
             // A cued (paused) load leaves the <video> without media, so fall back to the
@@ -88,13 +91,38 @@ extension DeckAgent {
             self.pollInFlightSince = nil
             guard self.currentService == .youtubeMusic, let info = result as? [String: Any] else { return }
             let paused = ScriptResult.bool(info["paused"]) ?? true
-            let currentTime = ScriptResult.double(info["currentTime"]) ?? 0
-            let duration = ScriptResult.double(info["duration"]) ?? 0
-            let playbackRate = ScriptResult.double(info["playbackRate"]) ?? 1
-            if let want = self.desiredPlaybackRate, abs(playbackRate - want) > 1e-4 {
-                self.handle(.setPlaybackRate(want))
+            let ad = ScriptResult.bool(info["ad"]) ?? false
+            let adEnded = self.youtubeAdShowing && !ad
+            self.youtubeAdShowing = ad
+            let elementTime = ScriptResult.double(info["currentTime"]) ?? 0
+            let elementDuration = ScriptResult.double(info["duration"]) ?? 0
+            let elementRate = ScriptResult.double(info["playbackRate"]) ?? 1
+            // During an ad the element is the ad's: report the SONG's last known time and duration (0 when none is
+            // known yet, never the ad's) and the WANTED rate (so the app does not keep re-sending it).
+            let currentTime: Double
+            let duration: Double
+            if ad {
+                currentTime = self.youtubeSongTime
+                duration = self.youtubeSongDuration
+            } else {
+                currentTime = elementTime
+                duration = elementDuration
+                self.youtubeSongTime = elementTime
+                if elementDuration > 0 { self.youtubeSongDuration = elementDuration }
             }
-            self.reapplyKeyLockIfNeeded()
+            let playbackRate = (ad || adEnded) ? (self.desiredPlaybackRate ?? elementRate) : elementRate
+            if ad {
+                // Lyra's rate and key lock are never forced on the ad element.
+            } else if adEnded {
+                // The song is back: put the wanted rate and key lock on the element at once.
+                if let want = self.desiredPlaybackRate { self.handle(.setPlaybackRate(want)) }
+                if let keyLock = self.desiredKeyLock { self.applyKeyLock(keyLock) }
+            } else {
+                if let want = self.desiredPlaybackRate, abs(elementRate - want) > 1e-4 {
+                    self.handle(.setPlaybackRate(want))
+                }
+                self.reapplyKeyLockIfNeeded()
+            }
             let title = (info["title"] as? String) ?? ""
             let artist = (info["artist"] as? String) ?? ""
             let artworkURL = info["artworkURL"] as? String
@@ -113,7 +141,7 @@ extension DeckAgent {
                 // Not at an end: YouTube swapped in its own ID for the same song (song vs. video); adopt it.
                 self.youtubeExpectedVideoID = videoID
             }
-            if videoID == self.youtubeExpectedVideoID {
+            if videoID == self.youtubeExpectedVideoID, !ad {
                 self.youtubeLastTime = currentTime
                 if duration > 0 { self.youtubeLastDuration = duration }
             }
@@ -130,7 +158,7 @@ extension DeckAgent {
                 let needsSeek = self.pendingStartSeconds > 0
                     && !self.hasAppliedInitialSeek
                     && (duration <= 0 || abs(currentTime - target) > 0.8)
-                if !paused || needsSeek {
+                if (!paused || needsSeek) && !ad {   // an ad is left alone: it has to run for the song to start
                     self.enforceCuePausedState()
                 }
                 if !needsSeek && duration > 0 {
