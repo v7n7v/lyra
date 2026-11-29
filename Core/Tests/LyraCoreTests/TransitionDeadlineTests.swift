@@ -1,6 +1,5 @@
 import XCTest
 @testable import LyraCore
-@testable import LyraDSP
 
 // The end-of-song rule: every Autopilot / AI DJ transition finishes while at least 15 s of the outgoing song remain
 // (owner: "should start switching when 15 seconds are left or early to avoid that silence").

@@ -1,6 +1,5 @@
 import XCTest
 @testable import LyraCore
-@testable import LyraDSP
 
 // M4 (the plain crossfade kind, the Crossfade / Cut styles and the honest crossfade fallback) and M3 (Mix now:
 // one planned transition between the loaded decks, with the autopilot off). Pure planner logic first, then the
