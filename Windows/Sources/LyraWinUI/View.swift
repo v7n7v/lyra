@@ -100,6 +100,23 @@ open class View {
     /// of the tree and never invalidate it; static views re-render the snapshot only when they change.
     public var isDynamic = false
 
+    /// Opt-in for a `isDynamic` view whose pixels change rarely (knobs, faders, readouts): its output is rasterized into the window's
+    /// snapshot like a static view, and a change repaints only the small region it covers (clear, then redraw the static tree
+    /// there) instead of drawing it again on every frame. Frames where it did not change cost it nothing.
+    /// Invalidation: `setNeedsDisplay()` marks it stale; if `dynamicContentKey` is non-nil it is the exact state key instead
+    /// (stale marks are ignored while the key and the window rect are unchanged). A change of device, scale or window size
+    /// repaints the whole snapshot, which repaints the view too.
+    public var cachesDynamicContent = false
+    /// A key for everything that affects this view's pixels (value, state, colours, size...), or nil to rely on `setNeedsDisplay()`.
+    open var dynamicContentKey: Int? { nil }
+    /// How far (DIPs) the view may paint beyond its bounds (focus rings, shadows); the repainted region is grown by this.
+    public var dynamicContentBleed = 4.0
+    var isRetained: Bool { isDynamic && cachesDynamicContent }
+    /// Window-space region and key last rasterized into the snapshot (nil = never / needs a repaint).
+    var rasterRegion: Rect?
+    var rasterKey: Int?
+    var rasterStale = true
+
     public func setNeedsDisplay() { window?.invalidate(self) }
     public func setNeedsLayout() { needsLayout = true; setNeedsDisplay() }
 
@@ -112,15 +129,28 @@ open class View {
     func prepareTree(graphics: Graphics, scale: Double) {
         if isHidden { return }
         prepare(graphics: graphics, scale: scale)
+        if isRetained { window?.refreshRetained(self) }
         for s in subviews { s.prepareTree(graphics: graphics, scale: scale) }
     }
 
     enum DrawPass { case all, staticOnly, dynamicOnly }
 
-    func drawTree(_ canvas: Canvas, pass: DrawPass = .all) {
+    /// Draws this subtree. `cull`, when set, is a window-space rectangle: only views that can touch it draw (repainting one
+    /// region of the snapshot). `windowSpaceRect` of a view is its frame in window coordinates, which is the canvas origin.
+    func drawTree(_ canvas: Canvas, pass: DrawPass = .all, cull: Rect? = nil) {
         if isHidden { return }
-        if pass == .staticOnly && isDynamic { return }
+        let retained = isRetained
+        if pass == .staticOnly && isDynamic && !retained { return }
+        // A retained view lives in the snapshot: the per-frame pass never draws it.
+        if pass == .dynamicOnly && retained { return }
         let local = canvas.translated(frame.x, frame.y)
+        if let cull, !Rect(local.originX, local.originY, frame.width, frame.height).inset(-View.cullMargin).intersects(cull) { return }
+        if retained && pass == .staticOnly {
+            // Remember what the snapshot now holds for this view.
+            rasterRegion = Rect(local.originX, local.originY, frame.width, frame.height).inset(-dynamicContentBleed)
+            rasterKey = dynamicContentKey
+            rasterStale = false
+        }
         if clipsToBounds { local.pushClip(bounds) }
         if alpha < 1 { local.pushOpacity(alpha) }
         if pass == .dynamicOnly && isDynamic {
@@ -133,14 +163,22 @@ open class View {
             }
             for s in subviews { s.drawTree(local, pass: .all) }
             drawOverlay(local)
+        } else if retained {
+            // Inside the snapshot a retained view brings its whole subtree.
+            draw(local)
+            for s in subviews { s.drawTree(local, pass: .all, cull: cull) }
+            drawOverlay(local)
         } else {
             if pass != .dynamicOnly { draw(local) }
-            for s in subviews { s.drawTree(local, pass: pass) }
+            for s in subviews { s.drawTree(local, pass: pass, cull: cull) }
             if pass != .dynamicOnly { drawOverlay(local) }
         }
         if alpha < 1 { local.popOpacity() }
         if clipsToBounds { local.popClip() }
     }
+
+    /// Views are assumed to paint within this distance of their frame when a region of the snapshot is repainted.
+    static let cullMargin = 24.0
 
     // MARK: Hit testing and coordinates
 

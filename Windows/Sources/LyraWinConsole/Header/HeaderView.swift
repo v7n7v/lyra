@@ -435,6 +435,7 @@ final class MixBar: View {
         super.init(frame: .zero)
         isHitTestable = false
         isDynamic = true
+        cachesDynamicContent = true
     }
 
     override func draw(_ c: Canvas) {

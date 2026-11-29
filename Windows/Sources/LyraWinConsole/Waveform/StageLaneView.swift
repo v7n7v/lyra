@@ -99,6 +99,7 @@ public final class StageLaneView: View {
     let strip = WaveformTileStrip()
     let grid = StageGridLayer()
     private let live = StageLiveLane()
+    private let corners = RoundedCorners()
     private let breakdowns = StageBreakdowns()
     private var clock = WaveformPlayheadClock()
     /// The playhead time drawn this frame, and whether it is advancing.
@@ -188,6 +189,7 @@ public final class StageLaneView: View {
     private func prepareFrame(graphics: Graphics, scale: Double) {
         let size = bounds.size
         guard size.width > 2, size.height > 2 else { return }
+        corners.prepare(view: self, rect: bounds, radius: 8, graphics: graphics, scale: scale)
         let now = monotonicSeconds()
         // The playhead: telemetry, extrapolated between reports so the strip glides at the display rate.
         var observed = fallbackTime
@@ -241,7 +243,7 @@ public final class StageLaneView: View {
         guard w > 2, h > 2 else { return }
         let radius = 8.0
         canvas.fillRoundedRect(bounds, radius: radius, Color(hex: 0x0C0D10))
-        canvas.pushRoundedClip(bounds, radius: radius)
+        corners.push(canvas, bounds, radius: radius)
         let usable = input.hasUsableWaveform
         let playheadX = (w * 0.5 * canvas.scale).rounded() / canvas.scale
         if !usable, let b = live.bitmap, b.isValid { canvas.draw(b, in: bounds, opacity: 0.9) }
@@ -264,7 +266,7 @@ public final class StageLaneView: View {
             drawTags(canvas, w: w, h: h)
         }
         drawLabel(canvas, w: w)
-        canvas.popClip()
+        corners.pop(canvas)
         // Edge: the hairline, or the drop target (1.5 dp deck colour and the pill).
         if isDropTargeted {
             canvas.strokeRoundedRect(bounds.inset(0.75), radius: radius - 0.75, accent, width: 1.5)

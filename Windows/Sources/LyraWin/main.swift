@@ -206,8 +206,8 @@ MainActor.assumeIsolated {
             let wall = monotonicSeconds() - startWall
             let cpu = processCPUSeconds() - startCPU
             let s = window.stats
-            print(String(format: "lyra: %.1fs, %d frames, %.1f fps (avg interval %.2f ms, static re-renders %d)", wall, s.frames,
-                         s.framesPerSecond, s.averageIntervalMilliseconds, window.staticRenderCount - startStatic))
+            print(String(format: "lyra: %.1fs, %d frames, %.1f fps (avg interval %.2f ms, static re-renders %d, region repaints %d)", wall, s.frames,
+                         s.framesPerSecond, s.averageIntervalMilliseconds, window.staticRenderCount - startStatic, window.staticRegionRenderCount))
             print(String(format: "lyra: avg CPU frame time %.3f ms (max %.3f ms), process CPU %.1f%% of one core, device: %@",
                          s.averageDrawMilliseconds, s.maxDrawSeconds * 1000, cpu / wall * 100, app.graphics.isWARP ? "WARP" : "hardware"))
             if let log = autopilotLog { print(log.summary) }

@@ -157,9 +157,21 @@ public final class Window {
     func invalidate(_ v: View, force: Bool = false) {
         var cur: View? = v
         var dynamic = false
+        var retained: View?
         if !force { while let c = cur { if c.isHidden { return }; cur = c.superview }; cur = v }
-        while let c = cur { if c.isDynamic { dynamic = true; break }; cur = c.superview }
-        if !dynamic {
+        while let c = cur {
+            if c.isDynamic {
+                if c.isRetained { if retained == nil { retained = c } } else { dynamic = true; break }
+            }
+            cur = c.superview
+        }
+        if dynamic {
+            // Drawn every frame on top of the snapshot: nothing to dirty.
+        } else if let r = retained {
+            // Lives in the snapshot but changes alone: repaint just its region (found when the next frame prepares the tree).
+            r.rasterStale = true
+            if force, let old = r.rasterRegion { markRegionDirty(old); r.rasterRegion = nil }
+        } else {
             staticDirty = true
             if Window.traceStaticInvalidation { let what = Mirror(reflecting: v).children.first { $0.label == "legend" || $0.label == "text" }.map { "\($0.value)" } ?? ""
                 print("static dirtied by \(type(of: v)) '\(what)' \(Int(v.frame.x)),\(Int(v.frame.y)) \(Int(v.frame.width))x\(Int(v.frame.height)) @\(Int(monotonicSeconds()))") }
@@ -168,25 +180,132 @@ public final class Window {
         if let h = handle { lw_window_request_frame(h) }
     }
 
+    /// Called while the frame prepares the tree, for every visible retained view: queues a repaint of its region of the snapshot
+    /// when its content key, stale mark or place in the window changed since it was last rasterized.
+    func refreshRetained(_ v: View) {
+        var a = v.superview
+        while let c = a { if c.isDynamic && !c.isRetained { return }; a = c.superview }
+        guard v.frame.width > 0, v.frame.height > 0 else { return }
+        let o = v.convertToWindow(.zero)
+        let region = Rect(o.x, o.y, v.frame.width, v.frame.height).inset(-v.dynamicContentBleed)
+        let key = v.dynamicContentKey
+        let changed: Bool
+        if v.rasterRegion != region { changed = true }
+        else if let key { changed = v.rasterKey != key }
+        else { changed = v.rasterStale }
+        guard changed else { return }
+        if let old = v.rasterRegion, old != region { markRegionDirty(old) }
+        markRegionDirty(region)
+    }
+
+    /// Queues a window-space rectangle for repaint in the snapshot. Overlapping rectangles merge; past a handful (or a large
+    /// share of the window) the whole snapshot is simply re-rendered.
+    func markRegionDirty(_ r: Rect) {
+        if staticDirty { return }
+        var rect = r
+        var i = 0
+        while i < dirtyRegions.count {
+            if dirtyRegions[i].inset(-1).intersects(rect) { rect = rect.union(dirtyRegions[i]); dirtyRegions.remove(at: i); i = 0 } else { i += 1 }
+        }
+        dirtyRegions.append(rect)
+        let area = dirtyRegions.reduce(0) { $0 + $1.width * $1.height }
+        if dirtyRegions.count > 8 || area > size.width * size.height * 0.35 { staticDirty = true; dirtyRegions.removeAll() }
+    }
+
     nonisolated(unsafe) static var traceStaticInvalidation = ProcessInfo.processInfo.environment["LYRA_TRACE_STATIC"] != nil
+    nonisolated(unsafe) static var verifyRegions = ProcessInfo.processInfo.environment["LYRA_VERIFY_REGIONS"] != nil
 
     /// Number of times the static snapshot has been re-rendered (tests, diagnostics).
     public private(set) var staticRenderCount = 0
+    /// Number of times only regions of the snapshot were repainted.
+    public private(set) var staticRegionRenderCount = 0
     private var staticDirty = true
+    private var dirtyRegions: [Rect] = []
     private var staticBitmap: GPUBitmap?
+    var snapshotForTesting: GPUBitmap? { staticBitmap }
+    /// The window snapshot under the live frame (nil until the first render or while invalid), and a counter bumped whenever any
+    /// part of it was re-rendered.
+    public var backdrop: GPUBitmap? { staticBitmap.flatMap { $0.isValid ? $0 : nil } }
+    public private(set) var backdropGeneration: UInt64 = 0
 
     /// Brings the static snapshot up to date. Runs outside the frame's draw session.
     private func prepareStatic() {
         let valid = staticBitmap?.isValid ?? false
         let fits = staticBitmap.map { $0.size == size && $0.scale == scale } ?? false
-        if !staticDirty && valid && fits { return }
+        if !staticDirty && valid && fits {
+            if !dirtyRegions.isEmpty, let bmp = staticBitmap { repaintRegions(in: bmp) }
+            return
+        }
+        dirtyRegions.removeAll()
         if !valid || !fits { staticBitmap = GPUBitmap(graphics: graphics, size: size, scale: scale) }
         guard let bmp = staticBitmap else { return }
         let root = rootView, bg = backgroundColor, sc = scale
         if bmp.render(clear: bg, { c in root.drawTree(Canvas(graphics: c.graphics, scale: sc), pass: .staticOnly) }) {
             staticDirty = false
             staticRenderCount += 1
+            backdropGeneration += 1
         }
+    }
+
+    /// Repaints the queued regions of the snapshot: per region, clear to the background inside a hard clip on whole device
+    /// pixels and redraw the static tree there (only the views that reach it draw).
+    private func repaintRegions(in bmp: GPUBitmap) {
+        let s = scale
+        let limit = Rect(0, 0, size.width, size.height)
+        let regions: [Rect] = dirtyRegions.compactMap { r in
+            let x0 = (r.minX * s).rounded(.down) / s, y0 = (r.minY * s).rounded(.down) / s
+            let x1 = (r.maxX * s).rounded(.up) / s, y1 = (r.maxY * s).rounded(.up) / s
+            let out = Rect(x0, y0, x1 - x0, y1 - y0).intersection(limit)
+            return out.isEmpty ? nil : out
+        }
+        dirtyRegions.removeAll()
+        if regions.isEmpty { return }
+        let root = rootView, bg = backgroundColor
+        let ok = bmp.render(clear: nil) { c in
+            let canvas = Canvas(graphics: c.graphics, scale: s)
+            for r in regions {
+                canvas.pushHardClip(r)
+                canvas.clear(bg)
+                root.drawTree(canvas, pass: .staticOnly, cull: r)
+                canvas.popClip()
+            }
+        }
+        if ok { staticRegionRenderCount += 1; backdropGeneration += 1 } else { staticDirty = true }
+        if ok && Window.verifyRegions { verifySnapshot(bmp, regions: regions) }
+    }
+
+    /// Diagnostics (LYRA_VERIFY_REGIONS): a retained view is drawn in the snapshot, under every per-frame dynamic view. Reports
+    /// retained views that used to draw above a dynamic view they overlap.
+    private func verifyRetainedOrdering() {
+        var earlier: [(String, Rect)] = []
+        func walk(_ v: View, _ origin: Point) {
+            if v.isHidden { return }
+            let o = Point(origin.x + v.frame.x, origin.y + v.frame.y)
+            let r = Rect(o.x, o.y, v.frame.width, v.frame.height)
+            if v.isRetained {
+                for (name, e) in earlier where e.intersects(r) { print("verify-order: retained \(type(of: v)) \(r) overlaps earlier dynamic \(name) \(e)") }
+                return
+            }
+            if v.isDynamic { earlier.append((String(describing: type(of: v)), r)); return }
+            for s in v.subviews { walk(s, o) }
+        }
+        walk(rootView, Point(-rootView.frame.x, -rootView.frame.y))
+    }
+
+    /// Diagnostics (LYRA_VERIFY_REGIONS): a region repaint must give exactly what a full render gives.
+    private func verifySnapshot(_ bmp: GPUBitmap, regions: [Rect]) {
+        guard let ref = GPUBitmap(graphics: graphics, size: size, scale: scale) else { return }
+        let root = rootView, bg = backgroundColor, sc = scale
+        guard ref.render(clear: bg, { c in root.drawTree(Canvas(graphics: c.graphics, scale: sc), pass: .staticOnly) }),
+              let a = bmp.readPixels(), let b = ref.readPixels() else { return }
+        let w = bmp.pixelSize.width
+        var bad = 0, minX = Int.max, minY = Int.max, maxX = 0, maxY = 0
+        for i in stride(from: 0, to: min(a.count, b.count), by: 4) where a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3] {
+            bad += 1
+            let px = (i / 4) % w, py = (i / 4) / w
+            minX = min(minX, px); minY = min(minY, py); maxX = max(maxX, px); maxY = max(maxY, py)
+        }
+        print("verify-regions: \(regions.count) region(s), mismatching pixels \(bad)" + (bad > 0 ? " in px (\(minX),\(minY))-(\(maxX),\(maxY))" : ""))
     }
 
     public func setCursor(_ c: Cursor) { if let h = handle { lw_window_set_cursor(h, c.rawValue) } }
@@ -213,9 +332,10 @@ public final class Window {
         profiled("ui.layout") { rootView.layoutIfNeeded(); for field in edits.values { field.syncNativeFrame() } }
         profiled("ui.prepareTree") { rootView.prepareTree(graphics: graphics, scale: scale) }
         profiled("ui.prepareStatic") { prepareStatic() }
+        if Window.verifyRegions, stats.frames % 120 == 0 { verifyRetainedOrdering() }
         if let h = handle {
             if profiled("ui.beginFrame", { lw_window_begin_frame(h) }) != 0 {
-                let canvas = Canvas(graphics: graphics, scale: scale)
+                let canvas = Canvas(graphics: graphics, scale: scale, backdrop: backdrop, backdropGeneration: backdropGeneration)
                 profiled("ui.staticBlit") { if let s = staticBitmap, s.isValid { canvas.draw(s, at: .zero) } else { canvas.clear(backgroundColor); rootView.drawTree(canvas, pass: .staticOnly) } }
                 profiled("ui.dynamicDraw") { rootView.drawTree(canvas, pass: .dynamicOnly) }
                 _ = profiled("ui.endFrame (EndDraw+Present)") { lw_window_end_frame(h) }

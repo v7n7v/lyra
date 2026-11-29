@@ -262,14 +262,21 @@ public struct Canvas {
     public let originY: Double
     /// Device pixels per DIP of the current target (used to snap cached bitmaps to whole pixels).
     public let scale: Double
+    /// The window snapshot (whole window, device pixels, window origin at 0,0) that sits under what a live frame draws on top of
+    /// it, and its version; nil when drawing offscreen. Lets a view round the corners of square-drawn content cheaply
+    /// (`RoundedCorners`).
+    public let backdrop: GPUBitmap?
+    public let backdropGeneration: UInt64
     var g: OpaquePointer { graphics.handle }
 
-    public init(graphics: Graphics, originX: Double = 0, originY: Double = 0, scale: Double = 1) {
-        self.graphics = graphics; self.originX = originX; self.originY = originY; self.scale = scale
+    public init(graphics: Graphics, originX: Double = 0, originY: Double = 0, scale: Double = 1, backdrop: GPUBitmap? = nil,
+                backdropGeneration: UInt64 = 0) {
+        self.graphics = graphics; self.originX = originX; self.originY = originY; self.scale = scale; self.backdrop = backdrop
+        self.backdropGeneration = backdropGeneration
     }
 
     public func translated(_ dx: Double, _ dy: Double) -> Canvas {
-        Canvas(graphics: graphics, originX: originX + dx, originY: originY + dy, scale: scale)
+        Canvas(graphics: graphics, originX: originX + dx, originY: originY + dy, scale: scale, backdrop: backdrop, backdropGeneration: backdropGeneration)
     }
 
     private func setPaint(_ p: Paint) {
@@ -353,6 +360,10 @@ public struct Canvas {
     }
     public func pushRoundedClip(_ r: Rect, radius: Double) {
         lw_push_clip_rrect(g, Float(r.x + originX), Float(r.y + originY), Float(r.width), Float(r.height), Float(radius), Float(radius))
+    }
+    /// A clip with a hard (aliased) edge, for repainting a region of a cached bitmap on whole device pixels.
+    public func pushHardClip(_ r: Rect) {
+        lw_push_clip_rect_aliased(g, Float(r.x + originX), Float(r.y + originY), Float(r.width), Float(r.height))
     }
     public func popClip() { lw_pop_clip(g) }
     public func pushOpacity(_ o: Double) { lw_push_opacity(g, Float(o)) }

@@ -63,6 +63,7 @@ public final class Knob: View {
         self._value = clamp(value ?? def, min(minimum, maximum), max(minimum, maximum))
         super.init(frame: frame)
         isDynamic = true
+        cachesDynamicContent = true
         staticLayer = CachedLayer { [unowned self] c, s in self.renderStatic(c, s) }
     }
 

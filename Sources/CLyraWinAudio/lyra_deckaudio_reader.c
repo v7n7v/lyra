@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define LY_DA_CHUNK_FRAMES 2048
-#define LY_DA_POLL_MS 2
+#define LY_DA_POLL_MS 4   // the helper writes ~10.7 ms blocks (in-page) and the tap ring keeps a ~20 ms backlog: 4 ms instead of 2 adds at most 2 ms of delivery delay
 #define LY_DA_LOOKUP_MS 50
 #define LY_DA_GAP_MS 250
 
@@ -83,7 +83,7 @@ static DWORD WINAPI reader_thread(LPVOID param) {
 
         if (!header) {
             // Nothing to read yet (no helper, or it has not made its ring): look every 50 ms, sleeping in between
-            // instead of waking on the 2 ms poll timer for nothing.
+            // instead of waking on the poll timer for nothing.
             if (now - last_lookup < LY_DA_LOOKUP_MS) {
                 if (WaitForSingleObject(r->stop_event, LY_DA_LOOKUP_MS - (DWORD)(now - last_lookup)) == WAIT_OBJECT_0) break;
                 continue;
@@ -135,7 +135,7 @@ static DWORD WINAPI reader_thread(LPVOID param) {
             // Keep the position current and count what goes by.
             InterlockedAdd64(&r->frames_read, (LONG64)(uint32_t)(write_index - read_index));
             read_index = write_index;
-            // An idle stream (nothing advancing for a second) is watched at 20 ms instead of every 2 ms.
+            // An idle stream (nothing advancing for a second) is watched at 20 ms instead of every poll.
             ULONGLONG last_adv = (ULONGLONG)InterlockedCompareExchange64(&r->last_advance_tick, 0, 0);
             if (now - (last_adv ? last_adv : now - 2000) > 1000) {
                 if (WaitForSingleObject(r->stop_event, 18) == WAIT_OBJECT_0) break;

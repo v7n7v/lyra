@@ -102,6 +102,7 @@ public final class Fader: View {
         self._value = clamp(value ?? defaultValue ?? minimum, min(minimum, maximum), max(minimum, maximum))
         super.init(frame: frame)
         isDynamic = true
+        cachesDynamicContent = true
         staticLayer = CachedLayer { [unowned self] c, s in self.renderStatic(c, s) }
         capLayer = CachedLayer { [unowned self] c, s in self.renderCap(c, s) }
     }

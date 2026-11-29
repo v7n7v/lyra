@@ -174,6 +174,7 @@ void lw_fill_path(LWGfx *g, LWPath *p, float tx, float ty);
 void lw_stroke_path(LWGfx *g, LWPath *p, float tx, float ty, float width, int round_joins);
 
 void lw_push_clip_rect(LWGfx *g, float x, float y, float w, float h);
+void lw_push_clip_rect_aliased(LWGfx *g, float x, float y, float w, float h);   // hard edge (cache region repaint)
 void lw_push_clip_rrect(LWGfx *g, float x, float y, float w, float h, float rx, float ry);
 void lw_pop_clip(LWGfx *g);                                                       // pops the most recent clip
 void lw_push_opacity(LWGfx *g, float opacity);
@@ -197,6 +198,7 @@ int lw_bitmap_begin(LWBitmap *b, int clear, float r, float gg, float bl, float a
 int lw_bitmap_end(LWBitmap *b);
 void lw_draw_bitmap(LWGfx *g, LWBitmap *b, float x, float y, float opacity);
 void lw_draw_bitmap_scaled(LWGfx *g, LWBitmap *b, float x, float y, float w, float h, float opacity);
+void lw_fill_corners_from_backdrop(LWGfx *g, LWBitmap *backdrop, float x, float y, float wx, float wy, float w, float h, float radius);   // rounds a square-drawn rect from the window snapshot
 void lw_bitmap_pixel_size(LWBitmap *b, int *w, int *h);
 // Reads back premultiplied BGRA pixels. stride in bytes (>= 4*w). Returns 1 on success.
 int lw_bitmap_read_pixels(LWBitmap *b, uint8_t *dst, int stride);

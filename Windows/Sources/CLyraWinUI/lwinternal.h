@@ -61,6 +61,11 @@ struct LWGfx {
     struct RRectGeo { float k[6]; ComPtr<ID2D1RoundedRectangleGeometry> geo; };
     std::vector<RRectGeo> rrectGeos;                   // rounded-rect clip geometries by rectangle, reused across frames
     size_t rrectNext = 0;
+    ComPtr<ID2D1BitmapBrush1> backdropBrush;           // the window snapshot as a brush (corner patches), keyed by its bitmap
+    ID2D1Bitmap1 *backdropSrc = nullptr;
+    struct CornerGeo { float k[3]; ComPtr<ID2D1PathGeometry> geo; };
+    std::vector<CornerGeo> cornerGeos;                 // corner spandrel geometries by rectangle size and radius
+    size_t cornerNext = 0;
     bool forceWarp = false;
     bool warp = false;
     bool inDraw = false;

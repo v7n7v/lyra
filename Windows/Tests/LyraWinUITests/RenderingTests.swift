@@ -106,6 +106,66 @@ final class StaticSnapshotTests: XCTestCase {
         XCTAssertEqual(staticView.draws, 2)                                  // initial + one re-render
     }
 
+    /// A retained view's change repaints only its region of the snapshot, and the result is exactly a full render.
+    final class Swatch: View {
+        var color = Color(1, 0, 0) { didSet { setNeedsDisplay() } }
+        override func draw(_ canvas: Canvas) { canvas.fillRect(bounds, color) }
+    }
+    final class Backdrop: View {
+        override func draw(_ canvas: Canvas) {
+            let g = Gradient(Color(0.1, 0.2, 0.4), Color(0.8, 0.7, 0.1))
+            canvas.fillRect(bounds, .linear(g, from: Point(0, 0), to: Point(bounds.width, bounds.height)))
+        }
+    }
+
+    @MainActor func testRetainedViewsRepaintOnlyTheirRegionAndMatchAFullRender() async {
+        let window = TestEnv.headlessWindow(200, 120)
+        window.rootView.addSubview(Backdrop(frame: Rect(0, 0, 200, 120)))
+        let swatch = Swatch(frame: Rect(20, 20, 40, 30))
+        swatch.isDynamic = true
+        swatch.cachesDynamicContent = true
+        window.rootView.addSubview(swatch)
+        let overlay = Counter(frame: Rect(50, 30, 30, 10))   // static, later in the tree, overlapping the swatch
+        window.rootView.addSubview(overlay)
+        window.renderFrame()
+        XCTAssertEqual(window.staticRenderCount, 1)
+        XCTAssertEqual(window.staticRegionRenderCount, 0)
+
+        func assertSnapshotMatchesFullRender(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+            let snap = window.snapshotForTesting!.readPixels()!
+            let full = window.pixels()!.data
+            XCTAssertEqual(snap.count, full.count, file: file, line: line)
+            var bad = 0
+            for i in 0..<min(snap.count, full.count) where snap[i] != full[i] { bad += 1 }
+            XCTAssertEqual(bad, 0, "\(what): snapshot differs from a full render in \(bad) bytes", file: file, line: line)
+        }
+
+        for _ in 0..<10 { window.renderFrame() }
+        XCTAssertEqual(window.staticRegionRenderCount, 0)                    // idle: nothing repainted
+        swatch.color = Color(0, 0, 1)
+        window.renderFrame()
+        XCTAssertEqual(window.staticRenderCount, 1)                          // not a full re-render
+        XCTAssertEqual(window.staticRegionRenderCount, 1)
+        assertSnapshotMatchesFullRender("colour change")
+        window.renderFrame()
+        XCTAssertEqual(window.staticRegionRenderCount, 1)                    // and only once
+        swatch.setNeedsDisplay()                                             // a redundant invalidation still repaints (no key)
+        window.renderFrame()
+        XCTAssertEqual(window.staticRegionRenderCount, 2)
+
+        swatch.frame = Rect(100, 60, 40, 30)                                 // moved: old place repainted too
+        window.renderFrame()
+        XCTAssertEqual(window.staticRenderCount, 1)
+        assertSnapshotMatchesFullRender("moved")
+        swatch.isHidden = true
+        window.renderFrame()
+        assertSnapshotMatchesFullRender("hidden")
+        swatch.isHidden = false
+        window.renderFrame()
+        assertSnapshotMatchesFullRender("shown again")
+        XCTAssertEqual(window.staticRenderCount, 1)
+    }
+
     @MainActor func testSnapshotSurvivesDeviceLoss() async {
         let window = TestEnv.headlessWindow(100, 100)
         window.rootView.addSubview(Counter(frame: Rect(0, 0, 10, 10)))

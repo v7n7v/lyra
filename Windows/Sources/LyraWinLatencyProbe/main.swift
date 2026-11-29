@@ -6,7 +6,7 @@ import WinSDK
 // Measures the latency of Lyra's in-page capture path on Windows (the one deck audio takes from a YouTube Music
 // page into the app): <audio> element -> createMediaElementSource -> AudioWorklet (512-frame blocks) -> page main
 // thread -> WebView2 shared buffer -> helper drain (5 ms timer) -> Local\Lyra-DeckAudio-A-<pid> -> app reader
-// (2 ms poll) -> tap ring -> DriftCompensatedReader (about 20 ms backlog) -> the render callback.
+// (4 ms poll) -> tap ring -> DriftCompensatedReader (about 20 ms backlog) -> the render callback.
 //
 //   LyraWinLatencyProbe [--rates 1,2] [--trials 1] [--clicks 34] [--json out.json]
 //

@@ -118,6 +118,7 @@ public final class StageOverviewView: View {
     public private(set) var time = 0.0
     private(set) var seekingFraction: Double?
     private var hoverFraction: Double?
+    private let corners = RoundedCorners()
 
     public init(deck: DeckID) {
         self.deck = deck
@@ -143,6 +144,7 @@ public final class StageOverviewView: View {
     public override func prepare(graphics: Graphics, scale: Double) {
         MainActor.assumeIsolated {
             guard bounds.width > 2, bounds.height > 2 else { return }
+            corners.prepare(view: self, rect: bounds, radius: 6, graphics: graphics, scale: scale)
             var observed = fallbackTime
             var rate = 1.0
             if let telemetry {
@@ -173,7 +175,7 @@ public final class StageOverviewView: View {
         let w = bounds.width, h = bounds.height
         guard w > 2, h > 2 else { return }
         canvas.fillRoundedRect(bounds, radius: 6, Color(0, 0, 0, 0.35))
-        canvas.pushRoundedClip(bounds, radius: 6)
+        corners.push(canvas, bounds, radius: 6)
         let hasFull = !(input.waveform.data?.isEmpty ?? true)
         if let b = image.bitmap, b.isValid { canvas.draw(b, in: bounds) }
         func x(_ seconds: Double) -> Double {
@@ -223,7 +225,7 @@ public final class StageOverviewView: View {
             canvas.strokeRoundedRect(r.inset(0.5), radius: 4.5, seekingFraction != nil ? input.tint.color.withAlpha(0.9) : Color(1, 1, 1, 0.16), width: 0.75)
             canvas.text(text, in: r, style: Theme.text(9.5, weight: 700, align: .center), color: Color(hex: 0xECEEF2, alpha: 0.92))
         }
-        canvas.popClip()
+        corners.pop(canvas)
         canvas.strokeRoundedRect(bounds.inset(0.5), radius: 5.5, Color(1, 1, 1, 0.10), width: 1)
     }
 

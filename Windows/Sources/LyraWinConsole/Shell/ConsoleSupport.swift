@@ -24,19 +24,29 @@ func onMain<T: AnyObject>(_ target: T, after delay: Double = 0, _ body: @escapin
     }
 }
 
-/// A line of text drawn every frame in the dynamic pass (countdowns, clocks, readouts that change while playing):
-/// changing it never re-renders the window's static snapshot. The text layout is cached by the text engine.
+/// A line of text for readouts that change while playing (countdowns, clocks, rates): it is rasterized into the window's snapshot
+/// like a static view and, when its text, colour or size changes, repaints only its own small region (`cachesDynamicContent`),
+/// so it is not drawn at all on frames where it did not change and never re-renders the whole snapshot. The text layout is cached
+/// by the text engine.
 final class DynamicText: View {
     var text: String { didSet { if text != oldValue { setNeedsDisplay() } } }
     var style: TextStyle { didSet { setNeedsDisplay() } }
     var color: Color { didSet { if color != oldValue { setNeedsDisplay() } } }
     var ellipsis = true
 
+    override var dynamicContentKey: Int? {
+        var h = Hasher()
+        h.combine(text); h.combine(style); h.combine(color.r); h.combine(color.g); h.combine(color.b); h.combine(color.a)
+        h.combine(isEnabled); h.combine(ellipsis); h.combine(bounds.width); h.combine(bounds.height); h.combine(alpha)
+        return h.finalize()
+    }
+
     init(_ text: String = "", style: TextStyle, color: Color, frame: Rect = .zero) {
         self.text = text; self.style = style; self.color = color
         super.init(frame: frame)
         isHitTestable = false
         isDynamic = true
+        cachesDynamicContent = true
     }
 
     override func draw(_ canvas: Canvas) {

@@ -271,6 +271,7 @@ static bool gfx_create_devices(LWGfx *g) {
     if (FAILED(g->dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), g->solid.ReleaseAndGetAddressOf()))) return false;
     g->brush = g->solid.Get();
     g->linBrush.Reset(); g->radBrush.Reset(); g->linColl = g->radColl = nullptr;
+    g->backdropBrush.Reset(); g->backdropSrc = nullptr;
     if (!g->dwrite) {
         if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                        (IUnknown **)g->dwrite.GetAddressOf())))
@@ -323,6 +324,7 @@ bool lw_gfx_recover(LWGfx *g) {
     for (auto *b : g->bitmaps) b->bmp.Reset();
     for (auto *gr : g->gradients) gr->coll.Reset();
     g->solid.Reset(); g->linBrush.Reset(); g->radBrush.Reset(); g->brush = nullptr;
+    g->backdropBrush.Reset(); g->backdropSrc = nullptr;
     g->dc.Reset(); g->d2dDevice.Reset(); g->dcomp.Reset(); g->dxgiDevice.Reset(); g->d3dContext.Reset(); g->d3d.Reset();
     g->epoch++;
     g->lost = false;
@@ -547,6 +549,14 @@ void lw_push_clip_rect(LWGfx *g, float x, float y, float w, float h) {
     g->clips.push_back(LWClipEntry());
 }
 
+// A hard-edged (aliased) clip for repainting a region of a cached bitmap: a rectangle on whole device pixels clips
+// and clears exactly, with no soft edge to blend with what is already there.
+void lw_push_clip_rect_aliased(LWGfx *g, float x, float y, float w, float h) {
+    g_cnt[7]++;
+    g->dc->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+    g->clips.push_back(LWClipEntry());
+}
+
 void lw_push_clip_rrect(LWGfx *g, float x, float y, float w, float h, float rx, float ry) {
     g_cnt[8]++;
     LWClipEntry e;
@@ -571,6 +581,63 @@ void lw_push_clip_rrect(LWGfx *g, float x, float y, float w, float h, float rx, 
                                                        D2D1::IdentityMatrix(), 1.0f, nullptr, D2D1_LAYER_OPTIONS1_NONE);
     g->dc->PushLayer(lp, nullptr);
     g->clips.push_back(e);
+}
+
+// The four corner spandrels of a w x h rectangle with corner radius r (what a rounded clip hides), as one geometry.
+static ID2D1PathGeometry *corner_geometry(LWGfx *g, float w, float h, float r) {
+    const float key[3] = {w, h, r};
+    for (auto &c : g->cornerGeos) if (memcmp(c.k, key, sizeof key) == 0) return c.geo.Get();
+    ComPtr<ID2D1PathGeometry> geo;
+    if (FAILED(g->d2dFactory->CreatePathGeometry(geo.GetAddressOf()))) return nullptr;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(geo->Open(sink.GetAddressOf()))) return nullptr;
+    auto arc = [&](float x, float y) {
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x, y), D2D1::SizeF(r, r), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    };
+    sink->BeginFigure(D2D1::Point2F(0, 0), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(r, 0)); arc(0, r);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->BeginFigure(D2D1::Point2F(w, 0), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(w, r)); arc(w - r, 0);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->BeginFigure(D2D1::Point2F(w, h), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(w - r, h)); arc(w, h - r);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->BeginFigure(D2D1::Point2F(0, h), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(0, h - r)); arc(r, h);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (FAILED(sink->Close())) return nullptr;
+    LWGfx::CornerGeo entry;
+    memcpy(entry.k, key, sizeof key);
+    entry.geo = geo;
+    if (g->cornerGeos.size() < 32) g->cornerGeos.push_back(entry);
+    else { g->cornerGeos[g->cornerNext] = entry; g->cornerNext = (g->cornerNext + 1) % g->cornerGeos.size(); }
+    return geo.Get();
+}
+
+// Rounds the corners of a rectangle that was drawn square: paints the four corner spandrels with what `backdrop` (a bitmap
+// of the whole window, device pixels 1:1, window origin at 0,0) holds under them, anti-aliased. A cheap stand-in for a
+// rounded clip layer, which costs an offscreen pass per use. (x, y) is the rectangle's top-left in the target's DIP space and (wx, wy) the same point in window DIPs (they differ when painting into a bitmap).
+void lw_fill_corners_from_backdrop(LWGfx *g, LWBitmap *backdrop, float x, float y, float wx, float wy, float w, float h, float radius) {
+    g_cnt[4]++;
+    if (!lw_bitmap_valid(backdrop) || radius <= 0 || w <= 0 || h <= 0) return;
+    radius = std::min(radius, std::min(w, h) / 2);
+    ID2D1PathGeometry *geo = corner_geometry(g, w, h, radius);
+    if (!geo) return;
+    if (!g->backdropBrush || g->backdropSrc != backdrop->bmp.Get()) {
+        g->backdropBrush.Reset();
+        D2D1_BITMAP_BRUSH_PROPERTIES1 bp = D2D1::BitmapBrushProperties1(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        if (FAILED(g->dc->CreateBitmapBrush(backdrop->bmp.Get(), bp, D2D1::BrushProperties(), g->backdropBrush.GetAddressOf()))) return;
+        g->backdropSrc = backdrop->bmp.Get();
+    }
+    // The geometry is drawn translated to (x, y) and the brush moves with it, so the bitmap is shifted back to the rectangle's
+    // place in the window (wx, wy): geometry point p then reads the snapshot at (wx + p.x, wy + p.y).
+    g->backdropBrush->SetTransform(D2D1::Matrix3x2F::Translation(-wx, -wy));
+    D2D1_MATRIX_3X2_F old;
+    g->dc->GetTransform(&old);
+    g->dc->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * old);
+    g->dc->FillGeometry(geo, g->backdropBrush.Get());
+    g->dc->SetTransform(old);
 }
 
 void lw_pop_clip(LWGfx *g) {
