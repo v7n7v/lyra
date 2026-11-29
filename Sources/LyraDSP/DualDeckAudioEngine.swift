@@ -123,6 +123,12 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private let cueInterleaved: UnsafeMutableBufferPointer<Float>
     private let cueReadScratch: UnsafeMutableBufferPointer<Float>
     private let castInterleaved: UnsafeMutableBufferPointer<Float>
+    // Sound pads: the sampler and its render scratch (master part and cue-only part).
+    let soundPlayer = SoundPadPlayer(sampleRate: DualDeckAudioEngine.sampleRate)
+    private let soundLeft: UnsafeMutableBufferPointer<Float>
+    private let soundRight: UnsafeMutableBufferPointer<Float>
+    private let soundCueLeft: UnsafeMutableBufferPointer<Float>
+    private let soundCueRight: UnsafeMutableBufferPointer<Float>
 
     public init() {
         chainA = DeckChain(deck: .a, sampleRate: Self.sampleRate)
@@ -140,6 +146,10 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         cueInterleaved = Self.makeBuffer(frames: frames * 2)
         cueReadScratch = Self.makeBuffer(frames: frames * 2)
         castInterleaved = Self.makeBuffer(frames: frames * 2)
+        soundLeft = Self.makeBuffer(frames: frames)
+        soundRight = Self.makeBuffer(frames: frames)
+        soundCueLeft = Self.makeBuffer(frames: frames)
+        soundCueRight = Self.makeBuffer(frames: frames)
         liveKeyEnergyA.startPolling()
         liveKeyEnergyB.startPolling()
     }
@@ -152,7 +162,8 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         chainB.tapCapture.stop()
         for buffer in [deckALeft, deckARight, deckBLeft, deckBRight, masterLeft,
                        masterRight, cueLeft, cueRight, tapInterleaved,
-                       cueInterleaved, cueReadScratch, castInterleaved] {
+                       cueInterleaved, cueReadScratch, castInterleaved,
+                       soundLeft, soundRight, soundCueLeft, soundCueRight] {
             buffer.deallocate()
         }
     }
@@ -305,6 +316,71 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         masterParams = params
         stateLock.unlock()
     }
+
+    // MARK: - Sound pads
+
+    /// Decodes a sound file (any `AVAudioFile` format, resampled to the engine rate, stereo) off the calling thread
+    /// and caches it under `id`. A sound already cached returns at once. Files longer than 35 s are refused.
+    public func loadSound(id: String, url: URL) async throws {
+        if soundPlayer.isLoaded(id: id) { return }
+        let rate = Self.sampleRate
+        let decoded = try await Task.detached(priority: .userInitiated) { () -> (left: [Float], right: [Float]) in
+            let buffer = try LocalDeckPlayer.decodePCM(url: url, targetSampleRate: rate, maxDuration: 35)
+            let frames = buffer.frameCount
+            var left = [Float](repeating: 0, count: frames)
+            var right = [Float](repeating: 0, count: frames)
+            for i in 0..<frames {
+                left[i] = buffer.samples[2 * i]
+                right[i] = buffer.samples[2 * i + 1]
+            }
+            return (left, right)
+        }.value
+        soundPlayer.install(id: id, left: decoded.left, right: decoded.right)
+    }
+
+    public func isSoundLoaded(id: String) -> Bool { soundPlayer.isLoaded(id: id) }
+
+    /// Fires a loaded sound on `slot` (0-7). `loopWhileHeld`: loop until `releaseSound`; `loopStart`/`loopEnd` are
+    /// the loop points in seconds (nil = the whole file). `startDelayFrames` > 0 delays the start (quantize).
+    /// Returns false when the sound isn't loaded yet.
+    @discardableResult
+    public func triggerSound(id: String, slot: Int, loopWhileHeld: Bool, startDelayFrames: Int = 0,
+                             loopStart: Double? = nil, loopEnd: Double? = nil) -> Bool {
+        guard (0..<SoundPadPlayer.slotCount).contains(slot) else { return false }
+        return soundPlayer.trigger(id: id, slot: slot, loopWhileHeld: loopWhileHeld, startDelayFrames: startDelayFrames,
+                                   loopStart: loopStart, loopEnd: loopEnd)
+    }
+
+    /// The pad was let go (see `SoundPadPlayer`: the sound plays on to its natural end).
+    public func releaseSound(slot: Int) {
+        guard (0..<SoundPadPlayer.slotCount).contains(slot) else { return }
+        soundPlayer.release(slot: slot)
+    }
+
+    public func stopAllSounds() { soundPlayer.stopAll() }
+
+    public func setSoundsVolume(_ volume: Float) { soundPlayer.setVolume(volume) }
+
+    /// Cheap and lock-free: the pad LEDs poll this.
+    public func isSoundSlotPlaying(_ slot: Int) -> Bool { soundPlayer.isSlotPlaying(slot) }
+
+    /// Level of a preview played on the master bus because no separate headphone output is active.
+    static let previewMasterLevel: Float = 0.5
+
+    /// Auditions a loaded sound: on the headphone (cue) bus when a cue output is active, otherwise on the master at
+    /// half level. Starting another preview replaces it. Returns false when the sound isn't loaded.
+    @discardableResult
+    public func previewSound(id: String) -> Bool {
+        let onCue = cueActive.load(ordering: .relaxed)
+        return soundPlayer.trigger(id: id, slot: SoundPadPlayer.previewSlot, loopWhileHeld: false,
+                                   gain: onCue ? 1 : Self.previewMasterLevel, cueOnly: onCue)
+    }
+
+    func installSoundForTesting(id: String, left: [Float], right: [Float]) {
+        soundPlayer.install(id: id, left: left, right: right)
+    }
+
+    func setCueOutputActiveForTesting(_ active: Bool) { cueActive.store(active, ordering: .relaxed) }
 
     // MARK: - Process taps
 
@@ -655,6 +731,12 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
             var peakLeft: Float = 0
             var peakRight: Float = 0
+            // Sound pads join the master bus ahead of master volume and the limiter (and so reach the recorder,
+            // the cast and the headphone master mix). false = silent chunk, nothing to add.
+            let soundsActive = soundPlayer.render(
+                frameCount: chunk, masterLeft: soundLeft.baseAddress!, masterRight: soundRight.baseAddress!,
+                cueLeft: soundCueLeft.baseAddress!, cueRight: soundCueRight.baseAddress!
+            )
             // A chunk is rendered in pieces. Without a transition there is exactly one piece
             // (the whole chunk). While a transition runs, pieces are at most 128 frames and
             // split exactly at every automation breakpoint and event frame.
@@ -706,8 +788,10 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
                     let aR = deckARight[frame] * gainA
                     let bL = deckBLeft[frame] * gainB
                     let bR = deckBRight[frame] * gainB
-                    let mL = Self.softLimit((aL + bL) * master.masterVolume)
-                    let mR = Self.softLimit((aR + bR) * master.masterVolume)
+                    let sL = soundsActive ? soundLeft[frame] : 0
+                    let sR = soundsActive ? soundRight[frame] : 0
+                    let mL = Self.softLimit((aL + bL + sL) * master.masterVolume)
+                    let mR = Self.softLimit((aR + bR + sR) * master.masterVolume)
                     masterLeft[frame] = mL
                     masterRight[frame] = mR
                     peakLeft = max(peakLeft, abs(mL))
@@ -716,8 +800,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
                     // Pre-fader cue blend with the Master Bus.
                     let cueBusL = (cueA ? deckALeft[frame] : 0) + (cueB ? deckBLeft[frame] : 0)
                     let cueBusR = (cueA ? deckARight[frame] : 0) + (cueB ? deckBRight[frame] : 0)
-                    cueLeft[frame] = (cueBusL * (1 - master.cueMasterMix) + mL * master.cueMasterMix) * master.cueVolume
-                    cueRight[frame] = (cueBusR * (1 - master.cueMasterMix) + mR * master.cueMasterMix) * master.cueVolume
+                    // A sound preview goes to the headphones only, on top of the cue mix.
+                    let pL = soundsActive ? soundCueLeft[frame] : 0
+                    let pR = soundsActive ? soundCueRight[frame] : 0
+                    cueLeft[frame] = (cueBusL * (1 - master.cueMasterMix) + mL * master.cueMasterMix + pL) * master.cueVolume
+                    cueRight[frame] = (cueBusR * (1 - master.cueMasterMix) + mR * master.cueMasterMix + pR) * master.cueVolume
                 }
                 pos += n
             }

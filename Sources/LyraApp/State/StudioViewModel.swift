@@ -163,6 +163,10 @@ public final class StudioViewModel: ObservableObject {
     /// Best-effort sign-in hint per non-YouTube service, from the Library's session cookies.
     @Published public internal(set) var serviceSignedIn: Set<StreamingService> = []
     @Published public var settings: StudioSettings
+    /// Every sound in the Sounds library: the bundled ones, then the user's imports (StudioViewModel+SoundPads.swift).
+    @Published public internal(set) var soundCatalogItems: [SoundItem] = []
+    /// Sound pads bookkeeping (catalog, loads in flight, held pads); see StudioViewModel+SoundPads.swift.
+    let soundPads = SoundPadRuntime()
     @Published public var showSettings: Bool = false
 
     public let telemetry = TelemetryStore()
@@ -352,6 +356,7 @@ public final class StudioViewModel: ObservableObject {
         castManager.attachEngine(engine)
         castManager.startDiscovery()
         configureAutopilot()
+        startSoundPads()
 
         #if DEBUG || LYRA_DEV_HOOKS
         // Debug-only test hooks (compiled out of release builds):
@@ -2005,7 +2010,7 @@ public final class StudioViewModel: ObservableObject {
     /// Seconds to wait so a one-tap move starts on the deck's next beat (never more than one beat). Zero when
     /// the deck is stopped or has no confident beat position: a local file uses its beat grid and playhead, a
     /// stream its live beat tracker (only while its tempo agrees with the deck's readout within 3 %).
-    private func stuntStartDelay(_ deck: DeckID) -> Double {
+    func stuntStartDelay(_ deck: DeckID) -> Double {
         guard isPlaying(deck) else { return 0 }
         let rate = playbackRate(deck)
         if isLocal(deck) {
