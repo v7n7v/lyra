@@ -16,6 +16,8 @@ public final class CrateCentreColumn: View {
     private let queueAllButton = CrateTextButton("Queue All")
     let addMusicButton = CrateTextButton("Add Music", icon: .plus)
     let clearFiltersButton = CrateTextButton("Clear Filters")
+    /// "Sign in to YouTube Music": on the empty library, and on the YouTube Music page's card.
+    let signInButton = CrateTextButton("Sign in to YouTube Music")
 
     private var source: CrateSource = .searchEverything
     var empty: CrateEmptyStateContent?
@@ -33,7 +35,7 @@ public final class CrateCentreColumn: View {
         table = SongTableView(model: model)
         arrangeList = CrateArrangeListView(model: model)
         super.init(frame: .zero)
-        for v in [table, arrangeList, arrangeButton, queueAllButton, addMusicButton, clearFiltersButton] as [View] { addSubview(v) }
+        for v in [table, arrangeList, arrangeButton, queueAllButton, addMusicButton, clearFiltersButton, signInButton] as [View] { addSubview(v) }
         MainActor.assumeIsolated {
             arrangeButton.onTap = { [weak self] in
                 guard let self, case .crate(let id) = self.source else { return }
@@ -45,6 +47,7 @@ public final class CrateCentreColumn: View {
             }
             addMusicButton.onTap = { [weak self] in self?.showAddMenu() }
             clearFiltersButton.onTap = { [weak model] in model?.clearCrateFilters() }
+            signInButton.onTap = { [weak model] in model?.signInToYouTubeMusic() }
         }
     }
 
@@ -107,12 +110,24 @@ public final class CrateCentreColumn: View {
         let showsEmpty = empty != nil && !showsStreaming
         addMusicButton.isHidden = !(showsEmpty && (empty?.offersAdd ?? false))
         clearFiltersButton.isHidden = !(showsEmpty && (empty?.offersClearFilters ?? false))
+        let youTubePage = source.streamingService == .youtubeMusic
+        let offersSignIn = showsEmpty && (empty?.offersSignIn ?? false)
+        signInButton.isHidden = !(offersSignIn || (youTubePage && !model.isYouTubeSignedIn))
         if showsEmpty {
             let box = emptyBlock(g)
-            let bw = addMusicButton.fittingWidth(g)
-            addMusicButton.frame = Rect(body.midX - bw / 2, box.buttonY, bw, 26)
+            let bw = addMusicButton.fittingWidth(g), sw = signInButton.fittingWidth(g)
+            // "Add Music" and "Sign in" side by side, centred as a pair.
+            let both = !addMusicButton.isHidden && offersSignIn
+            let total = both ? bw + 10 + sw : (addMusicButton.isHidden ? sw : bw)
+            let x0 = body.midX - total / 2
+            addMusicButton.frame = Rect(x0, box.buttonY, bw, 26)
+            signInButton.frame = Rect(both ? x0 + bw + 10 : x0, box.buttonY, sw, 26)
             let cw = clearFiltersButton.fittingWidth(g)
             clearFiltersButton.frame = Rect(body.midX - cw / 2, box.buttonY, cw, 26)
+        } else if youTubePage {
+            let card = Rect(body.x, body.y + 6, body.width, min(body.height - 12, 150))
+            let sw = signInButton.fittingWidth(g)
+            signInButton.frame = Rect(card.x + 20, card.maxY - 20 - 26, sw, 26)
         }
     }
 
@@ -157,8 +172,15 @@ public final class CrateCentreColumn: View {
         canvas.fillRoundedRect(card, radius: 12, CrateStyle.cardFill)
         canvas.strokeRoundedRect(card.inset(0.5), radius: 11.5, CrateStyle.cardStroke, width: 0.75)
         canvas.text(service.displayName, in: Rect(card.x + 20, card.y + 18, card.width - 40, 22), style: Theme.text(15, weight: 600), color: CrateStyle.primaryText)
-        let lines = CrateText.wrap("\(service.displayName) shows its own page here: search, sign in and browse it with the deck helper's web view. Search, Up next and the folded decks keep working around it.",
-                                   style: Theme.text(12), width: card.width - 40, graphics: canvas.graphics, maxLines: 4)
+        let text: String
+        if service == .youtubeMusic {
+            text = model.isYouTubeSignedIn
+                ? "You are signed in. Lyra uses the login on both decks. Search YouTube Music from the box above and load a result onto a deck."
+                : "Search YouTube Music from the box above and load a result onto a deck. Sign in to use your account (no ads with Premium); Lyra asks once and uses the login on both decks."
+        } else {
+            text = "Paste or drop a \(service.displayName) link on a deck to load it. On Windows \(service.displayName) plays outside Lyra's mixer."
+        }
+        let lines = CrateText.wrap(text, style: Theme.text(12), width: card.width - 40, graphics: canvas.graphics, maxLines: 4)
         for (n, line) in lines.enumerated() {
             canvas.text(line, in: Rect(card.x + 20, card.y + 48 + Double(n) * 17, card.width - 40, 17), style: Theme.text(12), color: CrateStyle.secondaryText)
         }

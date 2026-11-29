@@ -7,7 +7,7 @@ Phase P5 of `docs/plans/windows-port-plan.md`. Everything here lives under `Wind
 
 | File (in `Windows/.dist/`) | What |
 | --- | --- |
-| `Lyra-<version>-windows-x64.zip` + `.sha256` | Portable build: unzip anywhere, run `Lyra\LyraWin.exe`. Same naming as `Lyra-<version>-macOS.zip`; the checksum file is in `shasum -a 256` format. |
+| `Lyra-<version>-windows-x64.zip` + `.sha256` | Portable build: unzip anywhere, run `Lyra\Lyra.exe` (the build product `LyraWin.exe` is renamed when staged; `Lyra\README.txt` explains the rest). Same naming as `Lyra-<version>-macOS.zip`; the checksum file is in `shasum -a 256` format. |
 | `Lyra-<version>-windows-x64.msix` | Installable package (Start menu entry, clean uninstall, OS-managed updates through an App Installer file). Must be signed to install. |
 | `Lyra/` | The staged folder both packages are made from. |
 
@@ -34,7 +34,7 @@ End users:
   Lyra checks for it (`GetAvailableCoreWebView2BrowserVersionString`) before starting the helpers; when it is missing it
   shows "Install the Microsoft Edge WebView2 Runtime" on the decks and does not respawn them. The release notes should link
   the Evergreen installer.
-- **No console window.** `LyraWin.exe`, `LyraAgentA.exe`, `LyraAgentB.exe` (and `LyraWinAgent.exe`) are linked with
+- **No console window.** `LyraWin.exe` (shipped as `Lyra.exe`), `LyraAgentA.exe`, `LyraAgentB.exe` (and `LyraWinAgent.exe`) are linked with
   `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`. Started from a shell without redirected output they reattach to the shell's
   console (so `LyraWin.exe --seconds 10` still prints its numbers there); started from Explorer they print nothing.
 - **VC++ runtime: decision is app-local deployment.** `build-release.ps1` copies `vcruntime140.dll`,
@@ -61,8 +61,15 @@ Steps, in order:
 3. Stages `Windows/.dist/Lyra/`: the three executables, the Swift + MSVC runtime DLLs, `Narration\{female,male}`,
    `Samples\` (Learn Lyra CC0 songs + `CREDITS.md`), `LICENSE`. The app finds narration and samples in its own folder
    (`<exe folder>\Narration`, `<exe folder>\Samples`), and the helpers as `LyraAgentA.exe` / `LyraAgentB.exe` next to
-   `LyraWin.exe`, so the flat layout is exactly what the code expects.
-4. `verify-staged.ps1`, the **clean-PATH check**: starts `LyraWin.exe --seconds 5` and `LyraAgentA.exe --deck A --parent-pid <short-lived
+   `Lyra.exe`, so the flat layout is exactly what the code expects. The build product is `LyraWin.exe` (the SwiftPM target, which tests and
+   `swift run` use); the staging step renames it to `Lyra.exe` because that is the name people see in Task Manager and in the unzipped folder.
+   Nothing in the code depends on the file name: the single-instance check looks for the window class and title, the update check reads
+   the version resource of whatever executable is running, the helpers are found as `LyraAgentA/B.exe` in the app's own folder.
+   `Packaging/README.txt` is staged as `README.txt` (version filled in, CRLF): unzip, run `Lyra.exe`, the SmartScreen "More info >
+   Run anyway" step, the WebView2 runtime, where data lives and how to uninstall (delete the folder, `%LOCALAPPDATA%\Lyra`,
+   `%APPDATA%\Lyra` and the `Lyra/` Credential Manager entries). There is no installer and no script to run: Start menu and taskbar
+   pinning are explained in the README (right-click `Lyra.exe`).
+4. `verify-staged.ps1`, the **clean-PATH check**: starts `Lyra.exe --seconds 5` and `LyraAgentA.exe --deck A --parent-pid <short-lived
    process>` from a process whose PATH is only `System32` and `Windows` (no Swift, no Visual Studio, no SDK variables). The
    app must still be running after 5 seconds and exit 0 when its window is closed (it exits by itself if it implements
    `--seconds`; it does not yet); the helper must exit 0 when its parent ends. A missing DLL shows up as exit code
@@ -299,11 +306,54 @@ GitHub's hosted Windows runners have no audio output device (the audio service m
 3. Test-install the signed MSIX on a clean Windows 10 and a Windows 11 machine, and run the clean-PATH check there too.
 4. Confirm the App Installer redirect behaviour on the first release, then keep `Lyra.appinstaller` in every release.
 
+## First launch on a clean PC
+
+What a new user meets, in order (all of it is covered by `FirstRunTests`, `SessionSyncProcessTests` and screenshots of a fresh
+`LYRA_DATA_DIR`):
+
+1. **The window** opens centred on the primary monitor's work area (taskbar excluded) at 1440 x 900 dp, but never larger than that work
+   area, whatever the DPI (`lw_window_create`).
+2. **"How do you want to play?"** (Lite or Advanced), then the one-time tour offer. A brand-new install (no songs, nothing queued or
+   played) also opens the crate, so the empty state is on screen: "No songs yet", with **Add Music** (files or a folder), **Sign in to
+   YouTube Music**, and "drop them here". Dropping files or a folder on the window adds them to the library; dropping on a deck loads it.
+3. **No sound output.** If the audio engine cannot open an output, a card says "Lyra can't find a sound output" with **Try again**,
+   **Sound settings** (`ms-settings:sound`) and **Not now**, instead of a message that disappears from the header strip. Test seam:
+   `LYRA_SIMULATE_NO_AUDIO_DEVICE=1`.
+4. **No WebView2 runtime.** The existing deck message stays, and a card says "Streaming needs the WebView2 runtime" with **Download from
+   Microsoft** (opens `https://developer.microsoft.com/microsoft-edge/webview2/` in the browser). Own files keep working. Test seam:
+   `LYRA_SIMULATE_NO_WEBVIEW2=1`.
+5. **YouTube Music sign-in.** **Sign in to YouTube Music** (empty library, the YouTube Music source in the crate, Settings > General)
+   sends `signIn(.youtubeMusic)` to deck A's helper (deck B's when only that one runs): its window (900 x 760, on top) opens on
+   Google's own page and closes itself when the page reaches music.youtube.com.
+
+### One sign-in for both decks
+
+The two helpers cannot share one WebView2 user-data folder (one browser process per folder), so the session is copied instead. The
+Mac does it with a Library web view and `syncSession`; Windows has no Library web view, so the helper that was signed in on exports its
+cookies (`ICoreWebView2CookieManager::GetCookies`, new `lyra_wv_get_cookies`) and the app copies them into the other helper with the
+existing `syncSession` (`AddOrUpdateCookie`, persistent cookies survive a restart in that profile):
+
+- The wire is the shared `AgentCommand` / `AgentEvent` enums, which `Windows/` may not extend. `LyraWinSessionExport` defines two
+  reserved forms that the Mac ignores: an **empty** `syncSession(service, [], [:])` means "send me your session", and the reply is an
+  `error` event whose text starts with `lyra-session:` (service, reason, base64 JSON of the cookies). The app intercepts it before it
+  could be shown as an error. After the Core split this should become two proper enum cases.
+- Only cookies inside the service's session domains (`SessionSync.filterCookies`: youtube.com, google.com) are exported or accepted.
+  Values are never logged (the trace line prints a count) and never written to disk by Lyra; the only copy besides each helper's own
+  profile is the app's in-memory `sessionCache`.
+- When the sign-in window closes itself, the helper exports 1.5 s later (reason `signin`) and the app copies to the other deck. When a
+  helper starts and the app has nothing cached, it asks that helper what its profile holds (reason `state`): a login found there is
+  cached, flips "signed in" in the UI, and is copied to a deck that reported none. A helper that connects later gets the cached
+  session, as on the Mac.
+- Tests: `SessionSyncProcessTests` runs two real `LyraAgentA.exe` helpers (deck A, deck B, scratch profiles): a local page on
+  `lyra-test.youtube.com` (`LYRA_AGENT_TEST_PAGE_HOST`) sets a login cookie in A, A exports it, it is imported into B and B's own cookie
+  store reports it, HttpOnly flag included. `FirstRunTests` covers the app side against the fake helper (sign in on one deck reaches both,
+  cold start with a login in one profile, no helper running). No Google account is involved anywhere.
+
 ## Checking the staged build without touching real data
 
 `LYRA_DATA_DIR=<folder>` moves the app's own files (settings, queue, cues, crates, MIDI bindings, narration choice and the
 preferences suite) into that folder and keeps secrets in memory only; `LYRA_WEBVIEW2_USER_DATA=<folder>` does the same for the
 two helpers' browser profiles. LyraCore's rebuildable caches (`%LOCALAPPDATA%\Lyra\Waveforms` and `LearnedWaveforms`) keep their fixed
-location. Test flags of `LyraWin.exe`: `--queue A.wav,B.wav --autopilot --exit-after-transition` (with `--isolated --audio`) proves that
+location. Test flags of `LyraWin.exe` (`Lyra.exe` in the staged folder): `--choose lite|advanced` answers the first-launch question and `--source youtube` opens the YouTube Music source (both for screenshots of a fresh data folder); `--queue A.wav,B.wav --autopilot --exit-after-transition` (with `--isolated --audio`) proves that
 Autopilot mixes by itself near the end of a track and prints the timeline; `--youtube-a <videoID> --seconds N` loads a YouTube Music
 video on deck A and reports the helper, the player and the tap source (`inPage` expected); `--version` prints the embedded version.

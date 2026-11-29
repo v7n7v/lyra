@@ -1,5 +1,6 @@
 import Foundation
 import LyraCore
+import LyraWinSessionExport
 
 // Test helper: stands in for LyraAgentA.exe / LyraAgentB.exe. It connects to the deck IPC socket, says `ready`
 // with its own PID, and then obeys a few environment switches so tests can exercise the view model's agent
@@ -13,6 +14,9 @@ import LyraCore
 //                                   (it is created first), so the respawned helper stays up
 //   LYRA_FAKE_AGENT_NO_READY=1      connect but never say `ready`
 //   LYRA_FAKE_AGENT_EXIT_AFTER_CONNECT=1  exit 0 right after connecting (a helper that quits at once)
+//   LYRA_FAKE_AGENT_LOGIN=A,B       the decks whose (fake) profile already holds a YouTube login: they answer the app's
+//                                   session request (`SessionExport`) with a login cookie, the others with none
+//   LYRA_FAKE_AGENT_SIGNIN_OK=1     a `signIn` command "succeeds": the helper reports its session with the sign-in reason
 //
 // It exits 0 on a `shutdown` command or when the link drops, like the real helper.
 
@@ -58,10 +62,34 @@ func appendLog(_ line: String) {
 }
 
 let semaphore = DispatchSemaphore(value: 0)
+let loginDecks = (environment["LYRA_FAKE_AGENT_LOGIN"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+
+/// What this fake helper's profile holds for YouTube: a login cookie when it "is signed in" (a test value).
+func fakeSessionCookies(signedIn: Bool) -> [SerializableCookie] {
+    var cookies = [SerializableCookie(name: "CONSENT", value: "yes", domain: ".youtube.com", path: "/")]
+    if signedIn {
+        cookies.append(SerializableCookie(name: "SAPISID", value: "fake-sapisid-\(deckLabel)", domain: ".youtube.com", path: "/"))
+        cookies.append(SerializableCookie(name: "__Secure-3PAPISID", value: "fake-3p-\(deckLabel)", domain: ".google.com", path: "/"))
+    }
+    return cookies
+}
+
+final class ClientBox: @unchecked Sendable { var client: DeckIPCClient? }
+let clientBox = ClientBox()
+let thisDeck = deck
 let client = DeckIPCClient(socketPath: deck.socketPath) { command in
     appendLog("\(command)")
     if case .shutdown = command { semaphore.signal() }
+    if let service = SessionExport.requestedService(command) {
+        let reply = SessionExport.Reply(service: service, reason: .state, cookies: fakeSessionCookies(signedIn: loginDecks.contains(deckLabel)))
+        if let message = SessionExport.message(reply) { clientBox.client?.send(.error(deck: thisDeck, message: message)) }
+    }
+    if case .signIn(let service) = command, environment["LYRA_FAKE_AGENT_SIGNIN_OK"] == "1" {
+        let reply = SessionExport.Reply(service: service, reason: .signIn, cookies: fakeSessionCookies(signedIn: true))
+        if let message = SessionExport.message(reply) { clientBox.client?.send(.error(deck: thisDeck, message: message)) }
+    }
 }
+clientBox.client = client
 
 let connected = await client.connectWithRetry(maxAttempts: 100, delayMs: 100)
 guard connected else {

@@ -184,12 +184,19 @@ let package = Package(
                 .linkedLibrary("user32")
             ]
         ),
+        // The reserved command / reply that moves a signed-in session between the deck helpers (Windows only).
+        .target(
+            name: "LyraWinSessionExport",
+            dependencies: [.product(name: "LyraCore", package: core)],
+            path: "Sources/LyraWinSessionExport"
+        ),
         // The helper's logic (the port of Sources/LyraAgent/main.swift); the executables below are one-liners.
         .target(
             name: "LyraWinAgentCore",
             dependencies: [
                 .product(name: "LyraCore", package: core),
                 .product(name: "LyraStreamingAdapters", package: core),
+                "LyraWinSessionExport",
                 "CLyraWinWebView"
             ],
             path: "Sources/LyraWinAgentCore"
@@ -277,7 +284,7 @@ let package = Package(
             name: "LyraWinAppModel",
             dependencies: [
                 .product(name: "LyraCore", package: core), "LyraWinAudio",
-                "CLyraWinMIDI", "LyraWinCast", "CLyraWinWebView"
+                "CLyraWinMIDI", "LyraWinCast", "CLyraWinWebView", "LyraWinSessionExport"
             ],
             path: "Sources/LyraWinAppModel",
             linkerSettings: [.linkedLibrary("advapi32")]

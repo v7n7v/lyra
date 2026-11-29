@@ -1063,6 +1063,67 @@ void lyra_wv_add_cookies(LyraWVHost *host, const LyraWVCookie *cookies, int32_t 
     });
 }
 
+void lyra_wv_get_cookies(LyraWVHost *host, lyra_wv_cookies_done_fn done, void *context) {
+    if (!host || !done) return;
+    runWhenReady(host, [host, done, context]() {
+        auto fail = [&]() { done(context, nullptr, 0); };
+        if (host->dead || !host->main || !host->main->webview) return fail();
+        Com<ICoreWebView2_2> wv2 = host->main->webview.as<ICoreWebView2_2>();
+        Com<ICoreWebView2CookieManager> manager;
+        if (!wv2 || FAILED(wv2->get_CookieManager(manager.put())) || !manager) return fail();
+        auto handler = makeHandler<ICoreWebView2GetCookiesCompletedHandler, HRESULT, ICoreWebView2CookieList *>(
+            [host, done, context](HRESULT hr, ICoreWebView2CookieList *list) -> HRESULT {
+                if (host->dead) return S_OK;
+                UINT count = 0;
+                if (FAILED(hr) || !list || FAILED(list->get_Count(&count)) || count == 0) {
+                    done(context, nullptr, 0);
+                    return S_OK;
+                }
+                struct Row {
+                    std::string name, value, domain, path;
+                };
+                std::vector<Row> rows;
+                std::vector<LyraWVCookie> native;
+                rows.reserve(count);
+                for (UINT i = 0; i < count; i++) {
+                    Com<ICoreWebView2Cookie> cookie;
+                    if (FAILED(list->GetValueAtIndex(i, cookie.put())) || !cookie) continue;
+                    LPWSTR name = nullptr, value = nullptr, domain = nullptr, path = nullptr;
+                    cookie->get_Name(&name);
+                    cookie->get_Value(&value);
+                    cookie->get_Domain(&domain);
+                    cookie->get_Path(&path);
+                    BOOL secure = FALSE, httpOnly = FALSE, session = FALSE;
+                    double expires = 0;
+                    cookie->get_IsSecure(&secure);
+                    cookie->get_IsHttpOnly(&httpOnly);
+                    cookie->get_IsSession(&session);
+                    cookie->get_Expires(&expires);
+                    rows.push_back(Row{name ? narrow(name) : "", value ? narrow(value) : "", domain ? narrow(domain) : "",
+                                       path ? narrow(path) : "/"});
+                    if (name) CoTaskMemFree(name);
+                    if (value) CoTaskMemFree(value);
+                    if (domain) CoTaskMemFree(domain);
+                    if (path) CoTaskMemFree(path);
+                    LyraWVCookie c{};
+                    c.secure = secure ? 1 : 0;
+                    c.http_only = httpOnly ? 1 : 0;
+                    c.expires_unix = session ? -1.0 : expires;
+                    native.push_back(c);
+                }
+                for (size_t i = 0; i < rows.size(); i++) {   // pointers taken after `rows` stopped growing
+                    native[i].name = rows[i].name.c_str();
+                    native[i].value = rows[i].value.c_str();
+                    native[i].domain = rows[i].domain.c_str();
+                    native[i].path = rows[i].path.c_str();
+                }
+                done(context, native.data(), static_cast<int32_t>(native.size()));
+                return S_OK;
+            });
+        if (FAILED(manager->GetCookies(L"", handler.get()))) fail();
+    });
+}
+
 void lyra_wv_enable_deck_audio_tap(LyraWVHost *host, LyraDeckAudio *audio) {
     if (!host || !audio) return;
     runWhenReady(host, [host, audio]() {

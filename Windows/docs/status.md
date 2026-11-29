@@ -1,6 +1,6 @@
 # Lyra for Windows: status and handoff
 
-Status: 2026-11-29, branch `windows/p1-audio`. Plan: [../../docs/plans/windows-port-plan.md](../../docs/plans/windows-port-plan.md).
+Status: 2026-11-29, branch `windows/firstrun` (from `windows/p1-audio`). Plan: [../../docs/plans/windows-port-plan.md](../../docs/plans/windows-port-plan.md).
 
 ## Where it stands
 
@@ -18,6 +18,15 @@ All five phases of the plan are built, tested and packaged as a prototype in thi
 Tests: `Scripts/ci.ps1` runs everything in about 10 minutes: 2,379 tests, 0 failures.
 
 Known limitation: Spotify and Apple Music decks play outside Lyra's mixer on Windows ([drm-streaming-limits.md](drm-streaming-limits.md)).
+
+### First-run polish (branch `windows/firstrun`)
+
+Made for the first person who downloads the zip and has never seen Lyra ([release.md, "First launch on a clean PC"](release.md)):
+
+- **Portable zip:** the staged app is `Lyra.exe` (build product still `LyraWin.exe`), with a plain-language `README.txt` (unzip, run, SmartScreen "More info > Run anyway", WebView2, where data lives, uninstall). No installer, nothing that needs admin.
+- **First launch:** the window is clamped to the primary monitor's work area and centred; a brand-new install opens the crate on its empty state ("Add Music", "Sign in to YouTube Music", drop files or a folder); no audio device and no WebView2 runtime each get a persistent card with a button (Try again / Sound settings, Download from Microsoft) instead of a header flash.
+- **YouTube Music:** a "Sign in to YouTube Music" action in the empty library, the YouTube Music crate source and Settings > General. One sign-in serves both decks: the signed-in helper exports the session cookies and the app copies them into the other helper's profile (two helpers cannot share one WebView2 folder). Tested end to end with two real helpers and a local cookie page; no Google account used.
+- **Not verified here:** a real Google sign-in (needs the owner or the cousin's PC), a PC without a WebView2 runtime or without any sound device (both simulated with `LYRA_SIMULATE_NO_WEBVIEW2` / `LYRA_SIMULATE_NO_AUDIO_DEVICE`), and a 125 % / 150 % laptop display below 1440 x 900 dp (the clamp is checked on a large display only).
 
 ## What only the owner can do
 

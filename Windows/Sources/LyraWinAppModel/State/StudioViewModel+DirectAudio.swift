@@ -69,5 +69,11 @@ extension StudioViewModel {
         let message = "Install the Microsoft Edge WebView2 Runtime to play streaming services"
         for deck in DeckID.allCases { deckAdapterStatus[deck] = message }
         statusMessage = message
+        postSystemNotice(SystemNotice(
+            kind: .webView2Missing,
+            title: "Streaming needs the WebView2 runtime",
+            detail: "YouTube Music and the other streaming decks play through Microsoft's free WebView2 runtime. "
+                + "Install it, then restart Lyra. Your own music files work without it.",
+            actions: [.downloadWebView2, .dismiss]))
     }
 }

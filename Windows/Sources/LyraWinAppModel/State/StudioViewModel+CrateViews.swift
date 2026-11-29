@@ -218,6 +218,8 @@ public struct CrateEmptyStateContent: Equatable, Sendable {
     public var offersAdd: Bool
     /// The state offers "Clear Filters" (only when there are filters and no "Add Music").
     public var offersClearFilters: Bool
+    /// The state offers "Sign in to YouTube Music" (an empty library on a PC that has not signed in yet).
+    public var offersSignIn: Bool = false
 }
 
 extension StudioViewModel {
@@ -234,9 +236,9 @@ extension StudioViewModel {
         let shell = crateShell
         let hasFilters = !shell.filters.isEmpty
         let searching = !shell.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        func make(_ symbol: String, _ title: String, _ detail: String, add: Bool = false) -> CrateEmptyStateContent {
+        func make(_ symbol: String, _ title: String, _ detail: String, add: Bool = false, signIn: Bool = false) -> CrateEmptyStateContent {
             CrateEmptyStateContent(symbol: symbol, title: title, detail: detail, offersAdd: add,
-                                   offersClearFilters: !add && hasFilters)
+                                   offersClearFilters: !add && hasFilters, offersSignIn: signIn && !isYouTubeSignedIn)
         }
         if searching || hasFilters {
             return make("magnifyingglass", "No songs match", lite ? "Try fewer words." : "Try fewer words, or remove a filter.")
@@ -244,7 +246,7 @@ extension StudioViewModel {
         switch shell.source {
         case .library, .searchEverything, .folder:
             return make("music.note.list", "No songs yet",
-                        "Add audio files or a folder, or drop them here (MP3, WAV, FLAC, M4A, AIFF, AAC).", add: true)
+                        "Add audio files or a folder, or drop them here (MP3, WAV, FLAC, M4A, AIFF, AAC).", add: true, signIn: true)
         case .history:
             return make("clock.arrow.circlepath", "Nothing played yet", "Songs you play on Deck A or B show up here.")
         case .upNext:

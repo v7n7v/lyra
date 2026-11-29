@@ -29,7 +29,7 @@ $dist = Join-Path $windowsDir '.dist'
 $stage = Join-Path $dist 'Lyra'
 $layout = Join-Path $dist 'msix-layout'
 $packaging = Join-Path $windowsDir 'Packaging'
-if (-not (Test-Path (Join-Path $stage 'LyraWin.exe'))) { throw "Nothing staged in ${stage}: run Scripts/build-release.ps1 first." }
+if (-not (Test-Path (Join-Path $stage 'Lyra.exe'))) { throw "Nothing staged in ${stage}: run Scripts/build-release.ps1 first." }
 
 $makeappx = (Get-Command makeappx.exe -ErrorAction SilentlyContinue).Source
 if (-not $makeappx) {

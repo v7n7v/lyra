@@ -69,11 +69,18 @@ let package = Package(
                 .linkedLibrary("user32")
             ]
         ),
+        // The reserved command / reply that moves a signed-in session between the deck helpers (Windows only).
+        .target(
+            name: "LyraWinSessionExport",
+            dependencies: [.product(name: "LyraCore", package: "lyra")],
+            path: "Sources/LyraWinSessionExport"
+        ),
         // The helper's logic (the port of Sources/LyraAgent/main.swift); the executables below are one-liners.
         .target(
             name: "LyraWinAgentCore",
             dependencies: [
                 .product(name: "LyraCore", package: "lyra"),
+                "LyraWinSessionExport",
                 .product(name: "LyraAgentAdapters", package: "lyra"),
                 "CLyraWinWebView"
             ],
@@ -113,6 +120,7 @@ let package = Package(
             dependencies: [
                 "LyraWinAgentCore",
                 "LyraAgentA",
+                "LyraWinSessionExport",
                 .product(name: "LyraCore", package: "lyra"),
                 .product(name: "LyraDSP", package: "lyra")
             ],
@@ -162,7 +170,7 @@ let package = Package(
             name: "LyraWinAppModel",
             dependencies: [
                 .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra"),
-                "CLyraWinMIDI", "LyraWinCast", "CLyraWinWebView"
+                "CLyraWinMIDI", "LyraWinCast", "CLyraWinWebView", "LyraWinSessionExport"
             ],
             path: "Sources/LyraWinAppModel",
             linkerSettings: [.linkedLibrary("advapi32")]
@@ -170,13 +178,13 @@ let package = Package(
         // Test helper: a stand-in for LyraAgentA/B.exe that connects to the deck IPC socket and says `ready`.
         .executableTarget(
             name: "LyraWinFakeAgent",
-            dependencies: [.product(name: "LyraCore", package: "lyra")],
+            dependencies: [.product(name: "LyraCore", package: "lyra"), "LyraWinSessionExport"],
             path: "Sources/LyraWinFakeAgent"
         ),
         .testTarget(
             name: "LyraWinAppModelTests",
             dependencies: [
-                "LyraWinAppModel", "LyraWinFakeAgent",
+                "LyraWinAppModel", "LyraWinFakeAgent", "LyraWinSessionExport",
                 .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")
             ],
             path: "Tests/LyraWinAppModelTests"

@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-  Release build of Lyra for Windows: builds LyraWin.exe + the two deck helpers, stages Windows/.dist/Lyra/,
+  Release build of Lyra for Windows: builds LyraWin.exe (staged as Lyra.exe) + the two deck helpers, stages Windows/.dist/Lyra/,
   checks it on a clean PATH and writes the portable zip Lyra-<version>-windows-x64.zip (+ .sha256).
 .DESCRIPTION
   Staged folder (what the zip and the MSIX contain):
-    LyraWin.exe, LyraAgentA.exe, LyraAgentB.exe
+    Lyra.exe (the LyraWin build product, renamed for the people who unzip it), LyraAgentA.exe, LyraAgentB.exe
+    README.txt   plain-language start-up notes (Packaging/README.txt, CRLF for Notepad)
     the Swift runtime DLLs and the MSVC runtime DLLs they import (found by walking the import tables with
     dumpbin /dependents; Windows system DLLs are left alone)
     Narration\{female,male}\   Learn Lyra voices  (the app looks for <exe folder>\Narration)
@@ -33,6 +34,7 @@ if (-not $Version) { $Version = Get-LyraVersion }
 $dist = Join-Path $windowsDir '.dist'
 $stage = Join-Path $dist 'Lyra'
 $products = 'LyraWin', 'LyraAgentA', 'LyraAgentB'
+$AppExe = 'Lyra.exe'
 
 Initialize-BuildEnvironment
 Write-Host "== Lyra $Version for Windows =="
@@ -57,6 +59,9 @@ foreach ($product in $products) {
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($product in $products) { Copy-Item (Join-Path $binDir "$product.exe") $stage }
+# The build product stays LyraWin.exe (SwiftPM target); the shipped name is Lyra.exe: it is what shows in Task Manager,
+# the taskbar tooltip and the unzipped folder. The helpers keep their names (the app looks for LyraAgentA/B.exe next to itself).
+Move-Item (Join-Path $stage 'LyraWin.exe') (Join-Path $stage $AppExe)
 
 # Runtime DLLs: the Swift runtime (Foundation, ICU, dispatch, ...) and the MSVC runtime, app-local.
 # Microsoft permits redistributing the VC runtime DLLs from the VC\Redist folder with an application, so the
@@ -93,6 +98,10 @@ if (Test-Path $samples) {
     Copy-Item (Join-Path $samples 'CREDITS.md') (Join-Path $stage 'Samples')
 } else { Write-Warning 'No sample songs in Assets/Samples: Learn Lyra will have nothing to play.' }
 Copy-Item (Join-Path $repoRoot 'LICENSE') $stage
+
+# README.txt: plain language for the person who unzips it (version filled in; CRLF so every Notepad shows lines properly).
+$readme = (Get-Content -Raw (Join-Path $windowsDir 'Packaging/README.txt')).Replace('{VERSION}', $Version) -replace "`r?`n", "`r`n"
+[System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $readme, (New-Object System.Text.UTF8Encoding($false)))
 
 $sizeMb = [Math]::Round((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
 Write-Host "Staged $stage ($sizeMb MB)"

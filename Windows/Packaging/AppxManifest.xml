@@ -32,7 +32,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="Lyra" Executable="LyraWin.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Lyra" Executable="Lyra.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Lyra"
         Description="Lyra: a DJ app with two decks, a mixer, effects, Autopilot and an AI DJ."

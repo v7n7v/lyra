@@ -31,6 +31,10 @@ public struct StudioEnvironment {
     /// False in the sandbox: no WebView2 runtime check before spawning helpers, no endpoint-mute crash recovery.
     /// Always true in the app.
     public var checksWebView2Runtime = true
+    /// Test seams for the first-run problems: `LYRA_SIMULATE_NO_AUDIO_DEVICE=1` makes `start()` behave as if the audio
+    /// output could not be opened; `LYRA_SIMULATE_NO_WEBVIEW2=1` as if the WebView2 runtime were not installed.
+    public var simulatesNoAudioDevice = ProcessInfo.processInfo.environment["LYRA_SIMULATE_NO_AUDIO_DEVICE"] == "1"
+    public var simulatesNoWebView2 = ProcessInfo.processInfo.environment["LYRA_SIMULATE_NO_WEBVIEW2"] == "1"
 
     public init(
         engine: DualDeckAudioEngine = DualDeckAudioEngine(),
