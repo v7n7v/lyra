@@ -135,14 +135,25 @@ static void send_mouse(LWWindow *w, int type, LPARAM lp, int button, int clicks)
     lw_emit(w, ev);
 }
 
+// Drops any pressed/hover state held by the toolkit's view routing (the host turns this into a mouse cancel).
+static void reset_mouse_routing(LWWindow *w) {
+    w->buttonsDown = 0;
+    LWEvent ev = {};
+    ev.type = LW_EV_MOUSE_CANCEL;
+    lw_emit(w, ev);
+}
+
 static void mouse_down(LWWindow *w, LPARAM lp, int button, int clicks) {
     bool first = w->buttonsDown == 0;
-    w->buttonsDown |= 1 << button;
     SetFocus(w->hwnd);
+    w->buttonsDown |= 1 << button;
     send_mouse(w, LW_EV_MOUSE_DOWN, lp, button, clicks);
-    // Capture the pointer for drags unless handling the press moved focus into a native EDIT (activating its
-    // popup while the main window holds capture makes the system re-activate the main window).
-    if (first && GetFocus() == w->hwnd) SetCapture(w->hwnd);
+    // Handling the press may have moved focus into a native EDIT popup. The popup sits over the field, so the button
+    // release is delivered to it and never reaches this window: forget the press now (otherwise the pressed target and
+    // the button state stay stale, hover stops and the next drag gets no capture). Activating the popup while this
+    // window holds capture would also make the system re-activate this window, so capture is only taken otherwise.
+    if (GetFocus() != w->hwnd) { reset_mouse_routing(w); return; }
+    if (first) SetCapture(w->hwnd);
 }
 
 static void mouse_up(LWWindow *w, LPARAM lp, int button) {
@@ -525,7 +536,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         lw_emit(w, ev);
         return 0;
     }
-    case WM_SETFOCUS: { LWEvent ev = {}; ev.type = LW_EV_FOCUS; lw_emit(w, ev); return 0; }
+    case WM_SETFOCUS: {
+        // Focus coming back from an EDIT popup: a press that began before the hand-off never saw its release.
+        bool physical = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) != 0;
+        if (w->buttonsDown != 0 && !physical && GetCapture() != w->hwnd) reset_mouse_routing(w);
+        LWEvent ev = {}; ev.type = LW_EV_FOCUS; lw_emit(w, ev); return 0; }
     case WM_KILLFOCUS: { LWEvent ev = {}; ev.type = LW_EV_BLUR; lw_emit(w, ev); return 0; }
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) { SetCursor(cursor_handle(w->cursor)); return TRUE; }

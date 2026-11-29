@@ -204,4 +204,53 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertNotNil(got)
         if let got { XCTAssertEqual(String(cString: got), probe); lw_free(got) }
     }
+
+    /// A press that moves focus into the native EDIT popup never sees its release (the popup sits over the field and
+    /// gets it). Mouse routing must be clean afterwards: hover keeps working and the next drag on a fader gets capture.
+    @MainActor func testMouseRoutingIsCleanAfterClickingATextField() async throws {
+        guard let window = Window(graphics: Application.shared.graphics, title: "Text field mouse test", size: Size(340, 300)) else {
+            throw XCTSkip("no desktop available to create a window")
+        }
+        final class HoverProbe: View {
+            var entered = 0
+            override func mouseEntered() { entered += 1 }
+        }
+        let field = TextField(frame: Rect(10, 10, 200, 32), placeholder: "Search")
+        let probe = HoverProbe(frame: Rect(10, 60, 100, 30))
+        let fader = Fader(frame: Rect(230, 10, 84, 250), orientation: .vertical, value: 0.5, defaultValue: 0.75)
+        window.rootView.addSubview(field)
+        window.rootView.addSubview(probe)
+        window.rootView.addSubview(fader)
+        window.show()
+        for _ in 0..<5 { Application.shared.pump(timeoutMilliseconds: 10) }
+        let raw = try XCTUnwrap(window.nativeHandle)
+        let hwnd = raw.assumingMemoryBound(to: HWND__.self)
+        func lparam(_ p: Point) -> LPARAM { LPARAM((Int((p.y * window.scale).rounded()) << 16) | (Int((p.x * window.scale).rounded()) & 0xFFFF)) }
+        func send(_ m: Int32, _ p: Point, _ w: WPARAM = 0) { _ = SendMessageW(hwnd, UINT(m), w, lparam(p)) }
+        func settle() { for _ in 0..<3 { Application.shared.pump(timeoutMilliseconds: 5) } }
+
+        // Press in the field; its release goes to the EDIT popup, so it is deliberately not sent here.
+        send(WM_LBUTTONDOWN, Point(60, 26), WPARAM(MK_LBUTTON))
+        settle()
+        guard field.isFirstResponder, GetFocus() != hwnd else { throw XCTSkip("native EDIT could not take focus on this desktop") }
+        XCTAssertFalse(window.hasMouseTarget, "the field's press is forgotten once focus moved into the EDIT")
+
+        // Hover still works.
+        send(WM_MOUSEMOVE, Point(40, 70))
+        XCTAssertEqual(probe.entered, 1, "hover is not stuck on the field")
+
+        // The next press-and-drag on a fader gets the pointer and moves it.
+        let cap = fader.capRect
+        let grab = Point(fader.frame.x + cap.midX, fader.frame.y + cap.midY)
+        let before = fader.value
+        send(WM_LBUTTONDOWN, grab, WPARAM(MK_LBUTTON))
+        XCTAssertEqual(GetCapture(), hwnd, "the drag holds mouse capture")
+        send(WM_MOUSEMOVE, Point(grab.x, grab.y - 40), WPARAM(MK_LBUTTON))
+        send(WM_MOUSEMOVE, Point(grab.x, grab.y - 80), WPARAM(MK_LBUTTON))
+        send(WM_LBUTTONUP, Point(grab.x, grab.y - 80))
+        XCTAssertGreaterThan(fader.value, before + 0.1, "the fader followed the drag")
+        XCTAssertFalse(window.hasMouseTarget)
+        XCTAssertNotEqual(GetCapture(), hwnd, "capture is released with the button")
+        XCTAssertFalse(field.isFirstResponder, "pressing the fader took keyboard focus back from the field")
+    }
 }

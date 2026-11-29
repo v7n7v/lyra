@@ -339,7 +339,14 @@ public final class Window {
     public func dispatchMouseCancel() {
         mouseTarget?.mouseCancelled()
         mouseTarget = nil
+        // A cancel means pointer ownership changed hands (capture lost, focus moved into a native EDIT): hover is
+        // re-derived from the next move instead of trusting what was recorded before.
+        hoverView?.mouseExited()
+        hoverView = nil
     }
+
+    /// Whether a press is currently routed to a view (tests, diagnostics).
+    var hasMouseTarget: Bool { mouseTarget != nil }
 
     public func dispatchScroll(at p: Point, dx: Double, dy: Double, modifiers: Modifiers = []) {
         var v = rootView.hitTest(p)
