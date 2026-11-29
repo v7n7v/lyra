@@ -27,7 +27,7 @@ Spotify and Apple Music protect their audio with DRM (encrypted media, EME, in t
    mutes and captures: that needs the browser's per-element output routing (`setSinkId`), and WebView2 denies the media permission the page needs to see the devices, so it cannot be done.
 
 So the only thing Lyra can do with these two services on Windows is let them play on their own, and say so. We do not try to get around the protection: that would break the services' terms
-and the platform's rules, and it is not something we want to ship. (The services' terms also forbid recording their audio, which is why the recorder is blocked for these decks on both systems.)
+and the platform's rules, and it is not something we want to ship. (The services' terms also forbid recording their audio, which is why the recorder is blocked for these decks on both systems; see "What is the same on both systems".)
 
 ## What YouTube Music gets
 
@@ -37,9 +37,14 @@ analysis, the waveform learning, and the future pre-scan (analysing a stream ahe
 
 ## What the Mac does differently
 
-The Mac plan (`docs/plans/streaming-services-plan.md`) records that the protected Spotify and Apple Music tracks were captured by a Core Audio process tap on the helper process with no
-underruns, so on the Mac those decks go through the mixer. The Mac still treats the two services as "exclusive" (two tracks from the same service never overlap: a cut or an echo, never a
-blend) and still blocks the mix recorder for them. Whether this keeps working across macOS and service updates is for the Mac session to confirm; we cannot test it from Windows.
+Confirmed by the Mac session (live-tested 2026-11-26): on the Mac, Apple Music and Spotify play their FairPlay tracks in the helper's WKWebView, and the Core Audio process tap on the helper captures them with no underruns and holds rate changes. So on the Mac these decks go through the mixer. That is the difference from Windows, where the browser engine hands page code silence for protected media and there is no capture of the player that also keeps it off the speakers. Whether this keeps working across macOS and service updates is for the Mac session to watch; we cannot test it from Windows.
+
+## What is the same on both systems
+
+Two rules come from `StreamingService` (`Sources/LyraCore/Streaming/StreamingService.swift`) and apply on the Mac and on Windows. Both are confirmed by the Mac session.
+
+- **No recording.** Spotify and Apple Music block Lyra's mix recorder (`allowsMixRecording` is false), because their terms forbid recording their audio. YouTube Music does not block it.
+- **Exclusive: one track at a time.** Each of these services lets one account play one track at a time (`exclusiveStreaming`), so two tracks from the same service can never overlap: a change between them is a cut or an echo-out, never a blend. YouTube Music is not exclusive.
 
 ## What could change this in future (no promise)
 
