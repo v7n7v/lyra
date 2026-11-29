@@ -58,9 +58,13 @@ final class StreamLearningRulesTests: XCTestCase {
 
     func testPublishingIsRateLimited() {
         XCTAssertTrue(R.publishIsDue(secondsSinceLastPublish: nil))
-        XCTAssertFalse(R.publishIsDue(secondsSinceLastPublish: 1.0))
-        XCTAssertTrue(R.publishIsDue(secondsSinceLastPublish: 2.5))
+        XCTAssertFalse(R.publishIsDue(secondsSinceLastPublish: 0.3))
+        XCTAssertTrue(R.publishIsDue(secondsSinceLastPublish: 0.5))
         XCTAssertTrue(R.publishIsDue(secondsSinceLastPublish: .nan))
+        // The 360-slice summary reads the whole song: it keeps the 2.5 s cadence.
+        XCTAssertTrue(R.summaryIsDue(secondsSinceLastSummary: nil))
+        XCTAssertFalse(R.summaryIsDue(secondsSinceLastSummary: 1.0))
+        XCTAssertTrue(R.summaryIsDue(secondsSinceLastSummary: 2.5))
     }
 
     // MARK: Column cursor (batches laid end to end)

@@ -405,7 +405,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             title: title,
             artist: artistEl && artistEl.textContent ? artistEl.textContent.trim() : '',
             artworkURL: artworkEl ? (artworkEl.src || null) : null,
-            videoID: videoID
+            videoID: videoID,
+            // YouTube marks its player while an ad plays; the media element's time is then the ad's, not the song's.
+            ad: !!(mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting')))
           };
         })()
         """
@@ -438,13 +440,18 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                     // Not at an end: YouTube swapped in its own ID for the same song (song vs. video); adopt it.
                     self.youtubeExpectedVideoID = videoID
                 }
-                if videoID == self.youtubeExpectedVideoID {
+                // During an ad the element's time and duration are the ad's. Report the song's last time instead, so
+                // the app sees song time stand still (the live learners and a silent pre-scan wait, keeping their
+                // song-time mapping) rather than a jump to the ad's 0:00.
+                let isAd = (info["ad"] as? Bool) ?? false
+                if videoID == self.youtubeExpectedVideoID, !isAd {
                     self.youtubeLastTime = currentTime
                     if duration > 0 { self.youtubeLastDuration = duration }
                 }
 
                 var reportedPaused = paused
-                var reportedTime = currentTime
+                var reportedTime = isAd ? self.youtubeLastTime : currentTime
+                let reportedDuration = isAd && self.youtubeLastDuration > 0 ? self.youtubeLastDuration : duration
 
                 // Cue-on-load guard: keep track silent & paused at pendingStartSeconds
                 // until an explicit .play command arrives.
@@ -469,7 +476,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
                 // Avoid spamming identical idle polls while keeping playing
                 // decks responsive (currentTime advances, so those differ).
-                let signature = "\(reportedPaused)|\(reportedTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
+                let signature = "\(reportedPaused)|\(reportedTime)|\(reportedDuration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
                 guard signature != self.lastPlaybackSignature else { return }
                 self.lastPlaybackSignature = signature
 
@@ -477,7 +484,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                     deck: self.deck,
                     isPlaying: !reportedPaused,
                     currentTime: reportedTime,
-                    duration: duration,
+                    duration: reportedDuration,
                     playbackRate: playbackRate,
                     title: title,
                     artist: artist,

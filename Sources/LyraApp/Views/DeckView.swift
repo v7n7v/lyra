@@ -221,7 +221,11 @@ public struct DeckView: View {
             : (hasTrack ? "Unknown Artist" : (viewModel.settings.enabledServices.count > 1
                 ? "Drop audio or drag from your Library"
                 : "Drop audio or drag from YouTube Music"))
-        let statusCaption = state.isPlaying ? "NOW PLAYING" : (hasTrack ? "CUED" : "READY TO MIX")
+        // A silent pre-scan shows its progress in the chip (amber LED); the deck itself stays cued.
+        let scanText = state.isPlaying ? nil : viewModel.preScanStatusText(deck)
+        let statusCaption = scanText ?? (state.isPlaying ? "NOW PLAYING" : (hasTrack ? "CUED" : "READY TO MIX"))
+        let statusLED = scanText != nil ? StudioPalette.ledAmber : StudioPalette.ledGreen
+        let statusLit = state.isPlaying || scanText != nil
         let artShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
         return HStack(alignment: .center, spacing: 14) {
@@ -253,15 +257,17 @@ public struct DeckView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(state.isPlaying ? StudioPalette.ledGreen : Color.white.opacity(0.38))
+                        .fill(statusLit ? statusLED : Color.white.opacity(0.38))
                         .frame(width: 5.5, height: 5.5)
 
                     Text(statusCaption)
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .tracking(1.0)
+                        .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize()
-                        .ledLegend(StudioPalette.ledGreen, isOn: state.isPlaying, offColor: Color.white.opacity(0.55))
+                        .ledLegend(statusLED, isOn: statusLit, offColor: Color.white.opacity(0.55))
+                        .accessibilityLabel(scanText.map { "Scanning silently, \($0.dropFirst(9))" } ?? statusCaption)
 
                     Spacer(minLength: 0)
                 }

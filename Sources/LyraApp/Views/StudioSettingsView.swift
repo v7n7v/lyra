@@ -175,6 +175,23 @@ public struct StudioSettingsView: View {
             .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
 
             Toggle(isOn: Binding(
+                get: { settings.scanUpcomingStreams },
+                set: { on in viewModel.updateSettings { $0.scanUpcomingStreams = on } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Scan upcoming streams (silent)")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("A streaming song waiting on a deck that isn't on air is played once at double speed into Lyra's analysis only, never to the speakers, so its waveform, beat grid and key are ready before you mix it. Touching that deck stops the scan.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .padding(14)
+            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
+
+            Toggle(isOn: Binding(
                 get: { settings.platterShowsAlbumArt },
                 set: { show in viewModel.updateSettings { $0.platterShowsAlbumArt = show } }
             )) {

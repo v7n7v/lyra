@@ -12,8 +12,13 @@ public enum StreamLearningRules {
     public static func rateIsLearnable(_ rate: Double) -> Bool {
         rate.isFinite && abs(rate - 1) <= maximumRateError + 1e-9
     }
-    /// Seconds between publishing the learning waveform to the deck state (the lane redraws on each).
-    public static let publishIntervalSeconds: Double = 2.5
+    /// Seconds between publishing the learning waveform to the deck state (the lane redraws the changed tiles on
+    /// each). 0.5 s: the learner keeps its mip levels up to date incrementally, so a publish costs only the columns
+    /// heard since the last one (`WaveformStreamLearner`), live and during a 2x pre-scan alike.
+    public static let publishIntervalSeconds: Double = 0.5
+    /// Seconds between refreshing the 360-slice summary (`DeckUIState.learnedWaveform`, the old overview). It reads
+    /// the whole song, so it keeps the old 2.5 s cadence.
+    public static let summaryIntervalSeconds: Double = 2.5
     /// The page's last playhead report is moved forward by its age up to this long; after that it is not trusted.
     public static let maximumExtrapolationSeconds: Double = 1.5
     /// A stream must be at least this long before anything is learned (the page reports 0 until it knows).
@@ -122,5 +127,11 @@ public enum StreamLearningRules {
     public static func publishIsDue(secondsSinceLastPublish: Double?) -> Bool {
         guard let s = secondsSinceLastPublish, s.isFinite else { return true }
         return s >= publishIntervalSeconds
+    }
+
+    /// True when the 360-slice summary is due (never refreshed: yes).
+    public static func summaryIsDue(secondsSinceLastSummary: Double?) -> Bool {
+        guard let s = secondsSinceLastSummary, s.isFinite else { return true }
+        return s >= summaryIntervalSeconds
     }
 }

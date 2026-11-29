@@ -20,8 +20,9 @@ final class WaveformColumnEngine: @unchecked Sendable {
     static let warmUpSeconds = 0.3
 
     let sampleRate: Double
-    /// Frames per column (fractional: 320 at 48 kHz, 294 at 44.1 kHz, 213.33 at 32 kHz).
-    let framesPerColumn: Double
+    /// Frames per column (fractional: 320 at 48 kHz, 294 at 44.1 kHz, 213.33 at 32 kHz). Divided by the time scale
+    /// on the live learner during a pre-scan (`setTimeScale`).
+    private(set) var framesPerColumn: Double
 
     // vDSP biquad cascades (two identical sections each) and their delay lines.
     private var lowSetup: vDSP_biquad_SetupD?
@@ -90,6 +91,18 @@ final class WaveformColumnEngine: @unchecked Sendable {
     /// The most columns `frames` input frames can finish in one `process` call (plus one for a boundary the
     /// previous call stopped at).
     func maximumColumns(forFrames frames: Int) -> Int { Int((Double(frames) / framesPerColumn).rounded(.up)) + 2 }
+
+    /// Pre-scan (feature/prescan): measures audio that plays `scale` song seconds per second, so each column still
+    /// covers 1/150 s of SONG (at 2x a column is cut every 160 frames at 48 kHz instead of 320). Clears the engine
+    /// like `reset()`. Only the live learner uses this; file analysis always runs at 1.
+    func setTimeScale(_ scale: Double) {
+        let clamped = scale.isFinite ? min(Self.maximumTimeScale, max(0.25, scale)) : 1
+        framesPerColumn = sampleRate / (WaveformData.columnsPerSecond * clamped)
+        reset()
+    }
+
+    /// The largest time scale `setTimeScale` accepts (buffers sized from `maximumColumns` must allow for it).
+    static let maximumTimeScale: Double = 4
 
     /// Clears the filters and the running column, as if the engine had just been created at column 0.
     func reset() {

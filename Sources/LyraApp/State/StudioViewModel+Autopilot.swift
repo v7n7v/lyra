@@ -43,17 +43,24 @@ extension StudioViewModel {
                 self.statusMessage = "Audio output was interrupted and has been restarted"
             }
         }
+        // While a silent pre-scan owns a deck, its song clock stands in for the deck's position and rate (the deck
+        // itself stays cued); when the scan is not learning (rate not verified yet, an ad, restoring) nothing is
+        // placed (nil), so a grid is never built from audio at an unknown rate.
         analysisService.trackPositionProvider = { [weak self] deck in
             guard let self else { return nil }
             return MainActor.assumeIsolated {
-                self.isLoaded(deck) ? self.position(deck).current : nil
+                let scan = self.preScanAnalysisClock(deck)
+                if scan.owned { return scan.clock?.songTime }
+                return self.isLoaded(deck) ? self.position(deck).current : nil
             }
         }
         // Live grids must be divided by the deck's current rate to land on the track timeline.
         analysisService.trackRateProvider = { [weak self] deck in
             guard let self else { return nil }
             return MainActor.assumeIsolated {
-                self.isLoaded(deck) ? self.playbackRate(deck) : nil
+                let scan = self.preScanAnalysisClock(deck)
+                if scan.owned { return scan.clock?.rate }
+                return self.isLoaded(deck) ? self.playbackRate(deck) : nil
             }
         }
 
@@ -511,6 +518,7 @@ extension StudioViewModel: AutopilotDeckHost {
 
     public func setPlaying(_ deck: DeckID, _ playing: Bool) {
         guard deckState(deck).track != nil else { return }
+        preScanInterrupt(deck, .aiDJTransition, playing: playing)
         if deckState(deck).isLocalMode {
             let player = engine.localPlayer(for: deck)
             player.isPlaying = playing
@@ -542,6 +550,7 @@ extension StudioViewModel: AutopilotDeckHost {
     /// side, and its curve is `.sharpCut` for the duration of the transition.
     public func prepareForTransition(outgoing: DeckID) {
         let incoming = otherDeckOf(outgoing)
+        preScanInterrupt(incoming, .aiDJTransition)
         cancelManualPerformances()
         autopilotOutgoingDeck = outgoing
 
@@ -599,6 +608,7 @@ extension StudioViewModel: AutopilotDeckHost {
     public var sampleRate: Double { engine.localPlayer(for: .a).targetSampleRate }
 
     public func startTransition(_ recipe: TransitionRecipe, outgoing: DeckID, startFrame: UInt64, framesPerBeat: Double) -> Bool {
+        preScanInterrupt(otherDeckOf(outgoing), .aiDJTransition)
         let started = engine.startTransition(recipe, outgoing: outgoing, startFrame: startFrame, framesPerBeat: framesPerBeat)
         if started {
             autopilotOutgoingDeck = outgoing

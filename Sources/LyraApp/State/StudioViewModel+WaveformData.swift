@@ -41,6 +41,8 @@ public final class WaveformLibraryModel: ObservableObject {
     /// Where the next drained column goes on each deck's song timeline (batches are laid end to end).
     var columnCursors: [DeckID: StreamLearningRules.ColumnCursor] = [:]
     var lastPublishedAt: [DeckID: Date] = [:]
+    /// When the 360-slice summary was last refreshed on each deck (it reads the whole song: 2.5 s cadence).
+    var lastSummaryAt: [DeckID: Date] = [:]
     /// Bumped by every load and reset: a result that comes back for an older generation is dropped.
     var generation: [DeckID: Int] = [.a: 0, .b: 0]
     var analysisTasks: [DeckID: Task<Void, Never>] = [:]
@@ -94,6 +96,7 @@ extension StudioViewModel {
         waveforms.lastDrainAt[deck] = nil
         waveforms.columnCursors[deck] = nil
         waveforms.lastPublishedAt[deck] = nil
+        waveforms.lastSummaryAt[deck] = nil
         engine.resetLiveWaveform(for: deck)
         if deckState(deck).waveform != nil {
             modifyDeck(deck) { $0.waveform = nil }
@@ -155,12 +158,35 @@ extension StudioViewModel {
         modifyDeck(deck) { $0.waveform = waveform }
     }
 
-    /// Called on every telemetry tick while a stream plays: places the columns the tap measured since the last tick
-    /// on the song's timeline (laid end to end from a cursor that anchors to the playhead) and publishes the growing waveform every 2.5 s.
+    /// Called on every telemetry tick while a stream plays (or a silent pre-scan learns it): places the columns the
+    /// tap measured since the last tick on the song's timeline (laid end to end from a cursor that anchors to the
+    /// playhead) and publishes the growing waveform every 0.5 s (`StreamLearningRules.publishIntervalSeconds`).
     /// `slice` (the 3-band live meter value) is no longer used for learning.
+    ///
+    /// Pre-scan (feature/prescan): while a scan learns, the playhead is the scan's song clock (the helper's reported
+    /// currentTime moved forward at the verified rate), never wall time, and the capture cuts columns per 1/150 s of
+    /// SONG (`LiveWaveformCapture.setTimeScale`), so each drained column covers one song column: the cursor gets the
+    /// song rate divided by that time scale (1 when the scan runs at its verified rate).
     func recordLearnedWaveformSlice(for deck: DeckID, slice: WaveformSlice, now: Date) {
-        let (reportedTime, duration) = telemetry.playhead(for: deck)
-        let playheadTime = learningPlayheadTime(deck: deck, reported: reportedTime)
+        let playheadTime: Double
+        let duration: Double
+        let columnRate: Double
+        if let scan = preScanLearningClock(deck) {
+            playheadTime = scan.songTime
+            duration = scan.duration
+            columnRate = scan.rate / max(0.25, scan.timeScale)
+        } else if preScanOwnsDeck(deck) {
+            // A scan is measuring, rewinding, waiting out an ad or restoring: nothing it hears is placed.
+            _ = engine.drainLiveWaveform(for: deck)
+            waveforms.lastDrainAt[deck] = nil
+            waveforms.columnCursors[deck] = nil
+            return
+        } else {
+            let (reportedTime, reportedDuration) = telemetry.playhead(for: deck)
+            playheadTime = learningPlayheadTime(deck: deck, reported: reportedTime)
+            duration = reportedDuration
+            columnRate = telemetry.playbackRate(for: deck)
+        }
         guard duration > StreamLearningRules.minimumDurationSeconds, playheadTime >= 0,
               let track = deckState(deck).track, !track.id.isEmpty, !deckState(deck).isLocalMode else {
             // Not learnable yet (length unknown): keep the ring empty so a later drain is not stale.
@@ -185,7 +211,7 @@ extension StudioViewModel {
             pending: columns.count,
             secondsSinceLastDrain: previousDrain.map { now.timeIntervalSince($0) },
             playhead: playheadTime,
-            rate: telemetry.playbackRate(for: deck))
+            rate: columnRate)
         waveforms.columnCursors[deck] = cursor
         guard !columns.isEmpty, let placement else { return }
         let kept = StreamLearningRules.resample(Array(columns.suffix(placement.keepNewest)), to: placement.spanColumns)
@@ -193,7 +219,10 @@ extension StudioViewModel {
 
         if StreamLearningRules.publishIsDue(secondsSinceLastPublish: waveforms.lastPublishedAt[deck].map { now.timeIntervalSince($0) }) {
             waveforms.lastPublishedAt[deck] = now
-            publishLearnedWaveform(deck: deck, learner: learner)
+            let summaryDue = StreamLearningRules.summaryIsDue(
+                secondsSinceLastSummary: waveforms.lastSummaryAt[deck].map { now.timeIntervalSince($0) })
+            if summaryDue { waveforms.lastSummaryAt[deck] = now }
+            publishLearnedWaveform(deck: deck, learner: learner, withSummary: summaryDue)
         }
     }
 
@@ -235,12 +264,15 @@ extension StudioViewModel {
         return learner
     }
 
-    private func publishLearnedWaveform(deck: DeckID, learner: WaveformStreamLearner) {
+    /// Hands the growing waveform to the lane. Cheap at the 0.5 s cadence: `learner.current` rebuilds only the mip
+    /// columns over what was heard since the last publish. The 360-slice summary (which reads the whole song) is
+    /// refreshed only when `withSummary` (every 2.5 s).
+    private func publishLearnedWaveform(deck: DeckID, learner: WaveformStreamLearner, withSummary: Bool) {
         guard let current = learner.current else { return }
-        let summary = LearnedWaveformMigration.legacySlices(from: current)
+        let summary = withSummary ? LearnedWaveformMigration.legacySlices(from: current) : nil
         modifyDeck(deck) { state in
             state.waveform = current
-            state.learnedWaveform = summary
+            if let summary { state.learnedWaveform = summary }
         }
     }
 

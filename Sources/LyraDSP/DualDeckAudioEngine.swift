@@ -85,6 +85,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     private var rtBPMB: Double = 120
 
     private let cueActive = Atomic<Bool>(false)
+    /// Pre-scan gates (feature/prescan): while set, the deck's audio still feeds its live learners but its
+    /// contribution to master, cue, recording and cast is forced to zero, whatever the faders, crossfader, cue
+    /// buttons, effects or a running transition say. Lock-free; read once per render callback.
+    private let preScanGateA = Atomic<Bool>(false)
+    private let preScanGateB = Atomic<Bool>(false)
     private let masterPeakLeft = Atomic<Float>(0)
     private let masterPeakRight = Atomic<Float>(0)
     private let castStreamingActive = Atomic<Bool>(false)
@@ -625,6 +630,10 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         let deckBPM_B = rtBPMB
 
         let cueIsActive = cueActive.load(ordering: .relaxed)
+        let gatedA = preScanGateA.load(ordering: .acquiring)
+        let gatedB = preScanGateB.load(ordering: .acquiring)
+        let passA: Float = gatedA ? 0 : 1
+        let passB: Float = gatedB ? 0 : 1
 
         var rendered = 0
         while rendered < frameCount {
@@ -647,11 +656,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
                 let bpmB = piece.bpmOverride > 0 ? piece.bpmOverride : deckBPM_B
 
                 fillDeck(
-                    chain: chainA, isLocal: aIsLocal, params: piece.a, bpm: bpmA,
+                    chain: chainA, isLocal: aIsLocal, params: piece.a, bpm: bpmA, gated: gatedA,
                     left: deckALeft.baseAddress! + pos, right: deckARight.baseAddress! + pos, frameCount: n
                 )
                 fillDeck(
-                    chain: chainB, isLocal: bIsLocal, params: piece.b, bpm: bpmB,
+                    chain: chainB, isLocal: bIsLocal, params: piece.b, bpm: bpmB, gated: gatedB,
                     left: deckBLeft.baseAddress! + pos, right: deckBRight.baseAddress! + pos, frameCount: n
                 )
 
@@ -659,12 +668,14 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
                 // start and end values (constant when nothing is automated).
                 let (crossA0, crossB0) = CrossfaderMath.gains(position: piece.crossStart, curve: master.crossfaderCurve)
                 let (crossA1, crossB1) = CrossfaderMath.gains(position: piece.crossEnd, curve: master.crossfaderCurve)
-                let gainA0 = piece.a.channelFader * crossA0
-                let gainB0 = piece.b.channelFader * crossB0
-                let gainStepA = (piece.faderEndA * crossA1 - gainA0) / Float(n)
-                let gainStepB = (piece.faderEndB * crossB1 - gainB0) / Float(n)
-                let cueA = piece.a.cueEnabled
-                let cueB = piece.b.cueEnabled
+                // A gated deck's buffer is already zero (`fillDeck`); its gain and cue are zeroed as well, so
+                // nothing about the gate depends on one stage alone.
+                let gainA0 = piece.a.channelFader * crossA0 * passA
+                let gainB0 = piece.b.channelFader * crossB0 * passB
+                let gainStepA = (piece.faderEndA * crossA1 * passA - gainA0) / Float(n)
+                let gainStepB = (piece.faderEndB * crossB1 * passB - gainB0) / Float(n)
+                let cueA = piece.a.cueEnabled && !gatedA
+                let cueB = piece.b.cueEnabled && !gatedB
 
                 for i in 0..<n {
                     let frame = pos + i
@@ -731,11 +742,14 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
 
     /// Pulls one deck's input (local player or tap ring), then runs trim,
     /// isolator EQ, DJ filter, FX and the live analyzer into `left`/`right`.
+    /// `gated` (pre-scan): the input still reaches the live learners, then the buffer is zeroed and the rest of
+    /// the chain is skipped, so no EQ/filter/FX state (an echo tail, a reverb) can carry scanned audio past the gate.
     private func fillDeck(
         chain: DeckChain,
         isLocal: Bool,
         params: DeckChannelParams,
         bpm: Double,
+        gated: Bool = false,
         left: UnsafeMutablePointer<Float>,
         right: UnsafeMutablePointer<Float>,
         frameCount: Int
@@ -751,6 +765,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             liveLoudness(for: chain).process(left: left, right: right, frameCount: frameCount)
             liveKeyEnergy(for: chain).process(left: left, right: right, frameCount: frameCount)
             liveWaveform(for: chain).process(left: left, right: right, frameCount: frameCount)
+        }
+        if gated {
+            memset(left, 0, frameCount * MemoryLayout<Float>.size)
+            memset(right, 0, frameCount * MemoryLayout<Float>.size)
+            return
         }
 
         let trimGain = powf(10, params.trimDB / 20)
@@ -867,6 +886,12 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
             }
         }
         return (left, right)
+    }
+
+    /// Test hook: the cue bus (headphone mix, before the cue ring) of the last rendered chunk, `frames` from its start.
+    func lastCueChunkForTesting(frames: Int) -> (left: [Float], right: [Float]) {
+        let n = max(0, min(frames, cueLeft.count))
+        return (Array(cueLeft[0..<n]), Array(cueRight[0..<n]))
     }
 
     /// Test hook: writes audio into a deck's tap ring as the process tap would.
@@ -1000,6 +1025,30 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
     /// Starts the deck's live waveform measurement over (a new track is loading).
     public func resetLiveWaveform(for deck: DeckID) {
         (deck == .a ? liveWaveformA : liveWaveformB).reset()
+    }
+
+    // MARK: - Pre-scan (feature/prescan)
+
+    /// Turns the deck's pre-scan gate on or off. On: the deck is silent on master, cue, recording and cast while its
+    /// live learners keep hearing it. Any thread; the render thread picks it up on its next callback.
+    public func setPreScanGate(_ deck: DeckID, silenced: Bool) {
+        if deck == .a {
+            preScanGateA.store(silenced, ordering: .releasing)
+        } else {
+            preScanGateB.store(silenced, ordering: .releasing)
+        }
+    }
+
+    public func isPreScanGated(_ deck: DeckID) -> Bool {
+        deck == .a ? preScanGateA.load(ordering: .acquiring) : preScanGateB.load(ordering: .acquiring)
+    }
+
+    /// Restarts the deck's time-based live learners (beat tracker and waveform capture) for audio that plays
+    /// `scale` song seconds per second (2 while a pre-scan plays the song at 2x, 1 otherwise). Key/energy and
+    /// loudness do not depend on the time base and keep what they heard.
+    public func setLiveAnalysisTimeScale(_ scale: Double, for deck: DeckID) {
+        (deck == .a ? liveTrackerA : liveTrackerB).setTimeScale(scale)
+        (deck == .a ? liveWaveformA : liveWaveformB).setTimeScale(scale)
     }
 
     /// Backlog, applied rate ratio, and resync/underrun counters of a tap deck's reader.

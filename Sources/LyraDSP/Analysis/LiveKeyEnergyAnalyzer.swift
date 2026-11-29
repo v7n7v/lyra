@@ -69,6 +69,11 @@ public enum LiveAnalysisMerge {
 /// below the track's average) and a key change later in the song is not seen; a stream played through
 /// EQ/filter/FX before the tap point is analysed as modified.
 ///
+/// Pre-scan (feature/prescan): nothing here depends on the audio being real time. During a silent pre-scan the tap
+/// plays the song at 2x with its pitch preserved, so the chroma (key) and the loudness-based energy are the same;
+/// the buffer simply holds up to two minutes of song in its one minute of audio, and `analyzedSeconds` stays in
+/// seconds of tap audio, which `AnalysisService` already compares with the position divided by the deck's rate.
+///
 /// Threading: `process` is called by one audio thread. `drain`, `result` and `reset` may be called from any
 /// thread (`drain` is serialised internally). `reset` only raises a flag and is handled at the next drain.
 public final class LiveKeyEnergyAnalyzer: @unchecked Sendable {
