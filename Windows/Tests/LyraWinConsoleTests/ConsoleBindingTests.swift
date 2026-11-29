@@ -189,7 +189,9 @@ final class ConsoleBindingTests: XCTestCase {
 
     @MainActor func testTheEffectKeyOpensTheEffectMenuAndPicksAnEffect() async {
         let (model, console, window) = make()
-        click(console.deckB.effectKey, in: window)
+        // The chevron zone on the key's right edge opens the menu (the main area switches the effect on and off).
+        let key = console.deckB.effectKey
+        click(key, in: window, at: Point(key.bounds.width - 10, key.bounds.midY))
         let menu = try! XCTUnwrap(console.popupLayer.content as? EffectMenuView)
         XCTAssertEqual(menu.deck, .b)
         let mode = DeckFXMode.allCases.first { $0 != model.deckState(.b).params.fxMode }!
@@ -201,7 +203,8 @@ final class ConsoleBindingTests: XCTestCase {
     @MainActor func testFXOnAndWetBind() async {
         let (model, console, window) = make()
         XCTAssertFalse(model.deckState(.a).params.fxEnabled)
-        click(console.deckA.fxOnKey, in: window)
+        let key = console.deckA.effectKey
+        click(key, in: window, at: Point(40, key.bounds.midY))
         XCTAssertTrue(model.deckState(.a).params.fxEnabled)
         drag(console.deckA.wet, in: window, dx: 0, dy: -50)
         XCTAssertGreaterThan(model.deckState(.a).params.fxWet, 0.5)

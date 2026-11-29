@@ -86,6 +86,7 @@ public final class ConsoleRootView: View {
         window.enableDrop()
         window.onFrame = { [weak self] dt in self?.frameTick(dt: dt) }
         window.keyInterceptor = { [weak self] e in self?.handleKey(e) ?? false }
+        window.keyUpInterceptor = { [weak self] e in self.map { ConsoleShortcuts.handlePadKeyUp(e, console: $0) } ?? false }
         window.onDragOver = { [weak self] p in self?.dragOver(p) }
         window.onDrop = { [weak self] p, payload in self?.drop(payload, at: p) }
         syncNow()
@@ -257,7 +258,7 @@ public final class ConsoleRootView: View {
             let id = d.deck
             let deckViews: [(ConsoleAnchor, View)] = [
                 (.deckCard(id), d), (.deckPlatter(id), d.platter), (.deckPlay(id), d.playKey), (.deckSync(id), d.syncKey),
-                (.deckPitch(id), d.pitch), (.deckBPM(id), d.bpm), (.deckEffectKey(id), d.effectKey), (.deckProgress(id), d.progress),
+                (.deckPitch(id), d.pitch), (.deckBPM(id), d.bpm), (.deckEffectKey(id), d.effectKey), (.deckProgress(id), d.progress), (.deckFX(id), d.tray),
             ]
             for (a, v) in deckViews { OverlayAdapter.register(a, view: v) }
         }
@@ -331,6 +332,21 @@ public final class ConsoleRootView: View {
     }
 
     // MARK: Keyboard
+
+    /// The pad keys this console has fired and not yet released (their release is always delivered, even if the deck left
+    /// Sounds mode or a text field took the keyboard while the key was down).
+    var heldPadKeys: [UInt32: (deck: DeckID, index: Int)] = [:]
+
+    /// Lets go of every pad key still down (the window lost the keyboard, or the console is going away).
+    func releaseAllPadKeys() {
+        for (_, t) in heldPadKeys { model.releasePad(t.deck, index: t.index); setPadKeyHeld(t.deck, t.index, false) }
+        heldPadKeys.removeAll()
+    }
+
+    /// Shows a pad key sunk while its computer key is down.
+    func setPadKeyHeld(_ deck: DeckID, _ index: Int, _ down: Bool) {
+        (deck == .a ? deckA : deckB).pads[index].isHeldDown = down
+    }
 
     private func handleKey(_ e: KeyEvent) -> Bool {
         ConsoleShortcuts.handle(e, console: self)

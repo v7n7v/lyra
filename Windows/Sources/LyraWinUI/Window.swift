@@ -500,7 +500,11 @@ public final class Window {
         if e.keyCode == Key.tab { focusNext(reverse: e.modifiers.contains(.shift)) }
     }
 
+    /// Sees every key release before the focused control (the console's held sound-pad keys). Return true to consume it.
+    public var keyUpInterceptor: ((KeyEvent) -> Bool)?
+
     public func dispatchKeyUp(_ e: KeyEvent) {
+        if let keyUpInterceptor, keyUpInterceptor(e) { return }
         var v = firstResponder
         while let cur = v {
             if cur.keyUp(e) { return }

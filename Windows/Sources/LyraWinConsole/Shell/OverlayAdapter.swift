@@ -47,6 +47,8 @@ enum OverlayAdapter {
         case .deckBPM(let d): return .deckBPM(d)
         case .deckHotCues(let d): return .deckHotCues(d)
         case .deckEffectKey(let d): return .deckEffectKey(d)
+        case .deckFX(let d): return .deckFX(d)
+        case .xyPad: return .xyPad
         case .deckProgress: return nil
         }
     }

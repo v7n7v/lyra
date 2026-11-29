@@ -35,6 +35,8 @@ import WinSDK
 //                       tap-source state every 5 s (summary with --seconds)
 //   --wait MS           let the app run this long before the screenshot (loading and analysis)
 //   --choose lite|advanced   answer the first-launch choice (a fresh data folder shows it; this picks like a click)
+//   --pad-mode          both decks in Sounds pad mode (the pads show the active set's sounds)
+//   --fx-on             switch deck A's effect on (the effect key's LED)
 //   --popup NAME        open a menu or popover before the screenshot: more, routing, aidj, curve, effect, effect-xy, bpm
 
 struct Arguments {
@@ -138,6 +140,8 @@ MainActor.assumeIsolated {
         model.chooseInterfaceModeAtFirstLaunch(mode == "lite" ? .lite : .advanced)
         model.interfaceModeChoiceDidChange(from: was, to: model.needsInterfaceModeChoice)
     }
+    if args.flag("--pad-mode") { for deck in DeckID.allCases { model.setPadMode(deck, .sounds) } }
+    if args.flag("--fx-on"), !model.deckState(.a).params.fxEnabled { model.toggleDeckEffect(.a) }
     if args.value("--source") == "youtube" { model.selectCrateSource(.streaming(.youtubeMusic)) }
     if args.value("--source") == "sounds" { model.selectCrateSource(.sounds) }
     if let a = args.value("--load-a") { model.loadLocalFile(deck: .a, url: URL(fileURLWithPath: a), autoPlay: args.flag("--play-a")) }
