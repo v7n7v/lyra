@@ -2,16 +2,15 @@ import Foundation
 import LyraCore
 import LyraDSP
 
-// M5: the never-dry queue. While Autopilot is on and "Keep playing when the queue ends" is on, the queue is
-// topped up from this session's plays, the mix history and the local library whenever fewer than two tracks
-// are left. The pure choice lives in `QueueRefill` (LyraCore); this file decides when to call it.
+// M5 / overhaul E1: the queue automation that runs on the 2 Hz autopilot tick. The never-dry refill that used to live
+// here is replaced by the AI DJ session's continuation (`AIDJContinuationEngine`, LyraCore): when the queue runs dry
+// the session picks songs similar to what was playing. What stays here is the dead-air guard, the live-loudness
+// trim and the key status.
 
 /// Small in-memory bookkeeping for the queue/silence/loudness automation that runs on the 2 Hz autopilot
 /// tick. Hangs off the view model (an extension cannot add stored properties); never persisted.
 @MainActor
 final class QueueAutomationState {
-    /// The played count at the last refill attempt: at most one attempt per change of it (loop guard).
-    var lastRefillPlayedCount: Int?
     /// The played count at which the "queue has ended" notice (setting off) was last shown.
     var lastEndedNoticePlayedCount: Int?
     /// Dead-air guard (M6).
@@ -27,84 +26,26 @@ extension StudioViewModel {
         extensionState { QueueAutomationState() }
     }
 
-    /// Status shown when the queue ran dry and nothing could (or may) be added.
-    static let queueEndedMessage = "The queue has ended: add songs or turn on Keep playing"
+    /// Status shown when the queue ended and the AI DJ was told to stop (or has nothing similar to add).
+    static let queueEndedMessage = "The queue has ended: add songs, or choose Keep going under When the queue ends"
 
-    /// One 2 Hz step of the queue, silence and loudness automation (called from the autopilot refresh loop).
+    /// One 2 Hz step of the dead-air, loudness and key-status automation (called from the autopilot refresh loop).
+    /// The queue itself is no longer topped up here: the AI DJ session's continuation does that when the queue runs dry.
     func runQueueAutomationTick() {
         guard autopilotReadoutPreview == nil else { return }
-        refillQueueIfNeeded()
+        noteQueueEndedWithoutSession()
         deadAirTick()
         liveLoudnessTick()
+        refreshAIDJKeyStatus()
     }
 
-    /// Tops the queue up when it is about to run out. See `QueueRefill` for the rules.
-    ///
-    /// Never with Autopilot off. At most once per change of the played count, so an empty result (or the user
-    /// removing what was added) cannot make this loop. Needs a track playing on exactly one deck: it keeps a
-    /// running set going, it does not start music by itself.
-    func refillQueueIfNeeded() {
-        guard autopilotIsEnabled else { return }
-        guard !aiDJSetIsRunning else { return }   // an AI DJ set tops up its own queue (M8)
+    /// With the Autopilot on but no AI DJ session (a set finished under "stop"), say once that the queue has ended.
+    private func noteQueueEndedWithoutSession() {
+        guard autopilotIsEnabled, !aiDJState.setIsRunning, !autopilot.settings.continueWhenQueueEnds else { return }
         let state = queueAutomation
         let playedCount = queue.playedIDs.count
-        let upcomingCount = queue.upcoming.count
-        guard upcomingCount < 2 else { return }
-
-        guard autopilot.settings.continueWhenQueueEnds else {
-            // Keep playing is off: say so once when the queue is really empty.
-            if upcomingCount == 0, playedCount > 0, state.lastEndedNoticePlayedCount != playedCount {
-                state.lastEndedNoticePlayedCount = playedCount
-                statusMessage = Self.queueEndedMessage
-            }
-            return
-        }
-        guard state.lastRefillPlayedCount != playedCount else { return }
-
-        let playing = DeckID.allCases.filter { isPlaying($0) }
-        guard playing.count == 1, let deck = playing.first else { return }   // none: idle; two: mixing by hand or a transition
-        let current = loadedItem(deck)
-
-        let room = max(0, QueueIntake.maxQueueSize - queue.items.count)
-        guard room > 0 else { return }
-
-        // Never the Learn Lyra sample songs: they are for lessons, not for a set.
-        let library = localLibraryFiles.filter { TutorialSampleLibrary.sample(forFileURL: $0) == nil }.map { url -> QueueItem in
-            let parts = QueueIntake.filenameParts(url)
-            return QueueItem(source: .local(path: url.path), title: parts.title, artist: parts.artist)
-        }
-        let context = QueueRefill.Context(
-            current: current,
-            queueItems: queue.items,
-            playedIDs: queue.playedIDs,
-            history: history.filter { !TutorialSampleLibrary.isSample(title: $0.track.title, artist: $0.track.artist) }
-                .compactMap(QueueRefill.historyPlay(from:)),
-            library: library
-        )
-        let service = analysisService
-        let picks = QueueRefill.suggest(
-            context,
-            limit: min(QueueRefill.maxAdded, room),
-            arc: autopilot.settings.arc,
-            analysis: { service.cachedAnalysis(for: $0) },
-            isPlayable: { Self.isPlayableForRefill($0) }
-        )
-
-        state.lastRefillPlayedCount = playedCount
-        let added = queue.appendAutoAdded(picks)
-        if added.isEmpty {
-            statusMessage = Self.queueEndedMessage
-        } else {
-            statusMessage = "Keep playing: added \(added.count) track\(added.count == 1 ? "" : "s") to the queue"
-        }
-    }
-
-    /// A refill candidate must still be loadable: the file exists, or the streaming ID is well formed.
-    private static func isPlayableForRefill(_ item: QueueItem) -> Bool {
-        switch item.source {
-        case .local(let path): return FileManager.default.isReadableFile(atPath: path)
-        case .youtube(let videoID): return isValidYouTubeVideoID(videoID)
-        case .stream(let service, let trackID): return service.isValidTrackID(trackID)
-        }
+        guard queue.upcoming.isEmpty, playedCount > 0, state.lastEndedNoticePlayedCount != playedCount else { return }
+        state.lastEndedNoticePlayedCount = playedCount
+        statusMessage = Self.queueEndedMessage
     }
 }

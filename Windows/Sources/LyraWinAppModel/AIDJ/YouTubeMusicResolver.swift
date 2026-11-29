@@ -115,6 +115,37 @@ final class YouTubeMusicResolver: SongResolving {
         return pick
     }
 
+    // MARK: Crate search (the one search field's YouTube Music half)
+
+    /// The result rows of a YouTube Music search for the crate's search field, through the same hidden page, the
+    /// same one-at-a-time queue and the same 0.8 s spacing as `resolve` (no second web view). Nil when the page
+    /// could not answer (blocked, no app window, timeout); an empty array when it answered with nothing.
+    /// Throws `CancellationError` when the caller moved on to a newer query.
+    func crateSearchRows(for rawText: String) async throws -> [SearchRow]? {
+        let text = StreamingCrateSearch.cleanQuery(rawText)
+        guard !text.isEmpty else { return [] }
+
+        await acquire()
+        defer { release() }
+        try Task.checkCancellation()
+
+        idleTask?.cancel()
+        let wait = SearchSpacing.remaining(since: lastSearchEnd, now: Date(), gap: Self.minimumGap)
+        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        try Task.checkCancellation()
+
+        let outcome = await searchPage(text: text)
+        lastSearchEnd = Date()
+        scheduleIdleTeardown()
+        try Task.checkCancellation()
+
+        switch outcome {
+        case .rows(let rows): return rows
+        case .noResults: return []
+        case .failed: return nil
+        }
+    }
+
     // MARK: Serialising searches
 
     private func acquire() async {
