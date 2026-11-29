@@ -1,4 +1,5 @@
 import Foundation
+import LyraCore
 
 // Small stand-ins for the Apple APIs the Mac view model uses directly.
 
@@ -37,5 +38,27 @@ public enum LyraWinPaths {
         let url = base.appendingPathComponent("Lyra", isDirectory: true)
         try? fm.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+}
+
+/// Where the app's own data files live. Normally LyraCore's application-support folder (`LyraPaths`); the
+/// `LYRA_DATA_DIR` environment variable replaces that folder (settings, queue, cues, crates, MIDI bindings, preferences,
+/// narration) so a run can use a throwaway location without touching the user's real data. With the override set, secrets
+/// are kept in memory only (nothing reaches the Credential Manager). The deck helpers' browser profiles have their own
+/// override (`LYRA_WEBVIEW2_USER_DATA`).
+public enum LyraDataLocation {
+    public static let environmentVariable = "LYRA_DATA_DIR"
+
+    /// The override folder (created on first use), or nil in a normal run.
+    public static func override(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        guard let value = environment[environmentVariable]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: value, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// `name` inside the override folder, else inside LyraCore's application-support folder.
+    public static func file(_ name: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        (override(environment: environment) ?? LyraPaths.applicationSupport).appendingPathComponent(name)
     }
 }

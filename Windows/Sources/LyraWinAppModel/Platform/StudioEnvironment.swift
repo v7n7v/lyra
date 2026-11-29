@@ -34,11 +34,11 @@ public struct StudioEnvironment {
 
     public init(
         engine: DualDeckAudioEngine = DualDeckAudioEngine(),
-        cueStore: CueStore = CueStore(),
-        settingsStore: StudioSettingsStore = StudioSettingsStore(),
-        queueStorageURL: URL = LyraPaths.applicationSupport.appendingPathComponent("queue.json"),
+        cueStore: CueStore = CueStore(storageURL: LyraDataLocation.file("library_memory.json")),
+        settingsStore: StudioSettingsStore = StudioSettingsStore(storageURL: LyraDataLocation.file("settings.json")),
+        queueStorageURL: URL = LyraDataLocation.file("queue.json"),
         secretStore: any SecretStore = StudioEnvironment.defaultSecretStore(),
-        midi: any MIDIControlling = WinMMMIDIController(),
+        midi: any MIDIControlling = WinMMMIDIController(bindingsURL: LyraDataLocation.file("midi_bindings.json")),
         cast: GoogleCastManager = GoogleCastManager(),
         defaults: UserDefaults = StudioEnvironment.defaultPreferences(),
         agentExecutable: @escaping (DeckID) -> URL? = StudioEnvironment.defaultAgentExecutable,
@@ -61,12 +61,18 @@ public struct StudioEnvironment {
     /// The app's preferences (the Mac's `UserDefaults.standard`): the suite "Lyra", which swift-corelibs-foundation
     /// keeps in `%LOCALAPPDATA%\Lyra.plist` (persisting across runs; verified by a test). A fixed suite keeps
     /// the file name independent of the executable's name, unlike `.standard`.
+    /// With `LYRA_DATA_DIR` set the suite is named after that folder, so the user's real preferences are not shared.
     public nonisolated static func defaultPreferences() -> UserDefaults {
-        UserDefaults(suiteName: "Lyra") ?? .standard
+        if let folder = LyraDataLocation.override() {
+            return UserDefaults(suiteName: "lyra.datadir." + folder.lastPathComponent) ?? .standard
+        }
+        return UserDefaults(suiteName: "Lyra") ?? .standard
     }
 
-    /// The Windows Credential Manager store (the Mac's Keychain).
-    public nonisolated static func defaultSecretStore() -> any SecretStore { KeychainStore() }
+    /// The Windows Credential Manager store (the Mac's Keychain); in memory only with `LYRA_DATA_DIR` set.
+    public nonisolated static func defaultSecretStore() -> any SecretStore {
+        LyraDataLocation.override() != nil ? InMemorySecretStore() : KeychainStore()
+    }
 
     /// `LyraAgentA.exe` / `LyraAgentB.exe` in the folder of the running executable (the app's own folder).
     public nonisolated static func defaultAgentExecutable(_ deck: DeckID) -> URL? {

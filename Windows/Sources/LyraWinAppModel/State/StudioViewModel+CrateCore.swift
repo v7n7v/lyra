@@ -48,7 +48,7 @@ public final class TrackLibraryModel: ObservableObject {
     var cancellables = Set<AnyCancellable>()
 
     /// `cratesURL` is where crates are kept; nil keeps them in memory only (the default is the real file).
-    public init(cratesURL: URL? = LyraPaths.applicationSupport.appendingPathComponent("crates.json")) {
+    public init(cratesURL: URL? = LyraDataLocation.file("crates.json")) {
         crates = CrateStore(storageURL: cratesURL)
     }
 

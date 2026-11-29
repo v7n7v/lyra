@@ -209,3 +209,23 @@ final class SmallPortedPiecesTests: XCTestCase {
         }
     }
 }
+
+/// `LYRA_DATA_DIR` moves the app's own data files; without it they stay in LyraCore's application-support folder.
+final class DataLocationTests: XCTestCase {
+    func testOverrideReplacesTheApplicationSupportFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-data-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let env = [LyraDataLocation.environmentVariable: folder.path]
+        XCTAssertEqual(LyraDataLocation.override(environment: env)?.path, folder.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), "created on first use")
+        XCTAssertEqual(LyraDataLocation.file("queue.json", environment: env).path, folder.appendingPathComponent("queue.json").path)
+    }
+
+    func testNoOverrideKeepsTheNormalLocation() {
+        for env in [[:], [LyraDataLocation.environmentVariable: ""], [LyraDataLocation.environmentVariable: "   "]] as [[String: String]] {
+            XCTAssertNil(LyraDataLocation.override(environment: env))
+            XCTAssertEqual(LyraDataLocation.file("settings.json", environment: env).path,
+                           LyraPaths.applicationSupport.appendingPathComponent("settings.json").path)
+        }
+    }
+}
