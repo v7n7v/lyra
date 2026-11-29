@@ -115,6 +115,9 @@ final class AgentTests: XCTestCase {
         defer { model.shutdown() }
         await waitUntil(30, "helper A connected") { model.deckA.isAgentConnected }
         let firstPID = try XCTUnwrap(model.agentPIDs[.a])
+        let statuses = StringLog()
+        let statusToken = model.$statusMessage.sink { statuses.add($0) }
+        defer { statusToken.cancel() }
 
         // A streaming track is on deck A when its helper dies.
         model.loadYouTubeTrack(deck: .a, videoID: "dQw4w9WgXcQ", title: "Never", artist: "Rick", artworkURL: nil, autoPlay: false)
@@ -133,7 +136,8 @@ final class AgentTests: XCTestCase {
             model.deckA.isAgentConnected && (model.agentPIDs[.a] ?? firstPID) != firstPID
         }
         XCTAssertNotEqual(model.agentPIDs[.a], firstPID)
-        await waitUntil(5, "reload notice") { model.statusMessage == "Deck A player restarted: load the track again" }
+        XCTAssertTrue(statuses.values.contains("Deck A player restarted: load the track again"),
+                      "reload notice shown (a later handshake message may replace it)")
         XCTAssertEqual(model.deckA.track?.id, "dQw4w9WgXcQ", "the loaded track stays shown")
 
         // Tracks are never auto-reloaded or auto-played after a restart.
