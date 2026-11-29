@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Version) { $Version = Get-LyraVersion }
 $dist = Join-Path (Get-WindowsDir) '.dist'
 $stage = Join-Path $dist 'Lyra'
-if (-not (Test-Path (Join-Path $stage 'LyraWin.exe'))) { throw "Nothing staged in ${stage}: run Scripts/build-release.ps1 first." }
+if (-not (Test-Path (Join-Path $stage 'Lyra.exe'))) { throw "Nothing staged in ${stage}: run Scripts/build-release.ps1 first." }
 
 $zipName = "Lyra-$Version-windows-x64.zip"
 $zipPath = Join-Path $dist $zipName

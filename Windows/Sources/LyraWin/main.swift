@@ -18,6 +18,7 @@ import WinSDK
 //   --audio             with --isolated: start the audio output (meters move)
 //   --version           print the version embedded in the executable and exit
 //   --size WxH          window size in dp (default 1440x900)
+//   --source youtube    open the YouTube Music source in the crate
 //   --crate STATE       collapsed | browse | full
 //   --compact           Compact Layout on
 //   --load-a PATH --load-b PATH   load local audio files on the decks; --play-a / --play-b start them
@@ -32,6 +33,7 @@ import WinSDK
 //   --youtube-a ID      load this YouTube Music video on deck A (with deck helpers: not --isolated) and print the helper / player /
 //                       tap-source state every 5 s (summary with --seconds)
 //   --wait MS           let the app run this long before the screenshot (loading and analysis)
+//   --choose lite|advanced   answer the first-launch choice (a fresh data folder shows it; this picks like a click)
 //   --popup NAME        open a menu or popover before the screenshot: more, routing, aidj, curve, effect, effect-xy, bpm
 
 struct Arguments {
@@ -122,9 +124,17 @@ MainActor.assumeIsolated {
     lifecycle.applicationDidFinishLaunching()
     // The model starts after the window exists; its first state arrives a turn later.
     model.applyConsoleLaunchState()
+    model.openCrateForBrandNewInstall()
     if let c = args.value("--crate") {
         model.crateBrowseState = c == "browse" ? .browse : (c == "full" ? .full : .collapsed)
     }
+    // Answers the first-launch question like a click would (screenshots of the tour offer and the first console).
+    if let mode = args.value("--choose"), model.needsInterfaceModeChoice {
+        let was = model.needsInterfaceModeChoice
+        model.chooseInterfaceModeAtFirstLaunch(mode == "lite" ? .lite : .advanced)
+        model.interfaceModeChoiceDidChange(from: was, to: model.needsInterfaceModeChoice)
+    }
+    if args.value("--source") == "youtube" { model.selectCrateSource(.streaming(.youtubeMusic)) }
     if let a = args.value("--load-a") { model.loadLocalFile(deck: .a, url: URL(fileURLWithPath: a), autoPlay: args.flag("--play-a")) }
     if let b = args.value("--load-b") { model.loadLocalFile(deck: .b, url: URL(fileURLWithPath: b), autoPlay: args.flag("--play-b")) }
     if let x = args.value("--crossfader").flatMap(Float.init) { model.updateMasterParams { $0.crossfader = x } }

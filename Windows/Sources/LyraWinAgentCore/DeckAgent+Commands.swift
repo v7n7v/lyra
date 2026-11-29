@@ -2,6 +2,7 @@ import CLyraWinWebView
 import Foundation
 import LyraAgentAdapters
 import LyraCore
+import LyraWinSessionExport
 
 // Commands from the app, non-YouTube loads, sign-in, session sync, key lock and the audio handshake.
 extension DeckAgent {
@@ -91,6 +92,11 @@ extension DeckAgent {
             }
 
         case .syncSession(let service, let cookies, let storage):
+            // An empty sync is the app asking for this helper's session (see SessionExport).
+            if SessionExport.requestedService(command) != nil {
+                exportSession(service, reason: .state)
+                return
+            }
             syncCookies(SessionSync.filterCookies(cookies, for: service))
             storageScripts[service] = SessionSync.storageInjectionScripts(for: service, storage: storage)
             installUserScripts()
@@ -352,7 +358,14 @@ extension DeckAgent {
     }
 
     func dismissSignInWindow() {
+        let wasSigningIn = signInActive
         signInActive = false
+        // The user just signed in here: hand the session to the app so the other deck gets it too. The cookies are
+        // written during the redirects that led here; a short wait lets the last ones land.
+        if wasSigningIn {
+            let service = currentService
+            MainLoop.after(milliseconds: 1500) { [weak self] in self?.exportSession(service, reason: .signIn) }
+        }
         host.closePopups()
         host.hide()
     }
@@ -409,6 +422,18 @@ extension DeckAgent {
     /// (`SessionSync.filterCookies`); values are never logged.
     func syncCookies(_ cookies: [SerializableCookie]) {
         host.addCookies(cookies)
+    }
+
+    /// Sends this profile's cookies for `service` (scoped to its session domains) to the app, which copies them into
+    /// the other deck's profile. Values are never logged.
+    func exportSession(_ service: StreamingService, reason: SessionExport.Reason) {
+        host.allCookies { [weak self] all in
+            guard let self else { return }
+            let reply = SessionExport.Reply(service: service, reason: reason, cookies: all)
+            guard let message = SessionExport.message(reply) else { return }
+            AgentTrace.log("session export: \(SessionSync.filterCookies(all, for: service).count) cookies (\(reason.rawValue))")
+            self.ipcClient?.send(.error(deck: self.deck, message: message))
+        }
     }
 
     // MARK: Audio handshake

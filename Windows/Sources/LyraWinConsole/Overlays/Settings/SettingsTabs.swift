@@ -27,6 +27,8 @@ final class GeneralSettingsTab: View, SettingsTab {
     let voiceTabs = OvTabs(items: ["Female", "Male", "Off"])
     let updateRow = OvSwitchRow(title: "Check for updates",
                                 detail: "Once a day Lyra asks GitHub whether a newer version is out and says so in the header. It sends no personal data and downloads nothing.")
+    let youTubeButton = OvButton("Sign in to YouTube Music")
+    private let youTubeNote = OvNote("")
     private static let presetValues: [Double] = [0, 4, 7, 12, 16, 30]
     private static let syncModes: [SyncMode] = [.tempo, .tempoAndBeat, .auto]
     private static let voices: [TutorialVoice] = [.female, .male, .off]
@@ -76,6 +78,13 @@ final class GeneralSettingsTab: View, SettingsTab {
         voiceTabs.onChange = { [model] i in model.setTutorialVoice(Self.voices[i]) }
         column.add(ovCard(10, [OvTitleBlock("Learn Lyra narration voice", "A voice reads every card and demo to you."), voiceTabs]))
 
+        youTubeButton.onTap = { [model] in model.signInToYouTubeMusic() }
+        let youTubeStrip = OvButtonStrip()
+        youTubeStrip.buttons = [youTubeButton]
+        column.add(ovCard(10, [OvTitleBlock("YouTube Music",
+            "Sign in once and Lyra uses the login on both decks. A window opens with Google's own page; Lyra keeps only the login cookies on this PC, never your password."),
+            youTubeStrip, youTubeNote]))
+
         // The MSIX is updated by Windows itself: no switch there.
         if model.updateChecksApply {
             updateRow.onChange = { [model] on in model.setUpdateChecksEnabled(on) }
@@ -112,6 +121,11 @@ final class GeneralSettingsTab: View, SettingsTab {
         curveCaption.text = Self.curveCaption(curve)
         voiceTabs.selectedIndex = Self.voices.firstIndex(of: s.tutorialVoice) ?? 0
         updateRow.isOn = model.updateChecksEnabled
+        let signedIn = model.isYouTubeSignedIn
+        youTubeButton.title = signedIn ? "Sign in again" : "Sign in to YouTube Music"
+        youTubeButton.sizeToFit()
+        youTubeNote.dot = signedIn ? OvStyle.green : OvStyle.amber
+        youTubeNote.message = signedIn ? "Signed in on both decks" : "Not signed in. Search works without it."
     }
 }
 

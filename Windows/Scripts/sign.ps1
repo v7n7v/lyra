@@ -8,7 +8,7 @@
   SHA-256 file digest and an RFC 3161 timestamp (so signatures outlive the certificate).
   For the MSIX the certificate Subject must equal the Publisher in its manifest (package-msix.ps1 -Publisher);
   this script checks that before signing.
-.PARAMETER Target        Exes (staged LyraWin/LyraAgentA/LyraAgentB.exe in .dist/Lyra), Msix (.dist/Lyra-<ver>-windows-x64.msix) or All.
+.PARAMETER Target        Exes (staged Lyra/LyraAgentA/LyraAgentB.exe in .dist/Lyra), Msix (.dist/Lyra-<ver>-windows-x64.msix) or All.
 .PARAMETER PfxPath       The .pfx file.
 .PARAMETER PfxPassword   Its password as a SecureString (alternative: $env:LYRA_PFX_PASSWORD).
 .PARAMETER Thumbprint    Certificate in the current user's / machine's store instead of a file.
@@ -42,7 +42,7 @@ $dist = Join-Path (Get-WindowsDir) '.dist'
 $files = @()
 if ($Path.Count -gt 0) { $files = $Path }
 else {
-    if ($Target -in 'Exes', 'All') { $files += 'LyraWin.exe', 'LyraAgentA.exe', 'LyraAgentB.exe' | ForEach-Object { Join-Path $dist "Lyra/$_" } }
+    if ($Target -in 'Exes', 'All') { $files += 'Lyra.exe', 'LyraAgentA.exe', 'LyraAgentB.exe' | ForEach-Object { Join-Path $dist "Lyra/$_" } }
     if ($Target -in 'Msix', 'All') { $files += Join-Path $dist "Lyra-$Version-windows-x64.msix" }
 }
 foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Not found: $f" } }

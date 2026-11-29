@@ -1,4 +1,5 @@
 import CLyraWinWebView
+import LyraWinSessionExport
 import Foundation
 import LyraCore
 import LyraDSP
@@ -273,14 +274,17 @@ public final class StudioViewModel: ObservableObject {
     var agentReportedVideoID: [DeckID: String] = [:]
     /// The newest session (cookies + web storage) the Library captured per service. Held in memory only,
     /// so a helper that connects after the capture (or restarts) can be brought up to date.
-    private var sessionCache: [StreamingService: (cookies: [SerializableCookie], storage: [String: [String: String]])] = [:]
+    var sessionCache: [StreamingService: (cookies: [SerializableCookie], storage: [String: [String: String]])] = [:]
+    /// Whether each deck's own WebView2 profile holds a YouTube login, as that helper last reported it (nil: unknown).
+    /// See `SessionExport` and +SignIn.
+    var youTubeLoginOnDeck: [DeckID: Bool] = [:]
     /// The streaming track the Library page was last dragging, for drops whose payload carries no usable ID.
     private var lastStreamDrag: (service: StreamingService, trackID: String, title: String, at: Date)?
     var autopilotCancellables = Set<AnyCancellable>()
     var analysisRefreshTask: Task<Void, Never>?
 
-    private var serverA: DeckIPCServer?
-    private var serverB: DeckIPCServer?
+    var serverA: DeckIPCServer?
+    var serverB: DeckIPCServer?
     var agentProcessA: Process?
     var agentProcessB: Process?
     var agentPIDs: [DeckID: Int32] = [:]
@@ -375,11 +379,13 @@ public final class StudioViewModel: ObservableObject {
 
         if environment.startsAudioOutput {
             do {
+                if environment.simulatesNoAudioDevice { throw SimulatedAudioFailure() }
                 try engine.start()
             } catch {
-                statusMessage = "Audio engine failed: \(error.localizedDescription)"
+                reportAudioOutputUnavailable(error.localizedDescription)
             }
         }
+        if environment.simulatesNoWebView2 { reportWebView2RuntimeMissing() }
         liveDeckParams[.a] = deckA.params
         liveDeckParams[.b] = deckB.params
         liveMasterParams = masterParams
@@ -673,7 +679,7 @@ public final class StudioViewModel: ObservableObject {
         }
         // The helpers are WebView2 hosts: without the runtime they would start, fail and be respawned for ever.
         if environment.checksWebView2Runtime {
-            if lyra_webview2_runtime_version(nil, 0) == 0 {
+            if environment.simulatesNoWebView2 || lyra_webview2_runtime_version(nil, 0) == 0 {
                 reportWebView2RuntimeMissing()
                 return
             }
@@ -738,6 +744,8 @@ public final class StudioViewModel: ObservableObject {
             for (service, session) in sessionCache {
                 server(for: deck)?.send(.syncSession(service: service, cookies: session.cookies, storage: session.storage))
             }
+            // Nothing cached yet (a cold start): ask this helper whether its profile still holds a YouTube login.
+            if sessionCache[.youtubeMusic] == nil { server(for: deck)?.send(SessionExport.request(for: .youtubeMusic)) }
             // A fresh helper knows nothing about key lock (does nothing until key lock has been set).
             reapplyKeyLockToDecks()
             // A respawned helper starts empty: tell the user a loaded streaming track needs loading again.
@@ -854,6 +862,11 @@ public final class StudioViewModel: ObservableObject {
             }
 
         case .error(let deck, let message):
+            // A helper's session hand-over rides on `error` (see SessionExport): never shown as text.
+            if let reply = SessionExport.parse(message) {
+                handleSessionExport(from: deck, reply)
+                return
+            }
             // Adapter problems (a streaming page changed, signed out, …) get a clear per-deck line built
             // from the stable code only; the page-derived detail is never shown.
             if let status = LibraryBridge.adapterStatus(service: deckState(deck).track?.source.streamingService, message: message) {

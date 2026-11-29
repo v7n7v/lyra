@@ -81,6 +81,11 @@ public final class WebViewHost: @unchecked Sendable {
         return URL(string: String(decoding: buffer.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self))
     }
 
+    private final class CookieBox {
+        let completion: ([SerializableCookie]) -> Void
+        init(_ completion: @escaping ([SerializableCookie]) -> Void) { self.completion = completion }
+    }
+
     private final class ScriptBox {
         let completion: (Any?) -> Void
         init(_ completion: @escaping (Any?) -> Void) { self.completion = completion }
@@ -134,6 +139,30 @@ public final class WebViewHost: @unchecked Sendable {
         }
         native.withUnsafeBufferPointer { lyra_wv_add_cookies(handle, $0.baseAddress, Int32(cookies.count)) }
         for pointer in owned { free(pointer) }
+    }
+
+    /// Every cookie in this profile (all sites), delivered once on the main thread. Values are secrets: scope them
+    /// (`SessionSync.filterCookies`) before they go anywhere, and never log them.
+    public func allCookies(_ completion: @escaping ([SerializableCookie]) -> Void) {
+        guard let handle else { completion([]); return }
+        let box = Unmanaged.passRetained(CookieBox(completion))
+        lyra_wv_get_cookies(handle, { context, cookies, count in
+            guard let context else { return }
+            let box = Unmanaged<CookieBox>.fromOpaque(context).takeRetainedValue()
+            var result: [SerializableCookie] = []
+            if let cookies, count > 0 {
+                for index in 0..<Int(count) {
+                    let c = cookies[index]
+                    guard let name = c.name, let value = c.value, let domain = c.domain else { continue }
+                    result.append(SerializableCookie(
+                        name: String(cString: name), value: String(cString: value), domain: String(cString: domain),
+                        path: c.path.map { String(cString: $0) } ?? "/",
+                        expiresDate: c.expires_unix >= 0 ? Date(timeIntervalSince1970: c.expires_unix) : nil,
+                        isSecure: c.secure != 0, isHTTPOnly: c.http_only != 0))
+                }
+            }
+            box.completion(result)
+        }, box.toOpaque())
     }
 
     // MARK: In-page audio capture

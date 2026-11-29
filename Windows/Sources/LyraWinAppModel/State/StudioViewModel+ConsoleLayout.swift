@@ -48,6 +48,19 @@ extension StudioViewModel {
         if crateBrowseState == .browse { crateBrowseState = .collapsed }
     }
 
+    /// Windows only, called by the app host right after `applyConsoleLaunchState`: a brand-new install (no songs,
+    /// nothing queued or played) opens the crate, because its empty state is what tells the user how to get music in
+    /// (add files, add a folder, sign in to YouTube Music). Everyone else keeps the collapsed launch state.
+    public func openCrateForBrandNewInstall() {
+        guard isBrandNewInstall, crateBrowseState == .collapsed else { return }
+        crateBrowseState = .browse
+    }
+
+    /// No songs in the library, nothing queued, nothing ever played.
+    var isBrandNewInstall: Bool {
+        trackLibrary.index.count == 0 && queue.items.isEmpty && history.isEmpty
+    }
+
     /// The menu's "Hide Library" only writes `isLibraryExpanded`: in Full that has to collapse the crate too. The
     /// console calls this when `isLibraryExpanded` changes.
     public func libraryExpandedDidChange(_ expanded: Bool) {

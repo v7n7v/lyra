@@ -3,7 +3,7 @@
   Starts the staged app and helper on a clean PATH (System32 only: no Swift, no Visual Studio) to prove the
   folder carries every DLL it needs.
 .DESCRIPTION
-  1. LyraWin.exe --seconds 5: must start and stay up for 5 seconds. If it has not exited by itself shortly after
+  1. Lyra.exe --seconds 5: must start and stay up for 5 seconds. If it has not exited by itself shortly after
      (the app currently ignores --seconds), the script closes its window (WM_CLOSE) and expects exit code 0.
   2. LyraAgentA.exe --deck A --parent-pid <short-lived process>: the helper initialises WebView2, watches that
      parent, and must exit 0 once the parent is gone (the helper has no --help; this is its quick-exit path).
@@ -36,13 +36,13 @@ function Start-CleanProcess([string]$Exe, [string[]]$Arguments) {
     return [System.Diagnostics.Process]::Start($psi)
 }
 
-# --- LyraWin.exe -------------------------------------------------------------------------------------------
-Write-Host "Clean-PATH check: LyraWin.exe --seconds 5"
-$app = Start-CleanProcess (Join-Path $Folder 'LyraWin.exe') @('--seconds', '5')
+# --- Lyra.exe -------------------------------------------------------------------------------------------
+Write-Host "Clean-PATH check: Lyra.exe --seconds 5"
+$app = Start-CleanProcess (Join-Path $Folder 'Lyra.exe') @('--seconds', '5')
 Start-Sleep -Seconds 5
 if ($app.HasExited) {
     Write-Host "  exited after <= 5 s with code $($app.ExitCode)"
-    if ($app.ExitCode -ne 0) { $failed = $true; Write-Host '  FAIL: LyraWin.exe died early (a missing DLL shows as 0xC0000135).' }
+    if ($app.ExitCode -ne 0) { $failed = $true; Write-Host '  FAIL: Lyra.exe died early (a missing DLL shows as 0xC0000135).' }
 } else {
     Write-Host '  running after 5 s: OK; closing the window'
     $null = $app.CloseMainWindow()

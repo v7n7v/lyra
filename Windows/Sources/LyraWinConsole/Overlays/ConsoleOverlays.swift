@@ -87,23 +87,25 @@ public enum ConsoleOverlays {
     }
 }
 
-/// The transparent layer over the whole console that holds the overlays, bottom to top: Settings, Learn Lyra, the tour
+/// The transparent layer over the whole console that holds the overlays, bottom to top: Settings, Learn Lyra, the system notice, the tour
 /// offer, the interface choice. It matches its superview's size every frame (the shell never lays it out) and lets
 /// every click through except where an overlay is showing.
 final class ConsoleOverlayHost: View {
     let settings: SettingsOverlayView
     let learn: LearnLyraOverlayView
     let tourOffer: TourOfferView
+    let notice: SystemNoticeView
     let choice: InterfaceModeChoiceView
 
     init(model: StudioViewModel) {
         settings = SettingsOverlayView(model: model)
         learn = LearnLyraOverlayView(model: model)
         tourOffer = TourOfferView(model: model)
+        notice = SystemNoticeView(model: model)
         choice = InterfaceModeChoiceView(model: model)
         super.init(frame: .zero)
         isHitTestable = false
-        for v in [settings, learn, tourOffer, choice] as [View] { addSubview(v) }
+        for v in [settings, learn, notice, tourOffer, choice] as [View] { addSubview(v) }
     }
 
     override func layoutSubviews() {

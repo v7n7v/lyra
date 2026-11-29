@@ -2,6 +2,7 @@
 #include "lwinternal.h"
 #include <dwmapi.h>
 #include <shobjidl.h>
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 #include <io.h>
@@ -611,6 +612,18 @@ LWWindow *lw_window_create(LWGfx *g, const char *title, float wd, float hd, LWEv
         scale = actual;
     }
     w->scale = scale;
+    // First placement: never larger than the primary monitor's work area (taskbar excluded), and centred in it.
+    {
+        MONITORINFO mi = {sizeof(mi)};
+        HMONITOR mon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTOPRIMARY);
+        RECT wr = {};
+        if (mon && GetMonitorInfoW(mon, &mi) && GetWindowRect(w->hwnd, &wr)) {
+            LONG areaW = mi.rcWork.right - mi.rcWork.left, areaH = mi.rcWork.bottom - mi.rcWork.top;
+            LONG ww = std::min<LONG>(wr.right - wr.left, areaW), hh = std::min<LONG>(wr.bottom - wr.top, areaH);
+            LONG x = mi.rcWork.left + (areaW - ww) / 2, y = mi.rcWork.top + (areaH - hh) / 2;
+            SetWindowPos(w->hwnd, nullptr, x, y, ww, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     g->windows.push_back(w);
     g_windows.push_back(w);
     if (!lw_window_make_swapchain(w)) {

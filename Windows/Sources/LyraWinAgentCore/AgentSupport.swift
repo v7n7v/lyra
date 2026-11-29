@@ -116,9 +116,14 @@ enum AgentTrace {
 
 /// Test hook: `LYRA_AGENT_TEST_PAGE_DIR` + `LYRA_AGENT_TEST_PAGE` make the helper serve a local folder at
 /// `https://lyra-test.test/` and open that page instead of the service's home page (the tests' tone page).
+/// `LYRA_AGENT_TEST_PAGE_HOST` names another host (the session-sync test serves its cookie page from a host inside
+/// youtube.com, so the cookie falls inside the service's session domains).
 /// Only the launching process controls the environment; the navigation policy allows nothing else new.
 enum AgentTestPage {
-    static let host = "lyra-test.test"
+    static var host: String {
+        let value = ProcessInfo.processInfo.environment["LYRA_AGENT_TEST_PAGE_HOST"]
+        return (value?.isEmpty == false) ? value! : "lyra-test.test"
+    }
     static var folder: String? {
         let value = ProcessInfo.processInfo.environment["LYRA_AGENT_TEST_PAGE_DIR"]
         return (value?.isEmpty == false) ? value : nil

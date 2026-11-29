@@ -92,6 +92,11 @@ typedef struct {
     double expires_unix;
 } LyraWVCookie;
 void lyra_wv_add_cookies(LyraWVHost *host, const LyraWVCookie *cookies, int32_t count);
+// Lists every cookie in the host's profile (all sites). The callback runs once on the main thread; the cookie
+// strings are valid only during the call. `count` is 0 when the profile has none or the cookie manager is not
+// available. Values are secrets: the caller must scope them and never log them.
+typedef void (*lyra_wv_cookies_done_fn)(void *context, const LyraWVCookie *cookies, int32_t count);
+void lyra_wv_get_cookies(LyraWVHost *host, lyra_wv_cookies_done_fn done, void *context);
 
 // In-page audio capture (see lyra_deckaudio.h): creates the WebView2 shared buffer the page writes the deck's
 // audio into, hands it to `audio`'s drain thread, and posts it to every new main-frame document. Needs the
