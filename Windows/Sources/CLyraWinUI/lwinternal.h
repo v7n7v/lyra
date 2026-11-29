@@ -116,6 +116,8 @@ struct LWWindow {
     bool frameRequested = false;
     bool frameReady = false;
     double drawMs = 4.0;              // smoothed draw+present duration, for frame phasing
+    double lastTargetMs = 0, pendingTargetMs = 0;   // QPC ms of the vblank the last / the pending frame is aimed at
+    struct LWFrameStats *fstats = nullptr;   // LYRA_FRAME_STATS=1 diagnostics
     bool pendingResize = false;
     bool mouseTracked = false;
     int buttonsDown = 0;

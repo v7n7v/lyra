@@ -388,49 +388,150 @@ static double qpc_ms_now() {
     return (double)t.QuadPart * 1000.0 / (double)freq.QuadPart;
 }
 
+// Present sync interval. A windowed flip-model swap chain never tears, so SyncInterval 0 only drops the
+// DXGI-side vblank throttle: the frame is still composed (and shown) at the next vblank. Measured with
+// LyraWinPresentProbe, SyncInterval 1 makes dwm.exe spin from present arrival to vblank (50% of a core at 57 fps),
+// SyncInterval 0 does not (6-7%); in the app dwm drops from ~14% to ~2%. LYRA_PRESENT_SYNC=1 selects SyncInterval 1.
+static int present_sync_interval() {
+    static int v = -1;
+    if (v < 0) { char b[8]; v = GetEnvironmentVariableA("LYRA_PRESENT_SYNC", b, sizeof b) ? (atoi(b) ? 1 : 0) : 0; }
+    return v;
+}
+
 // Frame phase. dwm.exe burns CPU from the moment a present arrives until it composes it at the next vblank
 // (measured with LyraWinPresentProbe: ~97% of a core when presenting right after a vblank, falling roughly
 // linearly to the idle floor as the present moves toward the compose start). The waitable object releases the
 // next frame right after the previous vblank, i.e. the worst phase. So after the waitable fires, hold the frame
 // until (next vblank - drawTime - margin) so the Present lands just ahead of the compose. The picture still
 // appears at the same vblank, and the state it shows is fresher. LYRA_NO_FRAME_PHASE=1 restores
-// present-immediately.
+// present-immediately (only with LYRA_PRESENT_SYNC=1: with SyncInterval 0 the phase is also the frame pacing,
+// since nothing else holds a frame back to its vblank).
 static bool frame_phase_enabled() {
     static int v = -1;
-    if (v < 0) { char b[8]; v = GetEnvironmentVariableA("LYRA_NO_FRAME_PHASE", b, sizeof b) ? 0 : 1; }
+    if (v < 0) {
+        char b[8];
+        v = (GetEnvironmentVariableA("LYRA_NO_FRAME_PHASE", b, sizeof b) && present_sync_interval() == 1) ? 0 : 1;
+    }
     return v == 1;
 }
 
-// Milliseconds to wait before starting this window's frame (0 = start now).
-static double frame_phase_delay_ms(LWWindow *w) {
-    if (!frame_phase_enabled()) return 0;
-    // DwmGetCompositionTimingInfo is a call into dwm.exe, so sample it a few times a second and extrapolate.
+// The display's vblank timeline: vblanks happen at anchorMs + k * periodMs (QPC milliseconds).
+// DwmGetCompositionTimingInfo is a call into dwm.exe, so sample it a couple of times a second and extrapolate.
+static bool vblank_timeline(double *periodMs, double *anchorMs) {
     static DWM_TIMING_INFO ti = {};
     static ULONGLONG sampledAt = 0;
     static LARGE_INTEGER freq = {};
     if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
-    LARGE_INTEGER nowq;
-    QueryPerformanceCounter(&nowq);
     ULONGLONG tick = GetTickCount64();
     if (ti.qpcRefreshPeriod == 0 || tick - sampledAt > 500) {
         DWM_TIMING_INFO fresh = {};
         fresh.cbSize = sizeof fresh;
         sampledAt = tick;
-        if (FAILED(DwmGetCompositionTimingInfo(nullptr, &fresh)) || fresh.qpcRefreshPeriod == 0) { ti = {}; return 0; }
+        if (FAILED(DwmGetCompositionTimingInfo(nullptr, &fresh)) || fresh.qpcRefreshPeriod == 0) { ti = {}; return false; }
         ti = fresh;
     }
     double toMs = 1000.0 / (double)freq.QuadPart;
-    double period = (double)ti.qpcRefreshPeriod * toMs;
-    if (period < 4.0 || period > 50.0) return 0;
-    double toVBlank = (double)((int64_t)ti.qpcVBlank - (int64_t)nowq.QuadPart) * toMs;   // <= 0 once that vblank has passed
-    if (toVBlank <= 0) toVBlank += std::ceil(-toVBlank / period + 1e-9) * period;
+    *periodMs = (double)ti.qpcRefreshPeriod * toMs;
+    *anchorMs = (double)ti.qpcVBlank * toMs;
+    return *periodMs >= 4.0 && *periodMs <= 50.0;
+}
+
+// Milliseconds to wait before starting this window's frame (0 = start now). Also picks the vblank the frame is
+// aimed at (w->pendingTargetMs); each vblank is aimed at most once, so a window that is released early (SyncInterval
+// 0 does not throttle) still produces one frame per refresh.
+static double frame_phase_delay_ms(LWWindow *w) {
+    if (!frame_phase_enabled()) return 0;
+    double period, anchor;
+    if (!vblank_timeline(&period, &anchor)) return 0;
+    double now = qpc_ms_now();
     static double margin = [] { char b[16]; return GetEnvironmentVariableA("LYRA_FRAME_MARGIN_MS", b, sizeof b) ? atof(b) : 2.5; }();
     double lead = std::min(w->drawMs * 1.5 + margin, period - 1.0);
-    double delay = toVBlank - lead;
-    if (delay >= 0) return delay;
-    // Already inside this vblank's lead window: go now if a safety margin remains, else aim at the next vblank.
-    if (toVBlank > 1.5) return 0;
-    return delay + period;
+    // First vblank strictly ahead of now, and not the one the previous frame was aimed at.
+    double v = anchor + std::ceil((now - anchor) / period + 1e-9) * period;
+    while (v <= w->lastTargetMs + 0.5 * period) v += period;
+    double delay = (v - now) - lead;
+    if (delay < 0 && (v - now) <= 1.5) {   // too close to start a frame in time: aim at the following vblank
+        v += period;
+        delay += period;
+    }
+    w->pendingTargetMs = v;
+    return delay > 0 ? delay : 0;
+}
+
+// LYRA_FRAME_STATS=1: per-window frame pacing diagnostics, printed to stderr at exit. A composition swap chain has
+// no GetFrameStatistics, so each Present is placed on the vblank timeline: "steps" counts the vblank distance
+// between consecutive presents (1 = one frame per refresh, 0 = two presents for the same vblank, 2+ = refresh(es)
+// with no new frame), "lead" is the time from the Present call to the vblank that shows it (the latency beyond the
+// draw itself), and the dwm counters give the compositor's own tally of displayed/dropped/missed frames.
+struct LWFrameStats {
+    uint64_t presents = 0, steps[4] = {}, stepsBig = 0, tight = 0;
+    int64_t lastIdx = 0;
+    bool have = false, haveOrigin = false;
+    double originMs = 0;
+    double leadSum = 0, leadMin = 1e9, leadMax = 0, dtMin = 1e9, dtMax = 0, lastPresentMs = 0;
+    DWM_TIMING_INFO first = {};
+    LWFrameStats *next = nullptr;
+};
+static LWFrameStats *g_statsHead = nullptr;
+static bool frame_stats_enabled() {
+    static int v = -1;
+    if (v < 0) { char b[8]; v = GetEnvironmentVariableA("LYRA_FRAME_STATS", b, sizeof b) ? 1 : 0; }
+    return v == 1;
+}
+static void frame_stats_print() {
+    DWM_TIMING_INFO last = {};
+    last.cbSize = sizeof last;
+    bool haveLast = SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &last));
+    for (LWFrameStats *s = g_statsHead; s; s = s->next) {
+        fprintf(stderr, "frame-stats: presents=%llu steps0=%llu steps1=%llu steps2=%llu steps3=%llu steps4+=%llu "
+                        "lead avg=%.2f min=%.2f max=%.2f ms (<1ms: %llu) present-interval min=%.2f max=%.2f ms",
+                (unsigned long long)s->presents, (unsigned long long)s->steps[0], (unsigned long long)s->steps[1],
+                (unsigned long long)s->steps[2], (unsigned long long)s->steps[3], (unsigned long long)s->stepsBig,
+                s->presents ? s->leadSum / (double)s->presents : 0.0, s->leadMin, s->leadMax, (unsigned long long)s->tight,
+                s->dtMin, s->dtMax);
+        if (haveLast && s->first.cbSize)
+            fprintf(stderr, " dwm: refreshes=%llu framesDisplayed=%llu dropped=%llu missed=%llu late=%llu",
+                    (unsigned long long)(last.cRefresh - s->first.cRefresh),
+                    (unsigned long long)(last.cFramesDisplayed - s->first.cFramesDisplayed),
+                    (unsigned long long)(last.cFramesDropped - s->first.cFramesDropped),
+                    (unsigned long long)(last.cFramesMissed - s->first.cFramesMissed),
+                    (unsigned long long)(last.cFramesLate - s->first.cFramesLate));
+        fprintf(stderr, "\n");
+    }
+    fflush(stderr);
+}
+static void frame_stats_record(LWWindow *w, double presentMs) {
+    if (!w->fstats) {
+        w->fstats = new LWFrameStats();
+        w->fstats->next = g_statsHead;
+        g_statsHead = w->fstats;
+        w->fstats->first.cbSize = sizeof(DWM_TIMING_INFO);
+        if (FAILED(DwmGetCompositionTimingInfo(nullptr, &w->fstats->first))) w->fstats->first.cbSize = 0;
+        static bool reg = (atexit(frame_stats_print), true);
+        (void)reg;
+    }
+    LWFrameStats *s = w->fstats;
+    double period, anchor;
+    if (!vblank_timeline(&period, &anchor)) return;
+    if (!s->haveOrigin) { s->originMs = anchor; s->haveOrigin = true; }
+    int64_t local = (int64_t)std::ceil((presentMs - anchor) / period);   // vblanks ahead of the latest timing sample
+    int64_t idx = (int64_t)std::llround((anchor - s->originMs) / period) + local;   // absolute index of the vblank showing this frame
+    double lead = anchor + (double)local * period - presentMs;
+    if (s->have) {
+        int64_t step = idx - s->lastIdx;
+        if (step >= 0 && step < 4) s->steps[step]++; else s->stepsBig++;
+        double dt = presentMs - s->lastPresentMs;
+        s->dtMin = std::min(s->dtMin, dt);
+        s->dtMax = std::max(s->dtMax, dt);
+    }
+    s->have = true;
+    s->lastIdx = idx;
+    s->lastPresentMs = presentMs;
+    s->presents++;
+    s->leadSum += lead;
+    s->leadMin = std::min(s->leadMin, lead);
+    s->leadMax = std::max(s->leadMax, lead);
+    if (lead < 1.0) s->tight++;
 }
 
 static void emit_frame_now(LWWindow *w) {
@@ -439,6 +540,7 @@ static void emit_frame_now(LWWindow *w) {
     ev.scale = w->scale;
     w->frameRequested = false;
     w->frameReady = false;
+    if (w->pendingTargetMs > w->lastTargetMs) w->lastTargetMs = w->pendingTargetMs;
     double t0 = qpc_ms_now();
     lw_emit(w, ev);
     double dt = qpc_ms_now() - t0;
@@ -797,7 +899,9 @@ int lw_window_end_frame(LWWindow *w) {
     g->inDraw = false;
     if (hr == D2DERR_RECREATE_TARGET) { lw_gfx_recover(g); return 0; }
     if (FAILED(hr)) return 0;
-    hr = w->sc->Present(1, 0);
+    double presentQpc = frame_stats_enabled() ? qpc_ms_now() : 0;
+    hr = w->sc->Present(present_sync_interval(), 0);
+    if (presentQpc > 0 && SUCCEEDED(hr)) frame_stats_record(w, presentQpc);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) { lw_gfx_recover(g); return 0; }
     return SUCCEEDED(hr) ? 1 : 0;
 }
