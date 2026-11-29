@@ -406,10 +406,38 @@ final class PreScanSessionTests: XCTestCase {
     func testAnotherSongReportedWhileRestoringSettlesWithAPause() {
         var (s, t) = scanning()
         _ = s.abort(.play, now: t + 1, playing: true)
-        // YouTube's autoplay moved on to another song: nothing of ours is left to put back.
-        XCTAssertEqual(s.report(now: t + 1.3, songTime: 2, isPlaying: true, reportedRate: 1, duration: 180, trackMatches: false),
-                       [.pause] + lift, "paused and lifted, and not started")
+        // YouTube's autoplay moved on to another song: nothing of ours is left to put back. It is paused first and
+        // the gate lifts only once a report says it is paused, so the other song is never heard.
+        // The restore already sent a pause; while the other song still reports playing the gate stays on.
+        XCTAssertEqual(s.report(now: t + 1.2, songTime: 2, isPlaying: true, reportedRate: 1, duration: 180, trackMatches: false),
+                       [], "gate kept on while it still plays")
+        XCTAssertTrue(s.isActive)
+        XCTAssertEqual(s.report(now: t + 1.5, songTime: 2.3, isPlaying: true, reportedRate: 1, duration: 180, trackMatches: false),
+                       [.pause, .requestReport], "the pause is sent again")
+        XCTAssertTrue(s.isActive)
+        XCTAssertEqual(s.report(now: t + 1.7, songTime: 2.4, isPlaying: false, reportedRate: 1, duration: 180, trackMatches: false),
+                       lift, "lifted once paused, and not started")
         XCTAssertFalse(s.isActive)
+    }
+
+    func testPlayPressedDuringALoadRestoreStartsTheNewSong() {
+        var (s, t) = scanning()
+        _ = s.abort(.load, now: t + 1, load: true)
+        _ = s.abort(.play, now: t + 1.1, playing: true)   // the user pressed Play while the load replaces the song
+        XCTAssertEqual(s.report(now: t + 1.4, songTime: 0, isPlaying: false, reportedRate: 1, duration: 240, trackMatches: false),
+                       lift + [.play], "the user's Play is not lost")
+    }
+
+    func testPlayAloneDoesNotRestartTheRestoreClock() {
+        var (s, t) = scanning()
+        _ = s.abort(.tapLost, now: t + 1)
+        // The page paused but landed off the cue, so the restore keeps waiting (and retries).
+        XCTAssertEqual(s.report(now: t + 1.3, songTime: 9.5, isPlaying: false, reportedRate: 1, duration: 200), [])
+        // A Play only changes `playing`: it must not restart the clock the 8 s hard cap counts from.
+        _ = s.abort(.play, now: t + 5, playing: true)
+        let commands = s.tick(now: t + 1 + PreScanSession.restoreHardCapSeconds + 0.1)
+        XCTAssertTrue(commands.contains(.gate(false)), "the cap still lifts on time: \(commands)")
+        XCTAssertTrue(commands.contains(.play), "and the user's Play is sent")
     }
 
     func testEndingAtOnceGoesBackToOneTimesAndLiftsTheGate() {

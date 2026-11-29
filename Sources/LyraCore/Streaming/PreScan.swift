@@ -408,6 +408,8 @@ public struct PreScanSession: Equatable, Sendable {
     public static let rewindRetrySeconds: Double = 5
     /// Restoring unsettled this long: send the restore again (and then every this long).
     public static let restoreRetrySeconds: Double = 6
+    /// How often the pause is sent again while another song (YouTube autoplay) keeps playing during a restore.
+    public static let otherSongPauseRetrySeconds: Double = 0.3
     /// Hard cap on a restore: after this long any paused report lifts the gate, off target or at another rate (a
     /// paused page is silent), so a page that seeks imprecisely can't keep the deck gated.
     public static let restoreHardCapSeconds: Double = 8
@@ -667,8 +669,14 @@ public struct PreScanSession: Equatable, Sendable {
             if load { t.load = true }
             if t != old {
                 target = t
-                targetSetWall = now
-                lastRetryWall = now
+                // Only a new place, rate or load makes the reports so far stale. A change to `playing` alone
+                // (the user's Play, the AI DJ's setPlaying) keeps waiting on the same restore, so it never voids the
+                // report the restore is about to settle on (the helper only reports on change).
+                let placeChanged = t.time != old.time || t.rate != old.rate || t.load != old.load
+                if placeChanged {
+                    targetSetWall = now
+                    lastRetryWall = now
+                }
                 if !commands.isEmpty { commands.append(.requestReport) }
             }
             return commands
@@ -785,8 +793,14 @@ public struct PreScanSession: Equatable, Sendable {
                 if (fresh && (!lastTrackMatches || !lastPlaying)) || waited >= 3 { lift = [] }
             } else if fresh, !lastTrackMatches {
                 // The page moved on to another song by itself (YouTube's autoplay at the song's end): there is
-                // nothing of ours left to put back. Pause it and lift; the deck takes the report as its state.
-                lift = [.pause]
+                // nothing of ours left to put back. Pause it, and lift only once a report says it is paused, so the
+                // other song is never heard in the gap before the pause lands.
+                if !lastPlaying {
+                    lift = []
+                } else if now - lastRetryWall >= Self.otherSongPauseRetrySeconds {
+                    lastRetryWall = now
+                    return [.pause, .requestReport]
+                }
             } else if fresh, let song = lastSong {
                 let rateOK = abs(lastRate - t.rate) <= 0.02
                 let atCue = !lastPlaying && abs(song - t.time) <= Self.settleTolerance
@@ -800,7 +814,7 @@ public struct PreScanSession: Equatable, Sendable {
             endClock = nil
             // The helper is paused here: what still sits between the tap and the deck is scan audio.
             commands += [.discardTapBacklog, .gate(false)]
-            if t.playing, !t.load, lastTrackMatches { commands.append(.play) }
+            if t.playing, t.load || lastTrackMatches { commands.append(.play) }
             return commands
         }
         if !t.load, now - lastRetryWall >= Self.restoreRetrySeconds {
