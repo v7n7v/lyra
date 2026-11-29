@@ -1046,14 +1046,14 @@
    "spoken": "Blend is smooth, Power is even, Cut jumps"
   },
   {
-   "id": "03dcb156b8b49de1",
-   "text": "The effect key. Each deck has one effect key. It shows the effect and its beat length. Click it to pick a beat length, one of your 4 slots or any of the 20 effects, then press FX ON to hear it.",
-   "spoken": "The effect key. Each deck has one effect key. It shows the effect and its beat length. Click it to pick a beat length, one of your 4 slots or any of the 20 effects, then press effects on to hear it."
+   "id": "076ab640ed43e5ac",
+   "text": "The effect key. Each deck has one effect key. Click it to switch the effect on or off; its light shows when it is on. Click its arrow to pick a beat length, one of your 4 slots or any of the 20 effects.",
+   "spoken": "The effect key. Each deck has one effect key. Click it to switch the effect on or off; its light shows when it is on. Click its arrow to pick a beat length, one of your 4 slots or any of the 20 effects."
   },
   {
-   "id": "f425c6814bed5edf",
-   "text": "Choosing an effect, then FX ON",
-   "spoken": "Choosing an effect, then effects on"
+   "id": "7385129c341ff872",
+   "text": "Choosing an effect, then switching it on",
+   "spoken": "Choosing an effect, then switching it on"
   },
   {
    "id": "ec8de6d023b31777",
