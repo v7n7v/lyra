@@ -42,4 +42,51 @@ public protocol DeckTapSource: AnyObject, Sendable {
     func isCapturing(_ deck: DeckID) -> Bool
     /// Stops both decks' captures.
     func stopAll()
+    /// Where the deck's stream audio comes from and whether that capture runs. The default derives it from
+    /// `isCapturing` as a process tap; a platform with other capture paths (Windows: in-page capture, or a player
+    /// that plays outside the mixer) reports its own.
+    func captureStatus(_ deck: DeckID) -> DeckCaptureStatus
+    /// Real-time seconds from the moment the player's reported position is heard to the moment that audio enters
+    /// the deck's tap ring (the capture path upstream of the engine's own backlog). Default 0.
+    func upstreamLatencySeconds(_ deck: DeckID) -> Double
+}
+
+public extension DeckTapSource {
+    func captureStatus(_ deck: DeckID) -> DeckCaptureStatus {
+        isCapturing(deck) ? DeckCaptureStatus(source: .processTap, mode: .active) : .idle
+    }
+
+    func upstreamLatencySeconds(_ deck: DeckID) -> Double { 0 }
+}
+
+/// Where a deck's stream audio reaches the mixer from.
+public enum DeckCaptureSource: String, Sendable, Equatable, CaseIterable {
+    /// Nothing is captured (a local file deck, or no stream).
+    case none
+    /// The operating system's capture of the player process (macOS process tap, Windows process loopback).
+    case processTap
+    /// Capture inside the player's web page (Windows WebAudio capture).
+    case inPage
+    /// The player plays straight to the output device, outside the mixer (Windows Spotify / Apple Music).
+    case outsideMixer
+}
+
+/// Whether the capture is known to run.
+public enum DeckCaptureMode: String, Sendable, Equatable, CaseIterable {
+    case unknown
+    /// Asked for, not yet delivering audio.
+    case pending
+    case active
+}
+
+public struct DeckCaptureStatus: Sendable, Equatable {
+    public var source: DeckCaptureSource
+    public var mode: DeckCaptureMode
+
+    public init(source: DeckCaptureSource, mode: DeckCaptureMode) {
+        self.source = source
+        self.mode = mode
+    }
+
+    public static let idle = DeckCaptureStatus(source: .none, mode: .unknown)
 }

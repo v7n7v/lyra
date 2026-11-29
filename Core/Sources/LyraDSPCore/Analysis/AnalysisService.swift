@@ -42,6 +42,9 @@ public final class AnalysisService: AutopilotAnalysisProviding {
     /// Clears a deck's key/energy listening. Called the first time `liveAnalysis` sees a different track on the
     /// deck, so the analyzer never mixes two songs even when nothing else resets it on load.
     public var liveKeyEnergyReset: ((DeckID) -> Void)?
+    /// Real-time seconds between the deck's reported playhead and the audio the live tracker hears
+    /// (`DualDeckAudioEngine.captureLatencySeconds(for:)`). The live grid is shifted back by it times the rate.
+    public var captureLatency: (DeckID) -> Double = { _ in 0 }
     private var keyEnergyTrackOnDeck: [DeckID: String] = [:]
 
     private var memoryCache: [String: TrackAnalysis] = [:]
@@ -61,6 +64,7 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         // The engine resets the deck's listener on every load (`resetLiveAnalysis`), so no `liveKeyEnergyReset`
         // is needed here; `trustedKeyEnergy` still refuses a result longer than the audio that has played.
         liveKeyEnergySource = { [engine] deck in engine.liveKeyEnergy(for: deck) }
+        captureLatency = { [engine] deck in engine.captureLatencySeconds(for: deck) }
     }
 
     /// Engine-free initializer (tests, tools). `liveEstimate` / `liveFrame` read a deck's live
@@ -286,7 +290,10 @@ public final class AnalysisService: AutopilotAnalysisProviding {
 
         let current = liveFrameSource(deck)
         let framesAgo = current >= phase.frame ? Double(current - phase.frame) : -Double(phase.frame - current)
-        let secondsAtEstimate = trackSeconds - framesAgo / engineSampleRate * rate
+        // The tracker heard the estimate's frame `captureLatency` after the player reported that moment, so the song
+        // time at it lies that much further back (twice as much song at a 2x pre-scan).
+        let latency = max(0, captureLatency(deck))
+        let secondsAtEstimate = trackSeconds - (framesAgo / engineSampleRate + (latency.isFinite ? latency : 0)) * rate
         let someBeat = secondsAtEstimate - fraction * secondsPerBeat
         var first = someBeat - (someBeat / secondsPerBeat).rounded(.down) * secondsPerBeat
         if first >= secondsPerBeat { first -= secondsPerBeat }

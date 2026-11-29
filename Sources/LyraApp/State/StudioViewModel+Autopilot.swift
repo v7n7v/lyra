@@ -696,7 +696,10 @@ extension StudioViewModel: AutopilotDeckHost {
         let (trackNow, _) = position(deck)
         let deckRate = max(0.1, playbackRate(deck))
         let secondsSinceBeat = Double(nowEngine - beatEngineFrameValue) / rate
-        let trackSecondsAtBeat = trackNow - secondsSinceBeat * deckRate
+        // The tracker hears the stream `captureLatencySeconds` after the page reports it (the capture path and the
+        // reader's backlog), so the beat sits that much further back in song time.
+        let latency = engine.captureLatencySeconds(for: deck)
+        let trackSecondsAtBeat = trackNow - (secondsSinceBeat + latency) * deckRate
 
         return AutopilotLiveBeat(
             bpm: liveBPMInUserTempoSpace(estimate.bpm, deck: deck),
