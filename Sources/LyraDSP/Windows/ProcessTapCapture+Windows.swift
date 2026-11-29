@@ -23,6 +23,35 @@ import LyraCore
 // set holds several unrelated roots only the first root, in the order the caller gave them (the order
 // ProcessTree.descendantPIDs produces: the root first), is captured, and the rest are ignored rather than
 // being interleaved into the same ring.
+/// Which decks' streaming players play outside Lyra's mixer, because the page reports protected media (DRM: Spotify,
+/// Apple Music) that cannot be tapped in the page. For such a deck the capture does not start process loopback at
+/// all: loopback would put a copy of the audio through the mixer while the player also plays directly, doubling it
+/// (the earlier route that moved the player to a muted second endpoint cannot work in WebView2, which denies the
+/// media permission). Faders, EQ and effects do not apply to that deck; the app says so.
+public enum DirectAudioDecks {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var direct: Set<DeckID> = []
+    nonisolated(unsafe) private static var handler: (@Sendable (DeckID, Bool) -> Void)?
+
+    public static func isDirect(_ deck: DeckID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return direct.contains(deck)
+    }
+
+    /// Called (on the capture supervisor's thread) when a deck starts or stops being direct-only.
+    public static func setChangeHandler(_ newHandler: (@Sendable (DeckID, Bool) -> Void)?) {
+        lock.lock(); handler = newHandler; lock.unlock()
+    }
+
+    static func set(_ deck: DeckID, _ isDirect: Bool) {
+        lock.lock()
+        let changed = isDirect ? direct.insert(deck).inserted : (direct.remove(deck) != nil)
+        let callback = handler
+        lock.unlock()
+        if changed { callback?(deck, isDirect) }
+    }
+}
+
 public final class ProcessTapCapture: @unchecked Sendable {
 
     public let deck: DeckID
@@ -87,12 +116,17 @@ public final class ProcessTapCapture: @unchecked Sendable {
     /// session: from then on the capture is rooted at the descendant that owns the session.
     private var preferOwnerRoot = false
     private var lastOwnerCheck = Date.distantPast
+    /// The page reports protected media: no loopback (see `DirectAudioDecks`).
+    private var directOnly = false
 
     public var isRunning: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
         guard running else { return false }
         if source == .inPage { return true }
+        // Protected media plays outside the mixer: nothing is captured and nothing is wrong, so the tap counts as up
+        // (and is not torn down and re-attached over and over).
+        if directOnly { return true }
         guard let sink else { return false }
         return !sink.dead
     }
@@ -207,10 +241,12 @@ public final class ProcessTapCapture: @unchecked Sendable {
             lyra_deckaudio_reader_status(newReader, &status)
             if Self.shouldAdopt(status) {
                 useInPage()
+            } else if Self.isProtectedMedia(status) {
+                setDirectOnly(true)
             }
         }
 
-        if activeSource != .inPage {
+        if activeSource != .inPage && !isDirectOnly {
             do {
                 try startLoopback(root: root)
             } catch {
@@ -223,6 +259,24 @@ public final class ProcessTapCapture: @unchecked Sendable {
             }
         }
         if newReader != nil { startSupervisor() }
+    }
+
+    private var isDirectOnly: Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return directOnly
+    }
+
+    private func setDirectOnly(_ value: Bool) {
+        stateLock.lock()
+        let changed = directOnly != value
+        directOnly = value
+        stateLock.unlock()
+        if changed { DirectAudioDecks.set(deck, value) }
+    }
+
+    /// The page says the media is protected (EME): it can only play directly.
+    static func isProtectedMedia(_ status: lyra_deckaudio_status) -> Bool {
+        status.attached != 0 && status.mode == 2   // LYRA_DECKAUDIO_MODE_DRM
     }
 
     /// Stops the capture (joins the capture, reader and supervisor threads) and clears the ring buffer. Safe to
@@ -257,7 +311,10 @@ public final class ProcessTapCapture: @unchecked Sendable {
         rootPID = 0
         running = false
         source = .none
+        let wasDirect = directOnly
+        directOnly = false
         stateLock.unlock()
+        if wasDirect { DirectAudioDecks.set(deck, false) }
 
         if let oldReader { lyra_deckaudio_reader_stop(oldReader) } // joins: no callback runs after this
         oldReaderRef?.release()
@@ -343,7 +400,10 @@ public final class ProcessTapCapture: @unchecked Sendable {
         stateLock.lock()
         let reader = self.reader
         stateLock.unlock()
-        if let reader { lyra_deckaudio_reader_set_enabled(reader, 0) }
+        if let reader {
+            lyra_deckaudio_reader_set_enabled(reader, 0)
+            lyra_deckaudio_reader_quiesce(reader)   // the reader's last delivery is done before loopback starts writing
+        }
         do { try startLoopback(root: root) } catch {
             stateLock.lock()
             if source == .inPage { switchCount += 1 }
@@ -426,6 +486,26 @@ public final class ProcessTapCapture: @unchecked Sendable {
         guard let reader, root != 0 else { return }
         var status = lyra_deckaudio_status()
         lyra_deckaudio_reader_status(reader, &status)
+
+        // Protected media: no capture at all (a loopback copy would double the player's own output).
+        if Self.isProtectedMedia(status) {
+            setDirectOnly(true)
+            if current == .loopback {
+                stopLoopback()
+                stateLock.lock()
+                source = .none
+                switchCount += 1
+                stateLock.unlock()
+                ringBuffer.clear()
+            } else if current == .inPage {
+                lyra_deckaudio_reader_set_enabled(reader, 0)
+                lyra_deckaudio_reader_quiesce(reader)
+                stateLock.lock(); source = .none; switchCount += 1; stateLock.unlock()
+            }
+            return
+        } else if isDirectOnly {
+            setDirectOnly(false)
+        }
 
         switch current {
         case .inPage:

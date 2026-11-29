@@ -1,6 +1,10 @@
+import CLyraWinWebView
 import Foundation
 import LyraCore
 import LyraDSP
+#if os(Windows)
+import WinSDK
+#endif
 
 // MARK: - Library tab
 
@@ -280,6 +284,15 @@ public final class StudioViewModel: ObservableObject {
     var agentProcessA: Process?
     var agentProcessB: Process?
     var agentPIDs: [DeckID: Int32] = [:]
+    /// One Job Object per deck helper (kill-on-close), so the helper and everything the web view spawned end together,
+    /// by handle rather than by PIDs that may have been reused (see AgentJob.swift).
+    var agentJobs: [DeckID: AgentJob] = [:]
+    /// Decks currently showing the "plays outside Lyra's mixer" notice (see +DirectAudio).
+    var directAudioNotices: Set<DeckID> = []
+    /// What the AI DJ settings asked for; the effective `autopilot.beatMatchStreamingIncoming` also needs mixable decks.
+    var beatMatchStreamsRequested = false
+    /// No WebView2 runtime is installed: the streaming helpers cannot run and are not (re)spawned.
+    @Published public internal(set) var webView2RuntimeMissing = false
     /// Crash recovery for the deck helpers (see StudioViewModel+AgentRecovery.swift).
     let agentRecovery = AgentRecoveryState()
 
@@ -374,6 +387,11 @@ public final class StudioViewModel: ObservableObject {
         engine.updateDeckParams(.b, deckB.params)
         engine.updateMasterParams(masterParams)
 
+        if environment.checksWebView2Runtime {
+            // An older build may have crashed holding a muted render endpoint: put it back (named mutex; off the
+            // main thread because the mutex wait and COM can take a moment).
+            DispatchQueue.global(qos: .utility).async { lyra_route_recover_all() }
+        }
         if environment.runsDeckHelpers {
             // Stop deck helpers orphaned by a previous crash so they can't keep playing.
             for pid in ProcessTree.orphanedDeckHelpers() {
@@ -653,11 +671,29 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = "LyraAgent\(deck.rawValue) helper not found — build the app bundle"
             return
         }
+        // The helpers are WebView2 hosts: without the runtime they would start, fail and be respawned for ever.
+        if environment.checksWebView2Runtime {
+            if lyra_webview2_runtime_version(nil, 0) == 0 {
+                reportWebView2RuntimeMissing()
+                return
+            }
+            webView2RuntimeMissing = false
+        }
         let process = Process()
         process.executableURL = executable
         process.arguments = ["--deck", deck.rawValue]
+        // The app is a windowed-subsystem program: its standard handles may not exist (started from Explorer).
+        // An invalid handle would make the launch fail, so such helpers write to the null device.
+        #if os(Windows)
+        let stdoutHandle = GetStdHandle(STD_OUTPUT_HANDLE), stderrHandle = GetStdHandle(STD_ERROR_HANDLE)
+        let haveStdout = stdoutHandle != nil && stdoutHandle != INVALID_HANDLE_VALUE
+        let haveStderr = stderrHandle != nil && stderrHandle != INVALID_HANDLE_VALUE
+        process.standardOutput = haveStdout ? FileHandle.standardOutput : FileHandle.nullDevice
+        process.standardError = haveStderr ? FileHandle.standardError : FileHandle.nullDevice
+        #else
         process.standardOutput = FileHandle.standardOutput
         process.standardError = FileHandle.standardError
+        #endif
         // Called on a background thread; recovery runs on the main actor.
         process.terminationHandler = { [weak self] exited in
             let pid = exited.processIdentifier
@@ -667,6 +703,9 @@ public final class StudioViewModel: ObservableObject {
         }
         do {
             try process.run()
+            // Into a kill-on-close job right away (by handle): the helper's descendants join it as they start.
+            agentJobs[deck]?.close()
+            agentJobs[deck] = AgentJob.adopt(pid: process.processIdentifier)
             server(for: deck)?.expectPeer(pid: process.processIdentifier)
             if deck == .a { agentProcessA = process } else { agentProcessB = process }
             agentRecovery.spawnedAt[deck] = Date()
@@ -712,7 +751,7 @@ public final class StudioViewModel: ObservableObject {
             // still navigating); it must not touch the deck. Older helpers send no service: accepted.
             if let reportedService, let loadedService = currentState.track?.source.streamingService,
                reportedService != loadedService { return }
-            if isPlaying, deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
+            if isPlaying, deckAdapterStatus[deck] != nil, !directAudioNotices.contains(deck) { deckAdapterStatus[deck] = nil }
 
             let effectiveDuration = duration > 0 ? duration : currentState.duration
             telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
@@ -810,11 +849,7 @@ public final class StudioViewModel: ObservableObject {
 
         case .audioProcessesChanged(let deck, _):
             guard agentPIDs[deck] != nil, !deckState(deck).isLocalMode else { return }
-            let tappedIDs = engine.tappedObjectIDs(for: deck)
-            let tapAlive = engine.isTapActive(for: deck)
-                && !tappedIDs.isEmpty
-                && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
-            if !tapAlive {
+            if !isTapAlive(deck) {
                 enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: false)
             }
 
@@ -2113,7 +2148,16 @@ public final class StudioViewModel: ObservableObject {
             modifyDeck(deck) { $0.isTapActive = false }
             return
         }
-        let attached = engine.attachProcessTap(deck: deck, rootPID: rootPID)
+        // Attaching walks the process tree and joins/starts capture threads (it can wait seconds): never on the main actor.
+        let engine = self.engine
+        let attached = await Task.detached(priority: .userInitiated) {
+            engine.attachProcessTap(deck: deck, rootPID: rootPID)
+        }.value
+        guard agentPIDs[deck] == rootPID else {
+            // The helper went away while we attached: let go of what we just started.
+            if attached { engine.detachProcessTap(deck: deck) }
+            return
+        }
         if deck == .a {
             deckATapPID = attached ? rootPID : nil
         } else {
@@ -2137,10 +2181,7 @@ public final class StudioViewModel: ObservableObject {
                     self.tapRetryCounter = 0
                     for deck in DeckID.allCases {
                         guard self.agentPIDs[deck] != nil, !self.deckState(deck).isLocalMode else { continue }
-                        let tappedIDs = self.engine.tappedObjectIDs(for: deck)
-                        let tapAlive = self.engine.isTapActive(for: deck)
-                            && !tappedIDs.isEmpty
-                            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+                        let tapAlive = self.isTapAlive(deck)
                         let activePID = tapAlive ? self.engine.tappedPIDs(for: deck).first : nil
                         if deck == .a {
                             if self.deckATapPID != activePID { self.deckATapPID = activePID }
@@ -2165,6 +2206,7 @@ public final class StudioViewModel: ObservableObject {
     }
 
     private func refreshTelemetry() {
+        refreshDirectAudioNotices()
         let snapshot = engine.telemetrySnapshot()
         telemetry.update(from: snapshot, isPlayingA: deckA.isPlaying, isPlayingB: deckB.isPlaying)
         handleRecordingFailureIfNeeded()
@@ -2179,7 +2221,8 @@ public final class StudioViewModel: ObservableObject {
     private func applyTelemetry(_ meter: DeckMeterSnapshot, slice: WaveformSlice, deck: DeckID) {
         let currentState = deckState(deck)
         let isLocal = currentState.isLocalMode
-        let expectedTapActive = isLocal ? false : meter.isTapActive
+        // A deck whose player is protected media plays outside the mixer: nothing is tapped (see +DirectAudio).
+        let expectedTapActive = isLocal ? false : (meter.isTapActive && !DirectAudioDecks.isDirect(deck))
         let now = Date()
 
         if let player = isLocal ? engine.localPlayer(for: deck) : nil {

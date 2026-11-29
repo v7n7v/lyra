@@ -92,14 +92,25 @@ static inline float *lyra_deckaudio_data(const lyra_deckaudio_header *h) {
 
 // A header is usable when the magic, version, channel count and (power-of-two) capacity are right and the
 // mapping is at least that big. `bytes` is the size of the mapping.
-static inline int lyra_deckaudio_header_valid(const lyra_deckaudio_header *h, size_t bytes) {
+//
+// The capacity lives in memory the OTHER process can write (the page or the helper), so it is read ONCE here and
+// the validated value is returned in *capacity_out: every later index computation must use that value (or a
+// compile-time constant), never `h->capacity_frames` again (a producer could change it after validation and send
+// the consumer outside the mapping).
+static inline int lyra_deckaudio_header_validate(const lyra_deckaudio_header *h, size_t bytes, uint32_t *capacity_out) {
     if (bytes < LYRA_DECKAUDIO_HEADER_BYTES) return 0;
     uint32_t cap = lyra_deckaudio_load(&h->capacity_frames);
-    return lyra_deckaudio_load(&h->magic) == LYRA_DECKAUDIO_MAGIC &&
-           lyra_deckaudio_load(&h->version) == LYRA_DECKAUDIO_VERSION &&
-           lyra_deckaudio_load(&h->channels) == LYRA_DECKAUDIO_CHANNELS &&
-           cap >= 256u && (cap & (cap - 1u)) == 0u &&
-           bytes >= LYRA_DECKAUDIO_SHM_BYTES(cap);
+    int ok = lyra_deckaudio_load(&h->magic) == LYRA_DECKAUDIO_MAGIC &&
+             lyra_deckaudio_load(&h->version) == LYRA_DECKAUDIO_VERSION &&
+             lyra_deckaudio_load(&h->channels) == LYRA_DECKAUDIO_CHANNELS &&
+             cap >= 256u && cap <= (1u << 24) && (cap & (cap - 1u)) == 0u &&
+             bytes >= LYRA_DECKAUDIO_SHM_BYTES(cap);
+    if (capacity_out) *capacity_out = ok ? cap : 0;
+    return ok;
+}
+
+static inline int lyra_deckaudio_header_valid(const lyra_deckaudio_header *h, size_t bytes) {
+    return lyra_deckaudio_header_validate(h, bytes, NULL);
 }
 
 // Initialises a freshly mapped (zeroed) ring: capacity `frames` (power of two), sample rate, producer pid.
@@ -116,9 +127,10 @@ static inline void lyra_deckaudio_header_init(lyra_deckaudio_header *h, uint32_t
 }
 
 // Producer: appends `frames` interleaved stereo frames (an over-long block keeps only its tail) and publishes
-// the new write index. Returns the frames written.
-static inline uint32_t lyra_deckaudio_write(lyra_deckaudio_header *h, const float *interleaved, uint32_t frames) {
-    uint32_t cap = h->capacity_frames;
+// the new write index. `cap` is the ring's capacity (a trusted value: the producer's own constant, or the one
+// lyra_deckaudio_header_validate returned). Returns the frames written.
+static inline uint32_t lyra_deckaudio_write(lyra_deckaudio_header *h, uint32_t cap, const float *interleaved, uint32_t frames) {
+    if (cap < 256u || (cap & (cap - 1u)) != 0u) return 0;
     if (frames > cap) { interleaved += (size_t)(frames - cap) * 2u; frames = cap; }
     uint32_t w = lyra_deckaudio_load(&h->write_index);
     float *data = lyra_deckaudio_data(h);
@@ -132,10 +144,11 @@ static inline uint32_t lyra_deckaudio_write(lyra_deckaudio_header *h, const floa
 
 // Consumer: copies up to `max_frames` frames starting at *read_index into `out` and advances *read_index.
 // Returns the frames copied. *overrun is set to 1 when the producer lapped the consumer (the read index is
-// then resynchronised to the newest data and the returned count is 0).
-static inline uint32_t lyra_deckaudio_read(const lyra_deckaudio_header *h, uint32_t *read_index, float *out,
+// then resynchronised to the newest data and the returned count is 0). `cap` is the capacity validated ONCE
+// (lyra_deckaudio_header_validate) or a constant: it is never re-read from the (untrusted) ring header.
+static inline uint32_t lyra_deckaudio_read(const lyra_deckaudio_header *h, uint32_t cap, uint32_t *read_index, float *out,
                                            uint32_t max_frames, int *overrun) {
-    uint32_t cap = h->capacity_frames;
+    if (cap < 256u || (cap & (cap - 1u)) != 0u) { if (overrun) *overrun = 0; return 0; }
     uint32_t w = lyra_deckaudio_load(&h->write_index);
     uint32_t r = *read_index;
     uint32_t avail = w - r;

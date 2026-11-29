@@ -195,6 +195,9 @@ lyra_deckaudio_reader *lyra_deckaudio_reader_start(const char *name_utf8, lyra_c
 // While disabled the thread keeps its read position at the newest data and delivers nothing (the status keeps
 // updating); enabling starts delivery from the newest data. Safe from any thread.
 void lyra_deckaudio_reader_set_enabled(lyra_deckaudio_reader *reader, int32_t enabled);
+// After set_enabled(0): waits (at most ~0.5 s) for a delivery already under way to return, so another producer may then
+// write the same ring without overlapping this reader (the loopback fallback takes over the ring this way).
+void lyra_deckaudio_reader_quiesce(lyra_deckaudio_reader *reader);
 void lyra_deckaudio_reader_status(lyra_deckaudio_reader *reader, lyra_deckaudio_status *out);
 // Stops and joins the thread (no callback runs afterwards) and frees the reader. NULL is ignored.
 void lyra_deckaudio_reader_stop(lyra_deckaudio_reader *reader);

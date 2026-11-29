@@ -25,6 +25,7 @@ struct lyra_deckaudio_reader {
     HANDLE stop_event;
     volatile LONG enabled;
     volatile LONG stop_requested;
+    volatile LONG in_callback;           // 1 while the delivery callback runs (lyra_deckaudio_reader_quiesce)
 
     // Status, published by the thread, read by anyone (individual 32/64-bit loads; the snapshot is advisory).
     volatile LONG attached;
@@ -69,6 +70,7 @@ static DWORD WINAPI reader_thread(LPVOID param) {
 
     HANDLE mapping = NULL;
     const lyra_deckaudio_header *header = NULL;
+    uint32_t cap = 0;   // the ring capacity, validated once at attach (the mapped header is writable by the helper)
     uint32_t read_index = 0, last_write = 0, last_epoch = 0;
     int was_enabled = 0;
     ULONGLONG last_lookup = 0;
@@ -80,7 +82,12 @@ static DWORD WINAPI reader_thread(LPVOID param) {
         ULONGLONG now = GetTickCount64();
 
         if (!header) {
-            if (now - last_lookup < LY_DA_LOOKUP_MS) continue;
+            // Nothing to read yet (no helper, or it has not made its ring): look every 50 ms, sleeping in between
+            // instead of waking on the 2 ms poll timer for nothing.
+            if (now - last_lookup < LY_DA_LOOKUP_MS) {
+                if (WaitForSingleObject(r->stop_event, LY_DA_LOOKUP_MS - (DWORD)(now - last_lookup)) == WAIT_OBJECT_0) break;
+                continue;
+            }
             last_lookup = now;
             mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, r->name);
             if (!mapping) continue;
@@ -88,13 +95,15 @@ static DWORD WINAPI reader_thread(LPVOID param) {
             MEMORY_BASIC_INFORMATION info;
             size_t bytes = 0;
             if (view && VirtualQuery(view, &info, sizeof(info))) bytes = info.RegionSize;
-            if (!view || !lyra_deckaudio_header_valid(view, bytes)) {
+            uint32_t validated = 0;
+            if (!view || !lyra_deckaudio_header_validate(view, bytes, &validated)) {
                 if (view) UnmapViewOfFile(view);
                 CloseHandle(mapping);
                 mapping = NULL;
                 continue;
             }
             header = view;
+            cap = validated;
             read_index = lyra_deckaudio_load(&header->write_index);
             last_write = read_index;
             last_epoch = lyra_deckaudio_load(&header->epoch);
@@ -126,17 +135,24 @@ static DWORD WINAPI reader_thread(LPVOID param) {
             // Keep the position current and count what goes by.
             InterlockedAdd64(&r->frames_read, (LONG64)(uint32_t)(write_index - read_index));
             read_index = write_index;
+            // An idle stream (nothing advancing for a second) is watched at 20 ms instead of every 2 ms.
+            ULONGLONG last_adv = (ULONGLONG)InterlockedCompareExchange64(&r->last_advance_tick, 0, 0);
+            if (now - (last_adv ? last_adv : now - 2000) > 1000) {
+                if (WaitForSingleObject(r->stop_event, 18) == WAIT_OBJECT_0) break;
+            }
             continue;
         }
         for (;;) {
             int overrun = 0;
-            uint32_t n = lyra_deckaudio_read(header, &read_index, r->chunk, LY_DA_CHUNK_FRAMES, &overrun);
+            uint32_t n = lyra_deckaudio_read(header, cap, &read_index, r->chunk, LY_DA_CHUNK_FRAMES, &overrun);
             if (overrun) InterlockedIncrement64(&r->overruns);
             if (n == 0) break;
             InterlockedAdd64(&r->frames_read, (LONG64)n);
             // The callback may be torn down by a disable between the check and the call; stop() joins this thread.
             if (InterlockedCompareExchange(&r->enabled, 0, 0) && r->callback) {
-                r->callback(r->context, r->chunk, n);
+                InterlockedExchange(&r->in_callback, 1);
+                if (InterlockedCompareExchange(&r->enabled, 0, 0)) r->callback(r->context, r->chunk, n);   // re-checked: quiesce may have begun
+                InterlockedExchange(&r->in_callback, 0);
                 InterlockedAdd64(&r->frames_delivered, (LONG64)n);
             }
             if (InterlockedCompareExchange(&r->stop_requested, 0, 0)) break;
@@ -180,6 +196,13 @@ fail:
 
 void lyra_deckaudio_reader_set_enabled(lyra_deckaudio_reader *r, int32_t enabled) {
     if (r) InterlockedExchange(&r->enabled, enabled ? 1 : 0);
+}
+
+void lyra_deckaudio_reader_quiesce(lyra_deckaudio_reader *r) {
+    if (!r) return;
+    // After set_enabled(0): wait (bounded) for a delivery that was already under way to return, so the caller may then
+    // start another producer on the same ring without two writers overlapping.
+    for (int i = 0; i < 500 && InterlockedCompareExchange(&r->in_callback, 0, 0); i++) Sleep(1);
 }
 
 void lyra_deckaudio_reader_status(lyra_deckaudio_reader *r, lyra_deckaudio_status *out) {

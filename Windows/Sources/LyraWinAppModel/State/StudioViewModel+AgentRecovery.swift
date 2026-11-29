@@ -55,9 +55,14 @@ extension StudioViewModel {
     /// each helper may first get `graceSeconds` to exit by itself (after a `shutdown` command), then it is
     /// terminated and its descendants (found beforehand) are ended too.
     func terminateAgentProcesses(_ processes: [Process], graceSeconds: Double = 0) {
+        // A helper in a job object is ended through the job: the whole tree, by handle, with no PID to go stale.
+        // Only a helper that has no job (the job could not be created) falls back to PIDs found beforehand.
+        func job(for process: Process) -> (DeckID, AgentJob)? {
+            agentJobs.first { $0.value.pid == process.processIdentifier }.map { ($0.key, $0.value) }
+        }
         let trees = processes.map { process -> [Int32] in
             let pid = process.processIdentifier
-            return pid > 0 ? ProcessTree.descendantPIDs(of: pid) : []
+            return pid > 0 && job(for: process) == nil ? ProcessTree.descendantPIDs(of: pid) : []
         }
         if graceSeconds > 0 {
             let deadline = Date().addingTimeInterval(graceSeconds)
@@ -66,6 +71,10 @@ extension StudioViewModel {
             }
         }
         for (process, tree) in zip(processes, trees) {
+            if let (deck, agentJob) = job(for: process) {
+                agentJob.terminate()
+                agentJobs[deck] = nil
+            }
             if process.isRunning { process.terminate() }
             for child in tree where child != process.processIdentifier && ProcessTree.isProcessAlive(child) {
                 ProcessTree.terminateProcess(child)
@@ -79,6 +88,9 @@ extension StudioViewModel {
               let process = currentAgentProcess(deck),
               process.processIdentifier == pid else { return } // replaced or shut down on purpose
         if deck == .a { agentProcessA = nil } else { agentProcessB = nil }
+        // Whatever the helper left running (its web view's processes) goes with it: close the job.
+        agentJobs[deck]?.close()
+        agentJobs[deck] = nil
         server(for: deck)?.expectPeer(pid: nil)
         markAgentLost(deck)
         let uptime = agentRecovery.spawnedAt[deck].map { Date().timeIntervalSince($0) } ?? 0

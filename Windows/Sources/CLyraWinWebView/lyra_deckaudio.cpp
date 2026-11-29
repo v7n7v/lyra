@@ -1,5 +1,5 @@
-// Lyra for Windows, streaming helper: the page-ring drain thread, the cross-process ring, and direct-audio routing
-// to a second endpoint. See include/lyra_deckaudio.h and Sources/CLyraWinAudio/include/lyra_deckaudio_shm.h.
+// Lyra for Windows, streaming helper: the page-ring drain thread, the cross-process ring, and the crash recovery
+// of an endpoint an older build muted. See include/lyra_deckaudio.h and Sources/CLyraWinAudio/include/lyra_deckaudio_shm.h.
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -155,7 +155,11 @@ void drainOnce(LyraDeckAudio *a) {
     lyra_deckaudio_store(&shm->flags, a->flags.load());
 
     uint32_t mode = LYRA_DECKAUDIO_MODE_NONE, detail = 0, tapSources = 0;
-    if (a->page && lyra_deckaudio_header_valid(a->page, static_cast<size_t>(a->pageBytes)) &&
+    // The page owns the buffer's contents: nothing in it is trusted. The ring capacity is the compile-time page
+    // capacity (a page that claims another one is not tapped), and the mapping must hold that many frames.
+    if (a->page && a->pageBytes >= LYRA_DECKAUDIO_SHM_BYTES(LYRA_DECKAUDIO_PAGE_FRAMES) &&
+        lyra_deckaudio_header_valid(a->page, static_cast<size_t>(a->pageBytes)) &&
+        lyra_deckaudio_load(&a->page->capacity_frames) == LYRA_DECKAUDIO_PAGE_FRAMES &&
         lyra_deckaudio_load(&a->page->attach) != 0) {
         lyra_deckaudio_header *page = a->page;
         mode = lyra_deckaudio_load(&page->mode);
@@ -182,7 +186,7 @@ void drainOnce(LyraDeckAudio *a) {
         if (mode == LYRA_DECKAUDIO_MODE_INPAGE && rate >= 8000) {
             for (int guardCount = 0; guardCount < 64; guardCount++) {
                 int overrun = 0;
-                uint32_t n = lyra_deckaudio_read(page, &a->readIndex, a->chunk.data(), 4096, &overrun);
+                uint32_t n = lyra_deckaudio_read(page, LYRA_DECKAUDIO_PAGE_FRAMES, &a->readIndex, a->chunk.data(), 4096, &overrun);
                 if (overrun) {
                     a->overruns++;
                     lyra_deckaudio_add(&shm->dropped, 1);
@@ -195,11 +199,11 @@ void drainOnce(LyraDeckAudio *a) {
                     a->resampler.process(a->chunk.data(), n, a->resampled);
                     size_t outFrames = a->resampled.size() / 2;
                     if (outFrames > 0) {
-                        lyra_deckaudio_write(shm, a->resampled.data(), static_cast<uint32_t>(outFrames));
+                        lyra_deckaudio_write(shm, LYRA_DECKAUDIO_SHM_FRAMES, a->resampled.data(), static_cast<uint32_t>(outFrames));
                         a->framesOut += outFrames;
                     }
                 } else {
-                    lyra_deckaudio_write(shm, a->chunk.data(), n);
+                    lyra_deckaudio_write(shm, LYRA_DECKAUDIO_SHM_FRAMES, a->chunk.data(), n);
                     a->framesOut += n;
                 }
             }
@@ -319,12 +323,6 @@ void lyra_deckaudio_set_playing(LyraDeckAudio *a, int32_t playing) {
     while (!a->flags.compare_exchange_weak(f, playing ? (f | LYRA_DECKAUDIO_FLAG_PLAYING) : (f & ~LYRA_DECKAUDIO_FLAG_PLAYING))) {}
 }
 
-void lyra_deckaudio_set_direct_routed(LyraDeckAudio *a, int32_t routed) {
-    if (!a) return;
-    uint32_t f = a->flags.load();
-    while (!a->flags.compare_exchange_weak(f, routed ? (f | LYRA_DECKAUDIO_FLAG_DIRECT_ROUTED) : (f & ~LYRA_DECKAUDIO_FLAG_DIRECT_ROUTED))) {}
-}
-
 void lyra_deckaudio_info(LyraDeckAudio *a, LyraDeckAudioInfo *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -410,7 +408,15 @@ const char *lyra_deckaudio_layout_json(void) {
 
 }  // extern "C"
 
-// MARK: - Render endpoints (direct audio routing)
+// MARK: - Crash recovery for an endpoint an older build muted
+//
+// Older builds routed a DRM deck's media element to a second render endpoint and muted that endpoint (an
+// IAudioEndpointVolume mute, with a marker file written first). That route is gone (it could not work: WebView2
+// denies the media permission, so the page cannot name its outputs), but a build that crashed while it held a
+// mute may have left an endpoint muted for ever. Recovery reads those markers and puts the endpoint back. It only
+// ever UNMUTES (a marker whose original state was "muted" is just deleted), so a damaged or forged marker cannot
+// mute the default console / multimedia / communications endpoint or any other. It runs under a named mutex, from
+// the app at startup and from each helper at start, so two processes never restore the same marker at once.
 
 namespace {
 
@@ -436,45 +442,28 @@ struct ComScope {
     ~ComScope() { if (entered) CoUninitialize(); }
 };
 
-const PROPERTYKEY kFriendlyName = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
-
-bool makeEnumerator(Rel<IMMDeviceEnumerator> &e) {
-    return SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
-                                      reinterpret_cast<void **>(e.put())));
-}
-
-std::string deviceId(IMMDevice *device) {
-    LPWSTR id = nullptr;
-    std::string out;
-    if (SUCCEEDED(device->GetId(&id)) && id) out = narrow(id);
-    if (id) CoTaskMemFree(id);
-    return out;
-}
-
-std::string deviceName(IMMDevice *device) {
-    Rel<IPropertyStore> store;
-    std::string out;
-    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, store.put()))) {
-        PROPVARIANT value;
-        PropVariantInit(&value);
-        if (SUCCEEDED(store->GetValue(kFriendlyName, &value)) && value.vt == VT_LPWSTR && value.pwszVal) out = narrow(value.pwszVal);
-        PropVariantClear(&value);
+// Holds the recovery mutex for its lifetime (waits up to 3 s; proceeds without it if the wait times out, as a
+// stuck holder must not keep an endpoint muted for ever).
+struct RecoveryLock {
+    HANDLE mutex = nullptr;
+    bool held = false;
+    RecoveryLock() {
+        mutex = CreateMutexW(nullptr, FALSE, L"Local\\Lyra-EndpointMute-Recover");
+        if (mutex) {
+            DWORD r = WaitForSingleObject(mutex, 3000);
+            held = (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED);
+        }
     }
-    return out;
-}
-
-std::string defaultRenderId(IMMDeviceEnumerator *e) {
-    Rel<IMMDevice> device;
-    if (FAILED(e->GetDefaultAudioEndpoint(eRender, eConsole, device.put())) || !device) return std::string();
-    return deviceId(device.p);
-}
+    ~RecoveryLock() {
+        if (mutex) { if (held) ReleaseMutex(mutex); CloseHandle(mutex); }
+    }
+};
 
 std::wstring markerPath(char deck) {
     wchar_t local[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
     std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(local) : L".";
     base += L"\\Lyra";
-    CreateDirectoryW(base.c_str(), nullptr);
     return base + L"\\EndpointMute-" + std::wstring(1, static_cast<wchar_t>(deck)) + L".txt";
 }
 
@@ -505,140 +494,44 @@ Marker readMarker(char deck) {
     return m;
 }
 
-void writeMarker(char deck, const std::string &endpoint, int prevMuted) {
-    HANDLE f = CreateFileW(markerPath(deck).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
-    std::string text = std::to_string(prevMuted) + "\n" + endpoint + "\n";
-    DWORD wrote = 0;
-    WriteFile(f, text.data(), static_cast<DWORD>(text.size()), &wrote, nullptr);
-    CloseHandle(f);
-}
-
 void deleteMarker(char deck) { DeleteFileW(markerPath(deck).c_str()); }
 
-bool openEndpointVolume(IMMDeviceEnumerator *e, const std::string &id, Rel<IAudioEndpointVolume> &volume) {
+// Unmutes `id` (never mutes anything).
+void unmuteEndpoint(const std::string &id) {
+    Rel<IMMDeviceEnumerator> e;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                reinterpret_cast<void **>(e.put())))) return;
     Rel<IMMDevice> device;
-    if (FAILED(e->GetDevice(widen(id.c_str()).c_str(), device.put())) || !device) return false;
-    return SUCCEEDED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(volume.put())));
+    if (FAILED(e->GetDevice(widen(id.c_str()).c_str(), device.put())) || !device) return;
+    Rel<IAudioEndpointVolume> volume;
+    if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(volume.put())))) return;
+    volume->SetMute(FALSE, nullptr);
 }
 
-bool setEndpointMute(const std::string &id, bool mute, int *previous) {
-    Rel<IMMDeviceEnumerator> e;
-    if (!makeEnumerator(e)) return false;
-    Rel<IAudioEndpointVolume> volume;
-    if (!openEndpointVolume(e.p, id, volume)) return false;
-    BOOL was = FALSE;
-    volume->GetMute(&was);
-    if (previous) *previous = was ? 1 : 0;
-    return SUCCEEDED(volume->SetMute(mute ? TRUE : FALSE, nullptr));
+void recoverLocked(char deck) {
+    Marker marker = readMarker(deck);
+    if (!marker.valid) return;
+    deleteMarker(deck);
+    // Only an endpoint the user had not muted themselves goes back to unmuted.
+    if (marker.prevMuted == 0) unmuteEndpoint(marker.endpoint);
 }
 
 }  // namespace
 
-struct LyraEndpointMute {
-    char deck;
-    std::string endpoint;
-    int prevMuted;
-};
-
 extern "C" {
 
-int32_t lyra_route_default_id(char *id, int32_t capacity) {
-    ComScope com;
-    Rel<IMMDeviceEnumerator> e;
-    if (!makeEnumerator(e)) return 0;
-    std::string text = defaultRenderId(e.p);
-    copyOut(text, id, capacity);
-    return static_cast<int32_t>(text.size());
-}
-
-int32_t lyra_route_endpoint_count(void) {
-    ComScope com;
-    Rel<IMMDeviceEnumerator> e;
-    if (!makeEnumerator(e)) return -1;
-    Rel<IMMDeviceCollection> collection;
-    if (FAILED(e->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, collection.put()))) return -1;
-    UINT count = 0;
-    collection->GetCount(&count);
-    return static_cast<int32_t>(count);
-}
-
-int32_t lyra_route_pick_secondary(const char *master_id, const char *cue_id, char *id, int32_t id_capacity, char *name,
-                                  int32_t name_capacity) {
-    ComScope com;
-    Rel<IMMDeviceEnumerator> e;
-    if (!makeEnumerator(e)) return -1;
-    std::string master = (master_id && *master_id) ? master_id : defaultRenderId(e.p);
-    std::string cue = (cue_id && *cue_id) ? cue_id : std::string();
-    Rel<IMMDeviceCollection> collection;
-    if (FAILED(e->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, collection.put()))) return -1;
-    UINT count = 0;
-    collection->GetCount(&count);
-    for (UINT i = 0; i < count; i++) {
-        Rel<IMMDevice> device;
-        if (FAILED(collection->Item(i, device.put())) || !device) continue;
-        std::string candidate = deviceId(device.p);
-        if (candidate.empty() || candidate == master || (!cue.empty() && candidate == cue)) continue;
-        copyOut(candidate, id, id_capacity);
-        copyOut(deviceName(device.p), name, name_capacity);
-        return 1;
-    }
-    return 0;
-}
-
-LyraEndpointMute *lyra_endpoint_mute_begin(char deck, const char *endpoint_id, const char *master_id, const char *cue_id) {
-    if (!endpoint_id || !*endpoint_id) return nullptr;
-    ComScope com;
-    Rel<IMMDeviceEnumerator> e;
-    if (!makeEnumerator(e)) return nullptr;
-    std::string target = endpoint_id;
-    std::string master = (master_id && *master_id) ? master_id : defaultRenderId(e.p);
-    // Never the endpoint Lyra's master (or cue) plays on.
-    if (target == master) return nullptr;
-    if (cue_id && *cue_id && target == cue_id) return nullptr;
-    // Even with an explicit master, never the default endpoint when nothing says Lyra is not using it.
-    if (!(master_id && *master_id) && target == defaultRenderId(e.p)) return nullptr;
-
-    Rel<IAudioEndpointVolume> volume;
-    if (!openEndpointVolume(e.p, target, volume)) return nullptr;
-    BOOL was = FALSE;
-    volume->GetMute(&was);
-    int prev = was ? 1 : 0;
-    // The other deck may already hold this endpoint muted: keep its record of the true original state.
-    char other = (deck == 'A') ? 'B' : 'A';
-    Marker otherMarker = readMarker(other);
-    if (otherMarker.valid && otherMarker.endpoint == target) prev = otherMarker.prevMuted;
-    writeMarker(deck, target, prev);   // before the mute: a crash after it must be recoverable
-    if (FAILED(volume->SetMute(TRUE, nullptr))) {
-        deleteMarker(deck);
-        return nullptr;
-    }
-    auto *m = new LyraEndpointMute();
-    m->deck = deck;
-    m->endpoint = target;
-    m->prevMuted = prev;
-    return m;
-}
-
-void lyra_endpoint_mute_end(LyraEndpointMute *m) {
-    if (!m) return;
-    ComScope com;
-    char other = (m->deck == 'A') ? 'B' : 'A';
-    Marker otherMarker = readMarker(other);
-    deleteMarker(m->deck);
-    // The other deck still has this endpoint muted: leave the restore to it (it recorded the true original).
-    if (!(otherMarker.valid && otherMarker.endpoint == m->endpoint)) setEndpointMute(m->endpoint, m->prevMuted != 0, nullptr);
-    delete m;
-}
-
 void lyra_route_recover(char deck) {
-    Marker marker = readMarker(deck);
-    if (!marker.valid) return;
+    if (deck != 'A' && deck != 'B') return;
+    RecoveryLock lock;
     ComScope com;
-    char other = (deck == 'A') ? 'B' : 'A';
-    Marker otherMarker = readMarker(other);
-    deleteMarker(deck);
-    if (!(otherMarker.valid && otherMarker.endpoint == marker.endpoint)) setEndpointMute(marker.endpoint, marker.prevMuted != 0, nullptr);
+    recoverLocked(deck);
+}
+
+void lyra_route_recover_all(void) {
+    RecoveryLock lock;
+    ComScope com;
+    recoverLocked('A');
+    recoverLocked('B');
 }
 
 }  // extern "C"

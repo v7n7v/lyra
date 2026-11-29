@@ -182,6 +182,20 @@ static DWORD WINAPI mute_thread(LPVOID param) {
     return 0;
 }
 
+// Starts the muter. The worker thread (a scan every 40 ms) exists only while muting is wanted: with `enabled` 0 (the
+// default: process loopback cannot use it, see lyra_winaudio.h) no thread is created at all; the first
+// ly_muter_set_enabled(1) starts it.
+static int start_thread(ly_muter *m) {
+    if (m->thread) return 1;
+    ResetEvent(m->stop_event);
+    ResetEvent(m->first_done);
+    m->thread = CreateThread(NULL, 0, mute_thread, m, 0, NULL);
+    if (!m->thread) return 0;
+    // The target is muted before the capture starts (the first pass has run) so nothing leaks to the speakers.
+    WaitForSingleObject(m->first_done, 3000);
+    return 1;
+}
+
 ly_muter *ly_muter_start(uint32_t pid, int tree, int enabled) {
     ly_muter *m = (ly_muter *)calloc(1, sizeof(*m));
     if (!m) return NULL;
@@ -190,20 +204,19 @@ ly_muter *ly_muter_start(uint32_t pid, int tree, int enabled) {
     m->enabled = enabled ? 1 : 0;
     m->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     m->first_done = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (m->stop_event && m->first_done) m->thread = CreateThread(NULL, 0, mute_thread, m, 0, NULL);
-    if (!m->thread) {
+    if (!m->stop_event || !m->first_done || (enabled && !start_thread(m))) {
         if (m->stop_event) CloseHandle(m->stop_event);
         if (m->first_done) CloseHandle(m->first_done);
         free(m);
         return NULL;
     }
-    // The target is muted before the capture starts (the first pass has run) so nothing leaks to the speakers.
-    WaitForSingleObject(m->first_done, 3000);
     return m;
 }
 
 void ly_muter_set_enabled(ly_muter *m, int enabled) {
-    if (m) InterlockedExchange(&m->enabled, enabled ? 1 : 0);
+    if (!m) return;
+    InterlockedExchange(&m->enabled, enabled ? 1 : 0);
+    if (enabled) start_thread(m);   // the thread is created lazily, on the first request to mute
 }
 
 int ly_muter_count(ly_muter *m) {
@@ -212,9 +225,11 @@ int ly_muter_count(ly_muter *m) {
 
 void ly_muter_stop(ly_muter *m) {
     if (!m) return;
-    SetEvent(m->stop_event);
-    WaitForSingleObject(m->thread, INFINITE); // restores every session it muted
-    CloseHandle(m->thread);
+    if (m->thread) {
+        SetEvent(m->stop_event);
+        WaitForSingleObject(m->thread, INFINITE); // restores every session it muted
+        CloseHandle(m->thread);
+    }
     CloseHandle(m->stop_event);
     CloseHandle(m->first_done);
     free(m);
