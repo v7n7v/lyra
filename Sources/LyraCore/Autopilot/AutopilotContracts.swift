@@ -241,6 +241,18 @@ public protocol AutopilotDeckHost: AnyObject {
     func adoptTransitionFinalState()
     /// Live beat estimate for a streaming deck, or nil.
     func liveBeat(_ deck: DeckID) -> AutopilotLiveBeat?
+    /// Re-cues the idle deck the controller loaded (the plan moved where the incoming song enters). Not a user
+    /// action: the app may keep work it is doing on the deck (a silent pre-scan) and only move where it goes back to.
+    /// Default: `seek`.
+    func recue(_ deck: DeckID, to seconds: Double)
+    /// True while the deck's live analysis is provisional (a silent pre-scan is still learning it at 2x): the
+    /// controller then plans on the stored analysis and re-plans once when the provisional state ends. Default: false.
+    func analysisIsProvisional(_ deck: DeckID) -> Bool
+}
+
+public extension AutopilotDeckHost {
+    func recue(_ deck: DeckID, to seconds: Double) { seek(deck, to: seconds) }
+    func analysisIsProvisional(_ deck: DeckID) -> Bool { false }
 }
 
 /// Track knowledge for the autopilot.

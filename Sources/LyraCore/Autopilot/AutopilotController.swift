@@ -98,6 +98,12 @@ public final class AutopilotController: ObservableObject {
     /// before its mix (instead of `prerollSeconds`), so the idle deck has time to scan it at 2x and learn its full
     /// waveform, beat grid and key before the transition. Nil turns it off (the app sets it from Settings).
     public var streamScanPrerollSeconds: Double? = nil
+    /// A song that plays this long (audio clock) without ever reporting a length (a live stream) stops blocking the
+    /// plan: it is then treated as `unknownLengthAssumedSeconds` long, counted from where it was when first seen.
+    public var unknownLengthPlanAfterSeconds: Double = 20
+    /// The length assumed for a song that never reports one (see `unknownLengthPlanAfterSeconds`): the mix finishes
+    /// `endGuardSeconds` before that, about five minutes in. A skip (the user's or the AI DJ's) mixes sooner.
+    public var unknownLengthAssumedSeconds: Double = 300
     /// A streaming deck whose position does not advance for this long is considered stalled.
     public var stallTimeoutSeconds: Double = 3
     /// Seconds of audio-clock time the controller aims to leave between a skip request and the
@@ -172,6 +178,13 @@ public final class AutopilotController: ObservableObject {
     private var tail: (deck: DeckID, until: Double)?
     /// A running one-shot Mix now.
     private var oneShot: OneShot?
+    /// The stored analysis an idle streaming song is planned on while the deck's live analysis is provisional (a
+    /// silent pre-scan still learning it): taken once when that starts, so the plan does not follow the scan's
+    /// half-learned grid. Dropped when it ends, which re-plans once on what the scan saved.
+    private var provisionalHold: (deck: DeckID, trackID: String, analysis: TrackAnalysis?)?
+    /// When the current song was first seen playing without a known length, and where it was then
+    /// (`unknownLengthPlanAfterSeconds`).
+    private var unknownLengthSince: (itemID: UUID, at: Double, position: Double)?
 
     public init(queue: QueueModel, settings: AutopilotSettings = AutopilotSettings()) {
         self.queue = queue
@@ -633,6 +646,8 @@ public final class AutopilotController: ObservableObject {
         appliedTrim.removeAll()
         consumedDeckTracks.removeAll()
         userPickItem = nil
+        provisionalHold = nil
+        unknownLengthSince = nil
     }
 
     private func spawn(_ work: @escaping @MainActor (AutopilotController) async -> Void) {
@@ -880,6 +895,14 @@ public final class AutopilotController: ObservableObject {
     private func currentAnalysis(for item: QueueItem, on deck: DeckID?, host: AutopilotDeckHost) -> TrackAnalysis? {
         let stored = cachedOrKnown(item)
         guard !item.source.isLocal, let deck, host.isLoaded(deck), let provider = analysis else { return stored }
+        if host.analysisIsProvisional(deck) {
+            // A silent pre-scan is learning this deck at 2x: plan on what was stored when it began, not on its
+            // half-learned live grid (a plan that follows it keeps moving the cue, and a moved cue costs the scan).
+            if let held = provisionalHold, held.deck == deck, held.trackID == item.trackID { return held.analysis }
+            provisionalHold = (deck, item.trackID, stored)
+            return stored
+        }
+        if provisionalHold?.deck == deck { provisionalHold = nil }
         return provider.liveAnalysis(for: item, on: deck) ?? stored
     }
 
@@ -945,11 +968,20 @@ public final class AutopilotController: ObservableObject {
         // End-of-song rule (Autopilot / AI DJ only): where the outgoing song's audio ends, and how far away that is.
         let outAnalysis = currentAnalysis(for: item, on: deck, host: host)
         let endRule = oneShot == nil
-        let outEnd = Self.outgoingEnd(item: item, analysis: outAnalysis, deckDuration: pos.duration)
+        var outEnd = Self.outgoingEnd(item: item, analysis: outAnalysis, deckDuration: pos.duration)
+        if outEnd.end == nil, let assumed = assumedLength(item: item, position: pos.current, now: now) {
+            // A live stream that never reports a length: plan against an assumed one rather than never mixing.
+            outEnd = OutgoingEnd(duration: assumed, audibleEnd: nil)
+        } else if outEnd.end != nil {
+            unknownLengthSince = nil
+        }
+        // The length the planner works with: the deck's, else the assumed one.
+        let outDuration = pos.duration > 0 ? pos.duration : outEnd.duration
         let toEnd = outEnd.end.map { max(0, ($0 - pos.current) / rate) } ?? .infinity
         if endRule, outEnd.end == nil, !skipRequested {
             // A stream that has not reported its length: nothing can be placed against its end yet (a plan now
-            // would start at once). Planning begins as soon as the duration is known.
+            // would start at once). Planning begins as soon as the duration is known, or after
+            // `unknownLengthPlanAfterSeconds` against an assumed length.
             discardPrep()
             publish(.playing(secondsToMix: nil), now: now)
             return
@@ -979,7 +1011,7 @@ public final class AutopilotController: ObservableObject {
         if prep == nil || prep?.key != key || prep?.outgoing != deck,
            !keepPlanDespiteAnalysisJitter(newKey: key, deck: deck, positionSeconds: pos.current, rate: rate, sampleRate: sr) {
             let plan = makePlan(out: item, inc: next, outA: planOut, incA: planInc,
-                                outDuration: pos.duration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
+                                outDuration: outDuration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
                                 rate: rate, bothLocal: bothLocal)
             let spb = 60.0 / max(1, planOut?.grid?.bpm ?? 120)
             var p = Prep(outgoing: deck, incoming: idle, outgoingItem: item, incomingItem: next, plan: plan, key: key,
@@ -989,7 +1021,7 @@ public final class AutopilotController: ObservableObject {
                 // A streaming incoming deck also needs its muted run-up before the start beat.
                 p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate,
                                 leadWall: skipLeadSeconds + streamLeadWall(p),
-                                duration: pos.duration, pullEarlier: true)
+                                duration: outDuration, pullEarlier: true)
             }
             prep = p
             setSummary(summaryText(p))
@@ -1002,7 +1034,7 @@ public final class AutopilotController: ObservableObject {
         // Planned start already passed (joined late, user seek, slow load): shift to the next phrase.
         if geometry.toActivation < -0.25 {
             p = retimedPrep(p, host: host, positionSeconds: pos.current, rate: rate,
-                            leadWall: max(geometry.armLead, 1.0) + 0.5, duration: pos.duration)
+                            leadWall: max(geometry.armLead, 1.0) + 0.5, duration: outDuration)
             prep = p
             setSummary(summaryText(p))
             geometry = computeGeometry(p, positionSeconds: pos.current, rate: rate, sampleRate: sr)
@@ -1033,14 +1065,17 @@ public final class AutopilotController: ObservableObject {
 
         // Preroll: load the next track on the idle deck.
         let trigger = geometry.triggerLead(streamLead: streamLeadWall(p), latency: streamStartLatencySeconds, stream: streamIncoming)
-        let preroll = Self.prerollSeconds(base: settings.prerollSeconds, streamIncoming: streamIncoming,
+        // The early pre-scan preroll is pointless when the on-air song is of the same one-stream-per-account service
+        // (Spotify to Spotify, Apple Music to Apple Music): the idle deck can't play beside it, so no scan can run.
+        let preroll = Self.prerollSeconds(base: settings.prerollSeconds,
+                                          streamIncoming: streamIncoming && !Self.isNoOverlapPair(item, next),
                                           streamScanPreroll: streamScanPrerollSeconds)
         let shouldLoad = geometry.toActivation <= max(preroll, trigger + 3) || p.skip || emergencyWindow
         if shouldLoad, !loading {
             if let l = loaded, l.itemID == next.id, l.deck == idle {
                 let wanted = loadStartSeconds(p)
                 if abs(wanted - l.startAt) > 0.001 {
-                    host.seek(idle, to: wanted)
+                    host.recue(idle, to: wanted)   // not a user seek: a pre-scan on the deck carries on
                     loaded?.startAt = wanted
                 }
                 applyTrim(host, deck: idle, analysis: incAnalysis)
@@ -1308,6 +1343,17 @@ public final class AutopilotController: ObservableObject {
         if duration <= 0, let d = item.durationSeconds, d.isFinite, d > 0 { duration = d }
         if duration <= 0, let d = analysis?.durationSeconds, d.isFinite, d > 0 { duration = d }
         return OutgoingEnd(duration: duration, audibleEnd: analysis?.loudness?.audibleEndSeconds)
+    }
+
+    /// The length assumed for `item` when it never reported one: nil until it has played `unknownLengthPlanAfterSeconds`
+    /// (audio clock) with no length, then where it was first seen plus `unknownLengthAssumedSeconds` (a live stream has
+    /// no end of its own; mixing out after a few minutes is the safe default). A skip does not wait for it.
+    private func assumedLength(item: QueueItem, position: Double, now: Double) -> Double? {
+        if unknownLengthSince?.itemID != item.id {
+            unknownLengthSince = (item.id, now, position.isFinite ? max(0, position) : 0)
+        }
+        guard let since = unknownLengthSince, now - since.at >= max(0, unknownLengthPlanAfterSeconds) else { return nil }
+        return since.position + max(60, unknownLengthAssumedSeconds)
     }
 
     /// Applies `TransitionDeadline` to the upcoming transition (Autopilot / AI DJ runs). A plan that already ends

@@ -329,6 +329,131 @@ final class AutopilotEndRuleStreamLeadTests: XCTestCase {
     }
 }
 
+// MARK: - The AI DJ and a silent pre-scan on its idle deck
+
+@MainActor
+final class AutopilotPreScanTests: XCTestCase {
+    /// A local song on air and a stream with a known grid loaded early on deck B (beat-matched path on).
+    private func loadedStream(_ rig: Rig) async -> QueueItem {
+        rig.controller.beatMatchStreamingIncoming = true
+        rig.controller.streamScanPrerollSeconds = 240
+        rig.add("Alpha", duration: 300, analysis: makeAnalysis(bpm: 128, key: "8A", duration: 300))
+        let b = rig.add("Bravo", local: false, duration: 200,
+                        analysis: makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.31, firstPhrase: 64, confidence: 0.6))
+        rig.host.streamGrids[.b] = (bpm: 126, first: 0.31)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 60
+        let loaded = await rig.run(timeout: 30) { rig.host.log.contains { $0.hasPrefix("load Bravo on B") } }
+        XCTAssertTrue(loaded, "loaded early for the scan (log: \(rig.host.log.suffix(6)))")
+        return b
+    }
+
+    func testAScansHalfLearnedLiveGridDoesNotMoveThePlanAndThePlanFollowsWhatTheScanSaved() async throws {
+        let rig = Rig()
+        let b = await loadedStream(rig)
+        let before = rig.host.log.count
+        // The scan starts: its live grid wobbles (another first beat, another confidence every tick).
+        rig.host.provisionalDecks = [.b]
+        for k in 0..<40 {
+            rig.provider.live[b.trackID] = makeAnalysis(bpm: 126 + Double(k % 3) * 0.4, key: "9A",
+                                                        firstBeat: 0.05 + Double(k % 5) * 0.07, firstPhrase: 64,
+                                                        confidence: 0.5 + Double(k % 4) * 0.1, source: .live, phrases: false)
+            await rig.step(0.1)
+        }
+        let during = rig.host.log[before...]
+        XCTAssertFalse(during.contains { $0.hasPrefix("recue B") || $0.hasPrefix("seek B") },
+                       "the plan stays on the stored analysis while the scan learns (log: \(Array(during.suffix(6))))")
+        // The scan saves a confident grid and ends: the plan follows it, once, by re-cueing (not a user seek).
+        rig.provider.live[b.trackID] = nil
+        rig.provider.cache[b.trackID] = makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.12, firstPhrase: 32, confidence: 0.95, source: .live)
+        rig.host.provisionalDecks = []
+        let mark = rig.host.log.count
+        for _ in 0..<10 { await rig.step(0.1) }
+        let after = rig.host.log[mark...]
+        XCTAssertEqual(after.filter { $0.hasPrefix("recue B") }.count, 1, "re-planned once on what the scan saved: \(Array(after))")
+        XCTAssertFalse(after.contains { $0.hasPrefix("seek B") }, "an AI DJ re-cue is never a user seek")
+    }
+
+    func testTheAIDJReCuesItsIdleDeckThroughTheHostNotAsAUserSeek() async throws {
+        let rig = Rig()
+        let b = await loadedStream(rig)
+        let mark = rig.host.log.count
+        // The stored analysis improves (a grid moved): the plan moves where the stream enters.
+        rig.provider.cache[b.trackID] = makeAnalysis(bpm: 126, key: "9A", firstBeat: 0.12, firstPhrase: 32, confidence: 0.95)
+        for _ in 0..<5 { await rig.step(0.1) }
+        let after = rig.host.log[mark...]
+        XCTAssertTrue(after.contains { $0.hasPrefix("recue B") }, "\(Array(after))")
+        XCTAssertFalse(after.contains { $0.hasPrefix("seek B") })
+    }
+
+    // Spotify to Spotify (one stream per account): the idle deck can't play beside the on-air one, so no scan can run
+    // and the next song loads at the user's preroll, not four minutes early.
+    func testNoEarlyScanPrerollBetweenTwoSongsOfAOneStreamService() async throws {
+        let rig = Rig()
+        rig.controller.streamScanPrerollSeconds = 240
+        let a = QueueItem(source: .stream(service: .spotify, trackID: "spotifyAAAAAAAAAAAAAAA"), title: "SpotOne",
+                          artist: "x", durationSeconds: 400)
+        let b = QueueItem(source: .stream(service: .spotify, trackID: "spotifyBBBBBBBBBBBBBBB"), title: "SpotTwo",
+                          artist: "x", durationSeconds: 200)
+        rig.fakeQueue.items = [a, b]
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 150   // about 3.5 min before the mix
+        for _ in 0..<20 { await rig.step(0.1) }
+        XCTAssertFalse(rig.host.log.contains { $0.hasPrefix("load SpotTwo") },
+                       "not loaded minutes early (log: \(rig.host.log.suffix(4)))")
+        // A YouTube song after a Spotify one does get the early load (different services: the scan can run).
+        let rig2 = Rig()
+        rig2.controller.streamScanPrerollSeconds = 240
+        let c = QueueItem(source: .youtube(videoID: "ytsongCCCCC"), title: "YouTubeNext", artist: "x", durationSeconds: 200)
+        rig2.fakeQueue.items = [a, c]
+        await rig2.startAndPlayFirst()
+        rig2.host.decks[.a]?.position = 150
+        let loaded = await rig2.run(timeout: 5) { rig2.host.log.contains { $0.hasPrefix("load YouTubeNext") } }
+        XCTAssertTrue(loaded, "log: \(rig2.host.log.suffix(4))")
+    }
+}
+
+// MARK: - A stream that never reports a length
+
+@MainActor
+final class AutopilotUnknownLengthTests: XCTestCase {
+    func testALiveStreamWithNoLengthIsMixedOutAfterTheAssumedLength() async throws {
+        let rig = Rig()
+        let live = QueueItem(source: .youtube(videoID: "liveStream1"), title: "Live", artist: "", durationSeconds: nil)
+        rig.fakeQueue.items.append(live)
+        rig.add("Next", local: false, duration: 200, analysis: nil)
+        rig.host.put(live, on: .a, position: 30, playing: true, duration: 0)
+        rig.controller.start()
+        await rig.pump()
+        // The fake can't advance a deck with no length: move the clock and the position by hand.
+        func advance(_ seconds: Double) async {
+            rig.host.frame += UInt64(seconds * 48000)
+            rig.host.decks[.a]?.position += seconds
+            rig.controller.tick()
+            await rig.pump()
+        }
+        for _ in 0..<15 { await advance(1) }
+        XCTAssertFalse(rig.host.log.contains { $0.hasPrefix("load Next") }, "planning waits a while for a length")
+        XCTAssertEqual(rig.controller.phase, .playing(secondsToMix: nil))
+        for _ in 0..<10 { await advance(1) }
+        // After 20 s with no length it is planned against an assumed 300 s from where it was first seen (30 s in).
+        guard case .playing(let seconds?) = rig.controller.phase else {
+            return XCTFail("planned by now: \(rig.controller.phase)")
+        }
+        let assumedEnd = 30 + rig.controller.unknownLengthAssumedSeconds
+        XCTAssertLessThan(55 + seconds, assumedEnd - 15 + 1e-6, "mixes out before the assumed end, with the 15 s guard")
+        XCTAssertGreaterThan(55 + seconds, 200, "not straight away")
+        // A skip still mixes at once.
+        rig.controller.skipToNext()
+        var armed = false
+        for _ in 0..<30 where !armed {
+            await advance(0.5)
+            armed = !rig.host.armRecords.isEmpty
+        }
+        XCTAssertTrue(armed, "log: \(rig.host.log.suffix(6))")
+    }
+}
+
 final class PreScanPrerollTests: XCTestCase {
     func testStreamGetsTheLongerScanPrerollOnlyWhenOn() {
         XCTAssertEqual(AutopilotController.prerollSeconds(base: 45, streamIncoming: true, streamScanPreroll: 240), 240)

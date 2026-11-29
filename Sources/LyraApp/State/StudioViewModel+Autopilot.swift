@@ -535,6 +535,26 @@ extension StudioViewModel: AutopilotDeckHost {
 
     // `seek(_:to:)` is the existing transport method; it already satisfies the host requirement.
 
+    /// The AI DJ re-cues its prepared idle deck. While a silent pre-scan owns the deck this is not a user seek: the
+    /// scan carries on and only the place it goes back to moves (the deck's displayed cue moves at once).
+    public func recue(_ deck: DeckID, to seconds: Double) {
+        let clamped = max(0, seconds)
+        guard preScanRetarget(deck, time: clamped) else {
+            seek(deck, to: clamped)
+            return
+        }
+        telemetry.updatePlayhead(deck: deck, currentTime: clamped, duration: deckState(deck).duration)
+        lastPublishedPlayheadAt[deck] = Date()
+        agentPlayheadStamp[deck] = nil
+        modifyDeck(deck) { $0.currentTime = clamped }
+    }
+
+    /// While a silent pre-scan owns the deck its live grid comes from audio heard at 2x and is still being learned:
+    /// the AI DJ plans on the stored analysis until the scan has saved what it learned.
+    public func analysisIsProvisional(_ deck: DeckID) -> Bool {
+        preScanOwnsDeck(deck)
+    }
+
     public func setRate(_ deck: DeckID, _ rate: Double) {
         // Phase locking calls this every tick: skip no-ops so streams are not flooded with IPC.
         guard abs(telemetry.playbackRate(for: deck) - rate) >= 0.0002 else { return }
