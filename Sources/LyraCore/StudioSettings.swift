@@ -64,6 +64,18 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// the docked crate would fit under the decks, until the strip's "Show list" opens it again. Older files decode
     /// to false (the list shows).
     public var crateListHidden: Bool
+    // Sound pads (feature/sound-engine). Older files decode to the defaults.
+    /// The sound banks (eight slots each); deck A's pads fire slots 0-3 of the active bank, deck B's slots 4-7.
+    public var soundBanks: [SoundPadBank]
+    /// The bank the pads fire (always one of `soundBanks`).
+    public var activeSoundBankID: String
+    /// Level of the sound pads, 0...1.
+    public var soundsVolume: Float
+    /// Fire sounds on the next beat of the playing deck's grid.
+    public var soundsQuantize: Bool
+    /// Whether each deck's four pads are hot cues or sound pads.
+    public var padModeA: PadMode
+    public var padModeB: PadMode
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -90,7 +102,13 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         waveform: WaveformDisplaySettings = WaveformDisplaySettings(),
         mergeTipShown: Bool = true,
         scanUpcomingStreams: Bool = true,
-        crateListHidden: Bool = false
+        crateListHidden: Bool = false,
+        soundBanks: [SoundPadBank] = SoundPadBank.defaultBanks,
+        activeSoundBankID: String = SoundPadBank.partyID,
+        soundsVolume: Float = 0.8,
+        soundsQuantize: Bool = false,
+        padModeA: PadMode = .cues,
+        padModeB: PadMode = .cues
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -113,6 +131,13 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.mergeTipShown = mergeTipShown
         self.scanUpcomingStreams = scanUpcomingStreams
         self.crateListHidden = crateListHidden
+        let banks = soundBanks.isEmpty ? SoundPadBank.defaultBanks : soundBanks
+        self.soundBanks = banks
+        self.activeSoundBankID = banks.contains { $0.id == activeSoundBankID } ? activeSoundBankID : banks[0].id
+        self.soundsVolume = soundsVolume.isFinite ? min(max(soundsVolume, 0), 1) : 0.8
+        self.soundsQuantize = soundsQuantize
+        self.padModeA = padModeA
+        self.padModeB = padModeB
     }
 
     public init(from decoder: Decoder) throws {
@@ -145,6 +170,12 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let tipShown = (try? c.decodeIfPresent(Bool.self, forKey: .mergeTipShown)) ?? nil
         let scanStreams = (try? c.decodeIfPresent(Bool.self, forKey: .scanUpcomingStreams)) ?? nil
         let listHidden = (try? c.decodeIfPresent(Bool.self, forKey: .crateListHidden)) ?? nil
+        let padBanks = (try? c.decodeIfPresent([SoundPadBank].self, forKey: .soundBanks)) ?? nil
+        let padActiveBank = (try? c.decodeIfPresent(String.self, forKey: .activeSoundBankID)) ?? nil
+        let padVolume = (try? c.decodeIfPresent(Float.self, forKey: .soundsVolume)) ?? nil
+        let padQuantize = (try? c.decodeIfPresent(Bool.self, forKey: .soundsQuantize)) ?? nil
+        let padModeAName = (try? c.decodeIfPresent(String.self, forKey: .padModeA)) ?? nil
+        let padModeBName = (try? c.decodeIfPresent(String.self, forKey: .padModeB)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -167,7 +198,13 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             waveform: waveform,
             mergeTipShown: tipShown ?? (fileSetupVersion >= AIDJSetupMigration.currentVersion),
             scanUpcomingStreams: scanStreams ?? true,
-            crateListHidden: listHidden ?? false
+            crateListHidden: listHidden ?? false,
+            soundBanks: padBanks ?? SoundPadBank.defaultBanks,
+            activeSoundBankID: padActiveBank ?? SoundPadBank.partyID,
+            soundsVolume: padVolume ?? 0.8,
+            soundsQuantize: padQuantize ?? false,
+            padModeA: padModeAName.flatMap(PadMode.init(rawValue:)) ?? .cues,
+            padModeB: padModeBName.flatMap(PadMode.init(rawValue:)) ?? .cues
         )
         // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
         // every way of decoding a settings file gives the migrated value.
