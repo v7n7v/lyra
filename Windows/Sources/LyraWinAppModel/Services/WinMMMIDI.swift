@@ -233,18 +233,25 @@ public final class WinMMMIDIController: ObservableObject, MIDIControlling {
     /// Lists the input devices and (re)opens them when the list changed.
     public func refreshDevices() {
         let names = WinMMMIDIDevices.inputNames()
-        poller?.noteSeen(names)
         if names != openNames {
             // Device indexes shift when one disappears, so reopen the whole set.
             inputs.closeAll()
-            for index in names.indices {
+            var opened: [String] = []
+            for (index, name) in names.enumerated() {
                 let box = MIDIInputBox(sink: { [weak self] messages in
                     for message in messages { self?.handle(message) }
                 })
-                _ = inputs.openInput(index: index, box: box)
+                if inputs.openInput(index: index, box: box) { opened.append(name) }
             }
-            openNames = names
+            // A device that WinMM refused (busy in another program) is not "connected", and the list is not marked as
+            // handled: the next poll tries again instead of showing a dead device as connected until it is replugged.
+            let allOpened = opened.count == names.count
+            openNames = allOpened ? names : []
+            poller?.noteSeen(allOpened ? names : [])
+            connectedDevices = opened
+            return
         }
+        poller?.noteSeen(names)
         connectedDevices = names
     }
 

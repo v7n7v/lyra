@@ -161,18 +161,28 @@ final class SongMiniWaveforms {
     }
 }
 
-/// Artwork thumbnails (Mac: `SongArtwork`). https only, at most 4 MB, no cookies; the picture is decoded by the system
-/// image codec and drawn once into a small GPU bitmap (aspect fill), so a 1280 px video thumbnail costs ~10 KB of GPU memory.
+/// Artwork thumbnails (Mac: `SongArtwork`). https only, at most 4 MB, no cookies; the picture is decoded and scaled by the
+/// system image codec on a background thread and uploaded once as a small GPU bitmap (aspect fill), so a 1280 px video
+/// thumbnail costs ~10 KB of GPU memory and never stalls the main thread.
+///
+/// Downloads share ONE session, run at most `maxConcurrent` at a time (newest request first: what was just scrolled
+/// into view matters most), and the table says which rows a draw pass wanted (`beginPass` / `endPass`): rows that
+/// scrolled off have their queued request dropped and their running download cancelled.
 @MainActor
 final class SongArtwork {
     nonisolated static let maxBytes = 4 * 1024 * 1024
-    static let thumbnail = 56
+    nonisolated static let maxConcurrent = 4
+    nonisolated static let thumbnail = 56
     static let cacheLimit = 300
 
     private var images: [String: GPUBitmap] = [:]
     private var order: [String] = []
-    private var inFlight = Set<String>()
+    /// Waiting for a download slot (newest last).
+    private var pending: [(key: String, url: URL)] = []
+    private var running: [String: (id: Int, task: Task<Void, Never>)] = [:]
+    private var nextTaskID = 0
     private var failed = Set<String>()
+    private var passSeen = Set<String>()
     private weak var graphics: Graphics?
     var onReady: (@MainActor (String) -> Void)?
     /// Tests inject a fetcher (no network).
@@ -186,27 +196,72 @@ final class SongArtwork {
         return url
     }
 
+    /// Downloads started, and the most that ever ran together (tests).
+    private(set) var startedDownloads = 0
+    private(set) var peakConcurrentDownloads = 0
+    var pendingCount: Int { pending.count }
+    var runningCount: Int { running.count }
+
+    /// A draw pass over the visible rows is starting: everything it asks for is "still wanted".
+    func beginPass() { passSeen.removeAll(keepingCapacity: true) }
+
+    /// The pass is over: requests for rows it did not ask for (scrolled off) are dropped or cancelled.
+    func endPass() {
+        pending.removeAll { !passSeen.contains($0.key) }
+        for (key, entry) in running where !passSeen.contains(key) {
+            entry.task.cancel()
+            running[key] = nil
+        }
+        pump()
+    }
+
     func image(for artworkURL: String?, graphics: Graphics) -> GPUBitmap? {
         guard let artworkURL, let url = Self.fetchableURL(artworkURL) else { return nil }
         self.graphics = graphics
+        passSeen.insert(artworkURL)
         if let hit = images[artworkURL] {
             if hit.isValid { return hit }
             images[artworkURL] = nil
         }
-        guard !inFlight.contains(artworkURL), !failed.contains(artworkURL) else { return nil }
-        inFlight.insert(artworkURL)
-        let fetcher = fetch
-        Task { [weak self] in
-            let data: Data?
-            if let fetcher { data = await fetcher(url) } else { data = await Self.download(url) }
-            self?.finish(artworkURL, data)
-        }
+        guard running[artworkURL] == nil, !failed.contains(artworkURL), !pending.contains(where: { $0.key == artworkURL }) else { return nil }
+        pending.append((artworkURL, url))
+        pump()
         return nil
     }
 
-    private func finish(_ key: String, _ data: Data?) {
-        inFlight.remove(key)
-        guard let data, let graphics, let made = Self.makeThumbnail(data: data, graphics: graphics) else {
+    /// Starts waiting downloads while there are free slots.
+    private func pump() {
+        while running.count < Self.maxConcurrent, let next = pending.popLast() {
+            start(next.key, next.url)
+        }
+    }
+
+    private func start(_ key: String, _ url: URL) {
+        nextTaskID += 1
+        let id = nextTaskID
+        startedDownloads += 1
+        let fetcher = fetch
+        let task = Task { [weak self] in
+            let data: Data?
+            if let fetcher { data = await fetcher(url) } else { data = await Self.download(url) }
+            if Task.isCancelled { return }
+            // Decode and scale off the main actor; only the 56 x 56 upload happens here.
+            let pixels: [UInt8]? = data == nil ? nil : await Task.detached(priority: .utility) {
+                ImageDecoding.thumbnailPixels(from: data!, size: SongArtwork.thumbnail)
+            }.value
+            if Task.isCancelled { return }
+            self?.finish(key, id: id, pixels: pixels)
+        }
+        running[key] = (id, task)
+        peakConcurrentDownloads = max(peakConcurrentDownloads, running.count)
+    }
+
+    private func finish(_ key: String, id: Int, pixels: [UInt8]?) {
+        if running[key]?.id == id { running[key] = nil }
+        defer { pump() }
+        let t = Self.thumbnail
+        guard let pixels, let graphics,
+              let made = GPUBitmap(graphics: graphics, pixels: pixels, width: t, height: t, scale: 1, rgba: false) else {
             if failed.count > 500 { failed.removeAll() }
             failed.insert(key)
             return
@@ -217,13 +272,19 @@ final class SongArtwork {
         onReady?(key)
     }
 
-    private nonisolated static func download(_ url: URL) async -> Data? {
+    /// One session for every artwork request (a session per request kept a connection pool and threads alive for each
+    /// row): no cookies, short timeouts, at most 4 connections per host.
+    private nonisolated static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: config)
+        config.httpMaximumConnectionsPerHost = SongArtwork.maxConcurrent
+        return URLSession(configuration: config)
+    }()
+
+    private nonisolated static func download(_ url: URL) async -> Data? {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         guard let (data, response) = try? await session.data(for: request),
@@ -231,20 +292,10 @@ final class SongArtwork {
         return data
     }
 
-    /// Decodes `data` through a temporary file (the toolkit's WIC loader reads files) and draws it aspect-filled into a
-    /// thumbnail bitmap. The temporary file and the full-size bitmap are dropped at once.
+    /// Decodes `data` and draws it aspect-filled into a thumbnail bitmap (synchronous; the app itself decodes off the
+    /// main thread and only uploads, see `start`).
     static func makeThumbnail(data: Data, graphics: Graphics) -> GPUBitmap? {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-artwork", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent(UUID().uuidString + ".img")
-        defer { try? FileManager.default.removeItem(at: file) }
-        guard (try? data.write(to: file)) != nil, let full = GPUBitmap(graphics: graphics, file: file.path, scale: 1),
-              full.size.width > 0, full.size.height > 0 else { return nil }
-        let t = Double(thumbnail)
-        guard let small = GPUBitmap(graphics: graphics, size: Size(t, t), scale: 1) else { return nil }
-        let k = max(t / full.size.width, t / full.size.height)
-        let w = full.size.width * k, h = full.size.height * k
-        small.render(clear: .clear) { c in c.draw(full, in: Rect((t - w) / 2, (t - h) / 2, w, h)) }
-        return small
+        guard let pixels = ImageDecoding.thumbnailPixels(from: data, size: thumbnail) else { return nil }
+        return GPUBitmap(graphics: graphics, pixels: pixels, width: thumbnail, height: thumbnail, scale: 1, rgba: false)
     }
 }

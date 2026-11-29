@@ -697,6 +697,25 @@ final class CrateViewTests: XCTestCase {
         XCTAssertEqual(requests.takeNewest()?.0, "id67")
     }
 
+    @MainActor func testArtworkDownloadsAreCappedAndRowsScrolledOffAreCancelled() async {
+        let g = StageTestEnv.graphics
+        let art = SongArtwork()
+        art.fetch = { _ in try? await Task.sleep(nanoseconds: 400_000_000); return nil }   // slow, never decodes
+        func pass(_ ids: Range<Int>) {
+            art.beginPass()
+            for i in ids { _ = art.image(for: "https://example.test/\(i).png", graphics: g) }
+            art.endPass()
+        }
+        pass(0..<10)                                           // ten rows on screen at once
+        XCTAssertEqual(art.runningCount, SongArtwork.maxConcurrent, "at most four downloads at a time")
+        XCTAssertEqual(art.pendingCount, 6)
+        pass(8..<10)                                           // scrolled: only the last two rows are still visible
+        XCTAssertEqual(art.pendingCount, 0, "queued requests of rows that scrolled off are dropped")
+        XCTAssertEqual(art.runningCount, 2, "downloads of rows that scrolled off are cancelled")
+        XCTAssertLessThanOrEqual(art.peakConcurrentDownloads, SongArtwork.maxConcurrent)
+        await pumpUntil(3, "downloads finish") { art.runningCount == 0 }
+    }
+
     @MainActor func testArtworkOnlyFetchesHTTPSAndKeepsASmallThumbnail() async {
         XCTAssertNil(SongArtwork.fetchableURL("http://x.example/a.jpg"))
         XCTAssertNil(SongArtwork.fetchableURL("file:///C:/a.png"))

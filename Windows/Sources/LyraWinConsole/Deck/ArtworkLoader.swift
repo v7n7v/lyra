@@ -20,8 +20,21 @@ enum ArtworkLoader {
         return URL(string: safe)
     }
 
+    /// One session for every deck artwork request (not `URLSession.shared`: no cookies, short timeouts).
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 20
+        return URLSession(configuration: config)
+    }()
+
+    /// The longest edge kept: more than a deck's artwork ever shows (544 px requests, scaled up to 2x displays).
+    static let maxEdge = 1024
+
     /// Requests `url`; `completion` runs on the main thread with the decoded image (nil when the request or the
-    /// decode failed).
+    /// decode failed). The image is decoded and scaled on a background thread; only the upload happens on the main one.
     @MainActor
     static func load(_ url: URL, target: View, graphics: Graphics, completion: @escaping @MainActor (GPUBitmap?) -> Void) {
         let box = MainBox(target)
@@ -29,13 +42,14 @@ enum ArtworkLoader {
         nonisolated(unsafe) let g = graphics
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        session.dataTask(with: request) { data, response, _ in
             let ok = (response as? HTTPURLResponse).map { $0.statusCode < 400 } ?? true
-            let payload = ok ? data : nil
+            // Still on the session's thread: decode + scale here, not on the main thread.
+            let decoded = ok ? data.flatMap { ImageDecoding.pixels(from: $0, maxEdge: maxEdge) } : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard box.object != nil else { return }
-                    done(payload.flatMap { GPUBitmap(graphics: g, imageData: $0, scale: 1) })
+                    done(decoded.flatMap { GPUBitmap(graphics: g, pixels: $0.pixels, width: $0.width, height: $0.height, scale: 1, rgba: false) })
                 }
             }
         }.resume()
