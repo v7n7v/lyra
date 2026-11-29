@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import XCTest
 import LyraCore
 @testable import LyraDSP
@@ -344,6 +346,31 @@ final class AnalysisServiceTests: XCTestCase {
     private let ytItem = QueueItem(source: .youtube(videoID: "abcdefghijk"), title: "Stream", artist: "Art",
                                    durationSeconds: 200)
 
+    #if os(Windows)
+    func testLiveGridIsPlacedOnTheTrackTimeline() async throws {
+        // 120 BPM (0.5 s/beat). The estimate was taken at frame 480000 with the beat 0.25 of the way
+        // through. One second (48000 frames) later the deck sits at 61.0 s, so at estimate time it
+        // was at 60.0 s, and the beat before that landed 0.125 s earlier: 59.875 s.
+        let estimate = LiveBeatEstimate(bpm: 120, frame: 480_000, beatIndexFraction: 0.25, confidence: 0.82)
+        let service = makeService(store: makeStore(), estimate: estimate, frame: 528_000)
+        service.trackPositionProvider = { _ in 61.0 }
+
+        let analysis = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .b))
+        let grid = try XCTUnwrap(analysis.grid)
+        XCTAssertEqual(analysis.source, .live)
+        XCTAssertEqual(grid.bpm, 120, accuracy: 1e-9)
+        XCTAssertEqual(grid.confidence, 0.82, accuracy: 1e-9)
+        XCTAssertEqual(grid.firstBeatSeconds, 0.375, accuracy: 1e-9)
+        XCTAssertEqual(analysis.durationSeconds, 200)
+        XCTAssertNil(analysis.phrases)
+        // The beat at 59.875 s is on the grid, and so is the next one now.
+        let index = grid.beatIndex(at: 59.875)
+        XCTAssertEqual(index, index.rounded(), accuracy: 1e-9)
+        XCTAssertEqual(grid.time(ofBeat: index + 2), 60.875, accuracy: 1e-9)
+        // Right now (61.0 s) the deck is 1.125 s past that beat, which is 2.25 beats.
+        XCTAssertEqual(grid.beatIndex(at: 61.0) - index, 2.25, accuracy: 1e-9)
+    }
+    #else
     func testLiveGridIsPlacedOnTheTrackTimeline() throws {
         // 120 BPM (0.5 s/beat). The estimate was taken at frame 480000 with the beat 0.25 of the way
         // through. One second (48000 frames) later the deck sits at 61.0 s, so at estimate time it
@@ -367,7 +394,23 @@ final class AnalysisServiceTests: XCTestCase {
         // Right now (61.0 s) the deck is 1.125 s past that beat, which is 2.25 beats.
         XCTAssertEqual(grid.beatIndex(at: 61.0) - index, 2.25, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testLiveGridCompensatesPlaybackRate() async throws {
+        // Deck plays at 1.02x, so the stream measures 122.4 BPM; the track grid is 120 BPM at 1.0x.
+        let estimate = LiveBeatEstimate(bpm: 122.4, frame: 96_000, beatIndexFraction: 0, confidence: 0.9)
+        let service = makeService(store: makeStore(), estimate: estimate, frame: 96_000)
+        service.trackPositionProvider = { _ in 10.25 }
+        service.trackRateProvider = { _ in 1.02 }
+        let grid = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .a)?.grid)
+        XCTAssertEqual(grid.bpm, 120, accuracy: 1e-9)
+        // A beat lands exactly at the deck's current position (10.25 s), so with 0.5 s beats the
+        // first beat is at 0.25 s and the current position is beat index 20 exactly.
+        XCTAssertEqual(grid.firstBeatSeconds, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(grid.beatIndex(at: 10.25), 20.0, accuracy: 1e-9)
+    }
+    #else
     func testLiveGridCompensatesPlaybackRate() throws {
         // Deck plays at 1.02x, so the stream measures 122.4 BPM; the track grid is 120 BPM at 1.0x.
         let estimate = LiveBeatEstimate(bpm: 122.4, frame: 96_000, beatIndexFraction: 0, confidence: 0.9)
@@ -381,6 +424,7 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(grid.firstBeatSeconds, 0.25, accuracy: 1e-9)
         XCTAssertEqual(grid.beatIndex(at: 10.25), 20.0, accuracy: 1e-9)
     }
+    #endif
 
     func testLiveGridRequiresPositionAndEstimate() {
         let estimate = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.9)
@@ -392,6 +436,30 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertNil(noEstimate.liveAnalysis(for: ytItem, on: .a))
     }
 
+    #if os(Windows)
+    func testLiveMergesCachedKeyEnergyLoudnessAndStoresConfidentGrid() async throws {
+        let store = makeStore()
+        let key = MusicalKey(pitchClass: 2, isMinor: true, confidence: 0.6)
+        let loudness = LoudnessInfo(integratedLUFS: -12, peakDBFS: -1)
+        let energy = EnergyProfile(score: 5, curve: [0.4], vocalPresence: [0], curveIsPerBar: false)
+        store.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                          analysis: TrackAnalysis(source: .manual, durationSeconds: 199, key: key, energy: energy, loudness: loudness))
+
+        let estimate = LiveBeatEstimate(bpm: 128, frame: 1000, beatIndexFraction: 0.5, confidence: 0.8)
+        let service = makeService(store: store, estimate: estimate, frame: 1000)
+        service.trackPositionProvider = { _ in 30 }
+        let merged = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .a))
+        XCTAssertEqual(merged.key, key)
+        XCTAssertEqual(merged.loudness, loudness)
+        XCTAssertEqual(merged.energy, energy)
+        XCTAssertEqual(merged.durationSeconds, 199, "cached duration is kept")
+        XCTAssertEqual(merged.grid?.bpm ?? 0, 128, accuracy: 1e-9)
+
+        // Confidence 0.8 >= 0.75: the improved grid is stored, merged with the cached fields.
+        XCTAssertEqual(store.analysis(for: ytItem.trackID), merged)
+        XCTAssertEqual(service.cachedAnalysis(for: ytItem), merged)
+    }
+    #else
     func testLiveMergesCachedKeyEnergyLoudnessAndStoresConfidentGrid() throws {
         let store = makeStore()
         let key = MusicalKey(pitchClass: 2, isMinor: true, confidence: 0.6)
@@ -414,7 +482,20 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(store.analysis(for: ytItem.trackID), merged)
         XCTAssertEqual(service.cachedAnalysis(for: ytItem), merged)
     }
+    #endif
 
+    #if os(Windows)
+    func testLowConfidenceLiveGridIsReturnedButNotStored() async throws {
+        let store = makeStore()
+        let estimate = LiveBeatEstimate(bpm: 126, frame: 0, beatIndexFraction: 0, confidence: 0.5)
+        let service = makeService(store: store, estimate: estimate)
+        service.trackPositionProvider = { _ in 12 }
+        let analysis = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .a))
+        XCTAssertEqual(analysis.grid?.confidence ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertNil(store.analysis(for: ytItem.trackID))
+        XCTAssertNil(service.cachedAnalysis(for: ytItem))
+    }
+    #else
     func testLowConfidenceLiveGridIsReturnedButNotStored() throws {
         let store = makeStore()
         let estimate = LiveBeatEstimate(bpm: 126, frame: 0, beatIndexFraction: 0, confidence: 0.5)
@@ -425,7 +506,40 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertNil(store.analysis(for: ytItem.trackID))
         XCTAssertNil(service.cachedAnalysis(for: ytItem))
     }
+    #endif
 
+    #if os(Windows)
+    func testConfidentLiveTempoReplacesAContradictedStoredLiveGrid() async throws {
+        // A wrong early live reading (140 BPM, i.e. 4/3 of a 105 BPM song) was stored at 0.9.
+        let store = makeStore()
+        let wrong = BeatGrid(bpm: 140, firstBeatSeconds: 0.2, confidence: 0.9)
+        store.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                          analysis: TrackAnalysis(source: .live, durationSeconds: 200, grid: wrong))
+        let locked = LiveBeatEstimate(bpm: 105, frame: 0, beatIndexFraction: 0, confidence: 0.8)
+        let service = makeService(store: store, estimate: locked)
+        service.trackPositionProvider = { _ in 12 }
+        let analysis = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .a))
+        XCTAssertEqual(analysis.grid?.bpm ?? 0, 105, accuracy: 1e-9)
+        XCTAssertEqual(store.analysis(for: ytItem.trackID)?.grid?.bpm ?? 0, 105, accuracy: 1e-9, "the wrong grid is replaced")
+
+        // An offline grid is never overridden this way, and an unconfident live reading never replaces anything.
+        let offlineStore = makeStore()
+        let offline = BeatGrid(bpm: 140, firstBeatSeconds: 0.2, confidence: 0.9)
+        offlineStore.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                                 analysis: TrackAnalysis(source: .offline, durationSeconds: 200, grid: offline))
+        let offlineService = makeService(store: offlineStore, estimate: locked)
+        offlineService.trackPositionProvider = { _ in 12 }
+        XCTAssertEqual(try XCTUnwrap(offlineService.liveAnalysis(for: ytItem, on: .a)).grid, offline)
+
+        let unsureStore = makeStore()
+        unsureStore.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                                analysis: TrackAnalysis(source: .live, durationSeconds: 200, grid: wrong))
+        let unsure = makeService(store: unsureStore,
+                                 estimate: LiveBeatEstimate(bpm: 105, frame: 0, beatIndexFraction: 0, confidence: 0.3))
+        unsure.trackPositionProvider = { _ in 12 }
+        XCTAssertEqual(try XCTUnwrap(unsure.liveAnalysis(for: ytItem, on: .a)).grid?.bpm ?? 0, 140, accuracy: 1e-9)
+    }
+    #else
     func testConfidentLiveTempoReplacesAContradictedStoredLiveGrid() throws {
         // A wrong early live reading (140 BPM, i.e. 4/3 of a 105 BPM song) was stored at 0.9.
         let store = makeStore()
@@ -456,7 +570,39 @@ final class AnalysisServiceTests: XCTestCase {
         unsure.trackPositionProvider = { _ in 12 }
         XCTAssertEqual(try XCTUnwrap(unsure.liveAnalysis(for: ytItem, on: .a)).grid?.bpm ?? 0, 140, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testMoreConfidentStoredGridBeatsLiveAndTinyImprovementsAreNotRewritten() async throws {
+        let store = makeStore()
+        let offline = BeatGrid(bpm: 125, firstBeatSeconds: 0.1, confidence: 0.95)
+        store.setAnalysis(trackID: ytItem.trackID, title: "", artist: "",
+                          analysis: TrackAnalysis(source: .offline, durationSeconds: 200, grid: offline,
+                                                  phrases: PhraseMap(phraseStartBeats: [0, 32])))
+        let weaker = LiveBeatEstimate(bpm: 126, frame: 0, beatIndexFraction: 0, confidence: 0.8)
+        let service = makeService(store: store, estimate: weaker)
+        service.trackPositionProvider = { _ in 12 }
+        let kept = try XCTUnwrap(service.liveAnalysis(for: ytItem, on: .a))
+        XCTAssertEqual(kept.grid, offline)
+        XCTAssertEqual(kept.source, .offline)
+        XCTAssertNotNil(kept.phrases)
+
+        // A stored live grid at 0.80 is not rewritten for 0.81, but is for 0.85.
+        let item2 = QueueItem(source: .youtube(videoID: "zzzzzzzzzzz"), title: "t", artist: "a", durationSeconds: 100)
+        var current = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.80)
+        let service2 = AnalysisService(cueStore: store, sampleRate: 48_000, liveEstimate: { _ in current }, liveFrame: { _ in 0 })
+        service2.trackPositionProvider = { _ in 8 }
+        _ = service2.liveAnalysis(for: item2, on: .a)
+        XCTAssertEqual(store.analysis(for: item2.trackID)?.grid?.confidence ?? 0, 0.80, accuracy: 1e-9)
+        current = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.81)
+        let returned = service2.liveAnalysis(for: item2, on: .a)
+        XCTAssertEqual(returned?.grid?.confidence ?? 0, 0.81, accuracy: 1e-9, "fresh grid is still returned")
+        XCTAssertEqual(store.analysis(for: item2.trackID)?.grid?.confidence ?? 0, 0.80, accuracy: 1e-9, "but not rewritten")
+        current = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.85)
+        _ = service2.liveAnalysis(for: item2, on: .a)
+        XCTAssertEqual(store.analysis(for: item2.trackID)?.grid?.confidence ?? 0, 0.85, accuracy: 1e-9)
+    }
+    #else
     func testMoreConfidentStoredGridBeatsLiveAndTinyImprovementsAreNotRewritten() throws {
         let store = makeStore()
         let offline = BeatGrid(bpm: 125, firstBeatSeconds: 0.1, confidence: 0.95)
@@ -486,6 +632,7 @@ final class AnalysisServiceTests: XCTestCase {
         _ = service2.liveAnalysis(for: item2, on: .a)
         XCTAssertEqual(store.analysis(for: item2.trackID)?.grid?.confidence ?? 0, 0.85, accuracy: 1e-9)
     }
+    #endif
 }
 
 // MARK: - Player clamp

@@ -335,6 +335,16 @@ final class LiveRememberingTests: XCTestCase {
         XCTAssertEqual(later.cachedAnalysis(for: item)?.energy?.score, 6.5)
     }
 
+    #if os(Windows)
+    func testKeyAndEnergyAreRememberedEvenWithoutAGrid() async throws {
+        let store = makeStore()
+        let service = makeService(store: store, heard: heard)
+        _ = service.liveAnalysis(for: item, on: .a)
+        let stored = try XCTUnwrap(store.analysis(for: item.trackID))
+        XCTAssertEqual(stored.key, heard.key)
+        XCTAssertNil(stored.grid)
+    }
+    #else
     func testKeyAndEnergyAreRememberedEvenWithoutAGrid() throws {
         let store = makeStore()
         let service = makeService(store: store, heard: heard)
@@ -343,7 +353,18 @@ final class LiveRememberingTests: XCTestCase {
         XCTAssertEqual(stored.key, heard.key)
         XCTAssertNil(stored.grid)
     }
+    #endif
 
+    #if os(Windows)
+    func testAnUnconfidentGridIsNotPersistedByTheKeyPath() async throws {
+        let store = makeStore()
+        let weakGrid = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.4)
+        let service = makeService(store: store, estimate: weakGrid, heard: heard)
+        let live = try XCTUnwrap(service.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(live.grid?.confidence ?? 0, 0.4, accuracy: 1e-9, "handed out to the caller")
+        XCTAssertNil(try XCTUnwrap(store.analysis(for: item.trackID)).grid, "but not kept")
+    }
+    #else
     func testAnUnconfidentGridIsNotPersistedByTheKeyPath() throws {
         let store = makeStore()
         let weakGrid = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.4)
@@ -352,7 +373,22 @@ final class LiveRememberingTests: XCTestCase {
         XCTAssertEqual(live.grid?.confidence ?? 0, 0.4, accuracy: 1e-9, "handed out to the caller")
         XCTAssertNil(try XCTUnwrap(store.analysis(for: item.trackID)).grid, "but not kept")
     }
+    #endif
 
+    #if os(Windows)
+    func testLiveNeverOverwritesOfflineAnalysisInTheService() async throws {
+        let store = makeStore()
+        let offline = TrackAnalysis(source: .offline, durationSeconds: 200,
+                                    grid: BeatGrid(bpm: 128, firstBeatSeconds: 0.1, confidence: 0.95),
+                                    key: MusicalKey(pitchClass: 9, isMinor: true, confidence: 0.3))
+        store.setAnalysis(trackID: item.trackID, title: "", artist: "", analysis: offline)
+        let service = makeService(store: store, estimate: LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: 0.9),
+                                  heard: heard)
+        let served = try XCTUnwrap(service.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(served.key, offline.key)
+        XCTAssertEqual(store.analysis(for: item.trackID), offline)
+    }
+    #else
     func testLiveNeverOverwritesOfflineAnalysisInTheService() throws {
         let store = makeStore()
         let offline = TrackAnalysis(source: .offline, durationSeconds: 200,
@@ -365,6 +401,7 @@ final class LiveRememberingTests: XCTestCase {
         XCTAssertEqual(served.key, offline.key)
         XCTAssertEqual(store.analysis(for: item.trackID), offline)
     }
+    #endif
 
     func testResultFromAnotherTrackIsRefusedUntilItPlausiblyBelongsHere() {
         // 60 s of audio analysed but the deck is only 10 s into the new track: the analyzer was not reset.
@@ -401,6 +438,16 @@ final class LiveRememberingTests: XCTestCase {
         XCTAssertNil(store.analysis(for: item.trackID))
     }
 
+    #if os(Windows)
+    func testRepeatedTicksDoNotRewriteTheStore() async throws {
+        let store = makeStore()
+        let service = makeService(store: store, heard: heard)
+        _ = service.liveAnalysis(for: item, on: .a)
+        let first = try XCTUnwrap(store.analysis(for: item.trackID))
+        for _ in 0..<5 { _ = service.liveAnalysis(for: item, on: .a) }
+        XCTAssertEqual(store.analysis(for: item.trackID), first)
+    }
+    #else
     func testRepeatedTicksDoNotRewriteTheStore() throws {
         let store = makeStore()
         let service = makeService(store: store, heard: heard)
@@ -409,6 +456,7 @@ final class LiveRememberingTests: XCTestCase {
         for _ in 0..<5 { _ = service.liveAnalysis(for: item, on: .a) }
         XCTAssertEqual(store.analysis(for: item.trackID), first)
     }
+    #endif
 }
 
 // MARK: - End to end: engine stream path -> AnalysisService -> CueStore
@@ -428,6 +476,44 @@ final class LiveKeyEnergyEngineWiringTests: XCTestCase {
         }
     }
 
+    #if os(Windows)
+    func testStreamTapFeedReachesLiveAnalysisAndASecondTrackIsAnalysedAfterReset() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-b6-wiring-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let store = CueStore(storageURL: url)
+        let engine = DualDeckAudioEngine()
+        engine.setDeckMode(.a, isLocal: false)
+        let service = AnalysisService(cueStore: store, engine: engine)
+        service.trackPositionProvider = { _ in 120 }
+        let first = QueueItem(source: .youtube(videoID: "firstfirst1"), title: "First", artist: "A", durationSeconds: 200)
+        let second = QueueItem(source: .youtube(videoID: "secondsecon"), title: "Second", artist: "B", durationSeconds: 200)
+
+        // Nothing heard yet.
+        XCTAssertNil(engine.liveKeyEnergy(for: .a))
+        XCTAssertNil(service.liveAnalysis(for: first, on: .a)?.key)
+
+        // D minor pad for 40 s through the stream path.
+        stream(engine, LiveSynth.chord(rootMidi: 62, intervals: [0, 3, 7], seconds: 40))
+        let heardFirst = try XCTUnwrap(engine.liveKeyEnergy(for: .a), "the stream tap never fed the analyzer")
+        XCTAssertGreaterThanOrEqual(heardFirst.analyzedSeconds, LiveAnalysisMerge.minimumSeconds)
+        let live = try XCTUnwrap(service.liveAnalysis(for: first, on: .a))
+        XCTAssertEqual(live.key?.pitchClass, 2)
+        XCTAssertEqual(live.key?.isMinor, true)
+        XCTAssertNotNil(live.energy)
+        XCTAssertEqual(store.analysis(for: first.trackID)?.key?.pitchClass, 2, "remembered for next time")
+
+        // A new track loads on the same deck: the app resets live analysis; the listener starts afresh.
+        engine.resetLiveAnalysis(for: .a)
+        engine.drainLiveKeyEnergyForTesting(.a)
+        XCTAssertNil(engine.liveKeyEnergy(for: .a))
+        stream(engine, LiveSynth.chord(rootMidi: 60, intervals: [0, 4, 7], seconds: 40))
+        let liveSecond = try XCTUnwrap(service.liveAnalysis(for: second, on: .a))
+        XCTAssertEqual(liveSecond.key?.pitchClass, 0)
+        XCTAssertEqual(liveSecond.key?.isMinor, false)
+        XCTAssertEqual(store.analysis(for: second.trackID)?.key?.pitchClass, 0)
+        XCTAssertEqual(store.analysis(for: first.trackID)?.key?.pitchClass, 2, "first track's memory is untouched")
+    }
+    #else
     func testStreamTapFeedReachesLiveAnalysisAndASecondTrackIsAnalysedAfterReset() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-b6-wiring-\(UUID().uuidString).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
@@ -464,6 +550,7 @@ final class LiveKeyEnergyEngineWiringTests: XCTestCase {
         XCTAssertEqual(store.analysis(for: second.trackID)?.key?.pitchClass, 0)
         XCTAssertEqual(store.analysis(for: first.trackID)?.key?.pitchClass, 2, "first track's memory is untouched")
     }
+    #endif
 
     func testLocalDeckIsNotListenedTo() {
         let engine = DualDeckAudioEngine()

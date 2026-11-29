@@ -1,11 +1,17 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
+#if canImport(JavaScriptCore)
 import JavaScriptCore
+#endif
 import Synchronization
 import XCTest
 import LyraCore
 @testable import LyraDSP
+#if canImport(LyraAgent)
 @testable import LyraAgent
+#endif
 
 /// Audit fixes: #6 consumer-safe `SPSCRingBuffer.clear()`, #8 `MixRecorder` write-failure
 /// surfacing, #7 bounded media tracking in `ServiceAdapterJS.mediaTracker`.
@@ -231,6 +237,9 @@ final class DSPHygieneAuditTests: XCTestCase {
         XCTAssertNil(DualDeckAudioEngine().takeRecordingFailure())
     }
 
+#if os(Windows)
+// The media-tracker script tests need JavaScriptCore and the LyraAgent target (Mac-only until phase P2).
+#else
     // MARK: - #7 mediaTracker keeps a bounded set
 
     func testMediaTrackerScriptPrunesDetachedIdleElements() {
@@ -299,4 +308,5 @@ final class DSPHygieneAuditTests: XCTestCase {
             XCTAssertNil(failure(), "\(label): tracker threw: \(failure() ?? "")")
         }
     }
+#endif
 }

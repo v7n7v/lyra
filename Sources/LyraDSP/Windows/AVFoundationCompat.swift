@@ -244,6 +244,11 @@ public final class AVAudioFile {
         writer?.finalize()
     }
 
+    /// Finalises a file opened for writing (patches the WAV sizes and closes the handle); later writes throw.
+    public func close() {
+        writer?.finalize()
+    }
+
     public func read(into buffer: AVAudioPCMBuffer) throws {
         try read(into: buffer, frameCount: buffer.frameCapacity)
     }

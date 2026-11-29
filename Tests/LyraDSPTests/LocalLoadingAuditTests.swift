@@ -1,5 +1,9 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
+#if canImport(Darwin)
 import Darwin
+#endif
 import Synchronization
 import XCTest
 import LyraCore

@@ -1,0 +1,89 @@
+#if os(Windows)
+import Foundation
+import WinSDK
+import XCTest
+@testable import LyraDSP
+
+// Windows stand-ins for the POSIX / Darwin calls the shared DSP tests use, so the tests themselves stay
+// byte-for-byte the Mac ones. This file exists only on Windows.
+
+// MARK: - Sleeping and yielding
+
+/// `usleep`: sleeps whole milliseconds with `Sleep`, then spins (yielding) for the remainder so the short
+/// 200-500 microsecond waits in the tests are not stretched to a whole scheduler tick.
+@discardableResult
+func usleep(_ microseconds: UInt32) -> Int32 {
+    var frequency = LARGE_INTEGER()
+    var start = LARGE_INTEGER()
+    QueryPerformanceFrequency(&frequency)
+    QueryPerformanceCounter(&start)
+    let ticks = Int64(microseconds) * frequency.QuadPart / 1_000_000
+    if microseconds >= 2000 { Sleep(DWORD(microseconds / 1000 - 1)) }
+    var now = LARGE_INTEGER()
+    repeat {
+        SwitchToThread()
+        QueryPerformanceCounter(&now)
+    } while now.QuadPart - start.QuadPart < ticks
+    return 0
+}
+
+@discardableResult
+func sched_yield() -> Int32 {
+    SwitchToThread()
+    return 0
+}
+
+// MARK: - Thread identity
+
+/// The tests only compare these ids with each other (render thread vs. deinit thread), so the Win32 thread id
+/// stands in for the Mach thread port.
+func pthread_self() -> UInt32 { GetCurrentThreadId() }
+func pthread_mach_thread_np(_ thread: UInt32) -> UInt32 { thread }
+
+// MARK: - Heap block count
+
+/// What `malloc_zone_statistics` reports on macOS, as far as the tests read it: the number of live heap blocks.
+/// Counted by walking the process heap, which is where the UCRT `malloc` (and so Swift allocation) lives.
+struct malloc_statistics_t {
+    var blocks_in_use: UInt32 = 0
+    var size_in_use: Int = 0
+    var max_size_in_use: Int = 0
+    var size_allocated: Int = 0
+}
+
+func malloc_zone_statistics(_ zone: UnsafeMutableRawPointer?, _ stats: UnsafeMutablePointer<malloc_statistics_t>) {
+    let heap = GetProcessHeap()
+    var blocks: UInt32 = 0
+    var bytes = 0
+    _ = HeapLock(heap)
+    var entry = PROCESS_HEAP_ENTRY()
+    while HeapWalk(heap, &entry) {
+        if entry.wFlags & WORD(PROCESS_HEAP_ENTRY_BUSY) != 0 {
+            blocks += 1
+            bytes += Int(entry.cbData)
+        }
+    }
+    _ = HeapUnlock(heap)
+    stats.pointee.blocks_in_use = blocks
+    stats.pointee.size_in_use = bytes
+    stats.pointee.max_size_in_use = bytes
+    stats.pointee.size_allocated = bytes
+}
+#endif
+
+#if os(Windows)
+// swift-corelibs-xctest on Windows traps ("Could not cast value of type ... @MainActor ...") while SwiftPM's generated
+// test manifest builds its method table for main-actor XCTestCase classes, unless the first table entry is an async test
+// (which SwiftPM wraps in `asyncTest`, giving the table the plain nonisolated type). Test names sort alphabetically, so
+// this empty async test, named to sort first, is that entry. It asserts nothing and exists only on Windows.
+extension AnalysisServiceTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AutopilotControllerTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AutopilotEngineEndToEndTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AutopilotUserPickTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension MixNowControllerTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension LiveRememberingTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension LiveKeyEnergyEngineWiringTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AnalysisServiceM7Tests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension TempoModeControllerTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AnalysisServiceTempoTests { func test0WindowsDiscoveryAnchor() async throws {} }
+#endif

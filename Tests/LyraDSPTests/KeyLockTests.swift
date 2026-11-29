@@ -1,5 +1,9 @@
+#if canImport(Accelerate)
 import Accelerate
+#endif
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import XCTest
 import LyraCore
 @testable import LyraDSP

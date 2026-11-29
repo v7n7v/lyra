@@ -46,6 +46,23 @@ let package = Package(
             path: "Tests/LyraCoreTests"
         ),
         .testTarget(
+            name: "LyraDSPTests",
+            dependencies: ["LyraCore", "LyraDSP"],
+            path: "Tests/LyraDSPTests",
+            exclude: [
+                // Darwin sockets; Windows IPC is covered by LyraCoreTests.
+                "IPCHardeningTests.swift",
+                // JavaScriptCore + LyraAgent (phase P2).
+                "StreamAdaptersTests.swift",
+                // LyraCore-only tests waiting for a Mac-side move to LyraCoreTests.
+                "AIDJFakes.swift",
+                "AIDJGenreHarnessTests.swift",
+                "AIDJLiveStripTests.swift",
+                "AIDJSessionTests.swift",
+                "CrateCSSTests.swift"
+            ]
+        ),
+        .testTarget(
             name: "LyraWinDSPTests",
             dependencies: ["LyraDSP", "LyraCore"],
             path: "Tests/LyraWinDSPTests"

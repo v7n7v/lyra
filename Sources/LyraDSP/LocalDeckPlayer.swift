@@ -237,7 +237,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
 
         // Sized from the duration plus slack; an unknown or under-reported duration grows the buffer by a
         // quarter at a time, up to the cap.
-        let chunk = 16_384
+        let chunk = 8192
         let maxFrames = Int((maxDuration * targetSampleRate).rounded(.up)) + chunk
         var capacity = sourceSeconds > 0
             ? min(maxFrames, Int((sourceSeconds * targetSampleRate).rounded(.up)) + chunk + 4096)

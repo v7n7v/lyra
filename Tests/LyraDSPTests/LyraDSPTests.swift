@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import XCTest
 import LyraCore
 @testable import LyraDSP
@@ -441,6 +443,9 @@ final class LyraDSPTests: XCTestCase {
         XCTAssertGreaterThan(loudSlice.low, quietSlice.low * 3.0)
     }
 
+#if os(Windows)
+// CastV2Codec lives in GoogleCastManager, which is ported in phase P4.
+#else
     // MARK: - Google Cast V2 Codec & WAV Header
 
     func testCastV2CodecRoundtrip() {
@@ -481,6 +486,7 @@ final class LyraDSPTests: XCTestCase {
         XCTAssertEqual(sampleRate, 48000)
         XCTAssertEqual(bitsPerSample, 16)
     }
+#endif
 
     // MARK: - 20 Studio FX & StudioSettingsStore
 
