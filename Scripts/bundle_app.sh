@@ -68,6 +68,20 @@ else
     echo "⚠️  No sample songs in Assets/Samples: Learn Lyra will have nothing to play (run Scripts/fetch_samples.sh)."
 fi
 
+# Sound pad sounds (synthesized by Scripts/SoundForge, GPL-3.0, see Assets/Sounds/CREDITS.md):
+# Contents/Resources/Sounds/<id>.wav plus catalog.json. Copied before signing, so the signature seals them.
+# Re-create the files with Scripts/generate_sounds.sh.
+SOUNDS_SRC="$ROOT_DIR/Assets/Sounds"
+if compgen -G "$SOUNDS_SRC/*.wav" > /dev/null && [[ -f "$SOUNDS_SRC/catalog.json" ]]; then
+    rm -rf "$APP_DIR/Contents/Resources/Sounds"
+    mkdir -p "$APP_DIR/Contents/Resources/Sounds"
+    cp "$SOUNDS_SRC"/*.wav "$APP_DIR/Contents/Resources/Sounds/"
+    cp "$SOUNDS_SRC/catalog.json" "$APP_DIR/Contents/Resources/Sounds/"
+    cp "$SOUNDS_SRC/CREDITS.md" "$APP_DIR/Contents/Resources/Sounds/"
+else
+    echo "⚠️  No sounds in Assets/Sounds: the sound pads will be empty (run Scripts/generate_sounds.sh)."
+fi
+
 # Learn Lyra narration (recorded voices, see Scripts/generate_narration.sh): Contents/Resources/Narration/<voice>/.
 NARRATION_SRC="$ROOT_DIR/Assets/Narration"
 if [[ -d "$NARRATION_SRC/female" || -d "$NARRATION_SRC/male" ]]; then
