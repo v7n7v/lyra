@@ -380,13 +380,69 @@ void lw_window_set_min_size(LWWindow *w, float wd, float hd) {
     w->minH = hd;
 }
 
+static double qpc_ms_now() {
+    static LARGE_INTEGER freq = {};
+    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return (double)t.QuadPart * 1000.0 / (double)freq.QuadPart;
+}
+
+// Frame phase. dwm.exe burns CPU from the moment a present arrives until it composes it at the next vblank
+// (measured with LyraWinPresentProbe: ~97% of a core when presenting right after a vblank, falling roughly
+// linearly to the idle floor as the present moves toward the compose start). The waitable object releases the
+// next frame right after the previous vblank, i.e. the worst phase. So after the waitable fires, hold the frame
+// until (next vblank - drawTime - margin) so the Present lands just ahead of the compose. The picture still
+// appears at the same vblank, and the state it shows is fresher. LYRA_NO_FRAME_PHASE=1 restores
+// present-immediately.
+static bool frame_phase_enabled() {
+    static int v = -1;
+    if (v < 0) { char b[8]; v = GetEnvironmentVariableA("LYRA_NO_FRAME_PHASE", b, sizeof b) ? 0 : 1; }
+    return v == 1;
+}
+
+// Milliseconds to wait before starting this window's frame (0 = start now).
+static double frame_phase_delay_ms(LWWindow *w) {
+    if (!frame_phase_enabled()) return 0;
+    // DwmGetCompositionTimingInfo is a call into dwm.exe, so sample it a few times a second and extrapolate.
+    static DWM_TIMING_INFO ti = {};
+    static ULONGLONG sampledAt = 0;
+    static LARGE_INTEGER freq = {};
+    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER nowq;
+    QueryPerformanceCounter(&nowq);
+    ULONGLONG tick = GetTickCount64();
+    if (ti.qpcRefreshPeriod == 0 || tick - sampledAt > 500) {
+        DWM_TIMING_INFO fresh = {};
+        fresh.cbSize = sizeof fresh;
+        sampledAt = tick;
+        if (FAILED(DwmGetCompositionTimingInfo(nullptr, &fresh)) || fresh.qpcRefreshPeriod == 0) { ti = {}; return 0; }
+        ti = fresh;
+    }
+    double toMs = 1000.0 / (double)freq.QuadPart;
+    double period = (double)ti.qpcRefreshPeriod * toMs;
+    if (period < 4.0 || period > 50.0) return 0;
+    double toVBlank = (double)((int64_t)ti.qpcVBlank - (int64_t)nowq.QuadPart) * toMs;   // <= 0 once that vblank has passed
+    if (toVBlank <= 0) toVBlank += std::ceil(-toVBlank / period + 1e-9) * period;
+    static double margin = [] { char b[16]; return GetEnvironmentVariableA("LYRA_FRAME_MARGIN_MS", b, sizeof b) ? atof(b) : 2.5; }();
+    double lead = std::min(w->drawMs * 1.5 + margin, period - 1.0);
+    double delay = toVBlank - lead;
+    if (delay >= 0) return delay;
+    // Already inside this vblank's lead window: go now if a safety margin remains, else aim at the next vblank.
+    if (toVBlank > 1.5) return 0;
+    return delay + period;
+}
+
 static void emit_frame_now(LWWindow *w) {
     LWEvent ev = {};
     ev.type = LW_EV_FRAME;
     ev.scale = w->scale;
     w->frameRequested = false;
     w->frameReady = false;
+    double t0 = qpc_ms_now();
     lw_emit(w, ev);
+    double dt = qpc_ms_now() - t0;
+    w->drawMs = std::max(w->drawMs * 0.9 + std::min(dt, 20.0) * 0.1, std::min(dt, 20.0) * 0.5);   // react fast to a slow frame
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -786,10 +842,17 @@ static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
     if (g_quit) return false;
 
     // Deliver frames for windows whose swap chain is ready for another frame.
+    double phaseDelay = -1;
     for (LWWindow *w : std::vector<LWWindow *>(g_windows)) {
         if (!w->frameRequested || !w->ready) continue;
         if (w->frameReady || !w->waitable || WaitForSingleObject(w->waitable, 0) == WAIT_OBJECT_0) {
-            emit_frame_now(w);
+            double d = w->waitable ? frame_phase_delay_ms(w) : 0;
+            if (d > 0.3) {
+                w->frameReady = true;   // the waitable is consumed; remember that and start the frame at its phase
+                phaseDelay = phaseDelay < 0 ? d : std::min(phaseDelay, d);
+            } else {
+                emit_frame_now(w);
+            }
         }
     }
     if (hooks && hooks->drain_main_queue) hooks->drain_main_queue(hooks->user);
@@ -812,8 +875,24 @@ static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
         int next = hooks->next_wake_ms(hooks->user);
         if (next >= 0) wait = std::min<DWORD>(wait, (DWORD)std::max(1, next));
     }
+    DWORD phaseIdx = 0xFFFFFFFF;
+    if (phaseDelay > 0 && n < 16) {
+        static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (timer) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)(phaseDelay * 10000.0);
+            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+                phaseIdx = n;
+                handles[n] = timer;
+                owners[n] = nullptr;
+                n++;
+            }
+        }
+        wait = std::min<DWORD>(wait, (DWORD)phaseDelay + 2);   // fallback if the high-resolution timer is unavailable
+    }
     DWORD r = MsgWaitForMultipleObjectsEx(n, n ? handles : nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-    if (r < WAIT_OBJECT_0 + n && owners[r - WAIT_OBJECT_0]) owners[r - WAIT_OBJECT_0]->frameReady = true;
+    if (phaseIdx != 0xFFFFFFFF && r == WAIT_OBJECT_0 + phaseIdx) { /* phase reached: the next iteration emits the held frames */ }
+    else if (r < WAIT_OBJECT_0 + n && owners[r - WAIT_OBJECT_0]) owners[r - WAIT_OBJECT_0]->frameReady = true;
     else if (r == WAIT_TIMEOUT && framePending) {
         for (LWWindow *w : g_windows) if (w->frameRequested) w->frameReady = true; // never stall on a stuck waitable
     }

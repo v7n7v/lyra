@@ -115,6 +115,7 @@ struct LWWindow {
     bool inMenuLoop = false;
     bool frameRequested = false;
     bool frameReady = false;
+    double drawMs = 4.0;              // smoothed draw+present duration, for frame phasing
     bool pendingResize = false;
     bool mouseTracked = false;
     int buttonsDown = 0;
