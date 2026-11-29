@@ -128,11 +128,10 @@ public enum AudioDeviceManager {
     /// `true` while the process with this PID (`objectID`) is still running.
     public static func isProcessObjectAlive(_ objectID: AudioObjectID) -> Bool {
         guard objectID != kAudioObjectUnknown else { return false }
-        guard let handle = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(objectID)) else { return false }
-        defer { CloseHandle(handle) }
-        var exitCode: DWORD = 0
-        guard GetExitCodeProcess(handle, &exitCode) else { return false }
-        return exitCode == DWORD(STILL_ACTIVE)
+        // A process that cannot be opened because access is denied (a protected or elevated process) still
+        // exists; one that has exited but is still referenced reports its exit code.
+        guard objectID <= AudioObjectID(Int32.max) else { return false }
+        return ProcessTree.isProcessAlive(Int32(objectID))
     }
 }
 #endif

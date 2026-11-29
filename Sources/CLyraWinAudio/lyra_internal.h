@@ -86,3 +86,11 @@ typedef struct {
 // Returns 1 and fills `out` when the file declares priming (MP3 LAME/Xing tag, MP4 iTunSMPB / edit list).
 int ly_read_gapless(const wchar_t *path, ly_gapless *out);
 LY_GUID(LY_MF_PROPERTY_HANDLER_SERVICE, 0xA3FACE02, 0x32B8, 0x41DD, 0x90, 0xE7, 0x5F, 0xEF, 0x7C, 0x89, 0x91, 0xB5);
+
+// Mutes the audio sessions of `pid` (and its descendants when `tree`) until ly_muter_stop (lyra_mute.c).
+// The first scan has completed when ly_muter_start returns. NULL on failure.
+typedef struct ly_muter ly_muter;
+ly_muter *ly_muter_start(uint32_t pid, int tree, int enabled);
+void ly_muter_set_enabled(ly_muter *muter, int enabled);
+int ly_muter_count(ly_muter *muter); // sessions currently muted by this muter
+void ly_muter_stop(ly_muter *muter); // restores every session it muted

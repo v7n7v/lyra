@@ -86,6 +86,47 @@ void lyra_output_simulate_default_changed_to(const char *device_id_utf8);
 int32_t lyra_output_default_followers(void);
 int32_t lyra_output_default_notifications_registered(void);
 
+// MARK: - Per-process loopback capture (Windows 10 2004+)
+
+// Called on the capture's MMCSS thread with each packet of what the target process (tree) renders, as
+// interleaved stereo float32 at 48 kHz (AUDCLNT_BUFFERFLAGS_SILENT packets arrive as zeros). Must not
+// block; the pointer is valid only during the call.
+typedef void (*lyra_capture_fn)(void *context, const float *interleaved_stereo, uint32_t frames);
+
+typedef struct lyra_loopback lyra_loopback;
+
+// Starts capturing process `pid` (plus its child processes when `include_tree` is nonzero). `ev` (may be
+// NULL) gets LYRA_OUTPUT_EVENT_DEVICE_LOST / FAILED on the capture thread if the stream dies. Returns NULL
+// on failure (invalid / exited PID, unsupported OS, ...) with the HRESULT in *hr_out.
+lyra_loopback *lyra_loopback_start(uint32_t pid, int32_t include_tree, lyra_capture_fn cb, lyra_event_fn ev,
+                                   void *ctx, int32_t *hr_out);
+// Process loopback copies the target's audio; it does not silence the target. Measured (see WinLoopbackTests):
+// muting the target's audio sessions (ISimpleAudioVolume mute or volume 0) silences the capture as well,
+// because the loopback taps the stream AFTER the session volume, so it cannot serve as the Mac tap's
+// `mutedWhenTapped`. Muting the endpoint itself leaves the capture untouched (the tap is ahead of the endpoint
+// volume) but also silences everything else on that endpoint. Both are exposed as diagnostics only and are off
+// by default:
+//  - lyra_loopback_set_mute_target(l, 1) mutes the target tree's sessions (worker thread re-scans every 40 ms,
+//    every muted session is restored on stop, user-muted sessions are left alone); the capture goes silent.
+//  - lyra_loopback_muted_sessions reports how many sessions are muted right now.
+//  - lyra_endpoint_set_mute(mute) sets the default render endpoint's master mute (-1: just read) and returns
+//    the previous state.
+void lyra_loopback_set_mute_target(lyra_loopback *loopback, int32_t mute);
+int32_t lyra_loopback_muted_sessions(lyra_loopback *loopback);
+int32_t lyra_endpoint_set_mute(int32_t mute);
+// Diagnostics / tests: a standard WASAPI loopback of the default render endpoint (what the speakers play),
+// same callback format and counters; stop it with lyra_loopback_stop. NULL on failure with the HRESULT.
+lyra_loopback *lyra_endpoint_loopback_start(lyra_capture_fn cb, void *ctx, int32_t *hr_out);
+// Stops, joins the capture thread and frees the object (NULL is ignored); read the counters before. Safe
+// from the capture / event callback itself: the thread then frees the object after the callback returned.
+void lyra_loopback_stop(lyra_loopback *loopback);
+uint64_t lyra_loopback_frames(lyra_loopback *loopback);           // frames delivered so far
+uint64_t lyra_loopback_discontinuities(lyra_loopback *loopback);  // packets flagged DATA_DISCONTINUITY
+// Diagnostics: packets drained, the largest packet in frames, and packets flagged SILENT.
+uint64_t lyra_loopback_packets(lyra_loopback *loopback);
+uint32_t lyra_loopback_max_packet_frames(lyra_loopback *loopback);
+uint64_t lyra_loopback_silent_packets(lyra_loopback *loopback);
+
 // MARK: - Decoding
 
 typedef struct lyra_decoder lyra_decoder;
