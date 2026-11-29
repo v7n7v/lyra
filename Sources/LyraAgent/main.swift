@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LyraCore
+import LyraStreamingAdapters
 import WebKit
 
 // MARK: - Deck argument

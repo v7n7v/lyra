@@ -1,7 +1,7 @@
 import XCTest
 import JavaScriptCore
 @testable import LyraCore
-@testable import LyraAgent
+@testable import LyraStreamingAdapters
 
 /// Phase D (S2): the Apple Music / Spotify adapters, the Library page scripts and the stream import parser.
 /// The page scripts cannot run against the real services here, so the tests (1) parse every script with

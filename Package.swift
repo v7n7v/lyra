@@ -32,7 +32,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "LyraAgent",
-            dependencies: [.product(name: "LyraCore", package: "Core")],
+            dependencies: [
+                .product(name: "LyraCore", package: "Core"),
+                .product(name: "LyraStreamingAdapters", package: "Core")
+            ],
             path: "Sources/LyraAgent",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -58,8 +61,8 @@ let package = Package(
             dependencies: [
                 .product(name: "LyraCore", package: "Core"),
                 .product(name: "LyraDSPCore", package: "Core"),
-                "LyraDSP",
-                "LyraAgent"
+                .product(name: "LyraStreamingAdapters", package: "Core"),
+                "LyraDSP"
             ],
             path: "Tests/LyraDSPTests"
         )

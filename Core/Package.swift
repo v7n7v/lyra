@@ -11,7 +11,8 @@ let package = Package(
     ],
     products: [
         .library(name: "LyraCore", targets: ["LyraCore"]),
-        .library(name: "LyraDSPCore", targets: ["LyraDSPCore"])
+        .library(name: "LyraDSPCore", targets: ["LyraDSPCore"]),
+        .library(name: "LyraStreamingAdapters", targets: ["LyraStreamingAdapters"])
     ],
     targets: [
         .target(
@@ -25,6 +26,11 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Accelerate", .when(platforms: [.macOS]))
             ]
+        ),
+        .target(
+            name: "LyraStreamingAdapters",
+            dependencies: ["LyraCore"],
+            path: "Sources/LyraStreamingAdapters"
         ),
         .testTarget(
             name: "LyraCoreTests",

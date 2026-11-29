@@ -5,7 +5,7 @@ import XCTest
 import LyraCore
 @testable import LyraDSP
 @testable import LyraDSPCore
-@testable import LyraAgent
+@testable import LyraStreamingAdapters
 
 /// Audit fixes on the Mac side: #8 a normal stop of the `MixRecorder` with the Mac's AVAudioFile writer, and #7
 /// bounded media tracking in `ServiceAdapterJS.mediaTracker` (JavaScriptCore). The ring and write-failure tests are

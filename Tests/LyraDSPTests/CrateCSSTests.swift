@@ -83,10 +83,10 @@ final class CrateCSSTests: XCTestCase {
     }
 
     func testDeckHelpersAndSearchScriptDoNotContainCrateRules() throws {
-        let others = ["Sources/LyraAgent/YouTubeAdapter.swift",
-                      "Sources/LyraAgent/SpotifyAdapter.swift",
-                      "Sources/LyraAgent/AppleMusicAdapter.swift",
-                      "Sources/LyraAgent/ServiceAdapter.swift",
+        let others = ["Core/Sources/LyraStreamingAdapters/YouTubeAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/SpotifyAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/AppleMusicAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/ServiceAdapter.swift",
                       "Sources/LyraAgent/main.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
@@ -176,10 +176,10 @@ final class CrateCSSTests: XCTestCase {
     }
 
     func testAgentAndResolverSourcesHaveNeitherHideRulesNorAudibleToggle() throws {
-        let others = ["Sources/LyraAgent/YouTubeAdapter.swift",
-                      "Sources/LyraAgent/SpotifyAdapter.swift",
-                      "Sources/LyraAgent/AppleMusicAdapter.swift",
-                      "Sources/LyraAgent/ServiceAdapter.swift",
+        let others = ["Core/Sources/LyraStreamingAdapters/YouTubeAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/SpotifyAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/AppleMusicAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/ServiceAdapter.swift",
                       "Sources/LyraAgent/main.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
@@ -253,10 +253,10 @@ final class CrateCSSTests: XCTestCase {
     func testYouTubeMusicCrateScriptInjectsSidebarRulesAndOnlyThere() throws {
         let src = try source("Sources/LyraApp/Views/Crate/SharedYTMusicWebStore.swift")
         XCTAssertTrue(src.contains("ServicePageScripts.youtubeMusicCrateHideSidebarCSS"))
-        let others = ["Sources/LyraAgent/YouTubeAdapter.swift",
-                      "Sources/LyraAgent/SpotifyAdapter.swift",
-                      "Sources/LyraAgent/AppleMusicAdapter.swift",
-                      "Sources/LyraAgent/ServiceAdapter.swift",
+        let others = ["Core/Sources/LyraStreamingAdapters/YouTubeAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/SpotifyAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/AppleMusicAdapter.swift",
+                      "Core/Sources/LyraStreamingAdapters/ServiceAdapter.swift",
                       "Sources/LyraAgent/main.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
