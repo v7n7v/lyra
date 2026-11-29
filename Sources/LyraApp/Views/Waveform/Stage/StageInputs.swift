@@ -40,7 +40,19 @@ struct StageLaneInput: Equatable {
     var isLocal = false
     var rate: Double = 1
     var zoom: WaveformZoom = .default
+    /// A stream is loaded: silent columns mean "not learned yet" and get the quiet placeholder line.
+    var isStream = false
+    /// The stream's tap is running (columns are being learned).
+    var tapActive = false
     var hasUsableWaveform: Bool { !(waveform.data?.isEmpty ?? true) }
+    /// What the lane shows (the live fallback, the not-learned-yet placeholder, the markings): see
+    /// `WaveformLanePresentation`.
+    var presentation: WaveformLanePresentation {
+        WaveformLanePresentation(hasWaveform: hasUsableWaveform, isStream: isStream, isLocal: isLocal,
+                                 isPlaying: isPlaying, tapActive: tapActive)
+    }
+    var showsLiveFallback: Bool { presentation.showsLiveFallback }
+    var showsMarkings: Bool { presentation.showsMarkings }
 }
 
 /// Everything the lane view can ask the app to do. Closures only; the view holds no view model.
@@ -75,6 +87,8 @@ struct StageOverviewInput: Equatable {
     var mixWindows: [LaneMixWindow] = []
     var isPlaying = false
     var isLocal = false
+    /// A stream is loaded: silent columns mean "not learned yet" (see `StageLaneInput.unknownPlaceholder`).
+    var unknownPlaceholder = false
 }
 
 /// Shared colours (sRGB). Light stays inside the LED lens and the lit legend: nothing here glows.

@@ -51,24 +51,72 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
 
     public init() {}
 
+    /// Placeholder for columns not known yet (a stream not heard there): a thin centre line, white at this opacity,
+    /// this many pixels either side of the centre. Quiet on purpose: it only says "not learned yet".
+    public static let placeholderOpacity: Float = 0.16
+    public static let placeholderHalfPixels: Float = 1
+
     public func render(_ request: WaveformTileRequest, data: WaveformData) -> CGImage? {
         bitmap(for: request, data: data).cgImage
     }
 
+    /// `render` with the display gain and the not-known-yet placeholder (additive).
+    public func render(_ request: WaveformTileRequest, data: WaveformData, display: WaveformDisplayOptions) -> CGImage? {
+        bitmap(for: request, data: data, display: display).cgImage
+    }
+
     /// The tile as a bitmap: `widthPixels` columns read from the matching mip level of `data` (one column per
     /// pixel), drawn at `heightPixels`.
-    public func bitmap(for request: WaveformTileRequest, data: WaveformData) -> WaveformBitmap {
+    public func bitmap(for request: WaveformTileRequest, data: WaveformData,
+                       display: WaveformDisplayOptions = .standard) -> WaveformBitmap {
         let columns = data.slice(from: request.startSeconds, to: request.endSeconds, pixels: request.widthPixels)
-        return Self.bitmap(columns: columns, height: request.heightPixels, style: request.style, tint: request.tint)
+        // Beyond the song's known length nothing is drawn, not even the placeholder.
+        let songEnd = max(data.duration, Double(data.columnCount) / max(data.columnsPerSecond, 1))
+        let knownPixels = request.secondsPerPixel > 0
+            ? Int(((songEnd - request.startSeconds) / request.secondsPerPixel).rounded(.up)) : columns.count
+        let leadingPixels = request.startSeconds < 0 ? Int((-request.startSeconds / request.secondsPerPixel).rounded(.down)) : 0
+        return Self.bitmap(columns: columns, height: request.heightPixels, style: request.style, tint: request.tint,
+                           display: display, placeholderRange: leadingPixels..<max(leadingPixels, min(columns.count, knownPixels)))
     }
 
     /// The whole song as one image of `pixelsWide × pixelsHigh` (overviews and mini waveforms), made from the
     /// overview read of the waveform (peak = max, RMS = quadratic mean of the covered columns).
     public static func overviewImage(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
                                      style: WaveformStyle, tint: WaveformRGB) -> CGImage? {
+        overviewImage(data: data, pixelsWide: pixelsWide, pixelsHigh: pixelsHigh, style: style, tint: tint, display: .standard)
+    }
+
+    /// `overviewImage` with the display gain and the not-known-yet placeholder (additive).
+    public static func overviewImage(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
+                                     style: WaveformStyle, tint: WaveformRGB, display: WaveformDisplayOptions) -> CGImage? {
         guard pixelsWide > 0, pixelsHigh > 0, !data.isEmpty else { return nil }
         let columns = data.overview(pixels: pixelsWide)
-        return bitmap(columns: columns, height: pixelsHigh, style: style, tint: tint).cgImage
+        return bitmap(columns: columns, height: pixelsHigh, style: style, tint: tint, display: display).cgImage
+    }
+
+    /// Rasterizes `columns` with the display options: the gain is applied to the columns first (see
+    /// `WaveformDisplayGain`), and with `unknownPlaceholder` every silent column inside `placeholderRange` (all of
+    /// them when nil) gets the thin centre line.
+    public static func bitmap(columns: [WaveformColumn], height: Int, style: WaveformStyle, tint: WaveformRGB,
+                              display: WaveformDisplayOptions, placeholderRange: Range<Int>? = nil) -> WaveformBitmap {
+        var scaled = columns
+        if let table = WaveformDisplayGain.table(forGain: display.gain) {
+            WaveformDisplayGain.apply(table, to: &scaled)
+        }
+        var result = bitmap(columns: scaled, height: height, style: style, tint: tint)
+        guard display.unknownPlaceholder, result.width > 0 else { return result }
+        let range = placeholderRange ?? 0..<scaled.count
+        let line = Span(half: placeholderHalfPixels, r: 1, g: 1, b: 1, a: placeholderOpacity)
+        let h = result.height, w = result.width
+        result.pixels.withUnsafeMutableBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            for x in range where x >= 0 && x < w {
+                let c = scaled[x]
+                guard c.peak == 0, c.rms == 0 else { continue }
+                paint(line, column: x, width: w, height: h, into: base)
+            }
+        }
+        return result
     }
 
     // MARK: Core

@@ -33,6 +33,39 @@ public extension WaveformData {
         return nil
     }
 
+    /// The full-resolution columns that differ from `other`: from the first differing column to the last one (a
+    /// column count that differs counts as a difference from the shorter count to the longer one), or nil when both
+    /// are identical. A stream learned live changes a short run of columns per update, so only the tiles over that
+    /// run need redrawing. Compares 4 KB blocks from both ends with `memcmp`.
+    func differingColumnRange(from other: WaveformData) -> ClosedRange<Int>? {
+        guard let first = firstDifferingColumn(from: other) else { return nil }
+        let a = levels.first?.bytes ?? []
+        let b = other.levels.first?.bytes ?? []
+        if a.count != b.count {
+            return first...max(first, max(a.count, b.count) / WaveformData.bytesPerColumn - 1)
+        }
+        var lastByte = first * WaveformData.bytesPerColumn
+        a.withUnsafeBufferPointer { pa in
+            b.withUnsafeBufferPointer { pb in
+                guard let ba = pa.baseAddress, let bb = pb.baseAddress else { return }
+                let block = 4096
+                var end = a.count
+                let floor = first * WaveformData.bytesPerColumn
+                while end > floor {
+                    let start = max(floor, end - block)
+                    if memcmp(ba + start, bb + start, end - start) != 0 {
+                        var i = end - 1
+                        while i > start, ba[i] == bb[i] { i -= 1 }
+                        lastByte = i
+                        return
+                    }
+                    end = start
+                }
+            }
+        }
+        return first...max(first, lastByte / WaveformData.bytesPerColumn)
+    }
+
     /// True when both values share the same level-0 storage (same buffer, same length, same duration): a
     /// constant-time "nothing changed" check for callers that receive the value again on every update.
     func sharesStorage(with other: WaveformData) -> Bool {

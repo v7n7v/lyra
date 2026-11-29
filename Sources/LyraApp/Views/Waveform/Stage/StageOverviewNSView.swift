@@ -98,7 +98,8 @@ final class StageOverviewNSView: NSView {
         input = new
         base.configure(deck: new.deck, telemetry: telemetry, overviewSlices: new.legacySlices,
                        fallbackTime: 0, fallbackDuration: new.duration, isPlaying: new.isPlaying)
-        base.setWaveform(new.waveform.data, style: new.style, tint: new.tint, playedDimming: 0.4)
+        base.setWaveform(new.waveform.data, style: new.style, tint: new.tint, playedDimming: 0.4,
+                         unknownPlaceholder: new.unknownPlaceholder)
         if old.hotCues != new.hotCues { rebuildCues() }
         if old.mixWindows != new.mixWindows { rebuildMixWindows() }
         relayout()
