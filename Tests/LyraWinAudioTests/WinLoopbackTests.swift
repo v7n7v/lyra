@@ -184,6 +184,81 @@ final class LoopbackTests: XCTestCase {
         // (The object frees itself on the capture thread; nothing more to do, and no use after free.)
     }
 
+    /// Amplitude of the `hz` component (Goertzel), robust against other audio playing on the machine.
+    private func amplitude(_ x: ArraySlice<Float>, hz: Double) -> Double {
+        let w = 2 * Double.pi * hz / 48_000
+        var s1 = 0.0, s2 = 0.0
+        let coeff = 2 * cos(w)
+        for v in x { let s = Double(v) + coeff * s1 - s2; s2 = s1; s1 = s }
+        let power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+        return 2 * power.squareRoot() / Double(x.count)
+    }
+
+    /// Where the helper's audio can be silenced, measured: the endpoint loopback is what the speakers play, the
+    /// process capture is what Lyra's tap receives. Session mute silences both (the tap sits AFTER the session
+    /// volume), endpoint mute leaves the tap untouched (it sits ahead of the endpoint volume), so
+    /// neither can play the part of the Mac tap's `mutedWhenTapped` on its own. These assertions pin that down.
+    func testWhereTheTargetCanBeSilencedRelativeToTheCapture() throws {
+        try requireEndpoint()
+        let child = try spawn(["--child", "1000", "16", "0.05"])
+        defer { child.terminate(); child.waitUntilExit() }
+        Thread.sleep(forTimeInterval: 1.5)
+
+        let endpoint = Recorder(seconds: 16)
+        var hr: Int32 = 0
+        guard let e = lyra_endpoint_loopback_start(captureCallback, Unmanaged.passUnretained(endpoint).toOpaque(), &hr) else {
+            throw XCTSkip(String(format: "endpoint loopback unavailable 0x%08X", UInt32(bitPattern: hr)))
+        }
+        defer { lyra_loopback_stop(e) }
+        let process = Recorder(seconds: 16)
+        guard let p = lyra_loopback_start(UInt32(child.processIdentifier), 1, captureCallback, nil, Unmanaged.passUnretained(process).toOpaque(), &hr) else {
+            return XCTFail("process loopback failed 0x\(String(UInt32(bitPattern: hr), radix: 16))")
+        }
+        defer { lyra_loopback_stop(p) }
+        XCTAssertEqual(lyra_loopback_muted_sessions(p), 0, "nothing is muted unless asked for")
+
+        /// (speakers, tap) amplitude of the 1 kHz tone over the last ~1 s after a 0.5 s settle.
+        func phase(_ seconds: Double) -> (Double, Double) {
+            Thread.sleep(forTimeInterval: 0.5)
+            let e0 = endpoint.frames, p0 = process.frames
+            Thread.sleep(forTimeInterval: seconds)
+            let n = (Int(seconds * 48_000) / 48) * 48
+            let speakers = endpoint.frames >= e0 + n ? amplitude(endpoint.left()[e0..<(e0 + n)], hz: 1000) : 0 // a silent endpoint may deliver no packets
+            let tap = process.frames >= p0 + n ? amplitude(process.left()[p0..<(p0 + n)], hz: 1000) : 0
+            return (speakers, tap)
+        }
+
+        let baseline = phase(1.0)
+        print("muting baseline:        speakers=\(baseline.0) tap=\(baseline.1)")
+        XCTAssertGreaterThan(baseline.0, 0.005)
+        XCTAssertEqual(baseline.1, 0.05, accuracy: 0.002)
+
+        // 1. Session mute (what a per-process "mute target" would do): silences the speakers AND the tap.
+        lyra_loopback_set_mute_target(p, 1)
+        let sessionMuted = phase(1.0)
+        let muted = lyra_loopback_muted_sessions(p)
+        print("session muted:          speakers=\(sessionMuted.0) tap=\(sessionMuted.1) sessions=\(muted)")
+        XCTAssertGreaterThan(muted, 0)
+        XCTAssertLessThan(sessionMuted.0, 0.0005)
+        XCTAssertLessThan(sessionMuted.1, 0.0005, "the loopback taps after the session volume")
+        lyra_loopback_set_mute_target(p, 0)
+        let restored = phase(1.0)
+        print("session mute off:       speakers=\(restored.0) tap=\(restored.1)")
+        XCTAssertEqual(restored.0, baseline.0, accuracy: 0.002)
+        XCTAssertEqual(restored.1, 0.05, accuracy: 0.002)
+
+        // 2. Endpoint mute: the speakers go silent (the capture side of WASAPI cannot show that), the tap keeps full level.
+        let previous = lyra_endpoint_set_mute(1)
+        defer { _ = lyra_endpoint_set_mute(previous) }
+        let endpointMuted = phase(1.0)
+        print("endpoint muted:         (loopback ahead of the mute) speakers=\(endpointMuted.0) tap=\(endpointMuted.1)")
+        XCTAssertEqual(endpointMuted.0, baseline.0, accuracy: 0.002, "a device loopback sits ahead of the endpoint mute too, so it cannot show it")
+        XCTAssertEqual(endpointMuted.1, 0.05, accuracy: 0.002, "the loopback taps ahead of the endpoint volume")
+        _ = lyra_endpoint_set_mute(previous)
+        let back = phase(1.0)
+        XCTAssertEqual(back.0, baseline.0, accuracy: 0.002)
+    }
+
     func testStartStopCyclesDoNotLeakOrHang() throws {
         try requireEndpoint()
         let child = try spawn(["1000", "8", "0.05"])
