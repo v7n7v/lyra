@@ -270,6 +270,7 @@ final class StageLaneNSView: NSView {
         let old = input
         input = new
         tileLane.setPlayback(isPlaying: new.isPlaying, fallbackTime: 0, playheadFraction: 0.5)
+        tileLane.setUnknownPlaceholder(new.presentation.showsUnknownPlaceholder)
         tileLane.update(data: new.waveform.data, style: new.style, tint: new.tint,
                         visibleSeconds: new.visibleSongSeconds, playedDimming: 0.4)
 
@@ -279,7 +280,7 @@ final class StageLaneNSView: NSView {
         var linesChanged = false
         if old.grid != new.grid || old.phrases != new.phrases || old.duration != new.duration
             || old.showBarNumbers != new.showBarNumbers
-            || old.hasUsableWaveform != new.hasUsableWaveform {
+            || old.showsMarkings != new.showsMarkings {
             linesChanged = true
         }
         if old.waveform != new.waveform || old.grid != new.grid { restartBreakdownDetection() }
@@ -381,10 +382,11 @@ final class StageLaneNSView: NSView {
                 layoutLines(around: time)
             }
             container.position = CGPoint(x: tileLayout.stripOrigin(atTime: time, base: base), y: 0)
-            // Without a full-resolution waveform (the old live lane is showing) the time axis differs: markings wait.
-            container.isHidden = !input.hasUsableWaveform
-            playheadLine.isHidden = !input.hasUsableWaveform
-            playheadTriangle.isHidden = !input.hasUsableWaveform
+            // While the old live lane stands in (its time axis differs) the markings wait; a stream not learned yet
+            // shows them over the placeholder line.
+            container.isHidden = !input.showsMarkings
+            playheadLine.isHidden = !input.showsMarkings
+            playheadTriangle.isHidden = !input.showsMarkings
             updatePinned(time: time)
         }
     }
@@ -413,7 +415,7 @@ final class StageLaneNSView: NSView {
 
     private func layoutLines(around time: Double) {
         guard bounds.width > 2 else { return }
-        guard input.hasUsableWaveform else {
+        guard input.showsMarkings else {
             for entry in lineEntries.values { recycle(entry) }
             lineEntries.removeAll()
             coverCenter = time
@@ -610,7 +612,7 @@ final class StageLaneNSView: NSView {
         let scale = backingScale
 
         // Tags: the mix windows first, then the breakdown, never on top of each other.
-        guard input.hasUsableWaveform else {
+        guard input.showsMarkings else {
             for entry in mixEntries.values { entry.tag.hide() }
             breakdownTag.hide()
             hoverLine.isHidden = true
@@ -732,7 +734,7 @@ final class StageLaneNSView: NSView {
     private func updateCursor(at point: CGPoint) {
         if mixEdge(atX: point.x) != nil {
             NSCursor.resizeLeftRight.set()
-        } else if input.hasUsableWaveform {
+        } else if input.showsMarkings {
             (drag == nil ? NSCursor.openHand : NSCursor.closedHand).set()
         } else {
             NSCursor.arrow.set()
@@ -746,7 +748,7 @@ final class StageLaneNSView: NSView {
         hoverX = point.x
         updateCursor(at: point)
         let seconds = time(atX: point.x)
-        if seconds >= 0, input.duration <= 0 || seconds <= input.duration, input.hasUsableWaveform {
+        if seconds >= 0, input.duration <= 0 || seconds <= input.duration, input.showsMarkings {
             actions.hover(WaveformStageMath.hoverReadout(seconds: seconds, grid: input.grid))
         } else {
             actions.hover(nil)
@@ -767,7 +769,7 @@ final class StageLaneNSView: NSView {
             actions.setZoom(nil)
             return
         }
-        guard input.hasUsableWaveform else { return }
+        guard input.showsMarkings else { return }
         if let entry = mixEdge(atX: point.x) {
             drag = .edge(role: entry.role, seconds: startSeconds(of: entry))
             NSCursor.resizeLeftRight.set()

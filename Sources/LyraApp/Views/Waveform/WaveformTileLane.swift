@@ -13,6 +13,10 @@ import LyraDSP
 // overviews around it. The lane draws the waveform and the played-part dimming only: the playhead line, beat and bar
 // lines, cues, the mix window and the labels are U4's layers on top.
 //
+// Streams: silent columns mean "not learned yet". With `setUnknownPlaceholder(true)` the tiles draw a quiet centre line
+// there, and until the strip has an image (no waveform known at all, or the first tiles still rasterizing) one lane-level
+// line of the same look stands in, so the lane is never a blank black area.
+//
 // Light rule: nothing here glows. The dimming is one black layer at (1 - playedDimming) opacity over the played part
 // (left of the playhead); the waveform itself is never redrawn when the playhead passes.
 
@@ -63,6 +67,8 @@ final class WaveformTileLaneNSView: NSView {
 
     private let strip = WaveformTileStrip()
     private let playedOverlay = CALayer()
+    private let placeholderLine = CALayer()
+    private var unknownPlaceholder = false
     private var clock = WaveformPlayheadClock()
     private var displayLink: CADisplayLink?
     private var linkIsFast = false
@@ -87,6 +93,11 @@ final class WaveformTileLaneNSView: NSView {
         guard let root = layer else { return }
         root.masksToBounds = true
         root.actions = ["contents": NSNull()]
+        placeholderLine.backgroundColor = NSColor(white: 1, alpha: CGFloat(WaveformTileRasterizer.placeholderOpacity)).cgColor
+        placeholderLine.zPosition = -1
+        placeholderLine.isHidden = true
+        placeholderLine.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "hidden": NSNull()]
+        root.addSublayer(placeholderLine)
         root.addSublayer(strip.container)
         playedOverlay.anchorPoint = .zero
         playedOverlay.backgroundColor = NSColor.black.cgColor
@@ -118,6 +129,17 @@ final class WaveformTileLaneNSView: NSView {
         reconfigure()
         tick(force: true)
     }
+
+    /// Additive: silent columns mean "not learned yet" (a stream) and get the quiet placeholder line.
+    func setUnknownPlaceholder(_ on: Bool) {
+        guard on != unknownPlaceholder else { return }
+        unknownPlaceholder = on
+        strip.setUnknownPlaceholder(on)
+        reconfigure()
+    }
+
+    /// The display gain the lane draws its song with (1 = as stored).
+    var displayGain: Float { strip.displayGain }
 
     /// Additive inputs (see `WaveformTileLane`).
     func setPlayback(isPlaying: Bool?, fallbackTime: Double, playheadFraction: Double) {
@@ -169,10 +191,21 @@ final class WaveformTileLaneNSView: NSView {
         strip.configure(layout: layout, heightPixels: heightPixels, style: style, tint: tint)
         playedOverlay.frame = CGRect(x: 0, y: 0, width: (size.width * CGFloat(playheadFraction) * scale).rounded() / scale, height: size.height)
         playedOverlay.opacity = Float(1 - playedDimming)
-        playedOverlay.isHidden = data == nil
+        playedOverlay.isHidden = data == nil && !unknownPlaceholder
+        // One device pixel either side of the centre, the same line the tiles draw in unknown columns.
+        let lineHeight = CGFloat(2 * WaveformTileRasterizer.placeholderHalfPixels) / scale
+        placeholderLine.frame = CGRect(x: 0, y: ((size.height - lineHeight) * scale / 2).rounded() / scale,
+                                       width: size.width, height: lineHeight)
+        updatePlaceholderLine()
         CATransaction.commit()
         configuredSize = size
         configuredScale = scale
+    }
+
+    /// The lane-level line shows only while no tile image covers the lane (a bool compare per frame).
+    private func updatePlaceholderLine() {
+        let hidden = !unknownPlaceholder || strip.hasRenderedImage
+        if placeholderLine.isHidden != hidden { placeholderLine.isHidden = hidden }
     }
 
     // MARK: Display link
@@ -207,6 +240,7 @@ final class WaveformTileLaneNSView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         strip.update(time: time)
+        updatePlaceholderLine()
         CATransaction.commit()
         onFrame?(time, moving)
         if moving != linkIsFast, let link = displayLink {

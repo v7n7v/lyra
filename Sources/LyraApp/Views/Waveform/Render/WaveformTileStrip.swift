@@ -8,7 +8,10 @@ import LyraCore
 // only `container.position` changes (one transform on the render server); nothing is drawn per frame. Tiles are
 // placed by song time, so when the zoom, size, style or colour changes the old tiles stay on screen, scaled to the
 // new geometry, until the new ones cover the lane (no blank frames). Tiles outside the window are released. When
-// the waveform grows (a stream being learned) only the tiles after the first changed column are redone, in place.
+// the waveform grows (a stream being learned) only the tiles over the changed columns are redone, in place, at most
+// `WaveformTileInvalidation.minimumInterval` apart per tile; a tile keeps its image until the new one is ready (no
+// blank or flash). Each song is drawn with a display gain (`WaveformDisplayGain`) so a quiet stream fills the lane;
+// when that gain moves by more than 10 % (a stream's reference grows) every tile is redone, in place.
 
 @MainActor
 final class WaveformTileStrip {
@@ -59,6 +62,10 @@ final class WaveformTileStrip {
     private(set) var layout: WaveformTileLayout?
     private var data: WaveformData?
     private var dataRevision = 0
+    private var gainTracker = WaveformDisplayGain.Tracker()
+    private var unknownPlaceholder = false
+    private var throttle = WaveformTileInvalidation.Throttle()
+    private var pumpScheduled = false
     private var style: WaveformStyle = .rgb
     private var tint: WaveformRGB = .deckA
     private var heightPixels = 0
@@ -77,6 +84,18 @@ final class WaveformTileStrip {
     }
 
     var hasTiles: Bool { !current.isEmpty }
+    /// True when at least one tile of the current song shows an image (the lane-level placeholder can step aside).
+    var hasRenderedImage: Bool { current.values.contains { $0.hasImage } || !stale.isEmpty }
+    /// The display gain in use (for the overview and tests).
+    var displayGain: Float { gainTracker.applied }
+
+    /// Whether silent columns are "not learned yet" (streams) and get the quiet centre line.
+    func setUnknownPlaceholder(_ on: Bool) {
+        guard on != unknownPlaceholder else { return }
+        unknownPlaceholder = on
+        dataRevision += 1
+        markDirty(columns: nil)
+    }
 
     // MARK: Inputs
 
@@ -87,22 +106,21 @@ final class WaveformTileStrip {
         if let old, let incoming, old.sharesStorage(with: incoming) { return }
         data = incoming
         guard let new = incoming else {
-            if old != nil { clearAll() }
+            if old != nil {
+                clearAll()
+                gainTracker.reset()
+            }
             return
         }
-        guard let old else {
+        let gainChanged = gainTracker.update(proposed: WaveformDisplayGain.gain(for: new))
+        guard let old, !gainChanged, old.columnsPerSecond == new.columnsPerSecond else {
             dataRevision += 1
-            markDirty(from: 0)
+            markDirty(columns: nil)
             return
         }
-        if old.columnsPerSecond != new.columnsPerSecond {
+        if let changed = new.differingColumnRange(from: old) {
             dataRevision += 1
-            markDirty(from: 0)
-        } else if let first = new.firstDifferingColumn(from: old) {
-            // A little slack: mip levels merge neighbouring columns, so a change can reach a few columns back.
-            dataRevision += 1
-            let slack = 64.0 / max(new.columnsPerSecond, 1)
-            markDirty(from: max(0, Double(first) / new.columnsPerSecond - slack))
+            markDirty(columns: changed)
         }
         // Identical content in new storage: nothing to redo.
     }
@@ -178,22 +196,28 @@ final class WaveformTileStrip {
 
     private func request(_ entry: Entry, data: WaveformData) {
         guard let layout else { return }
-        if let running = inFlight[entry.index] {
-            if running.revision >= entry.neededRevision { return }
-            running.task.cancel()
-            inFlight[entry.index] = nil
-        }
+        // A render already running is never cancelled for newer data: its image is still newer than what is on screen,
+        // and cancelling on every update would starve a tile whose columns change faster than it renders. When it
+        // lands, `pump` starts the next one if the tile is still behind.
+        if inFlight[entry.index] != nil { return }
         guard inFlight.count < Self.maxConcurrentRenders else { return }
+        let now = CACurrentMediaTime()
+        guard throttle.canStart(entry.index, now: now, hasImage: entry.hasImage) else {
+            schedulePump(at: throttle.nextAllowed(entry.index, now: now) ?? now)
+            return
+        }
+        throttle.didStart(entry.index, now: now)
         let tileRequest = WaveformTileRequest(tileIndex: entry.index, secondsPerPixel: layout.secondsPerPixel,
                                               widthPixels: layout.tileWidthPixels, heightPixels: heightPixels,
                                               style: style, tint: tint)
+        let display = WaveformDisplayOptions(gain: gainTracker.applied, unknownPlaceholder: unknownPlaceholder)
         let revision = dataRevision
         let serial = epochSerial
         let index = entry.index
         let rasterizer = self.rasterizer
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             if Task.isCancelled { return }
-            let image = RenderedTile(image: rasterizer.render(tileRequest, data: data))
+            let image = RenderedTile(image: rasterizer.render(tileRequest, data: data, display: display))
             if Task.isCancelled { return }
             await MainActor.run { [weak self] in
                 self?.finish(index: index, serial: serial, revision: revision, image: image.image)
@@ -203,7 +227,7 @@ final class WaveformTileStrip {
     }
 
     private func finish(index: Int, serial: Int, revision: Int, image: CGImage?) {
-        if let running = inFlight[index], running.revision == revision { inFlight[index] = nil }
+        if let running = inFlight[index], running.revision == revision, serial == epochSerial { inFlight[index] = nil }
         defer { pump() }
         guard serial == epochSerial, let entry = current[index], let image else { return }
         guard revision > entry.renderedRevision else { return }
@@ -221,7 +245,21 @@ final class WaveformTileStrip {
         }
     }
 
-    /// Starts whatever is still waiting (the concurrency limit or a new revision held it back).
+    /// Runs `pump` once when the throttle lets the earliest held-back tile start.
+    private func schedulePump(at time: Double) {
+        guard !pumpScheduled else { return }
+        pumpScheduled = true
+        let delay = max(0.01, time - CACurrentMediaTime())
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pumpScheduled = false
+                self.pump()
+            }
+        }
+    }
+
+    /// Starts whatever is still waiting (the concurrency limit, the throttle or a new revision held it back).
     private func pump() {
         guard let data, let layout else { return }
         let centre = layout.tileIndex(containing: lastTime)
@@ -233,15 +271,16 @@ final class WaveformTileStrip {
         }
     }
 
-    private func markDirty(from seconds: Double) {
-        for entry in current.values where entry.startSeconds + entry.spanSeconds > seconds {
-            entry.neededRevision = dataRevision
+    /// Marks the tiles over the changed full-resolution `columns` (every tile when nil) as needing the current
+    /// revision. Their images stay on screen until the redone ones are ready.
+    private func markDirty(columns: ClosedRange<Int>?) {
+        let changed = columns.map {
+            WaveformTileInvalidation.secondsRange(ofColumns: $0, columnsPerSecond: data?.columnsPerSecond ?? WaveformData.columnsPerSecond)
         }
-        for (index, running) in inFlight where running.revision < dataRevision {
-            if let entry = current[index], entry.startSeconds + entry.spanSeconds > seconds {
-                running.task.cancel()
-                inFlight[index] = nil
-            }
+        for entry in current.values {
+            if let changed, !WaveformTileInvalidation.tileIsAffected(tileStart: entry.startSeconds, tileSpan: entry.spanSeconds,
+                                                                     changed: changed) { continue }
+            entry.neededRevision = dataRevision
         }
         lastTile = nil
         update(time: lastTime, force: true)
@@ -255,6 +294,7 @@ final class WaveformTileStrip {
             inFlight[index]?.task.cancel()
             inFlight[index] = nil
             current[index] = nil
+            throttle.forget(index)
         }
     }
 
@@ -271,6 +311,7 @@ final class WaveformTileStrip {
             }
         }
         current.removeAll()
+        throttle.removeAll()
         epochSerial += 1
         while stale.count > Self.maxStaleTiles {
             let dropped = stale.removeFirst()
@@ -306,6 +347,7 @@ final class WaveformTileStrip {
         }
         current.removeAll()
         stale.removeAll()
+        throttle.removeAll()
         epochSerial += 1
         lastTile = nil
     }
