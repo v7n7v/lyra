@@ -51,9 +51,6 @@ jobs:
     name: Windows (Core + Windows app)
     runs-on: windows-2022
     timeout-minutes: 90
-    # Advisory until the Windows session's Core pull request adds its shims (VDSPCompat and friends) and this job is green:
-    # that pull request removes this line, and from then on a red Windows job blocks.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - name: Swift 6.4.3 for Windows
