@@ -54,6 +54,11 @@ uint64_t lyra_output_underrun_count(lyra_output *output);
 // Frames delivered to the render callback since start.
 uint64_t lyra_output_rendered_frames(lyra_output *output);
 
+// Diagnostics (additive to the contract): whether the low-latency IAudioClient3 path is in use and
+// how many channels the endpoint's stream format has (the layer maps stereo onto them).
+int32_t lyra_output_uses_low_latency_path(lyra_output *output);
+uint32_t lyra_output_endpoint_channels(lyra_output *output);
+
 // MARK: - Decoding
 
 typedef struct lyra_decoder lyra_decoder;
