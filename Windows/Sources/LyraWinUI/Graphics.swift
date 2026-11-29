@@ -188,11 +188,23 @@ public final class Graphics {
         }
     }
 
+    private var familyFallbacks: [String: String] = [:]
+    /// The numeral face is Cascadia Mono where installed (Windows 11) and Consolas elsewhere.
+    public static let numeralFamily = "Cascadia Mono"
+    func resolvedFamily(_ family: String) -> String {
+        guard family == Graphics.numeralFamily else { return family }
+        if let r = familyFallbacks[family] { return r }
+        let r = family.withCString { lw_font_family_exists(handle, $0) } != 0 ? family : "Consolas"
+        familyFallbacks[family] = r
+        return r
+    }
+
     fileprivate func layout(_ text: String, _ style: TextStyle, maxWidth: Double, ellipsis: Bool) -> OpaquePointer? {
         let key = TextKey(text: text, style: style, maxWidth: maxWidth, ellipsis: ellipsis)
         if let t = textCache[key] { return t }
+        let family = resolvedFamily(style.family)
         let t = text.withCString { s in
-            style.family.withCString { f in
+            family.withCString { f in
                 lw_text_create(handle, s, f, Float(style.size), Int32(style.weight), style.italic ? 1 : 0, style.align.rawValue,
                                Float(maxWidth), 0, Float(style.letterSpacing), 0, ellipsis ? 1 : 0)
             }

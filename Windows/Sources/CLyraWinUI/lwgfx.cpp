@@ -426,6 +426,16 @@ LWText *lw_text_create(LWGfx *g, const char *utf8, const char *family, float siz
     return t;
 }
 
+int lw_font_family_exists(LWGfx *g, const char *family_utf8) {
+    if (!g || !family_utf8) return 0;
+    ComPtr<IDWriteFontCollection> col;
+    if (FAILED(g->dwrite->GetSystemFontCollection(col.GetAddressOf(), FALSE))) return 0;
+    UINT32 idx = 0; BOOL found = FALSE;
+    std::wstring fam = lw_widen(family_utf8);
+    if (FAILED(col->FindFamilyName(fam.c_str(), &idx, &found))) return 0;
+    return found ? 1 : 0;
+}
+
 void lw_text_destroy(LWText *t) { delete t; }
 
 void lw_text_metrics(LWText *t, float *width, float *height, float *baseline) {

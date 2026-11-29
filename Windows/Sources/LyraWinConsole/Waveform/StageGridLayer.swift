@@ -32,7 +32,7 @@ enum StageLineStyle {
         }
     }
     /// Bar numbers: 9 dp mono, quiet.
-    static var numberStyle: TextStyle { TextStyle(family: "Consolas", size: 9, weight: 500) }
+    static var numberStyle: TextStyle { TextStyle(family: Graphics.numeralFamily, size: 9, weight: 500) }
     static var numberColor: Color { Color(1, 1, 1, 0.52) }
 
     /// Show every n-th bar number so two numbers never get closer than 34 points (Mac: `labelStride`).

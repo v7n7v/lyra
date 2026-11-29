@@ -57,10 +57,10 @@ public final class DeckView: View, ConsoleAnchored {
                       fillMode: .none, capAccent: Style.deckB)
         progress = ProgressBarView(model: model, deck: deck)
         playKey = Keycap(legend: "", mode: .latching, ledColor: Style.ledGreen, showsLED: true, style: .tight)
-        effectKey = Keycap(legend: "", mode: .latching, ledColor: Style.deck(deck), showsLED: false, style: .tight)
+        effectKey = Keycap(legend: "", mode: .latching, ledColor: Style.deckLED(deck), showsLED: false, style: .tight)
         wet = Knob(frame: Rect(0, 0, 48, 48), minimum: 0, maximum: 1, value: 0.35, defaultValue: 0.35, bipolar: false,
-                   ringColor: Style.deck(deck))
-        fxOnKey = Keycap(legend: "", mode: .latching, ledColor: Style.deck(deck), showsLED: false, style: .tight)
+                   ringColor: Style.deckLED(deck))
+        fxOnKey = Keycap(legend: "", mode: .latching, ledColor: Style.deckLED(deck), showsLED: false, style: .tight)
         super.init(frame: .zero)
         for _ in 0..<4 { pads.append(Keycap(legend: "", mode: .momentary, ledColor: Style.ledBlue, showsLED: true, style: .tight)) }
         let views: [View] = [card, chip, service, platter, artwork, status, statusDot, titleView, artistView, albumView, keyBadge, bpmPill, bpm,
@@ -209,7 +209,6 @@ public final class DeckView: View, ConsoleAnchored {
         effectKey.setClickAction(latched: { [unowned self] in self.isEffectMenuOpen }) { [unowned self] in self.openEffectMenu() }
         fxOnKey.faceContent = { [unowned self] c, face, _ in self.drawFxOn(c, face) }
         fxOnKey.setClickAction(latched: { [unowned self] in self.fxOn }) { [unowned self] in self.model.toggleDeckEffect(self.deck) }
-        wet.capInset = 6
         wet.onChange = { [unowned self] v in
             self.model.updateDeckParamsLive(self.deck, isFinal: !self.wet.isDragging) { $0.fxWet = Float(v) }
         }
@@ -252,13 +251,13 @@ public final class DeckView: View, ConsoleAnchored {
     private func drawEffectKey(_ c: Canvas, _ f: Rect) {
         c.embossedText(fxTitle, in: Rect(f.x + 16, f.y + 1, f.width - 44, 18), style: Style.ui(15, weight: 700), color: Style.legend)
         c.text(fxDetail, in: Rect(f.x + 16, f.y + 17, f.width - 44, 14), style: Style.ui(11), color: Style.textSecondary)
-        LEDPainter.draw(c, rect: Rect(f.maxX - 24, f.midY - 4, 8, 8), color: Style.deck(deck), on: fxOn, shape: .dot)
+        LEDPainter.draw(c, rect: Rect(f.maxX - 24, f.midY - 4, 8, 8), color: Style.deckLED(deck), on: fxOn, shape: .dot)
     }
 
     private func drawFxOn(_ c: Canvas, _ f: Rect) {
-        LEDPainter.draw(c, rect: Rect(f.x + 12, f.midY - 4, 8, 8), color: Style.deck(deck), on: fxOn, shape: .dot)
+        LEDPainter.draw(c, rect: Rect(f.x + 12, f.midY - 4, 8, 8), color: Style.deckLED(deck), on: fxOn, shape: .dot)
         c.embossedText(fxOn ? "FX ON" : "FX OFF", in: Rect(f.x + 22, f.y - 1, f.width - 22, f.height), style: Style.ui(12.5, weight: 800, align: .center),
-                       color: fxOn ? Style.litLegend(Style.deck(deck)) : Style.legend)
+                       color: fxOn ? Style.litLegend(Style.deckLED(deck)) : Style.legend)
     }
 
     private func positionOverlays() {}

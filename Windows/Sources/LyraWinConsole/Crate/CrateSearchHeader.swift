@@ -102,7 +102,7 @@ public final class CrateSearchField: View {
         let hasText = !field.text.isEmpty
         if !hasText {
             canvas.text("Ctrl+K", in: Rect(bounds.width - 54, 0, 46, bounds.height),
-                        style: TextStyle(family: "Consolas", size: 10.5, weight: 600, align: .trailing), color: CrateStyle.tertiaryText)
+                        style: TextStyle(family: Graphics.numeralFamily, size: 10.5, weight: 600, align: .trailing), color: CrateStyle.tertiaryText)
         } else {
             let r = clearRect
             canvas.fillCircle(center: r.center, radius: 7, hoverClear ? Color(1, 1, 1, 0.35) : Color(1, 1, 1, 0.22))

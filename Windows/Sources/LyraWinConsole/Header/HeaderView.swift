@@ -375,7 +375,9 @@ final class HeaderStrip: View {
         addSubview(bar)
     }
 
-    override func layoutSubviews() { bar.frame = Rect(14, bounds.height - 15, bounds.width - 28, 6) }
+    /// The Mac's VStack(spacing 6): a 15 pt line over a 4 pt bar, centred in the strip, so a message never touches the bar.
+    private var lineY: Double { ((bounds.height - 25) / 2).rounded() }
+    override func layoutSubviews() { bar.frame = Rect(14, lineY + 21, bounds.width - 28, 4) }
 
     func sync() {
         let s = model.headerStatusStrip
@@ -394,7 +396,7 @@ final class HeaderStrip: View {
 
     override func draw(_ canvas: Canvas) {
         Style.drawRecess(canvas, bounds, radius: 12)
-        let y = 7.0, h = 18.0
+        let y = lineY, h = 15.0
         let message = stunt ?? strip.message
         if let message {
             canvas.text(message, in: Rect(14, y, bounds.width - 28, h),
@@ -444,7 +446,7 @@ final class MixBar: View {
             c.fillRect(Rect(x, 0, r.width - x, r.height), Style.deckB.withAlpha(isMixing ? 0.55 : 0.28))
         }
         let mx = min(max(r.width * position - 1, 0), r.width - 2)
-        c.fillRect(Rect(mx, -3, 2, r.height + 6), Color(1, 1, 1, 0.95))
+        c.fillRect(Rect(mx - 0.25, -2.5, 2.5, r.height + 5), Color(1, 1, 1, 0.95))
     }
 }
 

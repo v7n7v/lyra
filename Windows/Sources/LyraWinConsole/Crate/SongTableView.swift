@@ -297,14 +297,14 @@ public final class SongTableView: View {
             switch c.column {
             case .position:
                 canvas.text("\(row.position)", in: cell.inset(Insets(horizontal: 2, vertical: 0)),
-                            style: TextStyle(family: "Consolas", size: 11, align: .center), color: CrateStyle.tertiaryText.scaled(dim))
+                            style: TextStyle(family: Graphics.numeralFamily, size: 11, align: .center), color: CrateStyle.tertiaryText.scaled(dim))
             case .track: drawTrack(canvas, row, cell, showCaps: showCaps, dim: dim, rowIndex: i)
             case .waveform: drawWaveform(canvas, row, cell, dim: dim)
             case .bpm: drawBPM(canvas, row, cell, dim: dim)
             case .key: drawKey(canvas, row, cell, dim: dim)
             case .time:
                 canvas.text(row.timeText, in: Rect(cell.x + 4, cell.y, cell.width - 12, cell.height),
-                            style: TextStyle(family: "Consolas", size: 11.5, align: .trailing), color: CrateStyle.secondaryText.scaled(dim))
+                            style: TextStyle(family: Graphics.numeralFamily, size: 11.5, align: .trailing), color: CrateStyle.secondaryText.scaled(dim))
             case .energy: drawEnergy(canvas, row, cell, dim: dim)
             case .source:
                 canvas.text(row.sourceTag, in: Rect(cell.x + SongTableMetrics.inset, cell.y, cell.width - 12, cell.height),
@@ -379,10 +379,10 @@ public final class SongTableView: View {
         let hasDelta = !row.bpmDeltaText.isEmpty
         let top = hasDelta ? 7.0 : (cell.height - 16) / 2
         canvas.text(row.bpmText, in: Rect(cell.x + 4, cell.y + top, cell.width - 12, 16),
-                    style: TextStyle(family: "Consolas", size: 13, weight: 700, align: .trailing), color: CrateStyle.primaryText.scaled(dim))
+                    style: TextStyle(family: Graphics.numeralFamily, size: 13, weight: 700, align: .trailing), color: CrateStyle.primaryText.scaled(dim))
         if hasDelta {
             canvas.text(row.bpmDeltaText, in: Rect(cell.x + 4, cell.y + 23, cell.width - 12, 14),
-                        style: TextStyle(family: "Consolas", size: 10, weight: 600, align: .trailing),
+                        style: TextStyle(family: Graphics.numeralFamily, size: 10, weight: 600, align: .trailing),
                         color: CrateStyle.tempoText(row.tempoLight).scaled(dim))
         }
     }
@@ -390,7 +390,7 @@ public final class SongTableView: View {
     private func drawKey(_ canvas: Canvas, _ row: SongTableRow, _ cell: Rect, dim: Double) {
         canvas.keyLight(row.keyLight, center: Point(cell.x + SongTableMetrics.inset + 3.5, cell.midY), alpha: dim)
         canvas.text(row.keyText, in: Rect(cell.x + SongTableMetrics.inset + 14, cell.y, max(0, cell.width - 30), cell.height),
-                    style: TextStyle(family: "Consolas", size: 12, weight: 700), color: CrateStyle.primaryText.scaled(dim))
+                    style: TextStyle(family: Graphics.numeralFamily, size: 12, weight: 700), color: CrateStyle.primaryText.scaled(dim))
     }
 
     private func drawEnergy(_ canvas: Canvas, _ row: SongTableRow, _ cell: Rect, dim: Double) {

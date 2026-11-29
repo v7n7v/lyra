@@ -183,7 +183,6 @@ final class MixerChannelViews {
         cue = Keycap(legend: "CUE", mode: .latching, ledColor: Style.ledAmber, showsLED: true, style: .small)
         func knob(_ size: Double, _ lo: Double, _ hi: Double, _ def: Double, _ ring: Color) -> Knob {
             let k = Knob(frame: Rect(0, 0, size + 8, size + 8), minimum: lo, maximum: hi, value: def, defaultValue: def, bipolar: true, ringColor: ring)
-            k.capInset = 6
             return k
         }
         trim = knob(46, -12, 12, 0, Style.ledAmber)
@@ -295,7 +294,7 @@ final class ChannelBadge: View {
     }
     override func draw(_ c: Canvas) {
         Style.drawPill(c, bounds, fill: Style.panelCard.mixed(with: Style.deck(deck), 0.06))
-        LEDPainter.draw(c, rect: Rect(14, bounds.midY - 3.5, 7, 7), color: Style.deck(deck), on: true, shape: .dot)
+        LEDPainter.draw(c, rect: Rect(14, bounds.midY - 3.5, 7, 7), color: Style.deckLED(deck), on: true, shape: .dot)
         c.text("CH \(deck.rawValue)", in: Rect(28, 0, bounds.width - 30, bounds.height), style: Style.ui(11, weight: 700), color: Style.textPrimary)
     }
 }
@@ -499,7 +498,7 @@ final class MoveKey: View {
         if t != target || l != lit {
             target = t; lit = l
             key.isOn = l
-            key.ledColor = Style.deck(t)
+            key.ledColor = Style.deckLED(t)
             key.invalidateLayers()
             place(in: nil)
         }

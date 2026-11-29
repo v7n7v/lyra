@@ -136,8 +136,8 @@ public final class CrateSourcesSidebar: View {
                     var textRight = r.maxX - 8
                     if let count = item.count {
                         let text = "\(count)"
-                        let w = canvas.graphics.measure(text, TextStyle(family: "Consolas", size: 11)).width.rounded(.up)
-                        canvas.text(text, in: Rect(r.maxX - 8 - w - 2, r.y, w + 2, r.height), style: TextStyle(family: "Consolas", size: 11, align: .trailing), color: CrateStyle.tertiaryText)
+                        let w = canvas.graphics.measure(text, TextStyle(family: Graphics.numeralFamily, size: 11)).width.rounded(.up)
+                        canvas.text(text, in: Rect(r.maxX - 8 - w - 2, r.y, w + 2, r.height), style: TextStyle(family: Graphics.numeralFamily, size: 11, align: .trailing), color: CrateStyle.tertiaryText)
                         textRight -= w + 8
                     }
                     canvas.text(item.title, in: Rect(r.x + 24, r.y, max(0, textRight - r.x - 24), r.height),

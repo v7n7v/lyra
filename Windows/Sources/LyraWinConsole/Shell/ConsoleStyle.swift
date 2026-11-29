@@ -26,18 +26,20 @@ enum Style {
     static let legend = Color(hex: 0xD9DCE2)
 
     // Deck and LED colours
-    static let deckA = Color(hex: 0x3B9CFF)
-    static let deckB = Color(hex: 0xFF9A2E)
-    static let deckADim = Color(hex: 0x2A5B8F)
-    static let deckBDim = Color(hex: 0x8F5A1C)
-    static let deckAProgress = Color(hex: 0x7FB6F0)
-    static let deckBProgress = Color(hex: 0xFFBF7A)
+    static let deckA = Color(hex: 0x7AB8FA)       // HardwareTheme StudioPalette.deckA (0.48, 0.72, 0.98)
+    static let deckB = Color(hex: 0xEBB87A)       // StudioPalette.deckB (0.92, 0.72, 0.48)
+    static let deckADim = Color(hex: 0x5280C2)    // StudioPalette.deckASoft
+    static let deckBDim = Color(hex: 0xAD855C)    // StudioPalette.deckBSoft
+    static let deckAProgress = Color(hex: 0x7AB8FA)
+    static let deckBProgress = Color(hex: 0xEBB87A)
     static let ledGreen = Color(hex: 0x23D36A)
     static let ledAmber = Color(hex: 0xFFB020)
     static let ledRed = Color(hex: 0xFF2E47)
     static let ledBlue = Color(hex: 0x3B9CFF)
     static let ledGrey = Color(hex: 0x6B7079)
 
+    /// The deck's LED lens (a lit dot or key LED), as opposed to its accent colour.
+    static func deckLED(_ id: DeckID) -> Color { id == .a ? ledBlue : ledAmber }
     static func deck(_ id: DeckID) -> Color { id == .a ? deckA : deckB }
     static func deckProgress(_ id: DeckID) -> Color { id == .a ? deckAProgress : deckBProgress }
     static func deckDim(_ id: DeckID) -> Color { id == .a ? deckADim : deckBDim }
@@ -48,8 +50,8 @@ enum Style {
     // Fonts
     static let displayFamily = "Segoe UI Variable Display"
     static let textFamily = "Segoe UI Variable Text"
-    /// Tabular numerals. Cascadia Mono is not bundled yet (spec §1.3); Consolas ships with every Windows.
-    static let monoFamily = "Consolas"
+    /// Tabular numerals: Cascadia Mono (Windows 11), resolved to Consolas by Graphics when it is not installed.
+    static let monoFamily = Graphics.numeralFamily
 
     static func ui(_ size: Double, weight: Int = 400, align: TextAlign = .leading, spacing: Double = 0) -> TextStyle {
         TextStyle(family: size >= 16 ? displayFamily : textFamily, size: size, weight: weight, align: align, letterSpacing: spacing)
@@ -59,7 +61,7 @@ enum Style {
     }
     /// Big tabular numerals (the platter time, the BPM readout).
     static func numerals(_ size: Double, weight: Int = 700, align: TextAlign = .leading) -> TextStyle {
-        TextStyle(family: displayFamily, size: size, weight: weight, align: align)
+        TextStyle(family: monoFamily, size: size, weight: weight, align: align)
     }
 
     // Drawing helpers

@@ -184,6 +184,7 @@ void lw_pop_opacity(LWGfx *g);
 // ellipsis != 0 trims with "..." when max_width is exceeded (requires wrap == 0).
 LWText *lw_text_create(LWGfx *g, const char *utf8, const char *family, float size, int weight, int italic,
                        int align, float max_width, float max_height, float letter_spacing, int wrap, int ellipsis);
+int lw_font_family_exists(LWGfx *g, const char *family_utf8);                      // installed system font family?
 void lw_text_destroy(LWText *t);
 void lw_text_metrics(LWText *t, float *width, float *height, float *baseline);
 void lw_draw_text(LWGfx *g, LWText *t, float x, float y);                         // uses the current brush

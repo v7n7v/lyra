@@ -24,16 +24,16 @@ public final class Knob: View {
     public var maximum: Double
     public var defaultValue: Double
     public var isBipolar: Bool { didSet { arcDirty = true; staticLayer.invalidate(); setNeedsDisplay() } }
-    public var ringColor: Color { didSet { arcDirty = true; setNeedsDisplay() } }
+    public var ringColor: Color { didSet { arcDirty = true; staticLayer?.invalidate(); setNeedsDisplay() } }
     public var onChange: ((Double) -> Void)?
     public var pixelsForFullRange = 180.0
     /// A killed band shows a red pointer.
-    public var isKilled = false { didSet { if isKilled != oldValue { setNeedsDisplay() } } }
+    public var isKilled = false { didSet { if isKilled != oldValue { staticLayer?.invalidate(); setNeedsDisplay() } } }
     /// True while a pointer drag is in progress (callers send "final" values when it ends or when it is false).
     public var isDragging: Bool { dragging }
     public var onGestureEnded: (() -> Void)?
     /// Distance from the LED ring to the cap edge; smaller = a bigger cap.
-    public var capInset = 9.0 { didSet { staticLayer?.invalidate(); setNeedsDisplay() } }
+    public var capInset = 5.0 { didSet { staticLayer?.invalidate(); setNeedsDisplay() } }
 
     public var value: Double {
         get { _value }
@@ -70,33 +70,52 @@ public final class Knob: View {
     public override var cursor: Cursor { .resizeVertical }
     public override func frameSizeDidChange() { staticLayer.invalidate(); arcDirty = true }
 
-    private var ringRadius: Double { min(bounds.width, bounds.height) / 2 - 3 }
+    /// The Mac's `knobSize / 2` (its view is `size + 8` square): the LED ring's centre line.
+    private var ringRadius: Double { min(bounds.width, bounds.height) / 2 - 4 }
     private var capRadius: Double { ringRadius - capInset }
+
+    /// Scale marks round the ring: 11 of them, the two ends and the centre major (KnobRingGeometry.tickAngles).
+    private static let tickCount = 11
 
     private func renderStatic(_ c: Canvas, _ size: Size) {
         let ctr = Point(size.width / 2, size.height / 2)
-        let rr = min(size.width, size.height) / 2 - 3
-        // Housing the knob sits in.
-        c.fillCircle(center: ctr, radius: rr + 3, Color(hex: 0x050608))
-        c.fillCircle(center: ctr, radius: rr + 1, Color(hex: 0x0D0E12))
-        // LED ring track (unlit segments): a dark groove, nothing emissive.
-        let track = Path.arcStroke(center: ctr, radius: rr - 2, start: KnobMath.startAngle, end: KnobMath.endAngle)
-        c.stroke(track, Color(hex: 0x24262D), width: 3, roundJoins: true)
+        let ar = min(size.width, size.height) / 2 - 4
+        // Socket: a well cut into the panel, dark floor and a rim shaded top-left, lit bottom-right.
+        let sr = ar + 2
+        c.fillCircle(center: ctr, radius: sr, Color(0.016, 0.018, 0.022, 0.9))
+        let rim = Gradient([(0, Color(0, 0, 0, 0.9)), (0.5, Color(1, 1, 1, 0.04)), (1, Color(1, 1, 1, 0.16))])
+        c.strokeEllipse(center: ctr, rx: sr - 0.5, ry: sr - 0.5, .linear(rim, from: Point(ctr.x - sr, ctr.y - sr), to: Point(ctr.x + sr, ctr.y + sr)), width: 1)
+        // Scale marks.
+        let tr = ar + 1.5
+        for step in 0..<Self.tickCount {
+            let t = Double(step) / Double(Self.tickCount - 1)
+            let major = step == 0 || step == Self.tickCount - 1 || step == (Self.tickCount - 1) / 2
+            let a = KnobMath.startAngle + t * (KnobMath.endAngle - KnobMath.startAngle)
+            let len = major ? 3.8 : 2.4
+            c.line(from: Point(ctr.x + cos(a) * (tr - len / 2), ctr.y + sin(a) * (tr - len / 2)),
+                   to: Point(ctr.x + cos(a) * (tr + len / 2), ctr.y + sin(a) * (tr + len / 2)),
+                   Color(1, 1, 1, major ? 0.42 : 0.18), width: major ? 1.3 : 0.9, roundCaps: true)
+        }
+        // Unlit LED ring: a dark groove with this knob's lens tint.
+        let track = Path.arcStroke(center: ctr, radius: ar, start: KnobMath.startAngle, end: KnobMath.endAngle)
+        c.stroke(track, Color(0, 0, 0, 0.6), width: 4.6, roundJoins: true)
+        c.stroke(track, (isKilled ? Theme.ledRed : ringColor).withAlpha(0.17), width: 3.1, roundJoins: true)
         if isBipolar {
             let a = KnobMath.angle(forNormalized: 0.5)
-            c.line(from: Point(ctr.x + cos(a) * (rr - 5), ctr.y + sin(a) * (rr - 5)), to: Point(ctr.x + cos(a) * (rr + 0.5), ctr.y + sin(a) * (rr + 0.5)),
-                   Color(hex: 0x5A5E6B), width: 1.5)
+            c.line(from: Point(ctr.x + cos(a) * (ar - 2.2), ctr.y + sin(a) * (ar - 2.2)),
+                   to: Point(ctr.x + cos(a) * (ar + 2.2), ctr.y + sin(a) * (ar + 2.2)), Color(1, 1, 1, 0.75), width: 2)
         }
         // Cap: metal-ish dark disc, lit from the top-left.
-        let cr = rr - capInset
+        let cr = ar - capInset
         c.fillCircle(center: Point(ctr.x + 1, ctr.y + 2), radius: cr + 1, Color(0, 0, 0, 0.6))
         let g = Gradient([(0, Color(hex: 0x4B4D57)), (0.55, Color(hex: 0x32343B)), (1, Color(hex: 0x24262B))])
         c.fillCircle(center: ctr, radius: cr, .linear(g, from: Point(ctr.x - cr, ctr.y - cr), to: Point(ctr.x + cr, ctr.y + cr)))
-        let rim = Gradient([(0, Color(1, 1, 1, 0.4)), (0.5, Color(1, 1, 1, 0.05)), (1, Color(0, 0, 0, 0.5))])
-        c.strokeEllipse(center: ctr, rx: cr - 0.5, ry: cr - 0.5, .linear(rim, from: Point(ctr.x - cr, ctr.y - cr), to: Point(ctr.x + cr, ctr.y + cr)), width: 1)
+        let capRim = Gradient([(0, Color(1, 1, 1, 0.4)), (0.5, Color(1, 1, 1, 0.05)), (1, Color(0, 0, 0, 0.5))])
+        c.strokeEllipse(center: ctr, rx: cr - 0.5, ry: cr - 0.5, .linear(capRim, from: Point(ctr.x - cr, ctr.y - cr), to: Point(ctr.x + cr, ctr.y + cr)), width: 1)
         // Dished centre.
         let dish = Gradient([(0, Color(0, 0, 0, 0.18)), (1, Color(1, 1, 1, 0.05))])
         c.fillCircle(center: ctr, radius: cr - 6, .linear(dish, from: Point(ctr.x - cr, ctr.y - cr), to: Point(ctr.x + cr, ctr.y + cr)))
+        if isKilled { c.strokeCircle(center: ctr, radius: cr + 1.5, Theme.ledRed, width: 1.75) }
     }
 
     public override func prepare(graphics: Graphics, scale: Double) {
@@ -109,24 +128,29 @@ public final class Knob: View {
         staticLayer.draw(in: canvas)
         let ctr = Point(bounds.midX, bounds.midY)
         let rr = ringRadius
-        // Lit part of the LED ring.
+        // Lit part of the LED ring: the arc and a thin white core inside it.
         let n = normalizedValue
         let from = isBipolar ? 0.5 : 0.0
-        if abs(n - from) > 0.002 {
+        let lit = isKilled ? Theme.ledRed : ringColor
+        if abs(n - from) > 0.002 || !isBipolar {
             if arcDirty {
-                arcPath = Path.arcStroke(center: ctr, radius: rr - 2, start: KnobMath.angle(forNormalized: min(from, n)),
-                                         end: KnobMath.angle(forNormalized: max(from, n)))
+                let lo = isBipolar ? (n >= 0.5 ? 0.5 : min(n, 0.497)) : 0.0
+                let hi = isBipolar ? (n >= 0.5 ? max(n, 0.503) : 0.5) : max(n, 0.004)
+                arcPath = Path.arcStroke(center: ctr, radius: rr, start: KnobMath.angle(forNormalized: lo), end: KnobMath.angle(forNormalized: hi))
                 arcDirty = false
             }
-            canvas.stroke(arcPath, ringColor, width: 3, roundJoins: true)
+            canvas.stroke(arcPath, lit, width: 3.1, roundJoins: true)
+            canvas.stroke(arcPath, Color(1, 1, 1, isKilled ? 0.25 : 0.38), width: 1)
         }
-        // Pointer line on the cap.
+        // Pointer: a stamped bar near the cap rim (0.76 to 0.16 of the cap radius) with a hairline of dark round it.
         let a = KnobMath.angle(forNormalized: n)
-        let cr = rr - capInset
-        canvas.line(from: Point(ctr.x + cos(a) * (cr * 0.35), ctr.y + sin(a) * (cr * 0.35)),
-                    to: Point(ctr.x + cos(a) * (cr - 3), ctr.y + sin(a) * (cr - 3)), isKilled ? Theme.ledRed : Color(hex: 0xF1F2F5), width: 2, roundCaps: true)
+        let cr = capRadius
+        let p0 = Point(ctr.x + cos(a) * (cr * 0.16), ctr.y + sin(a) * (cr * 0.16))
+        let p1 = Point(ctr.x + cos(a) * (cr * 0.76), ctr.y + sin(a) * (cr * 0.76))
+        canvas.line(from: p0, to: p1, Color(0, 0, 0, 0.55), width: 3.2, roundCaps: true)
+        canvas.line(from: p0, to: p1, isKilled ? Theme.ledRed : Color(1, 1, 1, 0.94), width: 2.2, roundCaps: true)
         if isFirstResponder {
-            canvas.strokeCircle(center: ctr, radius: rr + 2.5, Theme.accentA.withAlpha(0.85), width: 1)
+            canvas.strokeCircle(center: ctr, radius: rr + 4.5, Theme.accentA.withAlpha(0.85), width: 1)
         }
         if !isEnabled { canvas.popOpacity() }
     }

@@ -275,7 +275,7 @@ public final class CrateArrangeListView: View {
                 let r = rowRect(i)
                 canvas.fillRoundedRect(r, radius: 7, hoverRow == i ? CrateStyle.rowSelected : CrateStyle.cardFill)
                 CrateIcon.sidebar.draw(canvas, in: Rect(r.x + 8, r.midY - 6, 12, 12), color: CrateStyle.tertiaryText, width: 1.1)
-                canvas.text("\(i + 1)", in: Rect(r.x + 24, r.y, 24, r.height), style: TextStyle(family: "Consolas", size: 10.5, align: .trailing), color: CrateStyle.tertiaryText)
+                canvas.text("\(i + 1)", in: Rect(r.x + 24, r.y, 24, r.height), style: TextStyle(family: Graphics.numeralFamily, size: 10.5, align: .trailing), color: CrateStyle.tertiaryText)
                 let art = Rect(r.x + 54, r.midY - 14, 28, 28)
                 canvas.fillRoundedRect(art, radius: 5, Color(1, 1, 1, 0.06))
                 let textX = art.maxX + 10

@@ -101,7 +101,7 @@ public final class UpNextListView: View {
             canvas.fillRect(r, isSelected ? CrateStyle.rowSelected : (hovering ? CrateStyle.rowSelected : CrateStyle.cardFill))
             if let deck = row.onDeck { canvas.fillRect(Rect(r.x, r.y, 3, r.height), CrateStyle.deckColor(deck)) }
             canvas.popClip()
-            canvas.text("\(row.position)", in: Rect(r.x + 8, r.y, 14, r.height), style: TextStyle(family: "Consolas", size: 10.5, align: .trailing),
+            canvas.text("\(row.position)", in: Rect(r.x + 8, r.y, 14, r.height), style: TextStyle(family: Graphics.numeralFamily, size: 10.5, align: .trailing),
                         color: CrateStyle.tertiaryText)
             let art = Rect(r.x + 30, r.midY - 14, 28, 28)
             if let image = artwork.image(for: row.artworkURL, graphics: canvas.graphics) {
@@ -135,7 +135,7 @@ public final class UpNextListView: View {
             canvas.fitLight(row.fitLight, center: Point(textX + 3, r.y + 30), radius: 3)
             let sub = !row.detailText.isEmpty ? row.detailText : (!row.artist.isEmpty ? row.artist : (row.source.service?.displayName ?? "Local file"))
             canvas.text(sub, in: Rect(textX + 11, r.y + 23, max(0, width - 11), 14),
-                        style: TextStyle(family: "Consolas", size: 10.5), color: CrateStyle.secondaryText)
+                        style: TextStyle(family: Graphics.numeralFamily, size: 10.5), color: CrateStyle.secondaryText)
         }
         if let n = insertionIndex {
             let y = Double(n) * UpNextMetrics.stride - scrollOffset - UpNextMetrics.rowGap / 2
@@ -366,7 +366,7 @@ public final class UpNextColumn: View {
     private func drawColumn(_ canvas: Canvas) {
         canvas.caption("Up next", in: Rect(14, 0, 80, Self.headerHeight))
         canvas.text(summary, in: Rect(14 + 56, 0, max(0, bounds.width - 14 - 56 - 90), Self.headerHeight),
-                    style: TextStyle(family: "Consolas", size: 11, align: .trailing), color: CrateStyle.tertiaryText)
+                    style: TextStyle(family: Graphics.numeralFamily, size: 11, align: .trailing), color: CrateStyle.tertiaryText)
         // AI DJ card.
         let c = cardRect
         canvas.fillRoundedRect(c, radius: 10, CrateStyle.cardFill)
@@ -547,7 +547,7 @@ public final class UpNextRail: View {
     public override func draw(_ canvas: Canvas) {
         let cx = bounds.width / 2
         var y = isForced ? 6.0 : 36.0
-        canvas.text("\(count)", in: Rect(0, y, bounds.width, 18), style: TextStyle(family: "Consolas", size: 13, weight: 700, align: .center), color: CrateStyle.primaryText)
+        canvas.text("\(count)", in: Rect(0, y, bounds.width, 18), style: TextStyle(family: Graphics.numeralFamily, size: 13, weight: 700, align: .center), color: CrateStyle.primaryText)
         y += 24
         // "UP NEXT", turned sideways on the Mac; the letters stack here (the toolkit draws no rotated text).
         for ch in "UPNEXT" {
