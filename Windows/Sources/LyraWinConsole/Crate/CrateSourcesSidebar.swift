@@ -9,7 +9,7 @@ import LyraWinAppModel
 // dot and a lighter fill; each shows its count at the right. A crate row takes dropped songs; right-click a crate for
 // Rename / Queue All Songs / Arrange Songs / Delete; the "+" opens Add Files / Add Folder / New Crate.
 
-public final class CrateSourcesSidebar: View, @unchecked Sendable {
+public final class CrateSourcesSidebar: View {
     public let model: StudioViewModel
     private(set) var sections: [CrateSidebarSection] = []
     private(set) var hoverSource: CrateSource?

@@ -78,7 +78,7 @@ extension StudioViewModel {
     // MARK: Mix windows
 
     /// Starts following the Autopilot's phase so the lanes can shade the planned transition. Called once by the stage.
-    func startWaveformStageObservers() {
+    public func startWaveformStageObservers() {
         guard !waveformStage.isObserving else { return }
         waveformStage.isObserving = true
         autopilot.$phase

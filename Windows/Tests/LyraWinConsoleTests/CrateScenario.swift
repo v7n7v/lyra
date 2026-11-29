@@ -95,11 +95,11 @@ enum CrateScenario {
     static func crateWindow(_ model: StudioViewModel, box: ConsoleSandbox, width: Double = 1440, height: Double = 900,
                             state: CrateBrowseState = .browse, frame: Rect? = nil) -> (window: Window, crate: CrateView) {
         model.crateBrowseState = state
-        let window = ConsoleTestEnv.headlessWindow(width, height)
+        let window = StageTestEnv.headlessWindow(width, height)
         let crate = CrateView(model: model)
         window.rootView.addSubview(crate)
         crate.frame = frame ?? (state == .collapsed ? Rect(14, height - 50, width - 28, 40) : Rect(14, 286, width - 28, height - 286 - 10))
-        let gfx = ConsoleTestEnv.graphics
+        let gfx = StageTestEnv.graphics
         crate.centre.table.miniWaveformProvider.runsSynchronously = true
         crate.centre.table.miniWaveformProvider.configure(source: miniSource(for: box), graphics: gfx)
         crate.refresh()

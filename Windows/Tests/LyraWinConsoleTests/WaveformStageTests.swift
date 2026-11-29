@@ -22,7 +22,7 @@ final class WaveformStageTests: XCTestCase {
     }
 
     @MainActor func testTilesAreRasterizedOnceAndBlittedWhileScrolling() async {
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let counter = CallCounter()
         let strip = makeStrip(counter)
         let data = TestWaveforms.data(seconds: 120)
@@ -46,7 +46,7 @@ final class WaveformStageTests: XCTestCase {
     }
 
     @MainActor func testAChangeOfZoomStyleOrTintStartsANewEpochAndKeepsTheOldTilesUntilCovered() async {
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let counter = CallCounter()
         let strip = makeStrip(counter)
         strip.setData(TestWaveforms.data(seconds: 120))
@@ -76,7 +76,7 @@ final class WaveformStageTests: XCTestCase {
     }
 
     @MainActor func testAGrowingWaveformRedoesOnlyTheTilesAfterTheChange() async {
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let counter = CallCounter()
         let strip = makeStrip(counter)
         let cps = WaveformData.columnsPerSecond
@@ -111,7 +111,7 @@ final class WaveformStageTests: XCTestCase {
     }
 
     @MainActor func testTilesLandOnTheGPUWithTheRasterizersPixels() async {
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let strip = makeStrip(CallCounter())
         strip.setData(TestWaveforms.data(seconds: 60))
         strip.configure(layout: layout(), heightPixels: 46, style: .rgb, tint: .deckA, graphics: g, time: 30)
@@ -128,7 +128,7 @@ final class WaveformStageTests: XCTestCase {
     // MARK: Grid layer
 
     @MainActor func testTheGridBitmapIsDrawnOncePerCoverNotPerFrame() async {
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let layer = StageGridLayer()
         let grid = BeatGrid(bpm: 128, firstBeatSeconds: 0.2, beatsPerBar: 4, downbeatPhase: 0, confidence: 0.9)
         func key(visible: Double = 15, bars: Bool = true) -> StageGridKey {
@@ -161,7 +161,7 @@ final class WaveformStageTests: XCTestCase {
         let box = ConsoleSandbox()
         defer { box.cleanUp() }
         let model = StageScenario.model(in: box)
-        let window = ConsoleTestEnv.headlessWindow(900, 200)
+        let window = StageTestEnv.headlessWindow(900, 200)
         let lane = StageLaneView(deck: .a)
         window.rootView.addSubview(lane)
         lane.frame = Rect(0, 0, 800, 92)
@@ -178,7 +178,7 @@ final class WaveformStageTests: XCTestCase {
         actions.hover = { log.add("hover \($0 ?? "-")") }
         lane.apply(input, label: model.stageLaneLabel(.a, input: input, dense: false), actions: actions)
         lane.fallbackTime = 100
-        lane.prepare(graphics: ConsoleTestEnv.graphics, scale: 1)
+        lane.prepare(graphics: StageTestEnv.graphics, scale: 1)
         return (lane, window, log)
     }
 
@@ -249,7 +249,7 @@ final class WaveformStageTests: XCTestCase {
     @MainActor func testTheMixWindowEdgeSnapsToABarAndAltMovesItFreely() async {
         let box = ConsoleSandbox(); defer { box.cleanUp() }
         let model = StageScenario.model(in: box)
-        let window = ConsoleTestEnv.headlessWindow(900, 200)
+        let window = StageTestEnv.headlessWindow(900, 200)
         let lane = StageLaneView(deck: .a)
         window.rootView.addSubview(lane)
         lane.frame = Rect(0, 0, 800, 92)
@@ -263,7 +263,7 @@ final class WaveformStageTests: XCTestCase {
         actions.setMixPoint = { role, s in log.add("mix \(role == .outgoing ? "out" : "in") \(String(format: "%.3f", s))") }
         lane.apply(input, label: model.stageLaneLabel(.a, input: input, dense: false), actions: actions)
         lane.fallbackTime = 100
-        lane.prepare(graphics: ConsoleTestEnv.graphics, scale: 1)
+        lane.prepare(graphics: StageTestEnv.graphics, scale: 1)
         let edgeX = lane.laneX(104)
         XCTAssertNotNil(lane.mixEdge(atX: edgeX + 7), "8 dp hit zone")
         XCTAssertNil(lane.mixEdge(atX: edgeX + 12))
@@ -332,7 +332,7 @@ final class WaveformStageTests: XCTestCase {
     @MainActor func testTheOverviewScrubsLikeTheDeckProgressBar() async {
         let box = ConsoleSandbox(); defer { box.cleanUp() }
         let model = StageScenario.model(in: box)
-        let window = ConsoleTestEnv.headlessWindow(900, 100)
+        let window = StageTestEnv.headlessWindow(900, 100)
         let overview = StageOverviewView(deck: .a)
         window.rootView.addSubview(overview)
         overview.frame = Rect(0, 0, 800, 24)
@@ -353,7 +353,7 @@ final class WaveformStageTests: XCTestCase {
         XCTAssertEqual(log.lines.last, "seek 200.00")
         // Prepare makes the image and marks the playhead.
         overview.fallbackTime = 114.5
-        overview.prepare(graphics: ConsoleTestEnv.graphics, scale: 1)
+        overview.prepare(graphics: StageTestEnv.graphics, scale: 1)
         XCTAssertNotNil(overview.image.bitmap)
         XCTAssertEqual(overview.playheadFraction, 114.5 / 200, accuracy: 0.01)
     }

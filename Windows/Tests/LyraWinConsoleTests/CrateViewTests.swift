@@ -134,11 +134,11 @@ final class CrateViewTests: XCTestCase {
     @MainActor func testTheTableOnlyDrawsTheRowsInView() async {
         let box = ConsoleSandbox(); defer { box.cleanUp() }
         let model = CrateScenario.model(in: box)
-        let window = ConsoleTestEnv.headlessWindow(900, 520)
+        let window = StageTestEnv.headlessWindow(900, 520)
         let table = SongTableView(model: model)
         window.rootView.addSubview(table)
         table.frame = Rect(0, 0, 900, 500)
-        table.miniWaveformProvider.configure(source: CrateScenario.miniSource(for: box), graphics: ConsoleTestEnv.graphics)
+        table.miniWaveformProvider.configure(source: CrateScenario.miniSource(for: box), graphics: StageTestEnv.graphics)
         table.update(rows: SyntheticRows.make(20_000), sort: TrackSort())
         _ = window.renderToBitmap()
         let viewportRows = Int((500 - SongTableMetrics.headerHeight) / SongTableMetrics.rowHeight) + 2
@@ -667,7 +667,7 @@ final class CrateViewTests: XCTestCase {
         let box = ConsoleSandbox(); defer { box.cleanUp() }
         let provider = SongMiniWaveforms()
         provider.runsSynchronously = true
-        provider.configure(source: CrateScenario.miniSource(for: box), graphics: ConsoleTestEnv.graphics)
+        provider.configure(source: CrateScenario.miniSource(for: box), graphics: StageTestEnv.graphics)
         let ready = CallLog()
         provider.onReady = { ready.add($0) }
         let record = CrateScenario.record(CrateScenario.songs[0], in: box, hasWaveform: true)
@@ -703,7 +703,7 @@ final class CrateViewTests: XCTestCase {
         XCTAssertNil(SongArtwork.fetchableURL(String(repeating: "a", count: 3000)))
         XCTAssertNotNil(SongArtwork.fetchableURL("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
         // A real picture through the decoder (a PNG written by the toolkit itself): no network involved.
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let src = GPUBitmap(graphics: g, size: Size(200, 120), scale: 1)!
         src.render(clear: Color(1, 0, 0)) { _ in }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-art-\(UUID().uuidString).png")

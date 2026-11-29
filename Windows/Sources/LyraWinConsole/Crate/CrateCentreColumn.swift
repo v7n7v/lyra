@@ -8,7 +8,7 @@ import LyraWinAppModel
 // reordered, and, for a streaming source, the service's page (the streaming helper's WebView2 surface, which this
 // folder does not own: the column shows a placeholder card where it goes).
 
-public final class CrateCentreColumn: View, @unchecked Sendable {
+public final class CrateCentreColumn: View {
     public let model: StudioViewModel
     public let table: SongTableView
     let arrangeList: CrateArrangeListView
@@ -214,7 +214,7 @@ enum EmptyGlyph {
 }
 
 /// The arrange list: the songs of one crate in order. Drag a row to move it; the minus takes the song out of the crate.
-public final class CrateArrangeListView: View, @unchecked Sendable {
+public final class CrateArrangeListView: View {
     public let model: StudioViewModel
     var crateID: UUID?
     private var tracks: [CrateTrackRef] = []

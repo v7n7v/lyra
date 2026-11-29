@@ -97,7 +97,7 @@ final class StageOverviewImage {
     }
 }
 
-public final class StageOverviewView: View, @unchecked Sendable {
+public final class StageOverviewView: View {
     public let deck: DeckID
     private(set) var input = StageOverviewInput()
     var onSeek: (@MainActor (Double) -> Void)?

@@ -17,7 +17,7 @@ enum UpNextMetrics {
 }
 
 /// The queue rows, virtualised like the song table (`ListMath`).
-public final class UpNextListView: View, @unchecked Sendable {
+public final class UpNextListView: View {
     public let model: StudioViewModel
     private(set) var rows: [UpNextRow] = []
     private(set) var selected: Set<UUID> = []
@@ -288,7 +288,7 @@ extension UpNextListView: CrateDropReceiver {
 }
 
 /// The Up next column.
-public final class UpNextColumn: View, @unchecked Sendable {
+public final class UpNextColumn: View {
     public let model: StudioViewModel
     let list: UpNextListView
     private let smartOrder = CrateIconButton(.wand)
@@ -512,7 +512,7 @@ extension UpNextColumn: CrateDropReceiver {
 }
 
 /// The 44 dp rail Up next folds into.
-public final class UpNextRail: View, @unchecked Sendable {
+public final class UpNextRail: View {
     public let model: StudioViewModel
     private let unfold = CrateIconButton(.sidebar)
     private var count = 0

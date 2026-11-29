@@ -28,7 +28,7 @@ public final class WaveformLibraryModel: ObservableObject {
     public let analyzer: any WaveformAnalyzing = WaveformAnalyzer()
 
     /// Full-resolution waveforms learned from streams (Application Support/Lyra/LearnedWaveforms).
-    let learned = LearnedWaveformStore(directory: LearnedWaveformStore.defaultDirectory)
+    public let learned = LearnedWaveformStore(directory: LearnedWaveformStore.defaultDirectory)
 
     let learners: [DeckID: WaveformStreamLearner] = [.a: WaveformStreamLearner(), .b: WaveformStreamLearner()]
     /// The legacy 360-slice waveform stored for the track on each deck (migrated when the song length is known).

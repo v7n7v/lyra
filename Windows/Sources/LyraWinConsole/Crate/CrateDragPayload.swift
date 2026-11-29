@@ -165,7 +165,7 @@ public final class CrateDragSession {
 
 /// The song title on a small pill that follows the pointer while a drag runs. Draws every frame (dynamic) and never
 /// takes the mouse.
-public final class CrateDragGhostView: View, @unchecked Sendable {
+public final class CrateDragGhostView: View {
     private let summary: String
     private weak var sessionRef: CrateDragSession?
 

@@ -10,7 +10,7 @@ import LyraWinAppModel
 // result line meanwhile. Esc (in this order): the search text while the field has the keyboard, then the crate collapses.
 
 /// The search box: a magnifier, the text, and "Ctrl+K" (or a clear key once there is text).
-public final class CrateSearchField: View, @unchecked Sendable {
+public final class CrateSearchField: View {
     public let model: StudioViewModel
     public let field = TextField(frame: Rect(0, 0, 260, 32), placeholder: "Search everything")
     /// The active field of the open crate reports its focus (`CrateSearchFocus`); the collapsed strip's does not, and
@@ -135,7 +135,7 @@ public final class CrateSearchField: View, @unchecked Sendable {
 
 /// The row above the three columns: the search box, the filter chips, "+ Filter", the result line, the results menu and the
 /// height keys.
-public final class CrateSearchHeader: View, @unchecked Sendable {
+public final class CrateSearchHeader: View {
     public let model: StudioViewModel
     public let search: CrateSearchField
     private let menuButton = CrateIconButton(.ellipsis)

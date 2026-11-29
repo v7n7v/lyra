@@ -8,7 +8,7 @@ import LyraWinAppModel
 // <analysis line>  412 songs · 6 queued`. A click on the Up next text opens the crate on Up next; the field opens it in Browse
 // with the caret in the box.
 
-public final class CrateCollapsedStrip: View, @unchecked Sendable {
+public final class CrateCollapsedStrip: View {
     public let model: StudioViewModel
     public let search: CrateSearchField
     private let toggle = CrateIconButton(.chevronUp, size: Size(26, 24))

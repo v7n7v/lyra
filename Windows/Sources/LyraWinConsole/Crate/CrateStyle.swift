@@ -155,7 +155,7 @@ enum CrateIcon {
 // MARK: - Flat buttons
 
 /// A flat icon button (Mac: `FlatIconButton`): a glyph on a soft fill, the lit state a slightly lighter fill.
-final class CrateIconButton: View, @unchecked Sendable {
+final class CrateIconButton: View {
     var icon: CrateIcon { didSet { setNeedsDisplay() } }
     var isOn = false { didSet { setNeedsDisplay() } }
     var help = ""
@@ -190,7 +190,7 @@ final class CrateIconButton: View, @unchecked Sendable {
 }
 
 /// A flat text button (Mac: `FlatTextButton`).
-final class CrateTextButton: View, @unchecked Sendable {
+final class CrateTextButton: View {
     var title: String { didSet { setNeedsDisplay() } }
     var icon: CrateIcon?
     var isOn = false { didSet { setNeedsDisplay() } }

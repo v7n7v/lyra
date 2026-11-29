@@ -99,7 +99,7 @@ struct SongTableSelection: Equatable {
     }
 }
 
-public final class SongTableView: View, @unchecked Sendable {
+public final class SongTableView: View {
     public let model: StudioViewModel
     private(set) var rows: [SongTableRow] = []
     private var indexByID: [String: Int] = [:]

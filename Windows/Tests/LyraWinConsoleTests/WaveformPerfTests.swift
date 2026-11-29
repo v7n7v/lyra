@@ -88,7 +88,7 @@ final class WaveformPerfTests: XCTestCase {
 
     @MainActor func testTheLaneStaysOnTheGPUWhenTheSongScrollsAcrossManyTiles() async {
         // Pure bookkeeping: scrolling 10 minutes of song through a lane rasterizes each tile once and holds a bounded set.
-        let g = ConsoleTestEnv.graphics
+        let g = StageTestEnv.graphics
         let counter = CallCounter()
         let strip = WaveformTileStrip(rasterize: { request, data in
             counter.bump()

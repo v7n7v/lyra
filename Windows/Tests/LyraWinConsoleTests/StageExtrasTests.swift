@@ -29,12 +29,12 @@ final class StageExtrasTests: XCTestCase {
         // The live lane: the telemetry ring's slices drawn into one bitmap (made at most 15 times a second).
         let live = StageLiveLane()
         let slices = (0..<240).map { i in WaveformSlice(low: Float(i % 8) / 8, mid: 0.5, high: 0.3, peak: 0.9) }
-        live.prepare(graphics: ConsoleTestEnv.graphics, size: Size(800, 92), scale: 1, slices: slices, generation: 1, now: 1.0)
+        live.prepare(graphics: StageTestEnv.graphics, size: Size(800, 92), scale: 1, slices: slices, generation: 1, now: 1.0)
         XCTAssertNotNil(live.bitmap)
         XCTAssertEqual(live.renderCount, 1)
-        live.prepare(graphics: ConsoleTestEnv.graphics, size: Size(800, 92), scale: 1, slices: slices, generation: 2, now: 1.01)
+        live.prepare(graphics: StageTestEnv.graphics, size: Size(800, 92), scale: 1, slices: slices, generation: 2, now: 1.01)
         XCTAssertEqual(live.renderCount, 1, "not again within 1/15 s")
-        live.prepare(graphics: ConsoleTestEnv.graphics, size: Size(800, 92), scale: 1, slices: slices, generation: 2, now: 1.1)
+        live.prepare(graphics: StageTestEnv.graphics, size: Size(800, 92), scale: 1, slices: slices, generation: 2, now: 1.1)
         XCTAssertEqual(live.renderCount, 2)
         let px = live.bitmap!.readPixels()!
         var lit = 0
@@ -87,7 +87,7 @@ final class StageExtrasTests: XCTestCase {
     }
 
     @MainActor func testAMenuClosesOnAnOutsideClickAndEscAndGivesTheKeyboardBack() async {
-        let window = ConsoleTestEnv.headlessWindow(500, 400)
+        let window = StageTestEnv.headlessWindow(500, 400)
         let anchor = TextField(frame: Rect(10, 10, 100, 24))
         window.rootView.addSubview(anchor)
         window.makeFirstResponder(anchor)
@@ -123,7 +123,7 @@ final class StageExtrasTests: XCTestCase {
         let box = ConsoleSandbox(); defer { box.cleanUp() }
         let model = CrateScenario.model(in: box)
         model.crateBrowseState = .browse
-        let window = ConsoleTestEnv.headlessWindow(1440, 1000)
+        let window = StageTestEnv.headlessWindow(1440, 1000)
         let stage = WaveformStageView(model: model)
         let crate = CrateView(model: model)
         window.rootView.addSubview(stage)
@@ -133,7 +133,7 @@ final class StageExtrasTests: XCTestCase {
         for lane in [stage.laneA, stage.laneB] { lane.strip.runsSynchronously = true }
         for o in [stage.overviewA, stage.overviewB] { o.image.runsSynchronously = true }
         crate.centre.table.miniWaveformProvider.runsSynchronously = true
-        crate.centre.table.miniWaveformProvider.configure(source: CrateScenario.miniSource(for: box), graphics: ConsoleTestEnv.graphics)
+        crate.centre.table.miniWaveformProvider.configure(source: CrateScenario.miniSource(for: box), graphics: StageTestEnv.graphics)
         window.rootView.layoutIfNeeded()
         crate.refresh()
         stage.refreshInputs()

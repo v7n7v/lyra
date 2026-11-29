@@ -42,7 +42,7 @@ enum StageScenario {
     /// The stage in a headless window of the given size, with the lanes' tile work made synchronous.
     static func stageWindow(_ model: StudioViewModel, width: Double = 1440, height: Double = 900, stageHeight: Double? = nil,
                             layout: WaveformStageLayout? = nil) -> (window: Window, stage: WaveformStageView) {
-        let window = ConsoleTestEnv.headlessWindow(width, height)
+        let window = StageTestEnv.headlessWindow(width, height)
         let stage = WaveformStageView(model: model)
         stage.layoutOverride = layout
         window.rootView.addSubview(stage)

@@ -76,7 +76,7 @@ public struct FlatMenuLayout: Equatable {
     public func row(at p: Point) -> Int? { rows.firstIndex { $0.contains(p) } }
 }
 
-public final class FlatMenuHost: View, @unchecked Sendable {
+public final class FlatMenuHost: View {
     private struct Panel {
         var items: [FlatMenuItem]
         var origin: Point

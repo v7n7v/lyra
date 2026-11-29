@@ -80,7 +80,7 @@ final class StageLiveLane {
     }
 }
 
-public final class StageLaneView: View, @unchecked Sendable {
+public final class StageLaneView: View {
     public let deck: DeckID
     private(set) var input = StageLaneInput()
     private(set) var label = StageLaneLabelText(deckLetter: "A", title: "", bpm: nil, key: nil, status: nil, hasTrack: false)
