@@ -204,6 +204,7 @@ public final class UpdateChecker: ObservableObject {
         get { (defaults.object(forKey: Self.enabledKey) as? Bool) ?? true }
         set {
             defaults.set(newValue, forKey: Self.enabledKey)
+            defaults.synchronize()
             applyRemembered()
         }
     }
@@ -235,6 +236,7 @@ public final class UpdateChecker: ObservableObject {
         applyRemembered()
         guard isDue else { return false }
         defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
+        defaults.synchronize()   // the throttle must survive a restart even if the app is closed abruptly
         guard let data = try? await fetch() else { return true }
         handle(response: data)
         return true
@@ -250,6 +252,7 @@ public final class UpdateChecker: ObservableObject {
         }
         defaults.set(release.tag, forKey: Self.latestTagKey)
         defaults.set(release.pageURL.absoluteString, forKey: Self.latestPageKey)
+        defaults.synchronize()
         applyRemembered()
     }
 
