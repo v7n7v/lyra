@@ -6,13 +6,13 @@ import LyraWinUI
 @testable import LyraWinConsole
 
 /// One WARP (software) device shared by the console tests, so they run without a GPU.
-enum ConsoleTestEnv {
+enum StageTestEnv {
     nonisolated(unsafe) static let graphics: Graphics = {
         guard let g = Graphics(forceWARP: true) else { fatalError("WARP device unavailable") }
         return g
     }()
 
-    static func headlessWindow(_ w: Double, _ h: Double, scale: Double = 1) -> Window {
+    @MainActor static func headlessWindow(_ w: Double, _ h: Double, scale: Double = 1) -> Window {
         Window(headlessGraphics: graphics, size: Size(w, h), scale: scale)
     }
 
@@ -87,7 +87,7 @@ extension Window {
     @discardableResult
     func writeScreenshot(_ name: String) -> String? {
         guard let bmp = renderToBitmap() else { return nil }
-        let path = ConsoleTestEnv.screenshotDirectory.appendingPathComponent(name + ".png").path
+        let path = StageTestEnv.screenshotDirectory.appendingPathComponent(name + ".png").path
         return bmp.savePNG(path) ? path : nil
     }
 
