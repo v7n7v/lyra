@@ -102,6 +102,24 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         return nil
     }
 
+    #if os(Windows)
+    func testMixOutBecomesBeatZeroOnTheNearestBar() async throws {
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 150.0)),
+                                                              incoming: incoming(nil), layout: layout)))
+        // Beat 320 sits at 0.2 + 320 * spb = 150.2 s, a bar line.
+        XCTAssertEqual(p.outBeat, 320)
+        XCTAssertEqual(p.outSeconds, 0.2 + 320 * spb, accuracy: 1e-9)
+        // 150.9 s is beat 321.3: the nearest bar line (within two beats) is 320.
+        let q = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 150.9)),
+                                                              incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(q.outBeat, 320)
+        // 152.0 s is beat 323.8: the bar line at 324.
+        let r = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 152.0)),
+                                                              incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(r.outBeat, 324)
+    }
+    #else
     func testMixOutBecomesBeatZeroOnTheNearestBar() throws {
         let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
         let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 150.0)),
@@ -118,7 +136,20 @@ final class MixPointFinderSongRangeTests: XCTestCase {
                                                               incoming: incoming(nil), layout: layout)))
         XCTAssertEqual(r.outBeat, 324)
     }
+    #endif
 
+    #if os(Windows)
+    func testAnOverrideInAnotherOctaveStillMixesOutNearTheRealOutro() async throws {
+        // Raw grid 64 BPM (half-time detection), outro marker at raw beat 97 = 1.0 + 96 * 0.9375 = 91 s.
+        let raw = gridAnalysis(bpm: 64, first: 1.0, phase: 1, duration: 160)
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        let override = raw.applyingBPMOverride(128.4)
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: override, incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(p.outSeconds, 91, accuracy: 6, "the mix-out stays at the real outro, not at half of it: \(p.outSeconds)")
+        // The old mistake (raw indices on the doubled grid) would have put it near 46 s.
+        XCTAssertGreaterThan(p.outSeconds, 70)
+    }
+    #else
     func testAnOverrideInAnotherOctaveStillMixesOutNearTheRealOutro() throws {
         // Raw grid 64 BPM (half-time detection), outro marker at raw beat 97 = 1.0 + 96 * 0.9375 = 91 s.
         let raw = gridAnalysis(bpm: 64, first: 1.0, phase: 1, duration: 160)
@@ -129,7 +160,17 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         // The old mistake (raw indices on the doubled grid) would have put it near 46 s.
         XCTAssertGreaterThan(p.outSeconds, 70)
     }
+    #endif
 
+    #if os(Windows)
+    func testMixOutForASlamKindStartsTheRunUpThere() async throws {
+        let layout = RecipeFactory.layout(kind: .echoOut, lengthBeats: 16)
+        XCTAssertGreaterThan(layout.audibleEntryBeat, 0)
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 150.2)),
+                                                              incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(Double(p.outBeat), 320 + layout.audibleEntryBeat, "the user's point is transition beat 0, the drop comes later")
+    }
+    #else
     func testMixOutForASlamKindStartsTheRunUpThere() throws {
         let layout = RecipeFactory.layout(kind: .echoOut, lengthBeats: 16)
         XCTAssertGreaterThan(layout.audibleEntryBeat, 0)
@@ -137,7 +178,30 @@ final class MixPointFinderSongRangeTests: XCTestCase {
                                                               incoming: incoming(nil), layout: layout)))
         XCTAssertEqual(Double(p.outBeat), 320 + layout.audibleEntryBeat, "the user's point is transition beat 0, the drop comes later")
     }
+    #endif
 
+    #if os(Windows)
+    func testMixOutThatDoesNotFitFallsBackToTheNormalSearch() async throws {
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        let normal = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(nil), layout: layout)))
+        // 295 s leaves less than a 32-beat blend before the end of a 300 s track.
+        let late = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(SongRange(mixOutSeconds: 295)),
+                                                                 incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(late.outBeat, normal.outBeat)
+        // The audible end counts too: a silent tail (audible end 200 s) makes 190 s not fit a 32-beat (15 s) blend.
+        var silentTail = outgoing(SongRange(mixOutSeconds: 190))
+        silentTail.loudness = LoudnessInfo(integratedLUFS: -9, peakDBFS: -1, audibleStartSeconds: 0, audibleEndSeconds: 200)
+        var silentTailNormal = silentTail
+        silentTailNormal.songRange = nil
+        let cut = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: silentTail, incoming: incoming(nil), layout: layout)))
+        let cutNormal = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: silentTailNormal, incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(cut.outBeat, cutNormal.outBeat)
+        // ... while 180 s fits and is honoured.
+        silentTail.songRange = SongRange(mixOutSeconds: 180)
+        let fits = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: silentTail, incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(fits.outBeat, 384, "180 s is beat 383.6, nearest bar line 384")
+    }
+    #else
     func testMixOutThatDoesNotFitFallsBackToTheNormalSearch() throws {
         let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
         let normal = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(nil), layout: layout)))
@@ -158,7 +222,20 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         let fits = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: silentTail, incoming: incoming(nil), layout: layout)))
         XCTAssertEqual(fits.outBeat, 384, "180 s is beat 383.6, nearest bar line 384")
     }
+    #endif
 
+    #if os(Windows)
+    func testMixInReplacesThePhraseBasedEntry() async throws {
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        // 61 s is beat 129.7 -> 130, which is not a phrase start.
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(SongRange(mixInSeconds: 61)),
+                                                              layout: layout)))
+        XCTAssertEqual(p.inBeat, 130)
+        XCTAssertEqual(p.inSeconds, 0.2 + 130 * spb, accuracy: 1e-9)
+        let normal = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(nil), layout: layout)))
+        XCTAssertEqual(normal.inBeat, 0)
+    }
+    #else
     func testMixInReplacesThePhraseBasedEntry() throws {
         let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
         // 61 s is beat 129.7 -> 130, which is not a phrase start.
@@ -169,7 +246,23 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         let normal = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(nil), layout: layout)))
         XCTAssertEqual(normal.inBeat, 0)
     }
+    #endif
 
+    #if os(Windows)
+    func testMixInIsNeverBeforeTheAudibleStartOrTheStreamLeadMinimum() async throws {
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        let audible = LoudnessInfo(integratedLUFS: -9, peakDBFS: -1, audibleStartSeconds: 10, audibleEndSeconds: 290)
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil),
+                                                              incoming: incoming(SongRange(mixInSeconds: 2), loudness: audible),
+                                                              layout: layout)))
+        XCTAssertGreaterThanOrEqual(p.inSeconds, 10 - MixPointFinder.audibleStartSlackSeconds - 1e-9)
+        XCTAssertLessThan(p.inSeconds, 10 + spb + 1e-9, "the first beat at or after the audible start")
+
+        let lead = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(SongRange(mixInSeconds: 2)),
+                                                                 layout: layout, minimumIncomingEntrySeconds: 20)))
+        XCTAssertGreaterThanOrEqual(lead.inSeconds, 20)
+    }
+    #else
     func testMixInIsNeverBeforeTheAudibleStartOrTheStreamLeadMinimum() throws {
         let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
         let audible = LoudnessInfo(integratedLUFS: -9, peakDBFS: -1, audibleStartSeconds: 10, audibleEndSeconds: 290)
@@ -183,13 +276,23 @@ final class MixPointFinderSongRangeTests: XCTestCase {
                                                                  layout: layout, minimumIncomingEntrySeconds: 20)))
         XCTAssertGreaterThanOrEqual(lead.inSeconds, 20)
     }
+    #endif
 
+    #if os(Windows)
+    func testMixInTooCloseToTheEndIsIgnored() async throws {
+        let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
+        let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(SongRange(mixInSeconds: 299)),
+                                                              layout: layout)))
+        XCTAssertEqual(p.inBeat, 0, "less than 8 beats of the track would remain: the hint is dropped")
+    }
+    #else
     func testMixInTooCloseToTheEndIsIgnored() throws {
         let layout = RecipeFactory.layout(kind: .eqBlend, lengthBeats: 32)
         let p = try XCTUnwrap(beatMatched(MixPointFinder.find(outgoing: outgoing(nil), incoming: incoming(SongRange(mixInSeconds: 299)),
                                                               layout: layout)))
         XCTAssertEqual(p.inBeat, 0, "less than 8 beats of the track would remain: the hint is dropped")
     }
+    #endif
 
     func testGridlessPlansUseTheSecondsDirectly() {
         var out = outgoing(SongRange(mixOutSeconds: 100))
@@ -235,6 +338,19 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         XCTAssertTrue(plan.issues.isEmpty)
     }
 
+    #if os(Windows)
+    func testABeatMatchedPlanHonoursBothPoints() async throws {
+        let plan = TransitionSelector.plan(
+            from: PlannerTrack(id: "o", title: "o", artist: "a", durationSeconds: 300,
+                               analysis: outgoing(SongRange(mixOutSeconds: 150.2))),
+            to: PlannerTrack(id: "i", title: "i", artist: "a", durationSeconds: 300,
+                             analysis: incoming(SongRange(mixInSeconds: 61))), style: .smart)
+        XCTAssertTrue(plan.issues.isEmpty)
+        XCTAssertTrue(plan.mixPoint.isBeatMatched)
+        XCTAssertEqual(plan.outgoingStartSeconds, 0.2 + 320 * spb, accuracy: 1e-6)
+        if case .beatMatched(_, _, let inBeat, _) = plan.mixPoint { XCTAssertEqual(inBeat, 130) }
+    }
+    #else
     func testABeatMatchedPlanHonoursBothPoints() throws {
         let plan = TransitionSelector.plan(
             from: PlannerTrack(id: "o", title: "o", artist: "a", durationSeconds: 300,
@@ -246,7 +362,31 @@ final class MixPointFinderSongRangeTests: XCTestCase {
         XCTAssertEqual(plan.outgoingStartSeconds, 0.2 + 320 * spb, accuracy: 1e-6)
         if case .beatMatched(_, _, let inBeat, _) = plan.mixPoint { XCTAssertEqual(inBeat, 130) }
     }
+    #endif
 
+    #if os(Windows)
+    func testGridlessRePlansKeepTheUserMixPoints() async throws {
+        // The retime fallback and the streaming spinback re-plan distrust the grids; the mix points stay.
+        var out = gridAnalysis(bpm: 128, duration: 240)
+        out.songRange = SongRange(mixOutSeconds: 150)
+        let gridless = try XCTUnwrap(AutopilotController.gridless(out))
+        XCTAssertEqual(gridless.grid?.confidence, 0)
+        XCTAssertEqual(gridless.songRange, SongRange(mixOutSeconds: 150))
+
+        var inc = gridAnalysis(bpm: 124, duration: 240)
+        inc.songRange = SongRange(mixInSeconds: 33)
+        let reduced = try XCTUnwrap(AutopilotController.mixPointsOnly(inc))
+        XCTAssertNil(reduced.grid)
+        XCTAssertEqual(reduced.songRange, SongRange(mixInSeconds: 33))
+        XCTAssertNil(AutopilotController.mixPointsOnly(gridAnalysis()))
+        XCTAssertNil(AutopilotController.mixPointsOnly(nil))
+
+        let plan = TransitionSelector.plan(
+            from: PlannerTrack(id: "o", title: "o", artist: "a", durationSeconds: 240, analysis: gridless),
+            to: PlannerTrack(id: "i", title: "i", artist: "a", durationSeconds: 240, analysis: reduced), style: .crossfade)
+        XCTAssertEqual(plan.incomingStartSeconds, 33, accuracy: 1e-9)
+    }
+    #else
     func testGridlessRePlansKeepTheUserMixPoints() throws {
         // The retime fallback and the streaming spinback re-plan distrust the grids; the mix points stay.
         var out = gridAnalysis(bpm: 128, duration: 240)
@@ -268,6 +408,7 @@ final class MixPointFinderSongRangeTests: XCTestCase {
             to: PlannerTrack(id: "i", title: "i", artist: "a", durationSeconds: 240, analysis: reduced), style: .crossfade)
         XCTAssertEqual(plan.incomingStartSeconds, 33, accuracy: 1e-9)
     }
+    #endif
 }
 
 // MARK: - Tempo modes

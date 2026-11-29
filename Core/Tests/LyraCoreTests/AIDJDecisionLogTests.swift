@@ -24,6 +24,30 @@ final class AIDJDecisionLogTests: XCTestCase {
 
     // MARK: - JSONL
 
+    #if os(Windows)
+    func testJSONLRoundTrip() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest(genre: .ethiopian, vibe: "wedding"))
+        let features = RankerFeatures(popularity: 0.9, energyFit: 0.8, tempoFit: 0.7, keyFit: 0.6, novelty: 0.5,
+                                      artistSpacing: 0.4, eraBalance: 0.3, feedback: 0.2)
+        let written = [
+            decision(.sessionStart, 0, detail: ["genre": "ethiopian"]),
+            decision(.pickQueued, 1, detail: ["artist": "Tilahun", "title": "Song, with \"quotes\""], score: 0.83, features: features, videoID: "abcdefghijk"),
+            decision(.error, 2, detail: ["reason": "timeout"])
+        ]
+        written.forEach(log.log)
+        XCTAssertEqual(log.decisions, written)
+        log.endSession()
+
+        let file = try XCTUnwrap(AIDJDecisionLog.sessionFiles(in: directory).first)
+        XCTAssertEqual(file.pathExtension, "jsonl")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertEqual(text.split(separator: "\n").count, 3, "one JSON line per decision")
+        XCTAssertTrue(text.contains("\"at\":\"2027-01-15T08:00:00Z\""), "ISO-8601 dates")
+        let read = try AIDJDecisionLog.readDecisions(from: file)
+        XCTAssertEqual(read, written)
+    }
+    #else
     func testJSONLRoundTrip() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.beginSession(AIDJSessionRequest(genre: .ethiopian, vibe: "wedding"))
@@ -46,7 +70,21 @@ final class AIDJDecisionLogTests: XCTestCase {
         let read = try AIDJDecisionLog.readDecisions(from: file)
         XCTAssertEqual(read, written)
     }
+    #endif
 
+    #if os(Windows)
+    func testFileNameFormatAndPermissions() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest())
+        let url = try XCTUnwrap(log.currentFile)
+        let name = url.deletingPathExtension().lastPathComponent
+        XCTAssertNotNil(name.range(of: #"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?$"#, options: .regularExpression), name)
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        log.endSession()
+        XCTAssertNil(log.currentFile)
+    }
+    #else
     func testFileNameFormatAndPermissions() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.beginSession(AIDJSessionRequest())
@@ -58,7 +96,20 @@ final class AIDJDecisionLogTests: XCTestCase {
         log.endSession()
         XCTAssertNil(log.currentFile)
     }
+    #endif
 
+    #if os(Windows)
+    func testTwoSessionsInTheSameSecondGetDistinctFiles() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest())
+        let first = log.currentFile
+        log.beginSession(AIDJSessionRequest())
+        let second = log.currentFile
+        XCTAssertNotNil(first)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(AIDJDecisionLog.sessionFiles(in: directory).count, 2)
+    }
+    #else
     func testTwoSessionsInTheSameSecondGetDistinctFiles() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.beginSession(AIDJSessionRequest())
@@ -69,7 +120,24 @@ final class AIDJDecisionLogTests: XCTestCase {
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(AIDJDecisionLog.sessionFiles(in: directory).count, 2)
     }
+    #endif
 
+    #if os(Windows)
+    func testBeginSessionClearsMemoryAndNothingIsWrittenOutsideASession() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.log(decision(.error, 0))
+        XCTAssertEqual(log.decisions.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "no session, no disk")
+        log.beginSession(AIDJSessionRequest())
+        XCTAssertTrue(log.decisions.isEmpty)
+        log.log(decision(.pickQueued, 1))
+        log.endSession()
+        log.log(decision(.error, 2))
+        XCTAssertEqual(log.decisions.count, 2, "still in memory after the session ends")
+        let file = try XCTUnwrap(AIDJDecisionLog.sessionFiles(in: directory).first)
+        XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 1, "but not on disk")
+    }
+    #else
     func testBeginSessionClearsMemoryAndNothingIsWrittenOutsideASession() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.log(decision(.error, 0))
@@ -84,7 +152,21 @@ final class AIDJDecisionLogTests: XCTestCase {
         let file = try XCTUnwrap(AIDJDecisionLog.sessionFiles(in: directory).first)
         XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 1, "but not on disk")
     }
+    #endif
 
+    #if os(Windows)
+    func testBufferedWritesAreFlushedOnEndSessionAndEveryTen() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest())
+        let file = try XCTUnwrap(log.currentFile)
+        for i in 0..<25 { log.log(decision(.pickQueued, i)) }
+        log.flush()
+        XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 25)
+        for i in 25..<28 { log.log(decision(.pickQueued, i)) }
+        log.endSession()
+        XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 28)
+    }
+    #else
     func testBufferedWritesAreFlushedOnEndSessionAndEveryTen() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.beginSession(AIDJSessionRequest())
@@ -96,7 +178,27 @@ final class AIDJDecisionLogTests: XCTestCase {
         log.endSession()
         XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 28)
     }
+    #endif
 
+    #if os(Windows)
+    func testKeepsTheNewest50Files() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for i in 0..<60 {
+            let name = String(format: "2026-01-01_00-00-%02d.jsonl", i)
+            try Data().write(to: directory.appendingPathComponent(name))
+        }
+        try Data("not a session".utf8).write(to: directory.appendingPathComponent("notes.txt"))
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest())
+        log.endSession()
+        let files = AIDJDecisionLog.sessionFiles(in: directory)
+        XCTAssertEqual(files.count, AIDJDecisionLog.retainedSessions)
+        // The new session sorts after the 2026 files, so the oldest ones went.
+        XCTAssertFalse(files.contains { $0.lastPathComponent == "2026-01-01_00-00-00.jsonl" })
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "2026-01-01_00-00-59.jsonl" })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("notes.txt").path), "other files are left alone")
+    }
+    #else
     func testKeepsTheNewest50Files() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for i in 0..<60 {
@@ -114,7 +216,22 @@ final class AIDJDecisionLogTests: XCTestCase {
         XCTAssertTrue(files.contains { $0.lastPathComponent == "2026-01-01_00-00-59.jsonl" })
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("notes.txt").path), "other files are left alone")
     }
+    #endif
 
+    #if os(Windows)
+    func testReadSkipsCorruptLines() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest())
+        log.log(decision(.pickQueued, 1))
+        log.endSession()
+        let file = try XCTUnwrap(AIDJDecisionLog.sessionFiles(in: directory).first)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("{broken\n\n".utf8))
+        try handle.close()
+        XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 1)
+    }
+    #else
     func testReadSkipsCorruptLines() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.beginSession(AIDJSessionRequest())
@@ -127,6 +244,7 @@ final class AIDJDecisionLogTests: XCTestCase {
         try handle.close()
         XCTAssertEqual(try AIDJDecisionLog.readDecisions(from: file).count, 1)
     }
+    #endif
 
     func testSessionStartHelperRecordsTheRequest() {
         let request = AIDJSessionRequest(genre: .rnb, mode: .coPilot, vibe: "late night", lengthMinutes: 45)
@@ -139,6 +257,34 @@ final class AIDJDecisionLogTests: XCTestCase {
 
     // MARK: - CSV
 
+    #if os(Windows)
+    func testCSVExportHeaderRowsAndQuoting() async throws {
+        let log = AIDJDecisionLog(directory: directory)
+        log.beginSession(AIDJSessionRequest())
+        let features = RankerFeatures(popularity: 0.5, energyFit: 0.25, tempoFit: 1, keyFit: 0, novelty: 0.75, artistSpacing: 0.1, eraBalance: 0.2, feedback: 0.3)
+        log.log(decision(.pickQueued, 1, detail: ["title": "A, B", "note": "say \"hi\"\nnext line"], score: 0.9, features: features, videoID: "vid00000001"))
+        log.log(decision(.error, 2, detail: [:], videoID: "=SUM(A1)"))
+        log.endSession()
+        let file = try XCTUnwrap(AIDJDecisionLog.sessionFiles(in: directory).first)
+        let csv = directory.appendingPathComponent("out.csv")
+        try AIDJDecisionLog.exportCSV(from: file, to: csv)
+
+        let text = try String(contentsOf: csv, encoding: .utf8)
+        XCTAssertTrue(text.hasSuffix("\r\n"))
+        let lines = text.components(separatedBy: "\r\n")
+        XCTAssertEqual(lines[0], "at,kind,videoID,score,popularity,energyFit,tempoFit,keyFit,novelty,artistSpacing,eraBalance,feedback,detail")
+        // Row 1: the detail JSON contains commas, quotes and a newline, so it is one quoted field with doubled quotes.
+        XCTAssertTrue(lines[1].hasPrefix("2027-01-15T08:00:01Z,pickQueued,vid00000001,0.9,0.5,0.25,1.0,0.0,0.75,0.1,0.2,0.3,\"{"), lines[1])
+        XCTAssertTrue(text.contains("\"\"title\"\":\"\"A, B\"\""))
+        XCTAssertTrue(text.contains("say \\\"\"hi\\\"\""), "inner quotes: JSON escape then CSV doubling")
+        // Row 2: no features, no detail; a leading = is neutralised.
+        XCTAssertTrue(text.contains(",error,'=SUM(A1),,,,,,,,,,"), text)
+        XCTAssertEqual(AIDJDecisionCSV.quote("plain"), "plain")
+        XCTAssertEqual(AIDJDecisionCSV.quote("a,b"), "\"a,b\"")
+        XCTAssertEqual(AIDJDecisionCSV.quote("say \"x\""), "\"say \"\"x\"\"\"")
+        XCTAssertEqual(AIDJDecisionCSV.quote("line\nbreak"), "\"line\nbreak\"")
+    }
+    #else
     func testCSVExportHeaderRowsAndQuoting() throws {
         let log = AIDJDecisionLog(directory: directory)
         log.beginSession(AIDJSessionRequest())
@@ -165,7 +311,20 @@ final class AIDJDecisionLogTests: XCTestCase {
         XCTAssertEqual(AIDJDecisionCSV.quote("say \"x\""), "\"say \"\"x\"\"\"")
         XCTAssertEqual(AIDJDecisionCSV.quote("line\nbreak"), "\"line\nbreak\"")
     }
+    #endif
 
+    #if os(Windows)
+    func testCSVParsesBackWithAnRFC4180Reader() async throws {
+        let decisions = [decision(.pickQueued, 1, detail: ["a": "x,y", "b": "q\"r"], score: 0.5, videoID: "id1"),
+                         decision(.fallback, 2, detail: ["reason": "slow"])]
+        let rows = Self.parseCSV(AIDJDecisionCSV.render(decisions))
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.allSatisfy { $0.count == 13 }, "every row has the same number of fields")
+        let detail = try XCTUnwrap(rows[1].last?.data(using: .utf8))
+        let parsed = try JSONSerialization.jsonObject(with: detail) as? [String: String]
+        XCTAssertEqual(parsed, ["a": "x,y", "b": "q\"r"])
+    }
+    #else
     func testCSVParsesBackWithAnRFC4180Reader() throws {
         let decisions = [decision(.pickQueued, 1, detail: ["a": "x,y", "b": "q\"r"], score: 0.5, videoID: "id1"),
                          decision(.fallback, 2, detail: ["reason": "slow"])]
@@ -176,6 +335,7 @@ final class AIDJDecisionLogTests: XCTestCase {
         let parsed = try JSONSerialization.jsonObject(with: detail) as? [String: String]
         XCTAssertEqual(parsed, ["a": "x,y", "b": "q\"r"])
     }
+    #endif
 
     /// Minimal RFC 4180 reader for the round-trip test.
     private static func parseCSV(_ text: String) -> [[String]] {

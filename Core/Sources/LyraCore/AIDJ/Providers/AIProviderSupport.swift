@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // B1: shared plumbing for the AI providers: URL validation, request execution with a hard deadline,
 // error mapping (the key never appears in any message), and strict JSON-object extraction.

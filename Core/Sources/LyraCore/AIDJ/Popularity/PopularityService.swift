@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Popularity signals from the YouTube Data API and Last.fm, merged per video and cached for 7 days.
 /// A source whose key is missing is skipped silently. Nothing here throws, and a key never reaches a

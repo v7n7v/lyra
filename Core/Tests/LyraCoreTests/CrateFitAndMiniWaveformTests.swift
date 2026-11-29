@@ -110,7 +110,9 @@ final class CrateFitAndMiniWaveformTests: XCTestCase {
         let columns = data.overview(pixels: 232)
         let bitmap = WaveformTileRasterizer.bitmap(columns: columns, height: 48, style: .rgb,
                                                    tint: WaveformRGB(r: 0.62, g: 0.68, b: 0.78))
+#if canImport(CoreGraphics)
         XCTAssertNotNil(bitmap.cgImage)
+#endif
         var lit = 0, tall = 0
         for x in 0..<bitmap.width {
             var height = 0

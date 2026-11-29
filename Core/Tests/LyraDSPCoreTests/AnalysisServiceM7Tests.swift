@@ -80,6 +80,22 @@ final class AnalysisServiceM7Tests: XCTestCase {
         XCTAssertEqual(service.cachedAnalysis(for: item)?.grid?.bpm ?? 0, 128, accuracy: 1e-9)
     }
 
+    #if os(Windows)
+    func testAnalyzeAndLiveAnalysisReturnTheOverrideAndStoreRaw() async throws {
+        let store = makeStore()
+        store.setBPMOverride(trackID: item.trackID, title: "T", artist: "A", bpm: 70)
+        let estimate = LiveBeatEstimate(bpm: 64, frame: 48_000, beatIndexFraction: 0, confidence: 0.9)
+        let service = makeService(store: store, estimate: estimate, frame: 48_000)
+
+        let live = try XCTUnwrap(service.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(live.grid?.bpm ?? 0, 70, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(store.analysis(for: item.trackID)).grid?.bpm ?? 0, 64, accuracy: 1e-6,
+                       "the tracker's tempo is stored raw")
+        // A second read is not seen as a contradiction of the stored tempo.
+        XCTAssertEqual(try XCTUnwrap(service.liveAnalysis(for: item, on: .a)).grid?.bpm ?? 0, 70, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(store.analysis(for: item.trackID)).grid?.bpm ?? 0, 64, accuracy: 1e-6)
+    }
+    #else
     func testAnalyzeAndLiveAnalysisReturnTheOverrideAndStoreRaw() throws {
         let store = makeStore()
         store.setBPMOverride(trackID: item.trackID, title: "T", artist: "A", bpm: 70)
@@ -94,6 +110,7 @@ final class AnalysisServiceM7Tests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(service.liveAnalysis(for: item, on: .a)).grid?.bpm ?? 0, 70, accuracy: 1e-12)
         XCTAssertEqual(try XCTUnwrap(store.analysis(for: item.trackID)).grid?.bpm ?? 0, 64, accuracy: 1e-6)
     }
+    #endif
 
     func testAnalyzeReturnsTheOverrideForACachedFile() async {
         let store = makeStore()
@@ -115,6 +132,21 @@ final class AnalysisServiceM7Tests: XCTestCase {
 
     // MARK: Song range
 
+    #if os(Windows)
+    func testExplicitSongRangeIsAttachedButNeverStored() async throws {
+        let store = makeStore()
+        store.setAnalysis(trackID: item.trackID, title: "T", artist: "A", analysis: gridAnalysis())
+        store.setSongRange(trackID: item.trackID, title: "T", artist: "A",
+                           range: SongRange(mixInSeconds: 12.5, mixOutSeconds: 200))
+        let read = makeService(store: store).cachedAnalysis(for: item)
+        XCTAssertEqual(read?.songRange, SongRange(mixInSeconds: 12.5, mixOutSeconds: 200))
+
+        let stored = try XCTUnwrap(store.analysis(for: item.trackID))
+        XCTAssertNil(stored.songRange, "the memory cache keeps raw entries")
+        let json = try JSONEncoder().encode(read)
+        XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("songRange"), "never encoded")
+    }
+    #else
     func testExplicitSongRangeIsAttachedButNeverStored() throws {
         let store = makeStore()
         store.setAnalysis(trackID: item.trackID, title: "T", artist: "A", analysis: gridAnalysis())
@@ -128,6 +160,7 @@ final class AnalysisServiceM7Tests: XCTestCase {
         let json = try JSONEncoder().encode(read)
         XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("songRange"), "never encoded")
     }
+    #endif
 
     func testAHotCueInTheFirstHalfIsTheMixInHint() {
         let store = makeStore()

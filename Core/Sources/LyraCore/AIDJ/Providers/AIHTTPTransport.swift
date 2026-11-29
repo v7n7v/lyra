@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // B1: the injectable HTTP layer under the AI providers. Tests stub it; the app uses `URLSessionAITransport`.
 
@@ -39,7 +42,11 @@ public final class URLSessionAITransport: AIHTTPTransport, @unchecked Sendable {
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+#if os(Windows)
+        // swift-corelibs-foundation: `waitsForConnectivity` is get-only (always false).
+#else
         config.waitsForConnectivity = false
+#endif
         config.timeoutIntervalForResource = 300
         session = URLSession(configuration: config, delegate: RefuseRedirects(), delegateQueue: nil)
     }

@@ -257,6 +257,7 @@ final class WaveformDisplayGainTests: XCTestCase {
         XCTAssertFalse(empty.showsMarkings)
     }
 
+    #if canImport(CoreGraphics)
     func testGainedTileStaysQuickToRasterize() {
         let song = scaled(S.syntheticSong(seconds: 60), db: -24)
         let gain = WaveformDisplayGain.gain(for: song)
@@ -273,4 +274,5 @@ final class WaveformDisplayGainTests: XCTestCase {
         _ = WaveformDisplayGain.gain(for: song)
         XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - refStart, 0.01)
     }
+    #endif
 }

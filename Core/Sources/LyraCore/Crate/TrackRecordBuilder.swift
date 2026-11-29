@@ -97,7 +97,7 @@ public enum TrackRecordBuilder {
     /// The song a CueStore key stands for: an absolute path is a local file, "sp:" / "am:" prefixes are those
     /// services, a bare 11-character ID is YouTube. Nil for anything else (never guessed).
     public static func source(fromTrackID id: String) -> QueueSource? {
-        if id.hasPrefix("/") {
+        if lyraIsAbsolutePath(id) {
             return CrateStore.isValid(.local(path: id)) ? .local(path: id) : nil
         }
         for service in [StreamingService.spotify, .appleMusic] where id.hasPrefix(service.keyPrefix) {

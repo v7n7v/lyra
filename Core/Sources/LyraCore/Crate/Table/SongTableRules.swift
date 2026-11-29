@@ -210,7 +210,7 @@ public enum SongTableLinks {
 
     /// The file to reveal in Finder (an absolute path without NUL), nil for a stream.
     public static func fileURL(for source: QueueSource) -> URL? {
-        guard case .local(let path) = source, path.hasPrefix("/"), !path.contains("\0"), path.count <= 4096 else { return nil }
+        guard case .local(let path) = source, lyraIsAbsolutePath(path), !path.contains("\0"), path.count <= 4096 else { return nil }
         return URL(fileURLWithPath: path)
     }
 }

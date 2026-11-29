@@ -1,4 +1,6 @@
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import XCTest
 import LyraCore
 @testable import LyraDSPCore

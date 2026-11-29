@@ -34,6 +34,36 @@ final class CrossfadeStyleTests: XCTestCase {
         }
     }
 
+    #if os(Windows)
+    func testCrossfadeRecipeIsAPlainEqualPowerFadeThatTheValidatorAccepts() async throws {
+        for length in [8.0, 12, 16, 24, 32] {
+            for phrase in [0, 4, 8, 96] {
+                let r = RecipeFactory.make(RecipeRequest(kind: .crossfade, lengthBeats: length, incomingPhraseStartBeat: phrase,
+                                                         incomingRate: 1.03, outgoingBPM: 128, incomingBPM: 124,
+                                                         midsCut: true, variant: 2))
+                XCTAssertEqual(RecipeValidator.validate(r), [], "L\(length) P\(phrase)")
+                XCTAssertEqual(r.kind, .crossfade)
+                XCTAssertEqual(r.lengthBeats, length)
+                XCTAssertFalse(r.requiresBeatMatch, "no beat-matching")
+                XCTAssertEqual(r.tempo.incomingRate, 1.0, "native rate, even when asked for a sync rate")
+                XCTAssertEqual(r.tempo.returnToNativeBeats, 0, "no glide back")
+                XCTAssertNil(r.tempo.rampOutgoingToRate)
+                XCTAssertTrue(r.fxEvents.isEmpty, "no FX")
+                XCTAssertEqual(r.incomingStartBeat, 0, "no inaudible pre-roll: nothing to lock")
+                XCTAssertEqual(r.incomingEntryBeat, phrase)
+                XCTAssertEqual(r.summary, "\(Int(length))-beat crossfade")
+                // Faders and crossfader only: neutral EQ / filter / trim / rate.
+                for lane in r.lanes {
+                    switch lane.target {
+                    case .crossfaderToIncoming, .channelFader: break
+                    default: XCTFail("crossfade must not touch \(lane.target)")
+                    }
+                }
+                XCTAssertEqual(try XCTUnwrap(RecipeValidator.audibleEntryBeat(r)), 0, accuracy: 1e-9)
+            }
+        }
+    }
+    #else
     func testCrossfadeRecipeIsAPlainEqualPowerFadeThatTheValidatorAccepts() throws {
         for length in [8.0, 12, 16, 24, 32] {
             for phrase in [0, 4, 8, 96] {
@@ -62,6 +92,7 @@ final class CrossfadeStyleTests: XCTestCase {
             }
         }
     }
+    #endif
 
     func testCrossfadeKeepsConstantPowerAndEndsOnTheIncoming() {
         let r = RecipeFactory.make(RecipeRequest(kind: .crossfade, lengthBeats: 16))
@@ -269,6 +300,23 @@ final class CrossfadeStyleTests: XCTestCase {
         XCTAssertEqual(plan.outgoingEntrySeconds, plan.outgoingStartSeconds, accuracy: 1e-9, "audible from beat 0")
     }
 
+    #if os(Windows)
+    func testABeatMatchableCrossfadeLandsOnPhrasesButStaysAtNativeRate() async throws {
+        let out = makeAnalysis(bpm: 126, key: "8A", duration: 300)
+        let inc = makeAnalysis(bpm: 124, key: "9A", duration: 300, firstBeat: 0.31, firstPhrase: 32)
+        let plan = TransitionSelector.plan(from: track("o", out), to: track("i", inc), style: .crossfade)
+        XCTAssertEqual(plan.recipe.kind, .crossfade)
+        guard case .beatMatched(let outBeat, _, let inBeat, _) = plan.mixPoint else { return XCTFail("\(plan.mixPoint)") }
+        XCTAssertTrue(out.phrases!.phraseStartBeats.contains(outBeat), "starts on an outgoing phrase")
+        XCTAssertTrue(inc.phrases!.phraseStartBeats.contains(inBeat), "the incoming enters on its own phrase")
+        XCTAssertEqual(plan.recipe.tempo.incomingRate, 1.0, "no sync: it is a crossfade")
+        XCTAssertFalse(plan.recipe.requiresBeatMatch)
+        XCTAssertEqual(plan.recipe.incomingStartBeat, 0)
+        XCTAssertEqual(plan.incomingStartSeconds, inc.grid!.time(ofBeat: Double(inBeat)), accuracy: 1e-9)
+        XCTAssertEqual(plan.outgoingStartSeconds, out.grid!.time(ofBeat: Double(outBeat)), accuracy: 1e-9)
+        XCTAssertTrue(plan.issues.isEmpty)
+    }
+    #else
     func testABeatMatchableCrossfadeLandsOnPhrasesButStaysAtNativeRate() throws {
         let out = makeAnalysis(bpm: 126, key: "8A", duration: 300)
         let inc = makeAnalysis(bpm: 124, key: "9A", duration: 300, firstBeat: 0.31, firstPhrase: 32)
@@ -284,6 +332,7 @@ final class CrossfadeStyleTests: XCTestCase {
         XCTAssertEqual(plan.outgoingStartSeconds, out.grid!.time(ofBeat: Double(outBeat)), accuracy: 1e-9)
         XCTAssertTrue(plan.issues.isEmpty)
     }
+    #endif
 
     func testEveryStyleProducesAValidatedPlanWithAndWithoutNoOverlap() {
         var state: UInt64 = 0xC0FFEE

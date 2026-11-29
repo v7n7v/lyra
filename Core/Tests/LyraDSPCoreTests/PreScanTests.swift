@@ -208,6 +208,19 @@ final class PreScanSessionTests: XCTestCase {
         XCTAssertEqual(s.learningClock(now: 3.9)?.rate, 1)
     }
 
+    #if os(Windows)
+    func testTheLearningClockIsSongTimeFromTheReportsNotWallTime() async throws {
+        var (s, t) = scanning()
+        play(&s, from: t + 0.12, to: t + 10, song: 0.1 + 0.24, rate: 2)
+        // At wall t + 10 the song is at ~20 s (2x).
+        let clock = try XCTUnwrap(s.learningClock(now: t + 10.05))
+        XCTAssertEqual(clock.songTime, 0.34 + (10 - 0.12) * 2 + 0.05 * 2, accuracy: 0.13)
+        XCTAssertEqual(clock.rate, 2)
+        XCTAssertEqual(clock.timeScale, 2)
+        XCTAssertEqual(s.progress, 20.0 / 200, accuracy: 0.01)
+        XCTAssertNil(s.learningClock(now: t + 12), "a report older than 1.5 s is not extrapolated")
+    }
+    #else
     func testTheLearningClockIsSongTimeFromTheReportsNotWallTime() throws {
         var (s, t) = scanning()
         play(&s, from: t + 0.12, to: t + 10, song: 0.1 + 0.24, rate: 2)
@@ -219,6 +232,7 @@ final class PreScanSessionTests: XCTestCase {
         XCTAssertEqual(s.progress, 20.0 / 200, accuracy: 0.01)
         XCTAssertNil(s.learningClock(now: t + 12), "a report older than 1.5 s is not extrapolated")
     }
+    #endif
 
     /// The commands that lift the gate on a paused helper (and then start it when the deck is to play).
     private let lift: [PreScanCommand] = [.discardTapBacklog, .gate(false)]
@@ -601,6 +615,33 @@ final class PreScanTimeMappingTests: XCTestCase {
         XCTAssertEqual(last.startSeconds + Double(last.spanColumns) / 150, playhead, accuracy: 0.14)
     }
 
+    #if os(Windows)
+    func testTheBeatTrackerReadsTheSongTempoAtTwiceTheSpeed() async throws {
+        // A 128 BPM song played at 2x is a 256 BPM pulse on the tap. At scale 2 the tracker searches the song's
+        // tempo range and publishes the playing tempo (256), which AnalysisService divides by the deck rate (2).
+        func estimate(scale: Double) -> LiveBeatEstimate? {
+            let tracker = LiveBeatTracker(startTimer: false)
+            tracker.setTimeScale(scale)
+            let signal = Self.kicks(bpm: 256, seconds: 12, rate: rate)
+            var result: LiveBeatEstimate?
+            signal.withUnsafeBufferPointer { p in
+                var position = 0
+                while position < signal.count {
+                    let n = min(512, signal.count - position)
+                    tracker.process(left: p.baseAddress! + position, right: p.baseAddress! + position, frameCount: n)
+                    position += n
+                    if position % Int(0.25 * rate) < 512 { result = tracker.analyzeNow() ?? result }
+                }
+            }
+            return tracker.analyzeNow() ?? result
+        }
+        let scanned = try XCTUnwrap(estimate(scale: 2))
+        XCTAssertEqual(scanned.bpm / 2, 128, accuracy: 1, "song tempo \(scanned.bpm / 2)")
+        // At scale 1 the same audio folds into the live range as 128, which divided by the rate would be 64 BPM.
+        let unscaled = try XCTUnwrap(estimate(scale: 1))
+        XCTAssertEqual(unscaled.bpm, 128, accuracy: 1)
+    }
+    #else
     func testTheBeatTrackerReadsTheSongTempoAtTwiceTheSpeed() throws {
         // A 128 BPM song played at 2x is a 256 BPM pulse on the tap. At scale 2 the tracker searches the song's
         // tempo range and publishes the playing tempo (256), which AnalysisService divides by the deck rate (2).
@@ -626,6 +667,7 @@ final class PreScanTimeMappingTests: XCTestCase {
         let unscaled = try XCTUnwrap(estimate(scale: 1))
         XCTAssertEqual(unscaled.bpm, 128, accuracy: 1)
     }
+    #endif
 
     /// Kick drum pulses at `bpm`.
     static func kicks(bpm: Double, seconds: Double, rate: Double) -> [Float] {
@@ -765,6 +807,16 @@ final class PreScanGateTests: XCTestCase {
 // MARK: - Settings
 
 final class PreScanSettingsTests: XCTestCase {
+    #if os(Windows)
+    func testOnByDefaultAndForOldSettingsFiles() async throws {
+        XCTAssertTrue(StudioSettings().scanUpcomingStreams)
+        let old = try JSONDecoder().decode(StudioSettings.self, from: Data(#"{"autoPlayOnLoad": true}"#.utf8))
+        XCTAssertTrue(old.scanUpcomingStreams, "a file written before the toggle existed keeps it on")
+        XCTAssertTrue(old.autoPlayOnLoad)
+        let empty = try JSONDecoder().decode(StudioSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(empty.scanUpcomingStreams)
+    }
+    #else
     func testOnByDefaultAndForOldSettingsFiles() throws {
         XCTAssertTrue(StudioSettings().scanUpcomingStreams)
         let old = try JSONDecoder().decode(StudioSettings.self, from: Data(#"{"autoPlayOnLoad": true}"#.utf8))
@@ -773,7 +825,17 @@ final class PreScanSettingsTests: XCTestCase {
         let empty = try JSONDecoder().decode(StudioSettings.self, from: Data("{}".utf8))
         XCTAssertTrue(empty.scanUpcomingStreams)
     }
+    #endif
 
+    #if os(Windows)
+    func testTurnedOffSurvivesARoundTrip() async throws {
+        var settings = StudioSettings()
+        settings.scanUpcomingStreams = false
+        let data = try JSONEncoder().encode(settings)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("scanUpcomingStreams"))
+        XCTAssertFalse(try JSONDecoder().decode(StudioSettings.self, from: data).scanUpcomingStreams)
+    }
+    #else
     func testTurnedOffSurvivesARoundTrip() throws {
         var settings = StudioSettings()
         settings.scanUpcomingStreams = false
@@ -781,11 +843,19 @@ final class PreScanSettingsTests: XCTestCase {
         XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("scanUpcomingStreams"))
         XCTAssertFalse(try JSONDecoder().decode(StudioSettings.self, from: data).scanUpcomingStreams)
     }
+    #endif
 
+    #if os(Windows)
+    func testABadValueFallsBackToOn() async throws {
+        let decoded = try JSONDecoder().decode(StudioSettings.self, from: Data(#"{"scanUpcomingStreams": "yes"}"#.utf8))
+        XCTAssertTrue(decoded.scanUpcomingStreams)
+    }
+    #else
     func testABadValueFallsBackToOn() throws {
         let decoded = try JSONDecoder().decode(StudioSettings.self, from: Data(#"{"scanUpcomingStreams": "yes"}"#.utf8))
         XCTAssertTrue(decoded.scanUpcomingStreams)
     }
+    #endif
 }
 
 // MARK: - Publishing the learning waveform (0.5 s cadence)

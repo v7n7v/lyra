@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 
 /// Why a sound file was not imported.
 public enum SoundImportError: LocalizedError, Equatable {
@@ -239,9 +241,44 @@ public final class SoundCatalog: @unchecked Sendable {
 
     /// Length of an audio file in seconds, nil when `AVAudioFile` cannot open it.
     public static func audioDuration(of url: URL) -> Double? {
+        #if canImport(AVFoundation)
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let rate = file.processingFormat.sampleRate
         guard rate > 0 else { return nil }
         return Double(file.length) / rate
+        #else
+        // No AVFoundation (Windows): read a WAV header here; the app injects a reader for other formats
+        // through `init(durationReader:)`.
+        return wavDuration(of: url)
+        #endif
     }
+
+    #if !canImport(AVFoundation)
+    /// Length of a RIFF/WAVE file from its `fmt ` and `data` chunks, nil for anything else.
+    static func wavDuration(of url: URL) -> Double? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 12), head.count == 12,
+              head.prefix(4) == Data("RIFF".utf8), head.suffix(4) == Data("WAVE".utf8) else { return nil }
+        func le32(_ d: Data, _ o: Int) -> UInt32 { d[d.startIndex + o..<d.startIndex + o + 4].enumerated().reduce(0) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) } }
+        func le16(_ d: Data, _ o: Int) -> UInt16 { UInt16(d[d.startIndex + o]) | UInt16(d[d.startIndex + o + 1]) << 8 }
+        var sampleRate = 0.0
+        var blockAlign = 0
+        var offset: UInt64 = 12
+        while let chunk = try? handle.read(upToCount: 8), chunk.count == 8 {
+            let size = UInt64(le32(chunk, 4))
+            let id = String(decoding: chunk.prefix(4), as: UTF8.self)
+            if id == "fmt ", size >= 16, let fmt = try? handle.read(upToCount: 16), fmt.count == 16 {
+                sampleRate = Double(le32(fmt, 4))
+                blockAlign = Int(le16(fmt, 12))
+            } else if id == "data" {
+                guard sampleRate > 0, blockAlign > 0 else { return nil }
+                return Double(size / UInt64(blockAlign)) / sampleRate
+            }
+            offset += 8 + size + (size & 1)
+            guard (try? handle.seek(toOffset: offset)) != nil else { return nil }
+        }
+        return nil
+    }
+    #endif
 }

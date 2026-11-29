@@ -209,6 +209,30 @@ final class TransitionMomentRecipeTests: XCTestCase {
         }
     }
 
+    #if os(Windows)
+    func testDropSwapLanes() async throws {
+        let r = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32,
+                                                 moment: .dropSwap, intensity: 1))
+        let drop = RecipeFactory.layout(kind: .echoOut, lengthBeats: 16).audibleEntryBeat
+        // Outgoing low EQ steps to 0 a beat before the incoming entry.
+        let low = try XCTUnwrap(lane(r, .eqLow(.outgoing)))
+        let kill = try XCTUnwrap(low.points.first { $0.value == 0 })
+        XCTAssertEqual(kill.beat, drop - 1, accuracy: 1e-9)
+        XCTAssertEqual(kill.curve, .step)
+        // A noise riser over the last 4...8 beats, off on the drop.
+        let on = try XCTUnwrap(r.fxEvents.first { $0.mode == .noiseSweep && $0.enabled })
+        XCTAssertGreaterThanOrEqual(drop - on.beat, 4)
+        XCTAssertLessThanOrEqual(drop - on.beat, 8)
+        XCTAssertTrue(r.fxEvents.contains { $0.beat == drop && !$0.enabled && $0.role == .outgoing })
+        // The incoming bass is held back until the drop beat, then fully back.
+        let inLow = try XCTUnwrap(lane(r, .eqLow(.incoming)))
+        let before = AutomationEvaluator.value(of: inLow, at: drop - 0.6, baseline: 1)
+        let at = AutomationEvaluator.value(of: inLow, at: drop, baseline: 1)
+        XCTAssertEqual(before, 0, accuracy: 1e-6)
+        XCTAssertEqual(at, 1, accuracy: 1e-6)
+        XCTAssertTrue(r.summary.contains("drop swap"), r.summary)
+    }
+    #else
     func testDropSwapLanes() throws {
         let r = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32,
                                                  moment: .dropSwap, intensity: 1))
@@ -231,7 +255,20 @@ final class TransitionMomentRecipeTests: XCTestCase {
         XCTAssertEqual(at, 1, accuracy: 1e-6)
         XCTAssertTrue(r.summary.contains("drop swap"), r.summary)
     }
+    #endif
 
+    #if os(Windows)
+    func testDropSwapRiserScalesWithIntensity() async throws {
+        func run(_ i: Double) -> Double {
+            let r = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32, moment: .dropSwap, intensity: i))
+            let on = r.fxEvents.first { $0.mode == .noiseSweep && $0.enabled }!
+            return RecipeFactory.layout(kind: .echoOut, lengthBeats: 16).audibleEntryBeat - on.beat
+        }
+        XCTAssertEqual(run(0), 4)
+        XCTAssertEqual(run(1), 8)
+        XCTAssertLessThan(run(0.2), run(0.9))
+    }
+    #else
     func testDropSwapRiserScalesWithIntensity() throws {
         func run(_ i: Double) -> Double {
             let r = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32, moment: .dropSwap, intensity: i))
@@ -242,7 +279,27 @@ final class TransitionMomentRecipeTests: XCTestCase {
         XCTAssertEqual(run(1), 8)
         XCTAssertLessThan(run(0.2), run(0.9))
     }
+    #endif
 
+    #if os(Windows)
+    func testEchoFreezeLanes() async throws {
+        let r = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32,
+                                                 moment: .echoFreeze, intensity: 1))
+        let drop = RecipeFactory.layout(kind: .echoOut, lengthBeats: 16).audibleEntryBeat
+        let on = try XCTUnwrap(r.fxEvents.first { $0.enabled && $0.role == .outgoing })
+        XCTAssertEqual(on.beat, drop - 1, accuracy: 1e-9, "the echo engages on the outgoing's last beat")
+        XCTAssertTrue(on.mode == .tapeDelay || on.mode == .echoOut)
+        let wet = try XCTUnwrap(lane(r, .fxWet(.outgoing)))
+        XCTAssertEqual(AutomationEvaluator.value(of: wet, at: drop, baseline: 0), 1.0, accuracy: 1e-6, "fully wet at intensity 1")
+        let incomingFader = try XCTUnwrap(lane(r, .channelFader(.incoming)))
+        XCTAssertEqual(AutomationEvaluator.value(of: incomingFader, at: drop, baseline: 0), 1, accuracy: 1e-6, "then the incoming on the one")
+        // The echo rings on after the cut.
+        XCTAssertGreaterThan(AutomationEvaluator.value(of: wet, at: drop + 1, baseline: 0), 0.5)
+        // Variants alternate the flavour.
+        let other = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32, variant: 1, moment: .echoFreeze))
+        XCTAssertNotEqual(r.fxEvents.first { $0.enabled }?.mode, other.fxEvents.first { $0.enabled }?.mode)
+    }
+    #else
     func testEchoFreezeLanes() throws {
         let r = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32,
                                                  moment: .echoFreeze, intensity: 1))
@@ -260,7 +317,26 @@ final class TransitionMomentRecipeTests: XCTestCase {
         let other = RecipeFactory.make(RecipeRequest(kind: .echoOut, lengthBeats: 16, incomingPhraseStartBeat: 32, variant: 1, moment: .echoFreeze))
         XCTAssertNotEqual(r.fxEvents.first { $0.enabled }?.mode, other.fxEvents.first { $0.enabled }?.mode)
     }
+    #endif
 
+    #if os(Windows)
+    func testBrakeCutLanes() async throws {
+        let r = RecipeFactory.make(RecipeRequest(kind: .spinback, lengthBeats: 8, incomingPhraseStartBeat: 32,
+                                                 moment: .brakeCut, intensity: 1))
+        let drop = RecipeFactory.layout(kind: .spinback, lengthBeats: 8).audibleEntryBeat
+        let rate = try XCTUnwrap(lane(r, .playbackRate(.outgoing)))
+        let first = try XCTUnwrap(rate.points.first)
+        XCTAssertEqual(drop - first.beat, 2, accuracy: 1e-9, "a two-beat brake at full intensity")
+        XCTAssertLessThan(AutomationEvaluator.value(of: rate, at: drop - 0.11, baseline: 1), 0.3)
+        let short = RecipeFactory.make(RecipeRequest(kind: .spinback, lengthBeats: 8, incomingPhraseStartBeat: 32, moment: .brakeCut, intensity: 0))
+        XCTAssertEqual(drop - (lane(short, .playbackRate(.outgoing))?.points.first?.beat ?? 0), 1, accuracy: 1e-9)
+        // Then a cut: the outgoing is silent on the drop and the incoming is up.
+        XCTAssertEqual(AutomationEvaluator.value(of: try XCTUnwrap(lane(r, .channelFader(.outgoing))), at: drop, baseline: 1), 0, accuracy: 1e-6)
+        XCTAssertEqual(AutomationEvaluator.value(of: try XCTUnwrap(lane(r, .channelFader(.incoming))), at: drop, baseline: 0), 1, accuracy: 1e-6)
+        XCTAssertNil(lane(r, .fxWet(.outgoing)), "a brake cut uses no effect")
+        XCTAssertTrue(r.fxEvents.isEmpty)
+    }
+    #else
     func testBrakeCutLanes() throws {
         let r = RecipeFactory.make(RecipeRequest(kind: .spinback, lengthBeats: 8, incomingPhraseStartBeat: 32,
                                                  moment: .brakeCut, intensity: 1))
@@ -277,7 +353,23 @@ final class TransitionMomentRecipeTests: XCTestCase {
         XCTAssertNil(lane(r, .fxWet(.outgoing)), "a brake cut uses no effect")
         XCTAssertTrue(r.fxEvents.isEmpty)
     }
+    #endif
 
+    #if os(Windows)
+    func testFilterBuildLanes() async throws {
+        let r = RecipeFactory.make(RecipeRequest(kind: .riserBuild, lengthBeats: 16, incomingPhraseStartBeat: 32,
+                                                 moment: .filterBuild, intensity: 1))
+        let layout = RecipeFactory.layout(kind: .riserBuild, lengthBeats: 16)
+        let drop = layout.audibleEntryBeat
+        let filter = try XCTUnwrap(lane(r, .filter(.outgoing)))
+        XCTAssertEqual(AutomationEvaluator.value(of: filter, at: drop - 0.25, baseline: 0), 0.8, accuracy: 1e-6, "high-pass to +0.8")
+        XCTAssertEqual(try XCTUnwrap(filter.points.first).beat, drop - min(drop, 8), accuracy: 1e-9, "over up to eight beats")
+        let on = try XCTUnwrap(r.fxEvents.first { $0.mode == .noiseSweep && $0.enabled })
+        XCTAssertEqual(on.beat, try XCTUnwrap(filter.points.first).beat, accuracy: 1e-9)
+        XCTAssertTrue(r.fxEvents.contains { $0.beat == drop && !$0.enabled })
+        XCTAssertEqual(AutomationEvaluator.value(of: try XCTUnwrap(lane(r, .channelFader(.incoming))), at: drop, baseline: 0), 1, accuracy: 1e-6)
+    }
+    #else
     func testFilterBuildLanes() throws {
         let r = RecipeFactory.make(RecipeRequest(kind: .riserBuild, lengthBeats: 16, incomingPhraseStartBeat: 32,
                                                  moment: .filterBuild, intensity: 1))
@@ -291,6 +383,7 @@ final class TransitionMomentRecipeTests: XCTestCase {
         XCTAssertTrue(r.fxEvents.contains { $0.beat == drop && !$0.enabled })
         XCTAssertEqual(AutomationEvaluator.value(of: try XCTUnwrap(lane(r, .channelFader(.incoming))), at: drop, baseline: 0), 1, accuracy: 1e-6)
     }
+    #endif
 
     // MARK: Through the selector
 

@@ -6,14 +6,12 @@ import XCTest
 final class CrateStoreTests: XCTestCase {
     private var directory: URL!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-crates-\(UUID().uuidString)", isDirectory: true)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: directory)
-        super.tearDown()
     }
 
     private var fileURL: URL { directory.appendingPathComponent("crates.json") }
@@ -134,7 +132,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertTrue(CrateStore().crates.isEmpty)
     }
 
-    func testFlushWritesAtOnceAndANewStoreReadsItBack() throws {
+    func testFlushWritesAtOnceAndANewStoreReadsItBack() async throws {
         let store = CrateStore(storageURL: fileURL)
         let crate = store.create(name: "Ethiopian")
         store.add([ref("/Music/a.mp3", title: "Tizita", artist: "Aster"), ref("/Music/b.mp3")], to: crate.id, at: nil)
@@ -173,7 +171,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(CrateStore(storageURL: fileURL).crates.first?.name, "Auto saved", "one write carries the last state")
     }
 
-    func testFlushCancelsThePendingWriteAndLeavesNoTemporaryFiles() throws {
+    func testFlushCancelsThePendingWriteAndLeavesNoTemporaryFiles() async throws {
         let store = CrateStore(storageURL: fileURL)
         store.create(name: "One")
         store.flush()
@@ -192,7 +190,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
-    func testACorruptFileIsKeptAsABackupAndNeverSilentlyReplaced() throws {
+    func testACorruptFileIsKeptAsABackupAndNeverSilentlyReplaced() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("this is not json {".utf8).write(to: fileURL)
         let store = CrateStore(storageURL: fileURL)
@@ -205,7 +203,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "this is not json {", "the old content is still there")
     }
 
-    func testLoadingIsTolerantOfBadCratesBadSongsAndHandEdits() throws {
+    func testLoadingIsTolerantOfBadCratesBadSongsAndHandEdits() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let good = UUID().uuidString, other = UUID().uuidString
         let json = """
@@ -235,7 +233,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(store.crates[1].tracks.count, 0)
     }
 
-    func testAnOversizeFileIsIgnoredButSurvivesAWrite() throws {
+    func testAnOversizeFileIsIgnoredButSurvivesAWrite() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let filler = Data(repeating: 0x20, count: CrateStore.maxFileBytes + 1)
         try filler.write(to: fileURL)
@@ -249,7 +247,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(CrateStore(storageURL: fileURL).crates.map(\.name), ["New"])
     }
 
-    func testAFileThatCannotBeReadIsNeverWrittenOver() throws {
+    func testAFileThatCannotBeReadIsNeverWrittenOver() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let original = Data(#"{"version": 1, "crates": [{"id": "\#(UUID())", "name": "Mine", "tracks": []}]}"#.utf8)
         try original.write(to: fileURL)
@@ -266,7 +264,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileURL), original, "the user's file is untouched")
     }
 
-    func testAnUndecodableFileIsBackedUpBeforeTheFirstWrite() throws {
+    func testAnUndecodableFileIsBackedUpBeforeTheFirstWrite() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let junk = Data("not json at all".utf8)
         try junk.write(to: fileURL)
@@ -276,7 +274,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileURL.appendingPathExtension("bak")), junk)
     }
 
-    func testASaveThatWouldExceedTheReadCapIsSkippedAndTheFileStaysReadable() throws {
+    func testASaveThatWouldExceedTheReadCapIsSkippedAndTheFileStaysReadable() async throws {
         let store = CrateStore(storageURL: fileURL)
         store.create(name: "Small")
         store.flush()
@@ -301,7 +299,7 @@ final class CrateStoreTests: XCTestCase {
         XCTAssertNotEqual(after, before, "earlier saves did go through")
     }
 
-    func testTheCrateCapAppliesToFilesToo() throws {
+    func testTheCrateCapAppliesToFilesToo() async throws {
         let crates = (0..<(CrateStore.maxCrates + 20)).map { Crate(name: "c\($0)") }
         let data = try XCTUnwrap(CrateStore.encode(crates))
         XCTAssertEqual(CrateStore.decodeTolerantly(data)?.count, CrateStore.maxCrates)

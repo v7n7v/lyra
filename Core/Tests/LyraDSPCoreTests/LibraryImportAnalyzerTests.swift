@@ -417,6 +417,16 @@ final class LibraryImportAnalyzerTests: XCTestCase {
         XCTAssertTrue(snapshots.allSatisfy { $0.done <= $0.total })
     }
 
+    #if os(Windows)
+    func testTheQueueHasACeiling() async throws {
+        let rig = makeRig()
+        rig.analyzer.pause()
+        let urls = (0..<(LibraryImportAnalyzer.maxPending + 10)).map { URL(fileURLWithPath: "/nonexistent/\($0).mp3") }
+        rig.analyzer.enqueue(urls)
+        XCTAssertEqual(rig.analyzer.progress.total, LibraryImportAnalyzer.maxPending)
+        rig.analyzer.cancelAll()
+    }
+    #else
     func testTheQueueHasACeiling() throws {
         let rig = makeRig()
         rig.analyzer.pause()
@@ -425,6 +435,7 @@ final class LibraryImportAnalyzerTests: XCTestCase {
         XCTAssertEqual(rig.analyzer.progress.total, LibraryImportAnalyzer.maxPending)
         rig.analyzer.cancelAll()
     }
+    #endif
 
     // MARK: The service's force path
 
