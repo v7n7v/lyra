@@ -21,9 +21,15 @@ import WinSDK
 //   --compact           Compact Layout on
 //   --load-a PATH --load-b PATH   load local audio files on the decks; --play-a / --play-b start them
 //   --crossfader V      -1...1
-//   --autopilot A,B     with --isolated --audio: queue these audio files, switch Autopilot on and ask for the mix; prints
-//                       `lyra: autopilot ...` lines (phase changes, "transition started", "decks swapped") so a run proves the
-//                       Autopilot timer (RunLoop.main) ticks inside the Win32 loop
+//   --queue A,B,...     queue these local audio files (needs --isolated)
+//   --autopilot [A,B]   with --isolated --audio: switch Autopilot on. With A,B (or --queue) those files are queued; A,B also asks
+//                       for the mix (like Skip), a bare --autopilot leaves the mix to Autopilot itself. Prints
+//                       `lyra: autopilot ...` lines (phase timeline, transition start vs the outgoing track's end, completion, the
+//                       deck on air, output underruns)
+//   --exit-after-transition   with --autopilot: print the summary and quit a few seconds after the first mix completed
+//   --timeout S         with --exit-after-transition: give up after S seconds (default 900) and print the summary
+//   --youtube-a ID      load this YouTube Music video on deck A (with deck helpers: not --isolated) and print the helper / player /
+//                       tap-source state every 5 s (summary with --seconds)
 //   --wait MS           let the app run this long before the screenshot (loading and analysis)
 //   --popup NAME        open a menu or popover before the screenshot: more, routing, aidj, curve, effect, effect-xy, bpm
 
@@ -34,6 +40,8 @@ struct Arguments {
         return raw[i + 1]
     }
     func flag(_ name: String) -> Bool { raw.contains(name) }
+    /// The value after `name`, unless the next argument is another flag (`--autopilot --queue ...`).
+    func optionalValue(_ name: String) -> String? { value(name).flatMap { $0.hasPrefix("--") ? nil : $0 } }
 }
 
 /// One Lyra at a time: the engine, the IPC sockets and the settings file are not meant to be shared. A second
@@ -116,9 +124,27 @@ MainActor.assumeIsolated {
     if let b = args.value("--load-b") { model.loadLocalFile(deck: .b, url: URL(fileURLWithPath: b), autoPlay: args.flag("--play-b")) }
     if let x = args.value("--crossfader").flatMap(Float.init) { model.updateMasterParams { $0.crossfader = x } }
     var autopilotLog: AutopilotRunLog?
-    if let list = args.value("--autopilot") {
-        autopilotLog = AutopilotRunLog(model: model, paths: list.split(separator: ",").map(String.init))
+    var streamLog: StreamRunLog?
+    let queued = args.optionalValue("--queue").map { $0.split(separator: ",").map(String.init) } ?? []
+    if args.flag("--autopilot") {
+        // `--autopilot A,B` queues the files and asks for the mix (Skip); a bare `--autopilot` leaves it to Autopilot.
+        let listed = args.optionalValue("--autopilot").map { $0.split(separator: ",").map(String.init) }
+        let exitAfter = args.flag("--exit-after-transition")
+        autopilotLog = AutopilotRunLog(model: model, paths: listed ?? queued, promptsSkips: listed != nil, exitAfterTransition: exitAfter) {
+            Application.shared.quit()
+        }
+        if exitAfter {
+            let limit = args.value("--timeout").flatMap(Double.init) ?? 900
+            Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { _ in
+                MainActor.assumeIsolated { print("lyra: timeout after \(Int(limit)) s"); autopilotLog?.finish() }
+            }
+        }
+    } else if !queued.isEmpty {
+        model.queue.append(queued.enumerated().map { index, path in
+            QueueItem(source: .local(path: path), title: "queued \(index + 1)", artist: "lyra")
+        })
     }
+    if let id = args.optionalValue("--youtube-a") { streamLog = StreamRunLog(model: model, videoID: id) }
     window.show()
 
     if let path = screenshot {
@@ -167,6 +193,7 @@ MainActor.assumeIsolated {
                 print(String(format: "lyra: avg CPU frame time %.3f ms (max %.3f ms), process CPU %.1f%% of one core, device: %@",
                              s.averageDrawMilliseconds, s.maxDrawSeconds * 1000, cpu / wall * 100, app.graphics.isWARP ? "WARP" : "hardware"))
                 if let log = autopilotLog { print(log.summary) }
+                if let log = streamLog { print(log.summary); log.stop() }
                 Application.shared.quit()
             }
         }
@@ -178,63 +205,3 @@ MainActor.assumeIsolated {
     lifecycle.applicationWillTerminate()
 }
 
-/// `--autopilot A,B`: drives Autopilot between two files through the view model and records what it did.
-@MainActor
-final class AutopilotRunLog {
-    private let model: StudioViewModel
-    private var cancellable: AnyCancellable?
-    private var skipTimer: Timer?
-    private var heartbeatTimer: Timer?
-    private(set) var phases: [String] = []
-    private(set) var transitions = 0
-    private var skipsSent = 0
-    private var lastSkip = 0.0
-    private let started = monotonicSeconds()
-
-    init(model: StudioViewModel, paths: [String]) {
-        self.model = model
-        model.updateAutopilotSettings { $0.style = .crossfade; $0.preferredLengthBeats = 8 }
-        model.queue.append(paths.enumerated().map { index, path in
-            QueueItem(source: .local(path: path), title: "autopilot test \(index + 1)", artist: "lyra")
-        })
-        cancellable = model.autopilot.$phase.sink { [weak self] phase in
-            MainActor.assumeIsolated { self?.note(phase) }
-        }
-        model.toggleAutopilot()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if let self { print(self.heartbeat()) } }
-        }
-        // Ask for the mix as soon as the next track is ready (what the Skip button does), a few times if needed.
-        skipTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                // Once, when the next track is on the idle deck: each Skip re-plans the mix a phrase ahead, so asking
-                // again and again would keep pushing it out. A second ask only if the first one got lost.
-                guard let self, self.transitions == 0, self.skipsSent < 3 else { return }
-                let loaded = self.model.deckA.track != nil && self.model.deckB.track != nil
-                guard loaded, monotonicSeconds() - self.lastSkip > 15 else { return }
-                self.lastSkip = monotonicSeconds()
-                self.skipsSent += 1
-                self.model.skipAutopilot()
-            }
-        }
-    }
-
-    /// One line of what the model shows (every few seconds): which tracks are where, and the status line.
-    func heartbeat() -> String {
-        func deck(_ d: DeckUIState) -> String { "\(d.track?.title ?? "-")/\(d.isPlaying ? "playing" : "stopped")" }
-        return "lyra: autopilot state \(String(describing: model.autopilot.phase)) A=\(deck(model.deckA)) B=\(deck(model.deckB)) status=\(model.statusMessage)"
-    }
-
-    private func note(_ phase: AutopilotPhase) {
-        let name = String(describing: phase).split(separator: "(").first.map(String.init) ?? "?"
-        guard phases.last != name else { return }
-        phases.append(name)
-        if name == "transitioning" { transitions += 1 }
-        print(String(format: "lyra: autopilot %.1fs -> %@", monotonicSeconds() - started, name))
-    }
-
-    var summary: String {
-        "lyra: autopilot phases=\(phases.joined(separator: ",")) transitions=\(transitions) skips=\(skipsSent) " +
-            "decks: A playing=\(model.deckA.isPlaying) B playing=\(model.deckB.isPlaying)"
-    }
-}
