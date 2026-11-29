@@ -1,0 +1,198 @@
+import Foundation
+import LyraCore
+import LyraDSP
+#if os(Windows)
+import WinSDK
+#endif
+
+// Windows port of TutorialVoiceNarrator (AVAudioPlayer on the Mac).
+//
+// Narration must NOT go through the engine's master bus (it would be mixed into a recording), so it plays on
+// its own: the recording (.m4a) is decoded with LyraDSP's `AVAudioFile` (Media Foundation underneath), turned
+// into a 16-bit WAV in memory and handed to a `NarrationClipPlayer`. The Windows player uses winmm
+// `PlaySoundW` (the default output device, completely separate from the engine's WASAPI streams).
+
+/// A decoded narration line: 16-bit interleaved PCM in a WAV container, plus its length.
+public struct NarrationClip: Sendable {
+    public var wav: Data
+    public var duration: TimeInterval
+    public init(wav: Data, duration: TimeInterval) {
+        self.wav = wav
+        self.duration = duration
+    }
+}
+
+/// Plays one clip at a time and returns when it finished or was stopped.
+@MainActor
+public protocol NarrationClipPlayer: AnyObject {
+    func play(_ clip: NarrationClip) async
+    func stop()
+}
+
+enum NarrationDecoder {
+    /// Decodes `url` (any format LyraDSP's decoder reads) into a WAV clip; nil when it cannot be read or is empty.
+    static func decode(_ url: URL) -> NarrationClip? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let format = file.processingFormat
+        let total = file.length
+        guard total > 0, total < 48_000 * 60 * 10, format.channelCount > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)) else { return nil }
+        do { try file.read(into: buffer, frameCount: AVAudioFrameCount(total)) } catch { return nil }
+        let frames = Int(buffer.frameLength)
+        guard frames > 0, let channelData = buffer.floatChannelData else { return nil }
+        let channels = Int(format.channelCount)
+        let stride = buffer.stride
+        var samples = [Int16](repeating: 0, count: frames * channels)
+        for channel in 0..<channels {
+            // Non-interleaved: one pointer per channel; interleaved: one pointer, `stride` apart.
+            let source = format.isInterleaved ? channelData[0] + channel : channelData[channel]
+            let step = format.isInterleaved ? stride : 1
+            for frame in 0..<frames {
+                let value = max(-1, min(1, source[frame * step]))
+                samples[frame * channels + channel] = Int16((value * 32767).rounded())
+            }
+        }
+        let wav = wavData(samples: samples, channels: channels, sampleRate: Int(format.sampleRate))
+        return NarrationClip(wav: wav, duration: Double(frames) / format.sampleRate)
+    }
+
+    /// A canonical 44-byte-header PCM WAV file.
+    static func wavData(samples: [Int16], channels: Int, sampleRate: Int) -> Data {
+        var data = Data()
+        func u32(_ v: Int) { var x = UInt32(truncatingIfNeeded: v).littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
+        func u16(_ v: Int) { var x = UInt16(truncatingIfNeeded: v).littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
+        let byteCount = samples.count * 2
+        data.append(contentsOf: Array("RIFF".utf8)); u32(36 + byteCount)
+        data.append(contentsOf: Array("WAVE".utf8))
+        data.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(channels)
+        u32(sampleRate); u32(sampleRate * channels * 2); u16(channels * 2); u16(16)
+        data.append(contentsOf: Array("data".utf8)); u32(byteCount)
+        samples.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+}
+
+#if os(Windows)
+/// `PlaySoundW` from winmm: synchronous play on a background thread, interrupted by `PlaySoundW(NULL)`.
+@MainActor
+final class WinMMNarrationClipPlayer: NarrationClipPlayer {
+    private var generation = 0
+    private var pending: CheckedContinuation<Void, Never>?
+
+    func play(_ clip: NarrationClip) async {
+        stop()
+        generation += 1
+        let mine = generation
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            pending = continuation
+            let wav = clip.wav
+            Thread.detachNewThread { [weak self] in
+                wav.withUnsafeBytes { raw in
+                    // SND_MEMORY | SND_SYNC | SND_NODEFAULT: play this buffer to the end (or until stopped).
+                    _ = PlaySoundW(raw.baseAddress?.assumingMemoryBound(to: WCHAR.self), nil,
+                                   DWORD(SND_MEMORY | SND_NODEFAULT))
+                }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.finish(generation: mine) }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        _ = PlaySoundW(nil, nil, 0)
+        finish(generation: generation)
+    }
+
+    private func finish(generation finished: Int) {
+        guard finished == generation, let continuation = pending else { return }
+        pending = nil
+        continuation.resume()
+    }
+}
+#endif
+
+/// Plays the recorded Learn Lyra narration (Assets/Narration/<voice>/<id>.m4a next to the app, or the repo's
+/// Assets/Narration when running unbundled). One line at a time: a new line stops the previous one.
+/// No server is ever called; a line without a recording is simply skipped.
+@MainActor
+public final class TutorialVoiceNarrator: TutorialNarrating {
+    /// The voice to read with (read on every line, so a change applies to the next line).
+    var voice: () -> TutorialVoice
+    private let player: any NarrationClipPlayer
+    private let rootOverride: URL?
+    private lazy var root: URL? = rootOverride ?? Self.narrationRoot()
+    private var generation = 0
+
+    init(voice: @escaping () -> TutorialVoice, player: (any NarrationClipPlayer)? = nil, root: URL? = nil) {
+        self.voice = voice
+        #if os(Windows)
+        self.player = player ?? WinMMNarrationClipPlayer()
+        #else
+        self.player = player ?? NullNarrationClipPlayer()
+        #endif
+        self.rootOverride = root
+    }
+
+    public func speak(_ text: String) async {
+        stopSpeaking()
+        generation += 1
+        let mine = generation
+        guard let folder = voice().folder, let url = recording(for: text, folder: folder) else { return }
+        // Decoding a few seconds of audio is quick but not free: keep it off the main actor.
+        let clip = await Task.detached(priority: .userInitiated) { NarrationDecoder.decode(url) }.value
+        guard let clip, mine == generation else { return }
+        await player.play(clip)
+    }
+
+    public func stopSpeaking() {
+        generation += 1
+        player.stop()
+    }
+
+    /// Plays one sample line in `voice` (the picker's voice preview).
+    public func preview(_ voice: TutorialVoice, text: String) {
+        let saved = self.voice
+        self.voice = { voice }
+        Task { [weak self] in
+            await self?.speak(text)
+            self?.voice = saved
+        }
+    }
+
+    private func recording(for text: String, folder: String) -> URL? {
+        guard let root else { return nil }
+        let url = root.appendingPathComponent(folder, isDirectory: true)
+            .appendingPathComponent(TutorialNarration.id(for: text) + ".m4a")
+        return FileManager.default.isReadableFile(atPath: url.path) ? url : nil
+    }
+
+    /// The app's Narration folder, else Assets/Narration found upward from the executable or working directory.
+    static func narrationRoot() -> URL? {
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let executable = Bundle.main.executableURL { roots.append(executable.deletingLastPathComponent()) }
+        roots.append(URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true))
+        for start in roots {
+            var directory = start.standardizedFileURL
+            for _ in 0..<12 {
+                for relative in ["Narration", "Assets/Narration"] {
+                    let candidate = directory.appendingPathComponent(relative, isDirectory: true)
+                    if fm.fileExists(atPath: candidate.path) { return candidate }
+                }
+                let parent = directory.deletingLastPathComponent()
+                if parent.path == directory.path { break }
+                directory = parent
+            }
+        }
+        return nil
+    }
+}
+
+#if !os(Windows)
+@MainActor
+final class NullNarrationClipPlayer: NarrationClipPlayer {
+    func play(_ clip: NarrationClip) async {}
+    func stop() {}
+}
+#endif

@@ -1,0 +1,2298 @@
+import Foundation
+import LyraCore
+import LyraDSP
+
+// MARK: - Library tab
+
+public enum LibraryTab: Hashable, Identifiable {
+    case youtubeMusic
+    case localFiles
+    case history
+    case queue
+    /// A non-YouTube streaming service's Library browser (Phase D). Build one with
+    /// `LibraryTab.streaming(_:)`, so YouTube Music always maps to `.youtubeMusic`.
+    case service(StreamingService)
+
+    /// The tab that browses `service` (YouTube Music keeps its original case).
+    public static func streaming(_ service: StreamingService) -> LibraryTab {
+        service == .youtubeMusic ? .youtubeMusic : .service(service)
+    }
+
+    /// The streaming service this tab browses; nil for Local Files, Mix History and Queue.
+    public var streamingService: StreamingService? {
+        switch self {
+        case .youtubeMusic: return .youtubeMusic
+        case .service(let service): return service
+        case .localFiles, .history, .queue: return nil
+        }
+    }
+
+    public var id: String {
+        switch self {
+        case .youtubeMusic: return "youtubeMusic"
+        case .localFiles: return "localFiles"
+        case .history: return "history"
+        case .queue: return "queue"
+        case .service(let service): return "service.\(service.rawValue)"
+        }
+    }
+}
+
+// MARK: - Per-deck UI state
+
+public struct DeckUIState: Equatable {
+    public let id: DeckID
+    public var track: TrackMetadata?
+    public var isPlaying: Bool = false
+    public var currentTime: Double = 0
+    public var duration: Double = 0
+    public var playbackRate: Double = 1.0
+    public var params: DeckChannelParams = DeckChannelParams()
+    public var meter: DeckMeterSnapshot = DeckMeterSnapshot()
+    public var waveformHistory: [WaveformSlice]
+    public var localOverview: LocalTrackOverview? = nil
+    public var learnedWaveform: [WaveformSlice]? = nil
+    public var hotCues: [Int: HotCue] = [:]
+    public var manualBPM: Double? = nil
+    public var isAgentConnected: Bool = false
+    public var isTapActive: Bool = false
+    public var isShowingAgentWindow: Bool = false
+    /// Half/double-time correction for the loaded track (M1): 0.5, 1 or 2. A tapped tempo is never scaled.
+    public var tempoMultiplier: Double = 1
+    /// The user's exact tempo for the loaded track (M7 BPM nudge / whole number); wins over the
+    /// corrected analysis but not over a tapped tempo.
+    public var bpmOverride: Double? = nil
+    /// The user's mix-in / mix-out points for the loaded track (M7), nil when none.
+    public var songRange: SongRange? = nil
+    /// The beat tracker's raw tempo for the loaded track (stored or live grid), refreshed with the badges
+    /// every 2 s. Used when the track has no `detectedBPM` (streams). nil until a tempo is found.
+    public var trackedBPM: Double? = nil
+
+    /// The raw tempo the readout starts from: the file analysis, else the beat tracker. nil when unknown.
+    var rawBPM: Double? {
+        if let d = track?.detectedBPM, d > 0 { return d }
+        if let t = trackedBPM, t > 0 { return t }
+        return nil
+    }
+
+    /// The tempo shown on the deck: a tap, else the user's exact tempo, else the corrected detection.
+    /// 0 when nothing is known yet (the readout shows "—"; it used to show a made-up 124).
+    public var displayBPM: Double {
+        manualBPM ?? bpmOverride ?? ((rawBPM ?? 0) * tempoMultiplier)
+    }
+    public var isLocalMode: Bool { if case .localFile = track?.source { return true }; return false }
+
+    public init(id: DeckID) {
+        self.id = id
+        self.waveformHistory = Array(repeating: WaveformSlice(), count: 240)
+    }
+
+    // LocalTrackOverview is not Equatable, so equality compares identity of
+    // the loaded overview by path/duration instead of the slices payload.
+    public static func == (lhs: DeckUIState, rhs: DeckUIState) -> Bool {
+        lhs.id == rhs.id
+            && lhs.track == rhs.track
+            && lhs.isPlaying == rhs.isPlaying
+            && lhs.currentTime == rhs.currentTime
+            && lhs.duration == rhs.duration
+            && lhs.playbackRate == rhs.playbackRate
+            && lhs.params == rhs.params
+            && lhs.meter == rhs.meter
+            && lhs.waveformHistory == rhs.waveformHistory
+            && lhs.localOverview?.path == rhs.localOverview?.path
+            && lhs.localOverview?.duration == rhs.localOverview?.duration
+            && lhs.learnedWaveform == rhs.learnedWaveform
+            && lhs.tempoMultiplier == rhs.tempoMultiplier
+            && lhs.bpmOverride == rhs.bpmOverride
+            && lhs.songRange == rhs.songRange
+            && lhs.trackedBPM == rhs.trackedBPM
+            && lhs.hotCues == rhs.hotCues
+            && lhs.manualBPM == rhs.manualBPM
+            && lhs.isAgentConnected == rhs.isAgentConnected
+            && lhs.isTapActive == rhs.isTapActive
+            && lhs.isShowingAgentWindow == rhs.isShowingAgentWindow
+    }
+}
+
+// MARK: - View model
+
+@MainActor
+public final class StudioViewModel: ObservableObject {
+    @Published public var deckA = DeckUIState(id: .a)
+    @Published public var deckB = DeckUIState(id: .b)
+    @Published public var masterParams = MasterMixerParams()
+    @Published public var masterPeakLeft: Float = 0
+    @Published public var masterPeakRight: Float = 0
+    @Published public var outputDevices: [AudioDeviceInfo] = []
+    @Published public var selectedMasterDeviceID: AudioDeviceID?
+    @Published public var selectedCueDeviceID: AudioDeviceID?
+    @Published public var isRecording: Bool = false
+    @Published public var recordingDuration: Double = 0
+    @Published public var lastRecordingURL: URL?
+    @Published public var isLibraryExpanded: Bool = true
+    @Published public var selectedLibraryTab: LibraryTab = .youtubeMusic
+    @Published public var isCompactMode: Bool = false
+    /// True while a one-shot "Mix now" (Autopilot off) is planning or running its transition.
+    @Published public var isAutoTransitioning: Bool = false
+    @Published public var history: [MixHistoryEntry] = []
+    @Published public var localLibraryFiles: [URL] = []
+    @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
+    @Published public var colorTheme: StudioColorTheme = .prismNeon
+    @Published public var showFullLibrarySheet: Bool = false
+    /// False while the console's crate drawer is open but too short to show a list ("Make the window
+    /// taller..."). Reported by LibraryDrawerView; the tutorial opens the full crate instead then.
+    @Published public var crateHasRoom: Bool = true
+    /// Decks whose "FX | XY Pad" switch a lesson has flipped to the pad (DeckView follows it; emptied when
+    /// the lesson ends, which puts the rack back).
+    @Published public var tutorialXYPadDecks: Set<DeckID> = []
+    @Published public var activeStuntLabel: String? = nil
+    @Published public var deckATapPID: Int32? = nil
+    @Published public var deckBTapPID: Int32? = nil
+    @Published public var isDraggingYouTubeTrack: Bool = false
+    @Published public var draggedTrackTitle: String = ""
+    @Published public var isYouTubeSignedIn: Bool = false
+    /// Per-deck status line for a streaming adapter problem (e.g. "Spotify's player changed; …").
+    /// Cleared when a new track is loaded on the deck or the deck plays again.
+    @Published public internal(set) var deckAdapterStatus: [DeckID: String] = [:]
+    /// Best-effort sign-in hint per non-YouTube service, from the Library's session cookies.
+    @Published public internal(set) var serviceSignedIn: Set<StreamingService> = []
+    @Published public var settings: StudioSettings
+    @Published public var showSettings: Bool = false
+
+    public let telemetry = TelemetryStore()
+    /// Dev hook (LYRA_TUTORIAL_SNAPSHOT_DIR): the UI host renders its main window to PNG bytes here; the
+    /// Mac drew the NSWindow itself. nil = no picture.
+    public var windowSnapshotPNG: (@MainActor () -> Data?)?
+    /// Called when a service tab is removed so the UI host can release that service's Library web view
+    /// (the Mac called `ServiceLibraryStore.shared.release`).
+    public var onServiceRemoved: ((StreamingService) -> Void)?
+    /// MIDI input (a no-op stand-in on Windows until P4; see Services/MIDI.swift).
+    public let midiController: any MIDIControlling
+    /// Google Cast (a no-op stand-in on Windows until P4; see Services/GoogleCast.swift).
+    public let castManager: GoogleCastManager
+
+    // Internal (not private) so the AutopilotDeckHost conformance in StudioViewModel+Autopilot.swift can drive them.
+    let engine: DualDeckAudioEngine
+    let cueStore: CueStore
+    private let settingsStore: StudioSettingsStore
+    /// Everything the view model reaches outside itself through (paths, secrets, helper executables).
+    let environment: StudioEnvironment
+    /// Where the view model keeps its few small preferences (the Mac's UserDefaults.standard).
+    let defaults: UserDefaults
+    /// Dev hook only (LYRA_QA_INTERFACE_MODE): layout QA runs never write the user's settings file.
+    private var settingsPersistenceDisabled = false
+
+    // Autopilot (Phase B). `autopilot.host` is set by the AutopilotDeckHost conformance (B4).
+    public let queue: QueueModel
+    public private(set) lazy var analysisService = AnalysisService(cueStore: cueStore, engine: engine)
+    public private(set) lazy var autopilot: AutopilotController = {
+        let controller = AutopilotController(queue: queue, settings: settings.autopilot)
+        controller.analysis = analysisService
+        return controller
+    }()
+
+    // AI DJ (M8). The session is built on first use (StudioViewModel+AIDJ.swift, B5); keys live in the Keychain (B1).
+    public let aiSecrets: any SecretStore
+    public private(set) lazy var aiDJSession: AIDJSessionController = makeAIDJSession()
+    /// AI DJ connection: a tiny test request runs when a key is saved, the provider changes, and at launch.
+    @Published public var aiDJConnection: AIDJConnectionStatus = .notConfigured
+    /// Key lock on both decks (StudioViewModel+KeyLock.swift, B6).
+    @Published public internal(set) var keyLockEnabled: Bool = false
+
+    /// Mirror of `autopilot.isEnabled` (see `configureAutopilot`). Views observe this, never the
+    /// controller's 10 Hz phase stream, so enabling/disabling is the only thing that redraws them.
+    @Published public internal(set) var autopilotIsEnabled: Bool = false
+    /// Track ID of the item autopilot will play next (drives the NEXT badge on the idle deck).
+    @Published public internal(set) var autopilotNextTrackID: String? = nil
+    /// Cached analysis of the track loaded on each deck (key/BPM badges). Updated rarely.
+    @Published public internal(set) var deckAnalysis: [DeckID: TrackAnalysis] = [:]
+    /// Development hook: forces the mixer's autopilot readout (LYRA_AUTOPILOT_PREVIEW). nil in normal use.
+    @Published public internal(set) var autopilotReadoutPreview: AutopilotReadoutPreview? = nil
+
+    // Autopilot host bookkeeping (used by StudioViewModel+Autopilot.swift).
+    var autopilotOutgoingDeck: DeckID = .a
+    var autopilotSavedCurve: CrossfaderCurve?
+    /// What the on-screen crossfader and channel faders show while a transition runs (see +TransitionVisual).
+    public let transitionVisual = TransitionVisualModel()
+    /// Learn Lyra: lessons, "Show me" demos and progress. The view model performs its actions.
+    public let tutorial: TutorialSession
+    /// Reads Learn Lyra cards and captions with the recorded voice chosen in settings (the session holds it weakly).
+    public private(set) lazy var tutorialNarrator = TutorialVoiceNarrator(voice: { [weak self] in
+        self?.settings.tutorialVoice ?? .off
+    }, player: environment.narrationPlayer, root: environment.narrationRoot)
+    /// Per-extension state objects (extensions cannot add stored properties; see `extensionState`).
+    private var extensionStates: [ObjectIdentifier: AnyObject] = [:]
+    /// What the tutorial performer remembers between actions (glide generation, settings snapshot, hooks).
+    let tutorialRuntime = TutorialRuntime()
+    var transitionVisualRecipe: (recipe: TransitionRecipe, outgoing: DeckID)?
+    var transitionVisualTimer: Task<Void, Never>?
+    var autopilotHostItems: [DeckID: QueueItem] = [:]
+    var deckLoadGeneration: [DeckID: Int] = [.a: 0, .b: 0]
+    /// Last agent playhead report per YouTube deck, to extrapolate between reports.
+    var agentPlayheadStamp: [DeckID: (time: Double, rate: Double, at: CFTimeInterval)] = [:]
+    /// Video ID the agent most recently reported per deck (load completion check).
+    /// For a streaming deck this holds the service's own track ID (no key prefix).
+    var agentReportedVideoID: [DeckID: String] = [:]
+    /// The newest session (cookies + web storage) the Library captured per service. Held in memory only,
+    /// so a helper that connects after the capture (or restarts) can be brought up to date.
+    private var sessionCache: [StreamingService: (cookies: [SerializableCookie], storage: [String: [String: String]])] = [:]
+    /// The streaming track the Library page was last dragging, for drops whose payload carries no usable ID.
+    private var lastStreamDrag: (service: StreamingService, trackID: String, title: String, at: Date)?
+    var autopilotCancellables = Set<AnyCancellable>()
+    var analysisRefreshTask: Task<Void, Never>?
+
+    private var serverA: DeckIPCServer?
+    private var serverB: DeckIPCServer?
+    var agentProcessA: Process?
+    var agentProcessB: Process?
+    var agentPIDs: [DeckID: Int32] = [:]
+    /// Crash recovery for the deck helpers (see StudioViewModel+AgentRecovery.swift).
+    let agentRecovery = AgentRecoveryState()
+
+    private var telemetryTask: Task<Void, Never>?
+    private var stuntTask: Task<Void, Never>?
+    private var stuntRestoreAction: (() -> Void)?
+    private var handshakeTask: Task<Void, Never>?
+    private var handshakeQueue: [DeckID] = []
+    private var lastHandshakeAttempt: [DeckID: Date] = [:]
+    var transportGraceUntil: [DeckID: Date] = [:]
+    private var lastPublishedPlayheadAt: [DeckID: Date] = [:]
+    private var learningBuffers: [DeckID: [WaveformSlice]] = [:]
+    private var learningBufferDirty: [DeckID: Bool] = [.a: false, .b: false]
+    private var lastLearnedPublishAt: [DeckID: Date] = [:]
+    var basePlaybackRate: [DeckID: Double] = [.a: 1.0, .b: 1.0]
+    var activePitchBend: [DeckID: Double] = [.a: 0.0, .b: 0.0]
+    var liveDeckParams: [DeckID: DeckChannelParams] = [.a: DeckChannelParams(), .b: DeckChannelParams()]
+    var liveMasterParams = MasterMixerParams()
+    private var lastRateIPCSentAt: [DeckID: CFTimeInterval] = [:]
+    private var lastRateUIPublishedAt: [DeckID: CFTimeInterval] = [:]
+    private var tapTimes: [DeckID: [Date]] = [.a: [], .b: []]
+    private var isStarted = false
+
+    /// The one object of type `T` that an extension keeps on the view model (created on first use).
+    func extensionState<T: AnyObject>(_ make: () -> T) -> T {
+        let key = ObjectIdentifier(T.self)
+        if let existing = extensionStates[key] as? T { return existing }
+        let created = make()
+        extensionStates[key] = created
+        return created
+    }
+
+    public init(environment: StudioEnvironment = StudioEnvironment()) {
+        self.environment = environment
+        self.defaults = environment.defaults
+        self.tutorial = TutorialSession(defaults: environment.defaults)
+        self.engine = environment.engine
+        self.cueStore = environment.cueStore
+        self.settingsStore = environment.settingsStore
+        self.queue = QueueModel(storageURL: environment.queueStorageURL)
+        self.aiSecrets = environment.secretStore
+        self.midiController = environment.midi
+        self.castManager = environment.cast
+        self.settings = environment.settingsStore.load()
+        #if DEBUG || LYRA_DEV_HOOKS
+        // LYRA_QA_INTERFACE_MODE=lite|advanced|fresh shows that console (fresh = the first-launch choice)
+        // for layout QA, in memory only: settings are never saved during such a run.
+        if let qa = ProcessInfo.processInfo.environment["LYRA_QA_INTERFACE_MODE"] {
+            settingsPersistenceDisabled = true
+            settings.interfaceMode = qa == "lite" ? .lite : .advanced
+            settings.interfaceModeChosen = qa != "fresh"
+        }
+        #endif
+        tutorial.performer = self
+        // The unattended showcase records pictures on a timer: it runs silent.
+        if ProcessInfo.processInfo.environment["LYRA_TUTORIAL_SHOWCASE"] == nil {
+            tutorial.narrator = tutorialNarrator
+        }
+        installTutorialObservers()
+        midiController.onControlChange = { [weak self] target, value in
+            Task { @MainActor [weak self] in
+                self?.handleMIDIControl(target, value: value)
+            }
+        }
+        midiController.onTrigger = { [weak self] target in
+            Task { @MainActor [weak self] in
+                self?.handleMIDITrigger(target)
+            }
+        }
+    }
+
+    deinit {
+        telemetryTask?.cancel()
+        stuntTask?.cancel()
+        handshakeTask?.cancel()
+    }
+
+    // MARK: Lifecycle
+
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+
+        if environment.startsAudioOutput {
+            do {
+                try engine.start()
+            } catch {
+                statusMessage = "Audio engine failed: \(error.localizedDescription)"
+            }
+        }
+        liveDeckParams[.a] = deckA.params
+        liveDeckParams[.b] = deckB.params
+        liveMasterParams = masterParams
+        engine.updateDeckParams(.a, deckA.params)
+        engine.updateDeckParams(.b, deckB.params)
+        engine.updateMasterParams(masterParams)
+
+        if environment.runsDeckHelpers {
+            // Stop deck helpers orphaned by a previous crash so they can't keep playing.
+            for pid in ProcessTree.orphanedDeckHelpers() {
+                ProcessTree.terminateProcess(pid)
+            }
+
+            startIPCServer(for: .a)
+            startIPCServer(for: .b)
+            spawnAgent(for: .a)
+            spawnAgent(for: .b)
+        }
+
+        refreshAudioDevices()
+        purgeSampleSongsFromHistory()
+        history = cueStore.recentHistory(limit: 100)
+        startTelemetryLoop()
+
+        castManager.attachEngine(engine)
+        castManager.startDiscovery()
+        configureAutopilot()
+
+        #if DEBUG || LYRA_DEV_HOOKS
+        // Debug-only test hooks (compiled out of release builds):
+        //   LYRA_AUTOLOAD_A / LYRA_AUTOLOAD_B=<audio file>  load + play a local file
+        //   LYRA_AUTOPLAY=1                                      press play on loaded decks
+        let env = ProcessInfo.processInfo.environment
+        let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
+            .compactMap { deck, key in env[key].map { (deck, $0) } }
+            .filter { FileManager.default.fileExists(atPath: $0.1) }
+        //   LYRA_QUEUE=<entry>:<entry>:…    replace the queue; an entry is a local file path
+        //                                    or yt=<videoID>[|Title] for a YouTube track,
+        //                                    am=<id>[|Title] for Apple Music, sp=<id>[|Title] for Spotify
+        //   LYRA_AUTOPILOT_START=1           start autopilot once the queue is set
+        //   LYRA_AUTOPILOT_SKIP_EVERY=<s>    call skipToNext() every s seconds (fast transition testing)
+        //   LYRA_AUTOPILOT_LOG=1             log autopilot phase / plan changes to stderr
+        if let list = env["LYRA_QUEUE"] {
+            let items: [QueueItem] = list.split(separator: ":").map(String.init).compactMap { entry in
+                if entry.hasPrefix("yt=") {
+                    let parts = entry.dropFirst(3).split(separator: "|", maxSplits: 1).map(String.init)
+                    guard let id = parts.first, Self.isValidYouTubeVideoID(id) else { return nil }
+                    return QueueItem(source: .youtube(videoID: id), title: parts.count > 1 ? parts[1] : id,
+                                     artist: "YouTube Music")
+                }
+                // am=<id>|Title (Apple Music) and sp=<id>|Title (Spotify): streaming tracks on other services.
+                for (prefix, service) in [("am=", StreamingService.appleMusic), ("sp=", StreamingService.spotify)]
+                where entry.hasPrefix(prefix) {
+                    let parts = entry.dropFirst(prefix.count).split(separator: "|", maxSplits: 1).map(String.init)
+                    guard let id = parts.first, service.isValidTrackID(id) else { return nil }
+                    return QueueItem(source: .stream(service: service, trackID: id),
+                                     title: parts.count > 1 ? parts[1] : id,
+                                     artist: service.displayName)
+                }
+                guard FileManager.default.fileExists(atPath: entry) else { return nil }
+                return QueueItem(source: .local(path: entry),
+                                 title: URL(fileURLWithPath: entry).deletingPathExtension().lastPathComponent,
+                                 artist: "Lyra Demo")
+            }
+            let startAutopilot = env["LYRA_AUTOPILOT_START"] != nil
+            let skipEvery = env["LYRA_AUTOPILOT_SKIP_EVERY"].flatMap(Double.init)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self else { return }
+                self.queue.clear()
+                self.queue.append(items)
+                if startAutopilot { self.autopilot.start() }
+                if let every = skipEvery, every > 0 {
+                    while true {
+                        try? await Task.sleep(for: .seconds(every))
+                        if self.autopilot.isEnabled { self.autopilot.skipToNext() }
+                    }
+                }
+            }
+        }
+        //   LYRA_SIMULATE_OUTPUT_STALL=<s>   silently stop the master output after s seconds (watchdog test)
+        if let after = env["LYRA_SIMULATE_OUTPUT_STALL"].flatMap(Double.init) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(after))
+                FileHandle.standardError.write(Data("[dev] simulating a silent output stall\n".utf8))
+                self?.engine.simulateSilentOutputStallForTesting()
+            }
+        }
+        if env["LYRA_AUTOPILOT_LOG"] != nil {
+            Task { @MainActor [weak self] in
+                var last = ""
+                while true {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard let self else { return }
+                    let ap = self.autopilot
+                    @MainActor func deckLine(_ d: DeckID) -> String {
+                        let st = self.deckState(d)
+                        var line = "\(d.rawValue):\(st.track?.title.prefix(24) ?? "-")\(st.isPlaying ? "▶" : "⏸")"
+                        line += String(format: "{%.0f/%.0fs r%.3f}", st.currentTime, st.duration, self.playbackRate(d))
+                        if let status = self.deckAdapterStatus[d] { line += "[\(status)]" }
+                        if let beat = self.liveBeat(d) {
+                            line += String(format: "[live %.0fbpm c%.1f]", beat.bpm, beat.confidence)
+                        }
+                        return line
+                    }
+                    var line = "phase=\(ap.phase) plan=\(ap.planSummary ?? "-") next=\(ap.nextItem?.title ?? "-") \(deckLine(.a)) \(deckLine(.b))"
+                    // Both decks audible with live beats: their beat offset (fraction of a beat, ±0.5).
+                    if self.deckState(.a).isPlaying, self.deckState(.b).isPlaying,
+                       let ba = self.liveBeat(.a), let bb = self.liveBeat(.b), ba.bpm > 0 {
+                        let framesPerBeat = 60 / ba.bpm * self.sampleRate
+                        var offset = (Double(bb.beatEngineFrame) - Double(ba.beatEngineFrame)) / framesPerBeat
+                        offset -= offset.rounded()
+                        line += String(format: " Δphase=%+.2f", offset)
+                    }
+                    if line != last {
+                        last = line
+                        let stamp = String(format: "%.2f", Double(self.engine.engineFrame) / 48_000)
+                        FileHandle.standardError.write(Data("[autopilot t=\(stamp)s] \(line)\n".utf8))
+                    }
+                }
+            }
+        }
+        //   LYRA_DEMO=1   stage a screenshot scene: collapsed library, hot cues, lit FX
+        if env["LYRA_DEMO"] != nil {
+            isLibraryExpanded = false
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                guard let self else { return }
+                for (deck, marks) in [(DeckID.a, [16.0, 47.0, 78.0]), (DeckID.b, [31.0, 62.0])] {
+                    for (slot, seconds) in marks.enumerated() {
+                        self.seek(deck, to: seconds)
+                        self.triggerHotCue(deck, slot: slot)
+                    }
+                }
+                self.seek(.a, to: 94)
+                self.seek(.b, to: 121)
+                self.updateDeckParams(.b) { $0.fxEnabled = true; $0.fxWet = 0.35 }
+                self.updateDeckParams(.a) { $0.cueEnabled = true }
+                self.updateMasterParams { $0.crossfader = -0.2 }
+            }
+        }
+        //   LYRA_QA_LIBRARY=<service rawValue>   open the Library drawer on that crate (layout QA)
+        if let qaTab = env["LYRA_QA_LIBRARY"] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                guard let self else { return }
+                if let service = StreamingService(rawValue: qaTab) { self.selectedLibraryTab = .streaming(service) }
+                self.isLibraryExpanded = true
+            }
+        }
+        //   LYRA_QA_MIX_NOW=1   after the autoloads play: pause deck B, crossfader on A, then press Mix now
+        if env["LYRA_QA_MIX_NOW"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self else { return }
+                if self.deckB.isPlaying { self.togglePlayPause(.b) }
+                self.updateMasterParams { $0.crossfader = -1 }
+                try? await Task.sleep(for: .seconds(1.5))
+                self.mixNow()
+            }
+        }
+        installTutorialShowcaseIfRequested(environment: env)   // LYRA_TUTORIAL_* (see +TutorialShowcase)
+        if env["LYRA_AUTOPLAY"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                guard let self else { return }
+                for deck in DeckID.allCases where !self.deckState(deck).isPlaying && self.deckState(deck).track != nil {
+                    self.togglePlayPause(deck)
+                }
+            }
+        }
+        if !autoloads.isEmpty {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                for (deck, path) in autoloads {
+                    self?.loadLocalFile(deck: deck, url: URL(fileURLWithPath: path), autoPlay: true)
+                }
+            }
+        }
+        #endif
+    }
+
+    public func shutdown() {
+        // First: helpers about to be terminated below must never be respawned.
+        stopAgentRecovery()
+        autopilot.stop()
+        // Quitting clears the queue: each launch starts with an empty set list (the owner's choice).
+        queue.clear()
+        queue.flush()
+        persistLearnedWaveformIfNeeded(for: .a)
+        persistLearnedWaveformIfNeeded(for: .b)
+        castManager.stopCasting()
+        castManager.stopDiscovery()
+        isAutoTransitioning = false
+        stuntTask?.cancel()
+        stuntTask = nil
+        stuntRestoreAction = nil
+        activeStuntLabel = nil
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        handshakeQueue.removeAll()
+        lastHandshakeAttempt.removeAll()
+        deckATapPID = nil
+        deckBTapPID = nil
+        telemetryTask?.cancel()
+        telemetryTask = nil
+        if autopilotIsEnabled { autopilot.stop() }
+        analysisRefreshTask?.cancel()
+        analysisRefreshTask = nil
+        autopilotCancellables.removeAll()
+
+        if isRecording {
+            lastRecordingURL = engine.stopRecording() ?? lastRecordingURL
+            isRecording = false
+            recordingDuration = 0
+        }
+
+        serverA?.send(.shutdown)
+        serverB?.send(.shutdown)
+        agentProcessA?.terminate()
+        agentProcessB?.terminate()
+        agentProcessA = nil
+        agentProcessB = nil
+        agentPIDs.removeAll()
+
+        serverA?.stop()
+        serverB?.stop()
+        serverA = nil
+        serverB = nil
+
+        engine.stop()
+        isStarted = false
+        deckA.isAgentConnected = false
+        deckB.isAgentConnected = false
+        deckA.isTapActive = false
+        deckB.isTapActive = false
+    }
+
+    // MARK: IPC servers & agent processes
+
+    func server(for deck: DeckID) -> DeckIPCServer? {
+        deck == .a ? serverA : serverB
+    }
+
+    private func startIPCServer(for deck: DeckID) {
+        guard server(for: deck) == nil else { return }
+        // A (re)started studio may respawn helpers again.
+        agentRecovery.isShuttingDown = false
+        let server = DeckIPCServer(socketPath: deck.socketPath, onEvent: { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleAgentEvent(event)
+            }
+        }, onDisconnect: { [weak self] pid in
+            Task { @MainActor [weak self] in
+                self?.handleAgentDisconnect(deck: deck, pid: pid)
+            }
+        })
+        do {
+            try server.start()
+        } catch {
+            statusMessage = "Deck \(deck.rawValue) IPC failed: \(error.localizedDescription)"
+        }
+        if deck == .a { serverA = server } else { serverB = server }
+    }
+
+    func spawnAgent(for deck: DeckID) {
+        guard !agentRecovery.isShuttingDown else { return }
+        let existing = deck == .a ? agentProcessA : agentProcessB
+        // The replaced helper's exit is ignored by the recovery code (its PID is no longer current).
+        if deck == .a { agentProcessA = nil } else { agentProcessB = nil }
+        if let existing, existing.isRunning {
+            existing.terminate()
+        }
+        // Nobody may connect until the new helper's PID is known.
+        server(for: deck)?.expectPeer(pid: nil)
+        guard let executable = agentExecutableURL(for: deck) else {
+            statusMessage = "LyraAgent\(deck.rawValue) helper not found — build the app bundle"
+            return
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--deck", deck.rawValue]
+        process.standardOutput = FileHandle.standardOutput
+        process.standardError = FileHandle.standardError
+        // Called on a background thread; recovery runs on the main actor.
+        process.terminationHandler = { [weak self] exited in
+            let pid = exited.processIdentifier
+            Task { @MainActor [weak self] in
+                self?.handleAgentTermination(deck: deck, pid: pid)
+            }
+        }
+        do {
+            try process.run()
+            server(for: deck)?.expectPeer(pid: process.processIdentifier)
+            if deck == .a { agentProcessA = process } else { agentProcessB = process }
+            agentRecovery.spawnedAt[deck] = Date()
+        } catch {
+            statusMessage = "Failed to launch Deck \(deck.rawValue) agent: \(error.localizedDescription)"
+            scheduleAgentRespawn(deck, afterUptime: 0)
+        }
+    }
+
+    /// Locates the deck helper (`LyraAgentA.exe` / `LyraAgentB.exe` next to the app executable by default;
+    /// injectable through `StudioEnvironment.agentExecutable` for tests and unbundled runs).
+    private func agentExecutableURL(for deck: DeckID) -> URL? {
+        environment.agentExecutable(deck)
+    }
+
+    private func handleAgentEvent(_ event: AgentEvent) {
+        switch event {
+        case .ready(let deck, let pid):
+            agentPIDs[deck] = pid
+            modifyDeck(deck) { state in
+                state.isAgentConnected = true
+            }
+            if !deckState(deck).isLocalMode {
+                engine.setDeckMode(deck, isLocal: false)
+                // Schedule sequential A -> B silent WebAudio handshake once DOM + WebAudio settle.
+                enqueueHandshake(decks: [deck], delaySeconds: 1.8, bypassCooldown: true)
+            }
+            statusMessage = "Deck \(deck.rawValue) agent connected"
+            // A helper that connects after the Library captured a session (startup, restart) still needs it.
+            for (service, session) in sessionCache {
+                server(for: deck)?.send(.syncSession(service: service, cookies: session.cookies, storage: session.storage))
+            }
+            // A fresh helper knows nothing about key lock (does nothing until key lock has been set).
+            reapplyKeyLockToDecks()
+            // A respawned helper starts empty: tell the user a loaded streaming track needs loading again.
+            noteAgentReady(deck)
+
+        case .playbackState(let deck, let isPlaying, let currentTime, let duration,
+                            let playbackRate, let title, let artist, let artworkURL, let videoID, let reportedService):
+            let currentState = deckState(deck)
+            guard !currentState.isLocalMode else { return }
+            // A report from another service than the one loaded here is a stale page (a service switch is
+            // still navigating); it must not touch the deck. Older helpers send no service: accepted.
+            if let reportedService, let loadedService = currentState.track?.source.streamingService,
+               reportedService != loadedService { return }
+            if isPlaying, deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
+
+            let effectiveDuration = duration > 0 ? duration : currentState.duration
+            telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
+            agentPlayheadStamp[deck] = (currentTime, playbackRate > 0 ? playbackRate : 1, CACurrentMediaTime())
+            if let videoID, !videoID.isEmpty { agentReportedVideoID[deck] = videoID }
+            if (activePitchBend[deck] ?? 0) == 0 {
+                telemetry.updatePlaybackRate(deck: deck, rate: playbackRate)
+            }
+
+            let now = Date()
+            let inGrace = now < (transportGraceUntil[deck] ?? .distantPast)
+            let effectiveIsPlaying = inGrace ? currentState.isPlaying : isPlaying
+            let playChanged = effectiveIsPlaying != currentState.isPlaying
+            let rateChanged = abs(currentState.playbackRate - playbackRate) > 0.0005
+            let durationChanged = duration > 0 && abs(currentState.duration - duration) > 0.5
+            let titleChanged = !title.isEmpty && currentState.track?.title != title
+            let artistChanged = !title.isEmpty && !artist.isEmpty && currentState.track?.artist != artist
+            let artworkChanged = !title.isEmpty && artworkURL != nil && currentState.track?.artworkURL != artworkURL
+            let trackWasNil = !title.isEmpty && currentState.track == nil
+            let timePublishDue = !effectiveIsPlaying
+                ? abs(currentState.currentTime - currentTime) > 0.08
+                : (now.timeIntervalSince(lastPublishedPlayheadAt[deck] ?? .distantPast) >= 2.0
+                    && abs(currentState.currentTime - currentTime) > 0.25)
+
+            let needsDeckMutation = playChanged
+                || rateChanged
+                || durationChanged
+                || titleChanged
+                || artistChanged
+                || artworkChanged
+                || trackWasNil
+                || timePublishDue
+
+            guard needsDeckMutation else { return }
+
+            let wasPlaying = currentState.isPlaying
+            var metadataChanged = false
+            modifyDeck(deck) { state in
+                if !inGrace {
+                    state.isPlaying = isPlaying
+                }
+                if timePublishDue || playChanged {
+                    state.currentTime = currentTime
+                    lastPublishedPlayheadAt[deck] = now
+                }
+                if duration > 0 { state.duration = duration }
+                if rateChanged {
+                    state.playbackRate = playbackRate
+                }
+                guard !title.isEmpty else { return }
+                if var track = state.track {
+                    if track.title != title || (!artist.isEmpty && track.artist != artist) {
+                        metadataChanged = true
+                    }
+                    track.title = title
+                    if !artist.isEmpty { track.artist = artist }
+                    if let artworkURL { track.artworkURL = artworkURL }
+                    if duration > 0 { track.duration = duration }
+                    state.track = track
+                } else {
+                    metadataChanged = true
+                    let service = reportedService ?? .youtubeMusic
+                    let source: DeckSource
+                    let trackKey: String
+                    if service == .youtubeMusic {
+                        trackKey = videoID ?? title
+                        source = .youtubeMusic(
+                            videoID: videoID ?? "",
+                            url: videoID.map { "https://music.youtube.com/watch?v=\($0)" } ?? ""
+                        )
+                    } else {
+                        trackKey = videoID.map { service.keyPrefix + $0 } ?? title
+                        source = .stream(
+                            service: service,
+                            trackID: videoID ?? "",
+                            url: (videoID.flatMap { service.trackURL(id: $0) } ?? service.homeURL).absoluteString
+                        )
+                    }
+                    state.track = TrackMetadata(
+                        id: trackKey,
+                        title: title,
+                        artist: artist,
+                        artworkURL: artworkURL,
+                        duration: duration,
+                        source: source
+                    )
+                }
+            }
+            if wasPlaying && !deckState(deck).isPlaying {
+                persistLearnedWaveformIfNeeded(for: deck)
+            }
+            if metadataChanged, deckState(deck).isPlaying {
+                updateCastMetadataIfActive(for: deck)
+            }
+
+        case .audioProcessesChanged(let deck, _):
+            guard agentPIDs[deck] != nil, !deckState(deck).isLocalMode else { return }
+            let tappedIDs = engine.tappedObjectIDs(for: deck)
+            let tapAlive = engine.isTapActive(for: deck)
+                && !tappedIDs.isEmpty
+                && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+            if !tapAlive {
+                enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: false)
+            }
+
+        case .error(let deck, let message):
+            // Adapter problems (a streaming page changed, signed out, …) get a clear per-deck line built
+            // from the stable code only; the page-derived detail is never shown.
+            if let status = LibraryBridge.adapterStatus(service: deckState(deck).track?.source.streamingService, message: message) {
+                deckAdapterStatus[deck] = status
+                statusMessage = "Deck \(deck.rawValue): \(status)"
+            } else {
+                statusMessage = "Deck \(deck.rawValue): \(message)"
+            }
+        }
+    }
+
+    // MARK: Deck state helpers
+
+    public func deckState(_ deck: DeckID) -> DeckUIState {
+        deck == .a ? deckA : deckB
+    }
+
+    func modifyDeck(_ deck: DeckID, _ mutate: (inout DeckUIState) -> Void) {
+        if deck == .a { mutate(&deckA) } else { mutate(&deckB) }
+    }
+
+    private func applyStoredMemory(for deck: DeckID, trackID: String) {
+        // Runs on every load: resets the tempo correction to this track's stored one (1 when none).
+        applyTempoMultiplierMemory(deck: deck, trackID: trackID)
+        let override = cueStore.bpmOverride(for: trackID)
+        modifyDeck(deck) { $0.bpmOverride = override }   // M7: reset or restore on every load
+        let range = cueStore.songRange(for: trackID)
+        modifyDeck(deck) { $0.songRange = range }        // M7 mix points: the same
+        guard let memory = cueStore.memory(for: trackID) else { return }
+        modifyDeck(deck) { state in
+            state.hotCues = memory.hotCues
+            // A user-set tempo always wins; otherwise prefer the fresh detector
+            // estimate over legacy auto-saved values.
+            let userSet = memory.bpmIsUserSet == true
+            state.manualBPM = (userSet || state.track?.detectedBPM == nil) ? memory.savedBPM : nil
+            state.learnedWaveform = memory.learnedWaveform
+            if memory.trimDB != 0 {
+                state.params.trimDB = memory.trimDB
+            }
+        }
+        if let saved = memory.learnedWaveform, saved.count == 360 {
+            learningBuffers[deck] = saved
+            learningBufferDirty[deck] = false
+        }
+        liveDeckParams[deck] = deckState(deck).params
+    }
+
+    // MARK: Mixer parameters
+
+    public func liveDeckChannelParams(_ deck: DeckID) -> DeckChannelParams {
+        liveDeckParams[deck] ?? deckState(deck).params
+    }
+
+    public func liveMasterMixerParams() -> MasterMixerParams {
+        liveMasterParams
+    }
+
+    public func updateDeckParams(_ deck: DeckID, _ mutate: (inout DeckChannelParams) -> Void) {
+        updateDeckParamsLive(deck, isFinal: true, mutate)
+    }
+
+    public func updateDeckParamsLive(_ deck: DeckID, isFinal: Bool, _ mutate: (inout DeckChannelParams) -> Void) {
+        let old = liveDeckParams[deck] ?? deckState(deck).params
+        var updated = old
+        mutate(&updated)
+        liveDeckParams[deck] = updated
+        engine.updateDeckParams(deck, updated)
+        tutorialNoteDeckParams(deck, from: old, to: updated, isFinal: isFinal)
+
+        let discreteChanged = old.killHigh != updated.killHigh
+            || old.killMid != updated.killMid
+            || old.killLow != updated.killLow
+            || old.cueEnabled != updated.cueEnabled
+            || old.fxEnabled != updated.fxEnabled
+            || old.fxMode != updated.fxMode
+            || old.fxBeatFraction != updated.fxBeatFraction
+            || (old.channelFader > 0.05) != (updated.channelFader > 0.05)
+
+        if isFinal || discreteChanged {
+            modifyDeck(deck) { $0.params = updated }
+        }
+    }
+
+    public func updateMasterParams(_ mutate: (inout MasterMixerParams) -> Void) {
+        updateMasterParamsLive(isFinal: true, mutate)
+    }
+
+    public func updateMasterParamsLive(isFinal: Bool, _ mutate: (inout MasterMixerParams) -> Void) {
+        let old = liveMasterParams
+        var updated = old
+        mutate(&updated)
+        liveMasterParams = updated
+        engine.updateMasterParams(updated)
+        tutorialNoteMasterParams(from: old, to: updated, isFinal: isFinal)
+
+        let oldOnAirA = old.crossfader < 0.95
+        let newOnAirA = updated.crossfader < 0.95
+        let oldOnAirB = old.crossfader > -0.95
+        let newOnAirB = updated.crossfader > -0.95
+
+        if isFinal || old.crossfaderCurve != updated.crossfaderCurve || oldOnAirA != newOnAirA || oldOnAirB != newOnAirB {
+            masterParams = updated
+        }
+    }
+
+    public func nudgeCrossfader(delta: Float) {
+        updateMasterParams { params in
+            params.crossfader = min(1, max(-1, params.crossfader + delta))
+        }
+    }
+
+    // MARK: Transport
+
+    public func togglePlayPause(_ deck: DeckID) {
+        let state = deckState(deck)
+        if state.isLocalMode {
+            let player = engine.localPlayer(for: deck)
+            player.isPlaying = !player.isPlaying
+            modifyDeck(deck) { $0.isPlaying = player.isPlaying }
+            if player.isPlaying {
+                updateCastMetadataIfActive(for: deck)
+            }
+        } else {
+            let shouldPlay = !state.isPlaying
+            modifyDeck(deck) { $0.isPlaying = shouldPlay }
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
+            server(for: deck)?.send(shouldPlay ? .play : .pause)
+            if shouldPlay {
+                updateCastMetadataIfActive(for: deck)
+            } else {
+                persistLearnedWaveformIfNeeded(for: deck)
+            }
+        }
+        reportTutorial(deckState(deck).isPlaying ? .played : .paused, deck: deck)
+    }
+
+    public func seek(_ deck: DeckID, to seconds: Double) {
+        let clamped = max(0, seconds)
+        telemetry.updatePlayhead(deck: deck, currentTime: clamped, duration: deckState(deck).duration)
+        lastPublishedPlayheadAt[deck] = Date()
+        agentPlayheadStamp[deck] = nil
+        modifyDeck(deck) { $0.currentTime = clamped }
+        if deckState(deck).isLocalMode {
+            engine.localPlayer(for: deck).seek(to: clamped)
+        } else {
+            server(for: deck)?.send(.seek(seconds: clamped))
+        }
+    }
+
+    public func setPlaybackRate(_ deck: DeckID, rate: Double) {
+        setPlaybackRateLive(deck, rate: rate, isFinal: true)
+    }
+
+    public func setPlaybackRateLive(_ deck: DeckID, rate: Double, isFinal: Bool) {
+        let clamped = min(1.5, max(0.5, rate))
+        if (activePitchBend[deck] ?? 0) == 0 {
+            basePlaybackRate[deck] = clamped
+        }
+        telemetry.updatePlaybackRate(deck: deck, rate: clamped)
+
+        let now = CACurrentMediaTime()
+        if deckState(deck).isLocalMode {
+            engine.localPlayer(for: deck).playbackRate = clamped
+        } else if isFinal || (now - (lastRateIPCSentAt[deck] ?? 0)) >= 0.045 {
+            lastRateIPCSentAt[deck] = now
+            server(for: deck)?.send(.setPlaybackRate(clamped))
+        }
+
+        if isFinal || (now - (lastRateUIPublishedAt[deck] ?? 0)) >= 0.065 {
+            lastRateUIPublishedAt[deck] = now
+            modifyDeck(deck) { $0.playbackRate = clamped }
+        }
+    }
+
+    /// 1-click tempo sync matching `deck` effective BPM to the opposite deck. With the Tempo + beat sync mode
+    /// (or Auto on two local files) it also moves the deck so its beats land on the other deck's (M7).
+    public func syncTempo(_ deck: DeckID) {
+        let otherDeck: DeckID = deck == .a ? .b : .a
+        guard deckState(otherDeck).displayBPM > 0, deckState(deck).displayBPM > 0 else {
+            let unknown = deckState(otherDeck).displayBPM > 0 ? deck : otherDeck
+            statusMessage = "Deck \(unknown.rawValue)'s tempo isn't known yet: let it play a few seconds or tap it"
+            return
+        }
+        let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
+        let ownBaseBPM = max(40.0, deckState(deck).displayBPM)
+        let newRate = min(1.25, max(0.75, targetEffectiveBPM / ownBaseBPM))
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = newRate
+        setPlaybackRate(deck, rate: newRate)
+        let synced = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
+        statusMessage = synced + alignBeatsAfterTempoSync(deck)
+        reportTutorial(.synced, deck: deck)
+    }
+
+    /// Momentary pitch-bend nudge (`±deltaRate` while held, `0` on release).
+    public func setPitchBend(_ deck: DeckID, deltaRate: Double) {
+        if abs(deltaRate) > 0.0001 {
+            if (activePitchBend[deck] ?? 0) == 0 {
+                basePlaybackRate[deck] = telemetry.playbackRate(for: deck)
+            }
+            activePitchBend[deck] = deltaRate
+            let base = basePlaybackRate[deck] ?? telemetry.playbackRate(for: deck)
+            let bent = min(1.5, max(0.5, base + deltaRate))
+            telemetry.updatePlaybackRate(deck: deck, rate: bent)
+            modifyDeck(deck) { $0.playbackRate = bent }
+            if deckState(deck).isLocalMode {
+                engine.localPlayer(for: deck).playbackRate = bent
+            } else {
+                server(for: deck)?.send(.setPlaybackRate(bent))
+            }
+        } else {
+            guard (activePitchBend[deck] ?? 0) != 0 else { return }
+            activePitchBend[deck] = 0
+            let restored = basePlaybackRate[deck] ?? 1.0
+            setPlaybackRate(deck, rate: restored)
+        }
+    }
+
+    public func cueReturn(_ deck: DeckID) {
+        let position = deckState(deck).hotCues[0]?.positionSeconds ?? 0
+        seek(deck, to: position)
+    }
+
+    public func triggerHotCue(_ deck: DeckID, slot: Int) {
+        let state = deckState(deck)
+        if let cue = state.hotCues[slot] {
+            seek(deck, to: cue.positionSeconds)
+            if state.isLocalMode {
+                engine.localPlayer(for: deck).isPlaying = true
+                modifyDeck(deck) { $0.isPlaying = true }
+            } else {
+                server(for: deck)?.send(.play)
+            }
+            reportTutorial(.hotCueTriggered, deck: deck)
+        } else {
+            guard let track = state.track else { return }
+            let liveTime = telemetry.playhead(for: deck).currentTime
+            let cuePosition = liveTime > 0 ? liveTime : state.currentTime
+            let cue = HotCue(slot: slot, positionSeconds: cuePosition)
+            modifyDeck(deck) { $0.hotCues[slot] = cue }
+            cueStore.setHotCue(trackID: track.id, title: track.title, artist: track.artist, cue: cue)
+            reportTutorial(.hotCueSet, deck: deck)
+        }
+    }
+
+    public func clearHotCue(_ deck: DeckID, slot: Int) {
+        modifyDeck(deck) { $0.hotCues.removeValue(forKey: slot) }
+        if let trackID = deckState(deck).track?.id {
+            cueStore.clearHotCue(trackID: trackID, slot: slot)
+        }
+    }
+
+    public func tapBPM(_ deck: DeckID) {
+        reportTutorial(.tapped, deck: deck)
+        let now = Date()
+        var taps = tapTimes[deck] ?? []
+        if let last = taps.last, now.timeIntervalSince(last) > 2.0 {
+            taps.removeAll()
+        }
+        taps.append(now)
+        taps = Array(taps.suffix(6))
+        tapTimes[deck] = taps
+
+        guard taps.count >= 2 else { return }
+        let intervals = zip(taps.dropFirst(), taps).map { $0.timeIntervalSince($1) }
+        let recent = Array(intervals.suffix(4))
+        guard !recent.isEmpty else { return }
+        let bpm = 60.0 / (recent.reduce(0, +) / Double(recent.count))
+        guard bpm >= 40, bpm <= 240 else { return }
+        modifyDeck(deck) { $0.manualBPM = bpm }
+        if let trackID = deckState(deck).track?.id {
+            cueStore.setSavedBPM(trackID: trackID, bpm: bpm)
+        }
+    }
+
+    // MARK: Settings & 20-FX Slot Bank
+
+    public func updateSettings(_ mutate: (inout StudioSettings) -> Void) {
+        mutate(&settings)
+        if settings.favoriteFXSlots.count != 4 {
+            var normalized = Array(settings.favoriteFXSlots.prefix(4))
+            for fallback in DeckFXMode.defaultFavoriteSlots where normalized.count < 4 {
+                normalized.append(fallback)
+            }
+            settings.favoriteFXSlots = normalized
+        }
+        if !settingsPersistenceDisabled { settingsStore.save(settings) }
+    }
+
+    public func setFXSlot(index: Int, mode: DeckFXMode) {
+        guard index >= 0, index < 4 else { return }
+        updateSettings { s in
+            s.favoriteFXSlots[index] = mode
+        }
+    }
+
+    public func selectFXSlot(deck: DeckID, slotIndex: Int) {
+        let slots = settings.favoriteFXSlots
+        guard slotIndex >= 0, slotIndex < slots.count else { return }
+        let mode = slots[slotIndex]
+        updateDeckParams(deck) { params in
+            if params.fxMode == mode && !params.fxEnabled {
+                params.fxEnabled = true
+            } else {
+                params.fxMode = mode
+            }
+        }
+    }
+
+    // MARK: Loading tracks
+
+    /// Phase D entry point: loads a track of any streaming service on `deck`. YouTube goes through
+    /// `loadYouTubeTrack` unchanged; other services mirror its deck handling with `DeckSource.stream`,
+    /// `.loadTrack` to the helper and memory keyed `service.keyPrefix + trackID`.
+    public func loadStreamTrack(deck: DeckID, service: StreamingService, trackID: String, title: String,
+                                artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
+        guard service.isValidTrackID(trackID) else {
+            statusMessage = "Ignored an invalid \(service.displayName) track ID"
+            return
+        }
+        if service == .youtubeMusic {
+            loadYouTubeTrack(deck: deck, videoID: trackID, title: title, artist: artist, artworkURL: artworkURL,
+                             autoPlay: autoPlay, startAt: startAt)
+            return
+        }
+
+        // Protected streams are never recorded: close a running recording before this track's audio arrives.
+        if isRecording, !service.allowsMixRecording {
+            toggleRecording()
+            statusMessage = "Recording stopped: \(service.displayName) tracks are live playback only"
+        }
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+        deckAdapterStatus[deck] = nil
+
+        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let startOffset = max(0, startAt ?? settings.defaultStartOffsetSeconds)
+        let url = (service.trackURL(id: trackID) ?? service.homeURL).absoluteString
+        let displayTitle = title.isEmpty ? "\(service.displayName) Track" : title
+        let track = TrackMetadata(
+            id: service.keyPrefix + trackID,
+            title: displayTitle,
+            artist: artist,
+            artworkURL: artworkURL,
+            source: .stream(service: service, trackID: trackID, url: url)
+        )
+        engine.localPlayer(for: deck).unload()
+        engine.setDeckMode(deck, isLocal: false)
+        engine.resetLiveAnalysis(for: deck)
+        // The helper's reports carry the service's own ID (no prefix); autopilot waits on this value.
+        agentReportedVideoID[deck] = nil
+        agentPlayheadStamp[deck] = nil
+        deckLoadGeneration[deck, default: 0] += 1
+        if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
+        if shouldAutoPlay {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+        }
+        telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: 0)
+        telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
+        lastPublishedPlayheadAt[deck] = Date()
+        modifyDeck(deck) { state in
+            state.track = track
+            state.currentTime = startOffset
+            state.duration = 0
+            state.playbackRate = 1.0
+            state.isPlaying = shouldAutoPlay
+            state.localOverview = nil
+            state.learnedWaveform = nil
+            state.hotCues = [:]
+            state.manualBPM = nil
+        }
+        applyStoredMemory(for: deck, trackID: track.id)
+        engine.updateDeckParams(deck, deckState(deck).params)
+        refreshDeckAnalysis(deck)
+        server(for: deck)?.send(.loadTrack(service: service, trackID: trackID, autoPlay: shouldAutoPlay, startSeconds: startOffset))
+        let tappedIDs = engine.tappedObjectIDs(for: deck)
+        let tapAlive = engine.isTapActive(for: deck)
+            && !tappedIDs.isEmpty
+            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+        if !tapAlive {
+            enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: true)
+        }
+        cueStore.recordHistory(deck: deck, track: track)
+        history = cueStore.recentHistory(limit: 100)
+        statusMessage = shouldAutoPlay
+            ? "Deck \(deck.rawValue): \(displayTitle)"
+            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(displayTitle)"
+        if shouldAutoPlay {
+            updateCastMetadataIfActive(for: deck)
+        }
+        reportTutorial(.loaded, deck: deck)
+    }
+
+    public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
+        guard Self.isValidYouTubeVideoID(videoID) else {
+            statusMessage = "Ignored an invalid YouTube video ID"
+            return
+        }
+        deckAdapterStatus[deck] = nil
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+
+        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let startOffset = max(0, startAt ?? settings.defaultStartOffsetSeconds)
+        let url = "https://music.youtube.com/watch?v=\(videoID)"
+        let track = TrackMetadata(
+            id: videoID.isEmpty ? url : videoID,
+            title: title,
+            artist: artist,
+            artworkURL: artworkURL,
+            source: .youtubeMusic(videoID: videoID, url: url)
+        )
+        engine.localPlayer(for: deck).unload()
+        engine.setDeckMode(deck, isLocal: false)
+        engine.resetLiveAnalysis(for: deck)
+        agentReportedVideoID[deck] = nil
+        agentPlayheadStamp[deck] = nil
+        deckLoadGeneration[deck, default: 0] += 1
+        if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
+        if shouldAutoPlay {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+        }
+        telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: 0)
+        telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
+        lastPublishedPlayheadAt[deck] = Date()
+        modifyDeck(deck) { state in
+            state.track = track
+            state.currentTime = startOffset
+            state.duration = 0
+            state.playbackRate = 1.0
+            state.isPlaying = shouldAutoPlay
+            state.localOverview = nil
+            state.learnedWaveform = nil
+            state.hotCues = [:]
+            state.manualBPM = nil
+        }
+        applyStoredMemory(for: deck, trackID: track.id)
+        engine.updateDeckParams(deck, deckState(deck).params)
+        refreshDeckAnalysis(deck)
+        server(for: deck)?.send(.loadYouTube(videoID: videoID, url: url, autoPlay: shouldAutoPlay, startSeconds: startOffset))
+        let tappedIDs = engine.tappedObjectIDs(for: deck)
+        let tapAlive = engine.isTapActive(for: deck)
+            && !tappedIDs.isEmpty
+            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+        if !tapAlive {
+            enqueueHandshake(decks: [deck], delaySeconds: 0.25, bypassCooldown: true)
+        }
+        cueStore.recordHistory(deck: deck, track: track)
+        history = cueStore.recentHistory(limit: 100)
+        statusMessage = shouldAutoPlay
+            ? "Deck \(deck.rawValue): \(title)"
+            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(title)"
+        if shouldAutoPlay {
+            updateCastMetadataIfActive(for: deck)
+        }
+        reportTutorial(.loaded, deck: deck)
+    }
+
+    /// Parses dropped `lyra://load?...` payloads or YouTube / YouTube Music URLs and loads them onto `deck`.
+    @discardableResult
+    public func handleDroppedURLOrText(deck: DeckID, text: String) -> Bool {
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+
+        for candidate in lines {
+            // Phase D: a Spotify / Apple Music track link (or a lyra://load link naming a service).
+            if let dropped = LibraryBridge.droppedTrack(from: candidate) {
+                let dragTitle = recentStreamDragTitle(service: dropped.service, trackID: dropped.trackID)
+                loadStreamTrack(
+                    deck: deck, service: dropped.service, trackID: dropped.trackID,
+                    title: dragTitle ?? "", artist: "", artworkURL: nil, autoPlay: nil
+                )
+                endStreamDrag()
+                return true
+            }
+            // A YouTube `lyra://load?v=…` link. Validated in LyraCore: an unsafe `art` (not https) is dropped
+            // and the track still loads with YouTube's own thumbnail.
+            if let link = LibraryBridge.droppedYouTubeLink(from: candidate) {
+                loadYouTubeTrack(
+                    deck: deck,
+                    videoID: link.videoID,
+                    title: link.title,
+                    artist: link.artist,
+                    artworkURL: link.artworkURL,
+                    autoPlay: nil
+                )
+                isDraggingYouTubeTrack = false
+                draggedTrackTitle = ""
+                return true
+            }
+
+            if let videoID = Self.extractYouTubeVideoID(from: candidate) {
+                loadYouTubeTrack(
+                    deck: deck,
+                    videoID: videoID,
+                    title: "YouTube Track",
+                    artist: "",
+                    artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
+                    autoPlay: nil
+                )
+                isDraggingYouTubeTrack = false
+                draggedTrackTitle = ""
+                return true
+            }
+        }
+        // Nothing parseable: a drop right after a Library page started dragging a streaming track
+        // (its payload carried no usable link) loads that track.
+        if !lines.isEmpty, let drag = lastStreamDrag, Date().timeIntervalSince(drag.at) < 4 {
+            loadStreamTrack(deck: deck, service: drag.service, trackID: drag.trackID,
+                            title: drag.title, artist: "", artworkURL: nil, autoPlay: nil)
+            endStreamDrag()
+            return true
+        }
+        return false
+    }
+
+    // MARK: Streaming drag state (Library page -> deck drop)
+
+    /// A Library page started dragging a track. `trackID` (optional) lets a drop load it exactly.
+    public func beginStreamDrag(service: StreamingService, title: String, trackID: String?) {
+        draggedTrackTitle = title
+        isDraggingYouTubeTrack = true
+        if let trackID {
+            lastStreamDrag = (service, trackID, title, Date())
+        } else {
+            lastStreamDrag = nil
+        }
+    }
+
+    /// The drag ended (dropped or cancelled). The remembered track survives a few seconds, because the
+    /// drop's pasteboard is read asynchronously, possibly after the page's `dragend`.
+    public func finishStreamDragUI() {
+        isDraggingYouTubeTrack = false
+        draggedTrackTitle = ""
+    }
+
+    private func recentStreamDragTitle(service: StreamingService, trackID: String) -> String? {
+        guard let drag = lastStreamDrag, drag.service == service, drag.trackID == trackID,
+              Date().timeIntervalSince(drag.at) < 4 else { return nil }
+        return drag.title
+    }
+
+    private func endStreamDrag() {
+        lastStreamDrag = nil
+        isDraggingYouTubeTrack = false
+        draggedTrackTitle = ""
+    }
+
+    /// YouTube video IDs are exactly 11 URL-safe base64 characters. Anything else
+    /// is rejected before it reaches a URL or the agent.
+    public static func isValidYouTubeVideoID(_ id: String) -> Bool {
+        id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil
+    }
+
+    public static func extractYouTubeVideoID(from text: String) -> String? {
+        extractYouTubeVideoIDCandidate(from: text).flatMap { isValidYouTubeVideoID($0) ? $0 : nil }
+    }
+
+    private static func extractYouTubeVideoIDCandidate(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil {
+            return trimmed
+        }
+        if let components = URLComponents(string: trimmed) {
+            if let v = components.queryItems?.first(where: { $0.name == "v" })?.value, v.count == 11 {
+                return v
+            }
+            let parts = components.path.split(separator: "/").map(String.init)
+            if components.host?.contains("youtu.be") == true, let first = parts.first, first.count == 11 {
+                return first
+            }
+            if let idx = parts.firstIndex(of: "shorts") ?? parts.firstIndex(of: "embed"),
+               idx + 1 < parts.count, parts[idx + 1].count == 11 {
+                return parts[idx + 1]
+            }
+        }
+        return nil
+    }
+
+    /// Loads a local file on `deck`. Returns at once: the decode runs off the main actor and the deck is
+    /// published when it is done (`finishLocalLoad`). Until then the deck shows the file as its track with no
+    /// duration, stopped (like a stream that is still loading); a newer load on the deck supersedes this one.
+    public func loadLocalFile(deck: DeckID, url: URL, autoPlay: Bool? = nil, startAt: Double? = nil) {
+        resetDeckForLocalLoad(deck)
+        showPendingLocalLoad(deck, url: url)
+        let generation = deckLoadGeneration[deck] ?? 0
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await self.decodeAndPublishLocal(deck: deck, url: url, generation: generation,
+                                                           autoPlay: autoPlay, startAt: startAt)
+            guard case .failed(let error) = outcome else { return }
+            self.clearPendingLocalLoad(deck, url: url)
+            self.statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    enum LocalLoadOutcome {
+        case loaded
+        /// A newer load on the deck started while this one decoded; nothing was installed.
+        case superseded
+        case failed(any Error)
+    }
+
+    /// The local load shared by the manual and autopilot paths (audits #2/#4): decodes `url` in a detached task,
+    /// then, unless a newer load on `deck` started meanwhile (`deckLoadGeneration` moved past `generation`),
+    /// installs it on the engine and publishes the deck. A stale decode is dropped without touching the engine.
+    func decodeAndPublishLocal(deck: DeckID, url: URL, generation: Int,
+                               autoPlay: Bool?, startAt: Double?) async -> LocalLoadOutcome {
+        let engine = self.engine
+        let decoded: Result<PreparedLocalTrack, any Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                return .success(try await engine.decodeLocalTrack(url: url))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        guard deckLoadGeneration[deck] == generation else { return .superseded }
+        switch decoded {
+        case .success(let prepared):
+            let overview = engine.installLocalTrack(prepared, deck: deck)
+            finishLocalLoad(deck: deck, url: url, overview: overview, autoPlay: autoPlay, startAt: startAt)
+            return .loaded
+        case .failure(let error):
+            return .failed(error)
+        }
+    }
+
+    /// Manual loads only: shows `url` on the deck while it decodes, stopped and with no duration (callers such
+    /// as the tutorial wait for the track id plus a duration). The previous local track is unloaded so the
+    /// telemetry tick cannot publish its time and duration under the new title.
+    private func showPendingLocalLoad(_ deck: DeckID, url: URL) {
+        let player = engine.localPlayer(for: deck)
+        if player.isLoaded { player.unload() }
+        let pending = TrackMetadata(
+            id: url.path,
+            title: url.deletingPathExtension().lastPathComponent,
+            artist: "",
+            duration: 0,
+            source: .localFile(path: url.path)
+        )
+        telemetry.updatePlayhead(deck: deck, currentTime: 0, duration: 0)
+        lastPublishedPlayheadAt[deck] = Date()
+        if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { state in
+            state.track = pending
+            state.localOverview = nil
+            state.learnedWaveform = nil
+            state.duration = 0
+            state.currentTime = 0
+            state.isPlaying = false
+            state.isTapActive = false
+            state.hotCues = [:]
+            state.manualBPM = nil
+            state.trackedBPM = nil
+        }
+    }
+
+    /// A failed manual load leaves an empty deck, not the pending placeholder (only if no newer load took over).
+    private func clearPendingLocalLoad(_ deck: DeckID, url: URL) {
+        guard deckState(deck).track?.id == url.path, deckState(deck).duration == 0 else { return }
+        modifyDeck(deck) { state in
+            state.track = nil
+            state.localOverview = nil
+            state.duration = 0
+            state.currentTime = 0
+            state.isPlaying = false
+        }
+    }
+
+    /// State reset shared by every local load (manual and autopilot) before the file is decoded.
+    func resetDeckForLocalLoad(_ deck: DeckID) {
+        // Audit #1: a stream left on this deck must not keep playing unseen behind the local track (for Apple
+        // Music / Spotify the hidden helper would also keep holding the account's single stream).
+        let previous = deckState(deck)
+        if !previous.isLocalMode, previous.track != nil {
+            transportGraceUntil[deck] = Date().addingTimeInterval(0.45)
+            server(for: deck)?.send(.pause)
+            modifyDeck(deck) { $0.isPlaying = false }
+        }
+        if deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
+        persistLearnedWaveformIfNeeded(for: deck)
+        learningBuffers[deck] = nil
+        learningBufferDirty[deck] = false
+        lastLearnedPublishAt[deck] = nil
+        activePitchBend[deck] = 0
+        basePlaybackRate[deck] = 1.0
+        deckLoadGeneration[deck, default: 0] += 1
+    }
+
+    /// Publishes a successfully decoded local track on `deck`. Main actor; the decode itself
+    /// (`engine.loadLocalTrack`) may have happened off the main thread.
+    func finishLocalLoad(deck: DeckID, url: URL, overview: LocalTrackOverview, autoPlay: Bool?, startAt: Double?) {
+        let startOffset: Double
+        if let startAt {
+            startOffset = min(max(0, startAt), max(0, overview.duration))
+        } else {
+            startOffset = min(max(0, settings.defaultStartOffsetSeconds), max(0, overview.duration - 1.0))
+        }
+        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let player = engine.localPlayer(for: deck)
+        player.seek(to: startOffset)
+        player.isPlaying = shouldAutoPlay
+
+        let track = TrackMetadata(
+            id: url.path,
+            title: overview.title,
+            artist: overview.artist,
+            duration: overview.duration,
+            source: .localFile(path: url.path),
+            detectedBPM: overview.estimatedBPM > 0 ? overview.estimatedBPM : nil
+        )
+        telemetry.updatePlayhead(deck: deck, currentTime: startOffset, duration: overview.duration)
+        telemetry.updatePlaybackRate(deck: deck, rate: 1.0)
+        lastPublishedPlayheadAt[deck] = Date()
+        modifyDeck(deck) { state in
+            state.track = track
+            state.localOverview = overview
+            state.learnedWaveform = nil
+            state.duration = overview.duration
+            state.currentTime = startOffset
+            state.playbackRate = 1.0
+            state.isPlaying = shouldAutoPlay
+            state.isTapActive = false
+            state.hotCues = [:]
+            state.manualBPM = nil
+        }
+        applyStoredMemory(for: deck, trackID: track.id)
+        engine.updateDeckParams(deck, deckState(deck).params)
+        cueStore.recordHistory(deck: deck, track: track)
+        history = cueStore.recentHistory(limit: 100)
+        statusMessage = shouldAutoPlay
+            ? "Deck \(deck.rawValue): \(overview.title)"
+            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(overview.title)"
+        if shouldAutoPlay {
+            updateCastMetadataIfActive(for: deck)
+        }
+        // Autopilot needs the beat grid, key and loudness: analyze in the background (cached per track).
+        if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
+        modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
+        refreshDeckAnalysis(deck)
+        startBackgroundAnalysis(deck: deck, track: track)
+        reportTutorial(.loaded, deck: deck)
+    }
+
+    static func formatSeconds(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    public func addLocalFiles(_ urls: [URL]) {
+        let supportedExts: Set<String> = ["mp3", "wav", "flac", "m4a", "aiff", "aif", "aac", "caf"]
+        let fm = FileManager.default
+        var discovered: [URL] = []
+
+        for url in urls {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                if let enumerator = fm.enumerator(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for case let fileURL as URL in enumerator {
+                        if supportedExts.contains(fileURL.pathExtension.lowercased()) {
+                            discovered.append(fileURL)
+                        }
+                    }
+                }
+            } else if supportedExts.contains(url.pathExtension.lowercased()) {
+                discovered.append(url)
+            }
+        }
+
+        for url in discovered where !localLibraryFiles.contains(url) {
+            localLibraryFiles.append(url)
+        }
+        localLibraryFiles.sort { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    // MARK: Agents
+
+    /// Only YouTube/Google session cookies are shared with the deck agents.
+    public func syncCookiesToAgents(_ cookies: [SerializableCookie]) {
+        let scoped = cookies.filter { Self.isYouTubeSessionDomain($0.domain) }
+        serverA?.send(.syncCookies(scoped))
+        serverB?.send(.syncCookies(scoped))
+    }
+
+    /// Phase D: copies a streaming service's session (cookies + web storage captured from the Library)
+    /// to both deck helpers. Only the service's session domains and player origins are kept. Values are
+    /// never logged. The newest capture is cached in memory for helpers that connect later.
+    public func syncSessionToAgents(service: StreamingService, cookies: [SerializableCookie], storage: [String: [String: String]]) {
+        let scopedCookies = LibraryBridge.sessionCookies(cookies, for: service)
+        let scopedStorage = storage.filter { service.isPlayerOrigin(host: $0.key) }
+        if let cached = sessionCache[service], cached.cookies == scopedCookies, cached.storage == scopedStorage { return }
+        sessionCache[service] = (scopedCookies, scopedStorage)
+        let command = AgentCommand.syncSession(service: service, cookies: scopedCookies, storage: scopedStorage)
+        serverA?.send(command)
+        serverB?.send(command)
+        updateServiceSignInHint(service: service, cookies: scopedCookies)
+    }
+
+    /// Updates the "signed in" hint for a non-YouTube service from its session cookies.
+    func updateServiceSignInHint(service: StreamingService, cookies: [SerializableCookie]) {
+        guard service != .youtubeMusic else { return }
+        let signedIn = LibraryBridge.looksSignedIn(service: service, cookies: cookies)
+        if signedIn != serviceSignedIn.contains(service) {
+            if signedIn { serviceSignedIn.insert(service) } else { serviceSignedIn.remove(service) }
+        }
+    }
+
+    /// Fallback when a session can't be synced: both helpers show their window on the service's sign-in page.
+    public func signInOnDecks(_ service: StreamingService) {
+        server(for: .a)?.send(.signIn(service: service))
+        server(for: .b)?.send(.signIn(service: service))
+        statusMessage = "Sign in to \(service.displayName) in the Deck A and Deck B windows"
+    }
+
+    // MARK: Services (Library tabs)
+
+    /// Adds a streaming service's Library tab and selects it. YouTube Music is always present.
+    public func addService(_ service: StreamingService) {
+        guard !settings.enabledServices.contains(service) else { return }
+        updateSettings { $0.enabledServices.append(service) }
+        selectedLibraryTab = .streaming(service)
+        isLibraryExpanded = true
+    }
+
+    /// Removes a service's Library tab (not YouTube Music) and releases its web view.
+    public func removeService(_ service: StreamingService) {
+        guard service != .youtubeMusic, settings.enabledServices.contains(service) else { return }
+        updateSettings { $0.enabledServices.removeAll { $0 == service } }
+        if selectedLibraryTab == .streaming(service) { selectedLibraryTab = .youtubeMusic }
+        sessionCache[service] = nil
+        serviceSignedIn.remove(service)
+        onServiceRemoved?(service)
+    }
+
+    public static func isYouTubeSessionDomain(_ domain: String) -> Bool {
+        let host = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+        return ["youtube.com", "google.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    public func updateYouTubeSignInStatus(from cookies: [SerializableCookie], domSignedIn: Bool? = nil) {
+        let authCookieNames: Set<String> = [
+            "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "LOGIN_INFO"
+        ]
+        let hasAuthCookie = cookies.contains { cookie in
+            authCookieNames.contains(cookie.name)
+                && (cookie.domain.contains("youtube.com") || cookie.domain.contains("google.com"))
+        }
+        let signedIn = (domSignedIn == true) || hasAuthCookie
+        if isYouTubeSignedIn != signedIn {
+            isYouTubeSignedIn = signedIn
+        }
+    }
+
+    func updateCastMetadataIfActive(for deck: DeckID) {
+        guard castManager.activeDevice != nil,
+              let track = deckState(deck).track,
+              !track.title.isEmpty else { return }
+        castManager.updateNowPlayingMetadata(title: track.title, artist: track.artist)
+    }
+
+    public func toggleAgentWindow(_ deck: DeckID) {
+        let newValue = !deckState(deck).isShowingAgentWindow
+        modifyDeck(deck) { $0.isShowingAgentWindow = newValue }
+        server(for: deck)?.send(.showWindow(newValue))
+    }
+
+    // MARK: Audio devices
+
+    public func refreshAudioDevices() {
+        outputDevices = AudioDeviceManager.outputDevices()
+        if selectedMasterDeviceID == nil {
+            selectedMasterDeviceID = AudioDeviceManager.defaultOutputDeviceID()
+        }
+        if let selectedMasterDeviceID,
+           !outputDevices.contains(where: { $0.id == selectedMasterDeviceID }) {
+            self.selectedMasterDeviceID = AudioDeviceManager.defaultOutputDeviceID()
+        }
+        if let selectedCueDeviceID,
+           !outputDevices.contains(where: { $0.id == selectedCueDeviceID }) {
+            self.selectedCueDeviceID = nil
+        }
+    }
+
+    public func selectMasterDevice(_ id: AudioDeviceID) {
+        selectedMasterDeviceID = id
+        do {
+            try engine.setMasterOutputDevice(id)
+        } catch {
+            statusMessage = "Master device failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func selectCueDevice(_ id: AudioDeviceID?) {
+        selectedCueDeviceID = id
+        do {
+            try engine.setCueOutputDevice(id)
+        } catch {
+            statusMessage = "Cue device failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Recording
+
+    /// The first service on a deck whose audio must not be recorded, if any.
+    var recordingBlockingService: StreamingService? {
+        DeckID.allCases.lazy
+            .compactMap { self.deckState($0).track?.source.streamingService }
+            .first { !$0.allowsMixRecording }
+    }
+
+    public func toggleRecording() {
+        if isRecording {
+            lastRecordingURL = engine.stopRecording() ?? lastRecordingURL
+            isRecording = false
+            recordingDuration = 0
+            if let url = lastRecordingURL {
+                statusMessage = "Recording saved: \(url.lastPathComponent)"
+            }
+        } else {
+            if let service = recordingBlockingService {
+                statusMessage = "Recording is off while a \(service.displayName) track is on a deck (live playback only)"
+                return
+            }
+            do {
+                _ = try engine.startRecording()
+                isRecording = true
+            } catch {
+                statusMessage = "Recording failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: Club Performance Stunts & Themes
+
+    public func cycleColorTheme() {
+        let all = StudioColorTheme.allCases
+        guard let idx = all.firstIndex(of: colorTheme) else {
+            colorTheme = .prismNeon
+            return
+        }
+        colorTheme = all[(idx + 1) % all.count]
+    }
+
+    public func triggerBassDrop(_ deck: DeckID) {
+        prepareNewStunt()
+        reportTutorial(.stuntTriggered, deck: deck)
+        let original = liveDeckChannelParams(deck)
+        let buildDuration = stuntDuration(.bassDrop, deck: deck)
+        let startDelay = stuntStartDelay(deck)
+
+        activeStuntLabel = "DROP • DECK \(deck.rawValue)"
+        statusMessage = startDelay > 0
+            ? "Bass Drop on Deck \(deck.rawValue) starts on the next beat..."
+            : "Bass Drop building on Deck \(deck.rawValue)..."
+
+        stuntRestoreAction = { [weak self] in
+            self?.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.filter = original.filter
+                params.eqLow = original.eqLow
+                params.killLow = original.killLow
+            }
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await Self.waitForStuntStart(startDelay) else { return }
+            let start = Date()
+            var tick = 0
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= buildDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+
+                let raw = min(1.0, elapsed / buildDuration)
+                let eased = Float(raw * raw)
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
+                    params.filter = original.filter + (0.90 - original.filter) * eased
+                    params.eqLow = original.eqLow * (1.0 - eased * 0.85)
+                    params.killLow = raw > 0.72
+                }
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.filter = 0.0
+                params.killLow = false
+                params.eqLow = max(original.eqLow, 1.0)
+            }
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = "DROP • DECK \(deck.rawValue)"
+            self.statusMessage = "Bass Drop landed on Deck \(deck.rawValue)"
+
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+        }
+    }
+
+    public func triggerEchoFreeze(_ deck: DeckID) {
+        prepareNewStunt()
+        reportTutorial(.stuntTriggered, deck: deck)
+        let original = liveDeckChannelParams(deck)
+        let phases = StuntTiming.echoPhases(total: stuntDuration(.echoFreeze, deck: deck))
+        let fadeOutDuration = phases.fadeOut
+        let floatDuration = phases.float
+        let restoreDuration = phases.restore
+        let startDelay = stuntStartDelay(deck)
+
+        activeStuntLabel = "ECHO • DECK \(deck.rawValue)"
+        statusMessage = startDelay > 0
+            ? "Echo Freeze on Deck \(deck.rawValue) starts on the next beat..."
+            : "Echo Freeze floating on Deck \(deck.rawValue)..."
+
+        stuntRestoreAction = { [weak self] in
+            self?.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.channelFader = original.channelFader
+                params.fxMode = original.fxMode
+                params.fxWet = original.fxWet
+                params.fxEnabled = original.fxEnabled
+            }
+        }
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await Self.waitForStuntStart(startDelay) else { return }
+
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.fxMode = .echoOut
+                params.fxEnabled = true
+                params.fxWet = 0.72
+            }
+
+            let start = Date()
+            var tick = 0
+
+            // Drop channel fader smoothly so the echo tail floats over the room.
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= fadeOutDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+                let raw = Float(min(1.0, elapsed / fadeOutDuration))
+                let eased = raw * raw * (3 - 2 * raw)
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
+                    params.channelFader = original.channelFader * (1.0 - eased)
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParamsLive(deck, isFinal: true) { $0.channelFader = 0.0 }
+
+            do {
+                try await Task.sleep(nanoseconds: UInt64(floatDuration * 1_000_000_000))
+            } catch {
+                return
+            }
+
+            // Smoothly restore fader & original FX state.
+            let restoreStart = Date()
+            tick = 0
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(restoreStart)
+                if elapsed >= restoreDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+                let raw = Float(min(1.0, elapsed / restoreDuration))
+                let eased = raw * raw * (3 - 2 * raw)
+                self.updateDeckParamsLive(deck, isFinal: syncUI) { params in
+                    params.channelFader = original.channelFader * eased
+                    params.fxWet = 0.72 * (1.0 - eased) + original.fxWet * eased
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.updateDeckParamsLive(deck, isFinal: true) { params in
+                params.channelFader = original.channelFader
+                params.fxMode = original.fxMode
+                params.fxWet = original.fxWet
+                params.fxEnabled = original.fxEnabled
+            }
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+            self.statusMessage = "Echo Freeze restored on Deck \(deck.rawValue)"
+        }
+    }
+
+    public func triggerVinylBrake(_ deck: DeckID) {
+        prepareNewStunt()
+        reportTutorial(.stuntTriggered, deck: deck)
+        let brakeDuration = stuntDuration(.vinylBrake, deck: deck)
+        let startDelay = stuntStartDelay(deck)
+
+        activeStuntLabel = "BRAKE • DECK \(deck.rawValue)"
+        statusMessage = startDelay > 0
+            ? "Vinyl Brake on Deck \(deck.rawValue) starts on the next beat..."
+            : "Vinyl Brake on Deck \(deck.rawValue)..."
+
+        stuntTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await Self.waitForStuntStart(startDelay) else { return }
+            // Read the rate when the brake actually starts, and only then register the restore (a brake
+            // cancelled while it waits for the beat has changed nothing).
+            let startRate = self.telemetry.playbackRate(for: deck)
+            self.stuntRestoreAction = { [weak self] in
+                self?.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
+            }
+            let start = Date()
+            var tick = 0
+
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= brakeDuration { break }
+                let syncUI = (tick % 4 == 0)
+                tick &+= 1
+                let raw = min(1.0, elapsed / brakeDuration)
+                let eased = raw * (2.0 - raw)
+                let rate = startRate + (0.5 - startRate) * eased
+                self.setPlaybackRateLive(deck, rate: rate, isFinal: syncUI)
+
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            if self.deckState(deck).isLocalMode {
+                self.engine.localPlayer(for: deck).isPlaying = false
+                self.modifyDeck(deck) { $0.isPlaying = false }
+            } else {
+                self.transportGraceUntil[deck] = Date().addingTimeInterval(0.6)
+                self.server(for: deck)?.send(.pause)
+                self.modifyDeck(deck) { $0.isPlaying = false }
+            }
+
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled else { return }
+            self.setPlaybackRateLive(deck, rate: 1.0, isFinal: true)
+            self.stuntRestoreAction = nil
+            self.activeStuntLabel = nil
+            self.stuntTask = nil
+            self.statusMessage = "Vinyl Brake complete on Deck \(deck.rawValue)"
+        }
+    }
+
+    /// Length of a one-tap move in seconds: its beat count at the deck's effective tempo (BPM x playback rate),
+    /// the old fixed length when the tempo is unknown.
+    private func stuntDuration(_ move: StuntMove, deck: DeckID) -> Double {
+        StuntTiming.duration(for: move, bpm: effectiveBPM(deck), rate: playbackRate(deck))
+    }
+
+    /// Seconds to wait so a one-tap move starts on the deck's next beat (never more than one beat). Zero when
+    /// the deck is stopped or has no confident beat position: a local file uses its beat grid and playhead, a
+    /// stream its live beat tracker (only while its tempo agrees with the deck's readout within 3 %).
+    private func stuntStartDelay(_ deck: DeckID) -> Double {
+        guard isPlaying(deck) else { return 0 }
+        let rate = playbackRate(deck)
+        if isLocal(deck) {
+            return StuntTiming.startDelay(grid: deckAnalysis[deck]?.grid, positionSeconds: position(deck).current, rate: rate)
+        }
+        guard let live = liveBeat(deck), live.bpm > 0,
+              live.confidence >= BeatGrid.minimumConfidenceForBeatmatch else { return 0 }
+        if let bpm = effectiveBPM(deck) {
+            guard abs(live.bpm / (bpm * max(0.1, rate)) - 1) <= 0.03 else { return 0 }
+        }
+        let framesPerBeat = max(1, sampleRate) * 60.0 / live.bpm
+        let phase = (Double(engineFrame) - Double(live.beatEngineFrame)) / framesPerBeat
+        return StuntTiming.delayToNextBeat(phase: phase, beatSeconds: 60.0 / live.bpm)
+    }
+
+    /// Sleeps until a move's start beat. False when the move was cancelled meanwhile.
+    private static func waitForStuntStart(_ seconds: Double) async -> Bool {
+        if seconds > 0 {
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return false }
+        }
+        return !Task.isCancelled
+    }
+
+    private func prepareNewStunt() {
+        stuntTask?.cancel()
+        stuntTask = nil
+        stuntRestoreAction?()
+        stuntRestoreAction = nil
+    }
+
+    /// Stops any running performance stunt (restoring the values it changed), so the autopilot scheduler
+    /// (also used by Mix now) starts from the state the planner assumes.
+    func cancelManualPerformances() {
+        prepareNewStunt()
+        activeStuntLabel = nil
+    }
+
+    // MARK: Telemetry & Audio Tap Handshake
+
+    private var tapRetryCounter: Int = 0
+
+    public func relockAudioTaps() {
+        lastHandshakeAttempt.removeAll()
+        enqueueHandshake(decks: [.a, .b], delaySeconds: 0.05, bypassCooldown: true)
+        statusMessage = "Re-locking audio taps..."
+    }
+
+    private func enqueueHandshake(decks: [DeckID], delaySeconds: Double = 0, bypassCooldown: Bool = false) {
+        let now = Date()
+        for deck in decks {
+            guard !deckState(deck).isLocalMode else { continue }
+            if !bypassCooldown, let last = lastHandshakeAttempt[deck], now.timeIntervalSince(last) < 6.0 {
+                continue
+            }
+            if !handshakeQueue.contains(deck) {
+                handshakeQueue.append(deck)
+            }
+        }
+        guard handshakeTask == nil, !handshakeQueue.isEmpty else { return }
+        handshakeTask = Task { @MainActor [weak self] in
+            await self?.runHandshakeLoop(initialDelay: delaySeconds)
+        }
+    }
+
+    private func runHandshakeLoop(initialDelay: Double) async {
+        if initialDelay > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000))
+        }
+
+        while !Task.isCancelled && !handshakeQueue.isEmpty {
+            let deck = handshakeQueue.removeFirst()
+            guard !deckState(deck).isLocalMode, agentPIDs[deck] != nil else { continue }
+
+            lastHandshakeAttempt[deck] = Date()
+            await performSingleDeckHandshake(deck)
+
+            if !handshakeQueue.isEmpty && !Task.isCancelled {
+                // Allow this deck's WebAudio pulse to return kAudioProcessPropertyIsRunningOutput to 0 before the next deck pulses.
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
+        }
+
+        handshakeTask = nil
+    }
+
+    /// Windows: the "match" step of the Mac handshake. WebKit puts a page's audio in a GPU process that has to
+    /// be found by pulsing a silent WebAudio tone and watching which process starts playing; the Windows
+    /// helper is the process whose audio we want (WebView2 child processes included), so a deck's tap simply
+    /// attaches to the helper's root PID (the engine walks the descendant tree). No pulse is sent and there is
+    /// no candidate search; the triggers, 6 s cooldown and one-deck-at-a-time serialisation are the Mac's.
+    private func performSingleDeckHandshake(_ deck: DeckID) async {
+        guard let rootPID = agentPIDs[deck] ?? currentAgentProcess(deck)?.processIdentifier else {
+            if deck == .a { deckATapPID = nil } else { deckBTapPID = nil }
+            modifyDeck(deck) { $0.isTapActive = false }
+            return
+        }
+        let attached = engine.attachProcessTap(deck: deck, rootPID: rootPID)
+        if deck == .a {
+            deckATapPID = attached ? rootPID : nil
+        } else {
+            deckBTapPID = attached ? rootPID : nil
+        }
+        modifyDeck(deck) { $0.isTapActive = attached }
+        statusMessage = attached
+            ? "Deck \(deck.rawValue) is hearing the streaming player"
+            : "Deck \(deck.rawValue) can't hear the player yet"
+    }
+
+    private func startTelemetryLoop() {
+        telemetryTask?.cancel()
+        telemetryTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.refreshTelemetry()
+                self.tapRetryCounter += 1
+                // Every ~1.5s, ensure CoreAudio Process Taps remain attached and alive.
+                if self.tapRetryCounter >= 90 {
+                    self.tapRetryCounter = 0
+                    for deck in DeckID.allCases {
+                        guard self.agentPIDs[deck] != nil, !self.deckState(deck).isLocalMode else { continue }
+                        let tappedIDs = self.engine.tappedObjectIDs(for: deck)
+                        let tapAlive = self.engine.isTapActive(for: deck)
+                            && !tappedIDs.isEmpty
+                            && tappedIDs.allSatisfy(AudioDeviceManager.isProcessObjectAlive)
+                        let activePID = tapAlive ? self.engine.tappedPIDs(for: deck).first : nil
+                        if deck == .a {
+                            if self.deckATapPID != activePID { self.deckATapPID = activePID }
+                        } else {
+                            if self.deckBTapPID != activePID { self.deckBTapPID = activePID }
+                        }
+                        if self.deckState(deck).isTapActive != tapAlive {
+                            self.modifyDeck(deck) { $0.isTapActive = tapAlive }
+                        }
+                        if !tapAlive {
+                            self.enqueueHandshake(decks: [deck], delaySeconds: 0, bypassCooldown: false)
+                        }
+                    }
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func refreshTelemetry() {
+        let snapshot = engine.telemetrySnapshot()
+        telemetry.update(from: snapshot, isPlayingA: deckA.isPlaying, isPlayingB: deckB.isPlaying)
+        handleRecordingFailureIfNeeded()
+        if isRecording != snapshot.isRecording {
+            isRecording = snapshot.isRecording
+        }
+
+        applyTelemetry(snapshot.deckA, slice: snapshot.latestSliceA, deck: .a)
+        applyTelemetry(snapshot.deckB, slice: snapshot.latestSliceB, deck: .b)
+    }
+
+    private func applyTelemetry(_ meter: DeckMeterSnapshot, slice: WaveformSlice, deck: DeckID) {
+        let currentState = deckState(deck)
+        let isLocal = currentState.isLocalMode
+        let expectedTapActive = isLocal ? false : meter.isTapActive
+        let now = Date()
+
+        if let player = isLocal ? engine.localPlayer(for: deck) : nil {
+            let playerPlaying = player.isPlaying
+            let playerTime = player.currentTime
+            let playerDuration = player.duration
+            let effectiveDuration = playerDuration > 0 ? playerDuration : currentState.duration
+            let playerRate = player.playbackRate
+
+            telemetry.updatePlayhead(deck: deck, currentTime: playerTime, duration: effectiveDuration)
+            if (activePitchBend[deck] ?? 0) == 0 {
+                telemetry.updatePlaybackRate(deck: deck, rate: playerRate)
+            }
+
+            let timePublishDue = !playerPlaying
+                ? abs(currentState.currentTime - playerTime) > 0.08
+                : (now.timeIntervalSince(lastPublishedPlayheadAt[deck] ?? .distantPast) >= 2.0
+                    && abs(currentState.currentTime - playerTime) > 0.25)
+
+            let needsUpdate =
+                currentState.isTapActive != expectedTapActive
+                || currentState.isPlaying != playerPlaying
+                || (playerDuration > 0 && abs(currentState.duration - playerDuration) > 0.5)
+                || abs(currentState.playbackRate - playerRate) > 0.0005
+                || timePublishDue
+
+            if needsUpdate {
+                modifyDeck(deck) { state in
+                    state.isTapActive = expectedTapActive
+                    state.isPlaying = playerPlaying
+                    if timePublishDue || state.isPlaying != currentState.isPlaying {
+                        state.currentTime = playerTime
+                        lastPublishedPlayheadAt[deck] = now
+                    }
+                    if playerDuration > 0 { state.duration = playerDuration }
+                    state.playbackRate = playerRate
+                }
+            }
+        } else {
+            if currentState.isTapActive != expectedTapActive {
+                modifyDeck(deck) { state in
+                    state.isTapActive = expectedTapActive
+                }
+            }
+            if currentState.isPlaying {
+                recordLearnedWaveformSlice(for: deck, slice: slice, now: now)
+            }
+        }
+    }
+
+    private func recordLearnedWaveformSlice(for deck: DeckID, slice: WaveformSlice, now: Date) {
+        let (playheadTime, duration) = telemetry.playhead(for: deck)
+        guard duration > 5.0, playheadTime >= 0 else { return }
+
+        var buffer = learningBuffers[deck] ?? Array(repeating: WaveformSlice(), count: 360)
+        if buffer.count != 360 {
+            buffer = Array(repeating: WaveformSlice(), count: 360)
+        }
+
+        let idx = min(359, max(0, Int((playheadTime / duration) * 360.0)))
+        let existing = buffer[idx]
+        if existing.peak < 0.005 || slice.peak > existing.peak {
+            buffer[idx] = WaveformSlice(
+                low: max(existing.low, slice.low),
+                mid: max(existing.mid, slice.mid),
+                high: max(existing.high, slice.high),
+                peak: max(existing.peak, slice.peak)
+            )
+            learningBuffers[deck] = buffer
+            learningBufferDirty[deck] = true
+        }
+
+        if learningBufferDirty[deck] == true,
+           now.timeIntervalSince(lastLearnedPublishAt[deck] ?? .distantPast) >= 2.5 {
+            lastLearnedPublishAt[deck] = now
+            modifyDeck(deck) { state in
+                state.learnedWaveform = buffer
+            }
+        }
+    }
+
+    func persistLearnedWaveformIfNeeded(for deck: DeckID) {
+        guard learningBufferDirty[deck] == true,
+              let buffer = learningBuffers[deck],
+              let track = deckState(deck).track,
+              !track.id.isEmpty,
+              !deckState(deck).isLocalMode else { return }
+        cueStore.setLearnedWaveform(
+            trackID: track.id,
+            title: track.title,
+            artist: track.artist,
+            slices: buffer
+        )
+        learningBufferDirty[deck] = false
+        modifyDeck(deck) { state in
+            state.learnedWaveform = buffer
+        }
+    }
+
+    // MARK: MIDI mapping
+
+    private func handleMIDIControl(_ target: MIDIControlTarget, value: Float) {
+        // Lite hides EQ, filter, FX and the headphone section: a controller must not change what can't be seen.
+        if let action = target.consoleAction, !isActionAllowed(action) { return }
+        let clamped = min(1, max(0, value))
+        switch target {
+        case .crossfader:
+            updateMasterParams { $0.crossfader = clamped * 2 - 1 }
+        case .masterVolume:
+            updateMasterParams { $0.masterVolume = clamped * 1.25 }
+        case .cueVolume:
+            updateMasterParams { $0.cueVolume = clamped * 1.25 }
+        case .cueMasterMix:
+            updateMasterParams { $0.cueMasterMix = clamped }
+        case .deckAFader:
+            updateDeckParams(.a) { $0.channelFader = clamped }
+        case .deckBFader:
+            updateDeckParams(.b) { $0.channelFader = clamped }
+        case .deckAEQLow:
+            updateDeckParams(.a) { $0.eqLow = clamped * 2 }
+        case .deckAEQMid:
+            updateDeckParams(.a) { $0.eqMid = clamped * 2 }
+        case .deckAEQHigh:
+            updateDeckParams(.a) { $0.eqHigh = clamped * 2 }
+        case .deckAFilter:
+            updateDeckParams(.a) { $0.filter = clamped * 2 - 1 }
+        case .deckAFXWet:
+            updateDeckParams(.a) { params in
+                params.fxWet = clamped
+                params.fxEnabled = clamped > 0.01
+            }
+        case .deckBEQLow:
+            updateDeckParams(.b) { $0.eqLow = clamped * 2 }
+        case .deckBEQMid:
+            updateDeckParams(.b) { $0.eqMid = clamped * 2 }
+        case .deckBEQHigh:
+            updateDeckParams(.b) { $0.eqHigh = clamped * 2 }
+        case .deckBFilter:
+            updateDeckParams(.b) { $0.filter = clamped * 2 - 1 }
+        case .deckBFXWet:
+            updateDeckParams(.b) { params in
+                params.fxWet = clamped
+                params.fxEnabled = clamped > 0.01
+            }
+        case .deckAPlay, .deckACue, .deckBPlay, .deckBCue:
+            break // Trigger targets are handled via onTrigger.
+        }
+    }
+
+    private func handleMIDITrigger(_ target: MIDIControlTarget) {
+        if let action = target.consoleAction, !isActionAllowed(action) { return }
+        switch target {
+        case .deckAPlay: togglePlayPause(.a)
+        case .deckBPlay: togglePlayPause(.b)
+        case .deckACue: cueReturn(.a)
+        case .deckBCue: cueReturn(.b)
+        default: break
+        }
+    }
+}

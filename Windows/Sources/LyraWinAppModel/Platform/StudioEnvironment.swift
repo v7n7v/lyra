@@ -1,0 +1,109 @@
+import Foundation
+import LyraCore
+import LyraDSP
+
+/// Everything the view model reaches outside itself through, so tests (and the app host) can swap it.
+///
+/// The defaults are the real app: LyraCore's stores at their usual places, the Windows Credential Manager,
+/// the real audio engine, no-op MIDI and Cast, and helper executables next to the app executable.
+/// `StudioEnvironment.isolated(directory:)` is the sandbox the tests use.
+@MainActor
+public struct StudioEnvironment {
+    public var engine: DualDeckAudioEngine
+    public var cueStore: CueStore
+    public var settingsStore: StudioSettingsStore
+    public var queueStorageURL: URL
+    public var secretStore: any SecretStore
+    public var midi: any MIDIControlling
+    public var cast: GoogleCastManager
+    /// The Mac's `UserDefaults.standard` use: the last tutorial voice and the saved tutorial progress.
+    public var defaults: UserDefaults
+    /// The helper executable for a deck (`--deck A|B` is appended by the view model); nil when missing.
+    public var agentExecutable: (DeckID) -> URL?
+    /// Plays Learn Lyra narration; nil = the platform default (winmm on Windows).
+    public var narrationPlayer: (any NarrationClipPlayer)?
+    /// Folder of narration recordings (`<voice folder>/<id>.m4a`); nil = search next to the executable and upward.
+    public var narrationRoot: URL?
+    /// False: `start()` leaves the audio output stopped (tests drive the engine themselves). Always true in the app.
+    public var startsAudioOutput = true
+    /// False: `start()` creates no IPC servers and spawns no deck helpers. Always true in the app.
+    public var runsDeckHelpers = true
+
+    public init(
+        engine: DualDeckAudioEngine = DualDeckAudioEngine(),
+        cueStore: CueStore = CueStore(),
+        settingsStore: StudioSettingsStore = StudioSettingsStore(),
+        queueStorageURL: URL = LyraPaths.applicationSupport.appendingPathComponent("queue.json"),
+        secretStore: any SecretStore = StudioEnvironment.defaultSecretStore(),
+        midi: any MIDIControlling = NullMIDIController(),
+        cast: GoogleCastManager = GoogleCastManager(),
+        defaults: UserDefaults = StudioEnvironment.defaultPreferences(),
+        agentExecutable: @escaping (DeckID) -> URL? = StudioEnvironment.defaultAgentExecutable,
+        narrationPlayer: (any NarrationClipPlayer)? = nil,
+        narrationRoot: URL? = nil
+    ) {
+        self.engine = engine
+        self.cueStore = cueStore
+        self.settingsStore = settingsStore
+        self.queueStorageURL = queueStorageURL
+        self.secretStore = secretStore
+        self.midi = midi
+        self.cast = cast
+        self.defaults = defaults
+        self.agentExecutable = agentExecutable
+        self.narrationPlayer = narrationPlayer
+        self.narrationRoot = narrationRoot
+    }
+
+    /// The app's preferences (the Mac's `UserDefaults.standard`): the suite "Lyra", which swift-corelibs-foundation
+    /// keeps in `%LOCALAPPDATA%\Lyra.plist` (persisting across runs; verified by a test). A fixed suite keeps
+    /// the file name independent of the executable's name, unlike `.standard`.
+    public nonisolated static func defaultPreferences() -> UserDefaults {
+        UserDefaults(suiteName: "Lyra") ?? .standard
+    }
+
+    /// The Windows Credential Manager store (the Mac's Keychain).
+    public nonisolated static func defaultSecretStore() -> any SecretStore { KeychainStore() }
+
+    /// `LyraAgentA.exe` / `LyraAgentB.exe` in the folder of the running executable (the app's own folder).
+    public nonisolated static func defaultAgentExecutable(_ deck: DeckID) -> URL? {
+        let name = "LyraAgent\(deck.rawValue).exe"
+        guard let folder = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
+        let url = folder.appendingPathComponent(name)
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
+    /// A self-contained environment under `directory`: its own settings, cues, queue, preferences, in-memory
+    /// secrets, no-op MIDI and Cast; no audio output and no deck helpers unless asked for (`runsDeckHelpers`
+    /// with an `agentExecutable`). Nothing outside `directory` is read or written (apart from what LyraCore
+    /// keeps in its own fixed locations).
+    public static func isolated(
+        directory: URL,
+        engine: DualDeckAudioEngine = DualDeckAudioEngine(),
+        secretStore: any SecretStore = InMemorySecretStore(),
+        agentExecutable: @escaping (DeckID) -> URL? = { _ in nil },
+        narrationPlayer: (any NarrationClipPlayer)? = nil,
+        startsAudioOutput: Bool = false,
+        runsDeckHelpers: Bool = false
+    ) -> StudioEnvironment {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "lyra.isolated." + directory.lastPathComponent
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        var environment = StudioEnvironment(
+            engine: engine,
+            cueStore: CueStore(storageURL: directory.appendingPathComponent("library_memory.json")),
+            settingsStore: StudioSettingsStore(storageURL: directory.appendingPathComponent("settings.json")),
+            queueStorageURL: directory.appendingPathComponent("queue.json"),
+            secretStore: secretStore,
+            midi: NullMIDIController(),
+            cast: GoogleCastManager(),
+            defaults: defaults,
+            agentExecutable: agentExecutable,
+            narrationPlayer: narrationPlayer,
+            narrationRoot: directory.appendingPathComponent("Narration", isDirectory: true)
+        )
+        environment.startsAudioOutput = startsAudioOutput
+        environment.runsDeckHelpers = runsDeckHelpers
+        return environment
+    }
+}
