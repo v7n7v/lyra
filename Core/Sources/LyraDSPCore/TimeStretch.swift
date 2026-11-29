@@ -1,4 +1,6 @@
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 
 /// Real-time, pitch-preserving tempo change for an in-memory stereo clip (key lock for local decks).

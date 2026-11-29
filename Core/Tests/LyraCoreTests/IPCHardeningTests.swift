@@ -1,3 +1,5 @@
+#if canImport(Darwin)
+// Darwin sockets; the Windows IPC is covered by WindowsIPCTests.
 import Darwin
 import Foundation
 import XCTest
@@ -306,3 +308,4 @@ final class IPCHardeningTests: XCTestCase {
         wait(for: [gotEvent], timeout: 5)
     }
 }
+#endif

@@ -132,7 +132,7 @@ public final class LibraryImportAnalyzer: LibraryImportAnalyzing {
         var fresh: [Job] = []
         for url in urls where url.isFileURL {
             let path = url.path
-            guard path.hasPrefix("/"), jobs.count - head + fresh.count < Self.maxPending else { continue }
+            guard lyraIsAbsolutePath(path), jobs.count - head + fresh.count < Self.maxPending else { continue }
             if queued.contains(path) {
                 guard force else { continue }
                 // A plain request that is still waiting becomes a forced one; one already being analysed gets a

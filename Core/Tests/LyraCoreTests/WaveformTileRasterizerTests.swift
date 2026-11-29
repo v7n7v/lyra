@@ -1,6 +1,8 @@
 import XCTest
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 @testable import LyraCore
 
 /// The tile rasterizer (E4, waveform plan §2 Shape, §4): the envelope, anti-aliasing, the three styles, seams
@@ -203,6 +205,8 @@ final class WaveformTileRasterizerTests: XCTestCase {
         }
     }
 
+    #if canImport(CoreGraphics)
+    // The CGImage wrap is Mac-only; the platform-neutral bitmap path is covered by the tests above.
     func testRenderProducesACGImageOfTheRequestedSize() {
         let data = S.syntheticSong(seconds: 10)
         let request = WaveformTileRequest(tileIndex: 1, secondsPerPixel: 0.01, widthPixels: 512, heightPixels: 120,
@@ -221,6 +225,7 @@ final class WaveformTileRasterizerTests: XCTestCase {
         XCTAssertNil(WaveformTileRasterizer.overviewImage(data: .empty, pixelsWide: 700, pixelsHigh: 48, style: .rgb, tint: .deckA))
         XCTAssertNil(WaveformTileRasterizer.overviewImage(data: data, pixelsWide: 0, pixelsHigh: 48, style: .rgb, tint: .deckA))
     }
+    #endif
 
     /// Writes review pictures when `LYRA_WAVEFORM_PNG_DIR` is set (a no-op otherwise).
     func testDumpReviewPictures() {
@@ -233,10 +238,12 @@ final class WaveformTileRasterizerTests: XCTestCase {
                                                                    heightPixels: h, style: style, tint: .deckB), data: data)
                 S.dump(t, named: "lane-\(style.rawValue)-\(name)")
             }
+            #if canImport(CoreGraphics)
             if let image = WaveformTileRasterizer.overviewImage(data: data, pixelsWide: 1600, pixelsHigh: 96, style: style, tint: .deckA),
                let ctxData = image.dataProvider?.data as Data? {
                 S.dump(WaveformBitmap(width: image.width, height: image.height, pixels: [UInt8](ctxData)), named: "overview-\(style.rawValue)")
             }
+            #endif
         }
     }
 }

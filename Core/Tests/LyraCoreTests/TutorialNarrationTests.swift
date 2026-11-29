@@ -56,6 +56,17 @@ final class TutorialNarrationTests: XCTestCase {
         XCTAssertEqual(TutorialNarration.spokenForm("Press \"Show me\""), "Press Show me")
     }
 
+    #if os(Windows)
+    func testVoiceSettingDecodesAndDefaultsToFemale() async throws {
+        XCTAssertEqual(StudioSettings().tutorialVoice, .female)
+        let old = try JSONDecoder().decode(StudioSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(old.tutorialVoice, .female, "older settings files get the default voice")
+        var s = StudioSettings()
+        s.tutorialVoice = .male
+        let round = try JSONDecoder().decode(StudioSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(round.tutorialVoice, .male)
+    }
+    #else
     func testVoiceSettingDecodesAndDefaultsToFemale() throws {
         XCTAssertEqual(StudioSettings().tutorialVoice, .female)
         let old = try JSONDecoder().decode(StudioSettings.self, from: Data("{}".utf8))
@@ -65,6 +76,7 @@ final class TutorialNarrationTests: XCTestCase {
         let round = try JSONDecoder().decode(StudioSettings.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(round.tutorialVoice, .male)
     }
+    #endif
 
     // MARK: The session reads aloud
 

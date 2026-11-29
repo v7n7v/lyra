@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 // Learn Lyra: pure layout and wording helpers for the overlay (no SwiftUI, fully unit-tested).
 

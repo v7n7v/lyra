@@ -23,13 +23,13 @@ final class WaveformTileBenchmarkTests: XCTestCase {
         let rasterizer = WaveformTileRasterizer()
         let request = WaveformTileRequest(tileIndex: 4, secondsPerPixel: 0.0046, widthPixels: 512,
                                           heightPixels: heightPixels, style: style, tint: .deckA)
-        _ = rasterizer.render(request, data: data)   // warm up (lookup tables, allocator)
+        _ = rasterizer.bitmap(for: request, data: data)   // warm up (lookup tables, allocator)
         var times: [Double] = []
         for _ in 0..<iterations {
             let start = DispatchTime.now().uptimeNanoseconds
-            let image = rasterizer.render(request, data: data)
+            let image = rasterizer.bitmap(for: request, data: data)
             let end = DispatchTime.now().uptimeNanoseconds
-            XCTAssertNotNil(image)
+            XCTAssertFalse(image.pixels.isEmpty)
             times.append(Double(end - start) / 1_000_000)
         }
         return median(times)
@@ -53,7 +53,7 @@ final class WaveformTileBenchmarkTests: XCTestCase {
         for index in 10..<18 {
             let request = WaveformTileRequest(tileIndex: index, secondsPerPixel: 0.0046, widthPixels: 512,
                                               heightPixels: 360, style: .rgb, tint: .deckA)
-            XCTAssertNotNil(rasterizer.render(request, data: data))
+            XCTAssertFalse(rasterizer.bitmap(for: request, data: data).pixels.isEmpty)
         }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         print(String(format: "tile benchmark burst of 8 tiles 512x360: %.3f ms", ms))
@@ -63,7 +63,7 @@ final class WaveformTileBenchmarkTests: XCTestCase {
     func testOverviewForAWholeSongIsQuick() {
         let data = S.syntheticSong(seconds: 600)       // a 10-minute mix
         let start = DispatchTime.now().uptimeNanoseconds
-        let image = WaveformTileRasterizer.overviewImage(data: data, pixelsWide: 2400, pixelsHigh: 120, style: .rgb, tint: .deckA)
+        let image = WaveformTileRasterizer.overviewBitmap(data: data, pixelsWide: 2400, pixelsHigh: 120, style: .rgb, tint: .deckA)
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         print(String(format: "tile benchmark overview 2400x120 of 10 min: %.3f ms", ms))
         XCTAssertNotNil(image)

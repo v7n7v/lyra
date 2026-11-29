@@ -51,9 +51,6 @@ jobs:
     name: Windows (Core + Windows app)
     runs-on: windows-2022
     timeout-minutes: 90
-    # Advisory until the Windows session's Core pull request adds its shims (VDSPCompat and friends) and this job is green:
-    # that pull request removes this line, and from then on a red Windows job blocks.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - name: Swift 6.4.3 for Windows
@@ -75,9 +72,7 @@ jobs:
           } else {
             swift build --build-system native --package-path Core --build-tests
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            # A whole-target --filter fails with Windows error 206 (command line too long): run letter slices.
-            foreach ($f in 'LyraCoreTests\.[A-L]', 'LyraCoreTests\.[M-Z]', 'LyraDSPCoreTests\.[A-L]', 'LyraDSPCoreTests\.[M-Z]') {
-              swift test --build-system native --package-path Core --skip-build --filter $f
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
+            # Unfiltered: a --filter that matches a few hundred tests overflows the Windows command line (error 206).
+            swift test --build-system native --package-path Core --skip-build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

@@ -1426,6 +1426,34 @@ extension AutopilotControllerTests {
 
     // MARK: Queue: .stream items
 
+    #if os(Windows)
+    func testStreamItemsPersistAndReloadWithTheirServiceAndPrefixedKeys() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-queue-\(UUID().uuidString)", isDirectory: true)
+        let url = dir.appendingPathComponent("queue.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = QueueModel(storageURL: url)
+        let sp = QueueItem(source: .stream(service: .spotify, trackID: Self.spotifyA), title: "Spot", artist: "S",
+                           durationSeconds: 201, artworkURL: nil, pinned: true)
+        let am = QueueItem(source: .stream(service: .appleMusic, trackID: Self.appleB), title: "Apple", artist: "A", durationSeconds: 180)
+        let yt = QueueItem(source: .youtube(videoID: "dQw4w9WgXcQ"), title: "Tube", artist: "Y")
+        model.append([sp, am, yt])
+        model.markPlayed(am.id)
+        model.flush()
+
+        let restored = QueueModel(storageURL: url)
+        XCTAssertEqual(restored.items, model.items)
+        XCTAssertEqual(restored.items[0].source, .stream(service: .spotify, trackID: Self.spotifyA))
+        XCTAssertEqual(restored.items[1].source.service, .appleMusic)
+        XCTAssertEqual(restored.items[2].source, .youtube(videoID: "dQw4w9WgXcQ"), "YouTube keeps its own case")
+        XCTAssertEqual(restored.items.map(\.trackID), ["sp:" + Self.spotifyA, "am:" + Self.appleB, "dQw4w9WgXcQ"])
+        XCTAssertTrue(restored.items[0].pinned)
+        XCTAssertEqual(restored.playedIDs, [am.id])
+        XCTAssertEqual(restored.upcoming.map(\.title), ["Spot", "Tube"])
+        XCTAssertTrue(restored.isUpcoming(trackID: "sp:" + Self.spotifyA), "keyed by the prefixed ID")
+        XCTAssertFalse(restored.isUpcoming(trackID: Self.spotifyA), "the bare Spotify ID is not a queue key")
+        XCTAssertFalse(restored.isUpcoming(trackID: "am:" + Self.appleB), "played items are not upcoming")
+    }
+    #else
     func testStreamItemsPersistAndReloadWithTheirServiceAndPrefixedKeys() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-queue-\(UUID().uuidString)", isDirectory: true)
         let url = dir.appendingPathComponent("queue.json")
@@ -1452,7 +1480,35 @@ extension AutopilotControllerTests {
         XCTAssertFalse(restored.isUpcoming(trackID: Self.spotifyA), "the bare Spotify ID is not a queue key")
         XCTAssertFalse(restored.isUpcoming(trackID: "am:" + Self.appleB), "played items are not upcoming")
     }
+    #endif
 
+    #if os(Windows)
+    func testAVersionOneQueueFileStillLoadsAlongsideStreamItems() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-queue-\(UUID().uuidString)", isDirectory: true)
+        let url = dir.appendingPathComponent("queue.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let id1 = UUID(), id2 = UUID()
+        let fixture = """
+        {"version":1,"playedIDs":["\(id1.uuidString)"],"items":[
+          {"id":"\(id1.uuidString)","pinned":false,"title":"Old Tube","artist":"A","durationSeconds":200,
+           "source":{"youtube":{"videoID":"dQw4w9WgXcQ"}}},
+          {"id":"\(id2.uuidString)","pinned":true,"title":"Old Local","artist":"B",
+           "source":{"local":{"path":"/music/old.mp3"}}}]}
+        """
+        try Data(fixture.utf8).write(to: url)
+        let model = QueueModel(storageURL: url)
+        XCTAssertEqual(model.items.map(\.title), ["Old Tube", "Old Local"])
+        XCTAssertEqual(model.items[0].source, .youtube(videoID: "dQw4w9WgXcQ"))
+        XCTAssertEqual(model.playedIDs, [id1])
+        // New items append and the file is rewritten in a form that reloads.
+        model.append([QueueItem(source: .stream(service: .spotify, trackID: Self.spotifyB), title: "New", artist: "C")])
+        model.flush()
+        let again = QueueModel(storageURL: url)
+        XCTAssertEqual(again.items.map(\.title), ["Old Tube", "Old Local", "New"])
+        XCTAssertEqual(again.items[2].source.service, .spotify)
+    }
+    #else
     func testAVersionOneQueueFileStillLoadsAlongsideStreamItems() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-queue-\(UUID().uuidString)", isDirectory: true)
         let url = dir.appendingPathComponent("queue.json")
@@ -1478,6 +1534,7 @@ extension AutopilotControllerTests {
         XCTAssertEqual(again.items.map(\.title), ["Old Tube", "Old Local", "New"])
         XCTAssertEqual(again.items[2].source.service, .spotify)
     }
+    #endif
 
     func testSmartOrderHandlesStreamItemsWithoutAnalyzingThem() async {
         let queue = QueueModel()

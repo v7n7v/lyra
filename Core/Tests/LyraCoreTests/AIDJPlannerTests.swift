@@ -111,6 +111,17 @@ final class AIDJSetPlannerTests: XCTestCase {
         XCTAssertNotNil(try? JSONSerialization.jsonObject(with: Data(request.jsonSchema.utf8)), "the schema is valid JSON")
     }
 
+    #if os(Windows)
+    func testInitialSchemaIsValidJSONAndListsTheAllowedMoments() async throws {
+        let schema = AIDJPlanSchema.initial(moments: planProfile.moments)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any])
+        XCTAssertEqual((object["required"] as? [String])?.sorted(), ["arc", "discover", "picks"])
+        XCTAssertTrue(schema.contains("dropSwap"))
+        XCTAssertFalse(schema.contains("brakeCut"), "only the profile's moments")
+        XCTAssertNotNil(try? JSONSerialization.jsonObject(with: Data(AIDJPlanSchema.initial(moments: []).utf8)))
+        XCTAssertNotNil(try? JSONSerialization.jsonObject(with: Data(AIDJPlanSchema.moment(allowed: [.dropSwap]).utf8)))
+    }
+    #else
     func testInitialSchemaIsValidJSONAndListsTheAllowedMoments() throws {
         let schema = AIDJPlanSchema.initial(moments: planProfile.moments)
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any])
@@ -120,6 +131,7 @@ final class AIDJSetPlannerTests: XCTestCase {
         XCTAssertNotNil(try? JSONSerialization.jsonObject(with: Data(AIDJPlanSchema.initial(moments: []).utf8)))
         XCTAssertNotNil(try? JSONSerialization.jsonObject(with: Data(AIDJPlanSchema.moment(allowed: [.dropSwap]).utf8)))
     }
+    #endif
 
     // MARK: Validation
 

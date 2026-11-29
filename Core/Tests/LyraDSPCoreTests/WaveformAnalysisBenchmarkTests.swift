@@ -134,6 +134,9 @@ final class WaveformAnalysisBenchmarkTests: XCTestCase {
     }
 
     private func residentBytes() -> Int {
+        #if os(Windows)
+        return lyraResidentBytes()
+        #else
         var info = mach_task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -142,5 +145,6 @@ final class WaveformAnalysisBenchmarkTests: XCTestCase {
             }
         }
         return result == KERN_SUCCESS ? Int(info.resident_size) : 0
+        #endif
     }
 }

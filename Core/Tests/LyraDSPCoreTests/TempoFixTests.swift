@@ -48,6 +48,20 @@ final class BeatGridTempoTests: XCTestCase {
         XCTAssertEqual(BeatGrid(bpm: 0, firstBeatSeconds: 0, confidence: 1).scaled(by: 2).bpm, 0)
     }
 
+    #if os(Windows)
+    func testDoubleInsertsMidpointsAndKeepsAnOriginalBeat() async throws {
+        let g = sampleGrid(bpm: 60, first: 1.0, phase: 0, beats: 5)   // beats at 1,2,3,4,5
+        let d = g.scaled(by: 2)
+        XCTAssertEqual(d.bpm, 120, accuracy: 1e-9)
+        // Room before the first beat: grid starts half a beat earlier, on the inserted beat.
+        XCTAssertEqual(d.firstBeatSeconds, 0.5, accuracy: 1e-9)
+        assertClose(try XCTUnwrap(d.beatTimes), [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5], accuracy: 1e-9)
+        // Every original beat is still a beat.
+        for t in try! XCTUnwrap(g.beatTimes) {
+            XCTAssertEqual(d.time(ofBeat: d.beatIndex(at: t).rounded()), t, accuracy: 1e-9)
+        }
+    }
+    #else
     func testDoubleInsertsMidpointsAndKeepsAnOriginalBeat() throws {
         let g = sampleGrid(bpm: 60, first: 1.0, phase: 0, beats: 5)   // beats at 1,2,3,4,5
         let d = g.scaled(by: 2)
@@ -60,6 +74,7 @@ final class BeatGridTempoTests: XCTestCase {
             XCTAssertEqual(d.time(ofBeat: d.beatIndex(at: t).rounded()), t, accuracy: 1e-9)
         }
     }
+    #endif
 
     func testDoubleKeepsFirstBeatWhenNoRoomBefore() {
         let g = sampleGrid(bpm: 60, first: 0.2, phase: 0)   // half a beat earlier would be negative
@@ -273,6 +288,34 @@ final class TempoMultiplierStoreTests: XCTestCase {
         XCTAssertEqual(store.memory(for: "t")?.hotCues[1]?.label, "x")
     }
 
+    #if os(Windows)
+    func testOldMemoryFileWithoutTheKeyDecodes() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let old = CueStore(storageURL: url)
+            old.setSavedBPM(trackID: "old", bpm: 120)
+        }
+        let json = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(json.contains("tempoMultiplier"), "a never-corrected track writes no key")
+
+        let store = CueStore(storageURL: url)
+        XCTAssertEqual(store.memory(for: "old")?.savedBPM, 120)
+        XCTAssertEqual(store.tempoMultiplier(for: "old"), 1)
+        XCTAssertNil(store.memory(for: "old")?.tempoMultiplier)
+
+        // A memory encoded by the current code, with the new key removed, decodes as "no correction".
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let withKey = TrackMemory(trackID: "/a.mp3", title: "A", artist: "B", savedBPM: 120, tempoMultiplier: 2)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(withKey)) as? [String: Any])
+        XCTAssertEqual(object["tempoMultiplier"] as? Double, 2)
+        object.removeValue(forKey: "tempoMultiplier")
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(TrackMemory.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(decoded.tempoMultiplier)
+        XCTAssertEqual(decoded.savedBPM, 120)
+    }
+    #else
     func testOldMemoryFileWithoutTheKeyDecodes() throws {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -299,6 +342,7 @@ final class TempoMultiplierStoreTests: XCTestCase {
         XCTAssertNil(decoded.tempoMultiplier)
         XCTAssertEqual(decoded.savedBPM, 120)
     }
+    #endif
 }
 
 // MARK: - AnalysisService
@@ -355,6 +399,25 @@ final class AnalysisServiceTempoTests: XCTestCase {
         XCTAssertEqual(store.analysis(for: item.trackID)?.grid?.bpm ?? 0, 64, accuracy: 1e-9)
     }
 
+    #if os(Windows)
+    func testLiveAnalysisStoresRawAndReturnsCorrected() async throws {
+        let store = makeStore()
+        store.setTempoMultiplier(trackID: item.trackID, title: "T", artist: "A", multiplier: 2)
+        // The tracker hears 64 BPM (half time) with high confidence; the user doubled it.
+        let estimate = LiveBeatEstimate(bpm: 64, frame: 48_000, beatIndexFraction: 0, confidence: 0.9)
+        let service = makeService(store: store, estimate: estimate, frame: 48_000)
+
+        let live = try XCTUnwrap(service.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(live.grid?.bpm ?? 0, 128, accuracy: 1e-6, "returned value is corrected")
+        XCTAssertEqual(try XCTUnwrap(store.analysis(for: item.trackID)).grid?.bpm ?? 0, 64, accuracy: 1e-6,
+                       "stored value is the raw tracker tempo")
+        // A second read does not see the corrected tempo as a contradiction of the stored raw one
+        // and does not rewrite the library (hysteresis is on raw confidence).
+        let again = try XCTUnwrap(service.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(again.grid?.bpm ?? 0, 128, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(store.analysis(for: item.trackID)).grid?.bpm ?? 0, 64, accuracy: 1e-6)
+    }
+    #else
     func testLiveAnalysisStoresRawAndReturnsCorrected() throws {
         let store = makeStore()
         store.setTempoMultiplier(trackID: item.trackID, title: "T", artist: "A", multiplier: 2)
@@ -372,7 +435,34 @@ final class AnalysisServiceTempoTests: XCTestCase {
         XCTAssertEqual(again.grid?.bpm ?? 0, 128, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(store.analysis(for: item.trackID)).grid?.bpm ?? 0, 64, accuracy: 1e-6)
     }
+    #endif
 
+    #if os(Windows)
+    func testLiveContradictionAndConfidenceUseRawValues() async throws {
+        let store = makeStore()
+        // Stored LIVE grid at 64 BPM, confidence 0.8. The user doubled the tempo.
+        var stored = sampleAnalysis(grid: BeatGrid(bpm: 64, firstBeatSeconds: 0.2, downbeatPhase: 0, confidence: 0.8),
+                                    source: .live)
+        stored.phrases = nil
+        store.setAnalysis(trackID: item.trackID, title: "T", artist: "A", analysis: stored)
+        store.setTempoMultiplier(trackID: item.trackID, title: "T", artist: "A", multiplier: 2)
+
+        // The tracker still hears 64 BPM: same raw tempo, lower confidence -> the stored grid wins.
+        let same = LiveBeatEstimate(bpm: 64, frame: 48_000, beatIndexFraction: 0, confidence: 0.6)
+        let service = makeService(store: store, estimate: same, frame: 48_000)
+        let result = try XCTUnwrap(service.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(result.grid?.bpm ?? 0, 128, accuracy: 1e-6)
+        XCTAssertEqual(result.grid?.confidence ?? 0, 0.8, accuracy: 1e-9, "the more confident stored grid wins")
+        XCTAssertEqual(store.analysis(for: item.trackID)?.grid?.bpm ?? 0, 64, accuracy: 1e-9)
+
+        // A confident reading that really contradicts the stored raw tempo (not the corrected one) replaces it.
+        let different = LiveBeatEstimate(bpm: 90, frame: 48_000, beatIndexFraction: 0, confidence: 0.9)
+        let service2 = makeService(store: store, estimate: different, frame: 48_000)
+        let replaced = try XCTUnwrap(service2.liveAnalysis(for: item, on: .a))
+        XCTAssertEqual(replaced.grid?.bpm ?? 0, 180, accuracy: 1e-6)
+        XCTAssertEqual(store.analysis(for: item.trackID)?.grid?.bpm ?? 0, 90, accuracy: 1e-6)
+    }
+    #else
     func testLiveContradictionAndConfidenceUseRawValues() throws {
         let store = makeStore()
         // Stored LIVE grid at 64 BPM, confidence 0.8. The user doubled the tempo.
@@ -397,7 +487,20 @@ final class AnalysisServiceTempoTests: XCTestCase {
         XCTAssertEqual(replaced.grid?.bpm ?? 0, 180, accuracy: 1e-6)
         XCTAssertEqual(store.analysis(for: item.trackID)?.grid?.bpm ?? 0, 90, accuracy: 1e-6)
     }
+    #endif
 
+    #if os(Windows)
+    func testRecordLiveLoudnessStillWorksWithACorrection() async throws {
+        let store = makeStore()
+        store.setTempoMultiplier(trackID: item.trackID, title: "T", artist: "A", multiplier: 2)
+        store.setAnalysis(trackID: item.trackID, title: "T", artist: "A",
+                          analysis: sampleAnalysis(source: .live))
+        let service = makeService(store: store)
+        service.recordLiveLoudness(LoudnessInfo(integratedLUFS: -12, peakDBFS: -1), for: item)
+        XCTAssertEqual(store.analysis(for: item.trackID)?.loudness?.integratedLUFS ?? 0, -12, accuracy: 1e-9)
+        XCTAssertEqual(store.analysis(for: item.trackID)?.grid?.bpm ?? 0, 64, accuracy: 1e-9, "grid stays raw")
+    }
+    #else
     func testRecordLiveLoudnessStillWorksWithACorrection() throws {
         let store = makeStore()
         store.setTempoMultiplier(trackID: item.trackID, title: "T", artist: "A", multiplier: 2)
@@ -408,6 +511,7 @@ final class AnalysisServiceTempoTests: XCTestCase {
         XCTAssertEqual(store.analysis(for: item.trackID)?.loudness?.integratedLUFS ?? 0, -12, accuracy: 1e-9)
         XCTAssertEqual(store.analysis(for: item.trackID)?.grid?.bpm ?? 0, 64, accuracy: 1e-9, "grid stays raw")
     }
+    #endif
 }
 
 private func assertClose(_ a: [Double], _ b: [Double], accuracy: Double, file: StaticString = #filePath, line: UInt = #line) {

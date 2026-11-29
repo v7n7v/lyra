@@ -452,9 +452,17 @@ enum AIDJPlanParser {
         AIDJText.key(artist) + "|" + AIDJText.key(title)
     }
 
+#if os(Windows)
+    private static func number(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber, !n.lyraIsBoolean { return n.doubleValue }
+        if let s = value as? String { return Double(s.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+#else
     private static func number(_ value: Any?) -> Double? {
         if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return n.doubleValue }
         if let s = value as? String { return Double(s.trimmingCharacters(in: .whitespaces)) }
         return nil
     }
+#endif
 }

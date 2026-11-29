@@ -150,6 +150,23 @@ final class QueueModelTests: XCTestCase {
         XCTAssertEqual(QueueModel(storageURL: url).items.map(\.title), ["a"])
     }
 
+    #if os(Windows)
+    func testCorruptFileStartsEmptyKeepsBackupAndRecovers() async throws {
+        let url = tempURL()
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("{ this is not json".utf8).write(to: url)
+
+        let model = QueueModel(storageURL: url)
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.appendingPathExtension("corrupt").path))
+
+        model.append([item("fresh")])
+        model.flush()
+        XCTAssertEqual(QueueModel(storageURL: url).items.map(\.title), ["fresh"])
+    }
+    #else
     func testCorruptFileStartsEmptyKeepsBackupAndRecovers() throws {
         let url = tempURL()
         let dir = url.deletingLastPathComponent()
@@ -165,7 +182,31 @@ final class QueueModelTests: XCTestCase {
         model.flush()
         XCTAssertEqual(QueueModel(storageURL: url).items.map(\.title), ["fresh"])
     }
+    #endif
 
+    #if os(Windows)
+    func testTolerantDecodeDropsBadItemsAndOrphanPlayedIDs() async throws {
+        let url = tempURL()
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let good = item("good")
+        let encoder = JSONEncoder()
+        let goodJSON = String(decoding: try encoder.encode(good), as: UTF8.self)
+        let ghost = UUID().uuidString
+        let json = """
+        {"version":1,"items":[\(goodJSON),{"id":"not-a-uuid","title":5},{"junk":true}, \(goodJSON)],
+         "playedIDs":["\(good.id.uuidString)","\(ghost)","oops"]}
+        """
+        try Data(json.utf8).write(to: url)
+
+        let model = QueueModel(storageURL: url)
+        XCTAssertEqual(model.items, [good], "bad entries and the duplicate ID are dropped")
+        XCTAssertEqual(model.playedIDs, [good.id], "unknown and malformed played IDs are dropped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.appendingPathExtension("corrupt").path))
+    }
+    #else
     func testTolerantDecodeDropsBadItemsAndOrphanPlayedIDs() throws {
         let url = tempURL()
         let dir = url.deletingLastPathComponent()
@@ -187,7 +228,21 @@ final class QueueModelTests: XCTestCase {
         XCTAssertEqual(model.playedIDs, [good.id], "unknown and malformed played IDs are dropped")
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.appendingPathExtension("corrupt").path))
     }
+    #endif
 
+    #if os(Windows)
+    func testMissingFileAndWrongTypeAreHandled() async throws {
+        let url = tempURL()
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertTrue(QueueModel(storageURL: url).items.isEmpty)
+        try Data("42".utf8).write(to: url)
+        XCTAssertTrue(QueueModel(storageURL: url).items.isEmpty)
+        try Data().write(to: url)
+        XCTAssertTrue(QueueModel(storageURL: url).items.isEmpty)
+    }
+    #else
     func testMissingFileAndWrongTypeAreHandled() throws {
         let url = tempURL()
         let dir = url.deletingLastPathComponent()
@@ -199,6 +254,7 @@ final class QueueModelTests: XCTestCase {
         try Data().write(to: url)
         XCTAssertTrue(QueueModel(storageURL: url).items.isEmpty)
     }
+    #endif
 
     // MARK: - Smart Order
 
@@ -442,6 +498,20 @@ final class QueueModelTests: XCTestCase {
         XCTAssertEqual(model.items.last?.pinned, true)
     }
 
+    #if os(Windows)
+    func testAutoTagsAreNotPersisted() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let model = QueueModel(storageURL: url)
+        let auto = item("auto")
+        model.appendAutoAdded([auto])
+        model.flush()
+        let reloaded = QueueModel(storageURL: url)
+        XCTAssertEqual(titles(reloaded.items), ["auto"], "the item itself persists")
+        XCTAssertFalse(reloaded.isAutoAdded(auto.id), "the tag is in memory only")
+        XCTAssertTrue(reloaded.autoAddedIDs.isEmpty)
+    }
+    #else
     func testAutoTagsAreNotPersisted() throws {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -454,4 +524,5 @@ final class QueueModelTests: XCTestCase {
         XCTAssertFalse(reloaded.isAutoAdded(auto.id), "the tag is in memory only")
         XCTAssertTrue(reloaded.autoAddedIDs.isEmpty)
     }
+    #endif
 }

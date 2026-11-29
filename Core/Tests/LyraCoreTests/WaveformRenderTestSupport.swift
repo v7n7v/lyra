@@ -1,7 +1,11 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
+#if canImport(ImageIO)
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 @testable import LyraCore
 
 /// Shared helpers for the waveform renderer tests (E4): a synthetic song with kicks, off-beat hats and a pad,
@@ -57,10 +61,12 @@ enum WaveformRenderTestSupport {
             out[i + 3] = 255
         }
         let flat = WaveformBitmap(width: bitmap.width, height: bitmap.height, pixels: out)
+#if canImport(ImageIO)
         guard let image = flat.cgImage else { return }
         let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(destination, image, nil)
         CGImageDestinationFinalize(destination)
+#endif
     }
 }

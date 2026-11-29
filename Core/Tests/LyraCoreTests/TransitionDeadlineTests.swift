@@ -21,6 +21,15 @@ final class TransitionDeadlineTests: XCTestCase {
                        "a crossfade ending 1 s before the end (the old fallback) is too late")
     }
 
+    #if os(Windows)
+    func testTheLatestStartSnapsToTheNearestEarlierBar() async throws {
+        // Deadline 171 s = beat 342 -> bar line 340 (170 s). The phrase at 320 is 22 beats back: too far.
+        let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 202, audibleEnd: nil, length: 16, grid: grid120,
+                                                                 phraseStartBeats: [0, 32, 288, 320]))
+        XCTAssertEqual(start, 170, accuracy: 1e-9)
+        XCTAssertTrue(grid120.isDownbeat(Int(grid120.beatIndex(at: start).rounded())))
+    }
+    #else
     func testTheLatestStartSnapsToTheNearestEarlierBar() throws {
         // Deadline 171 s = beat 342 -> bar line 340 (170 s). The phrase at 320 is 22 beats back: too far.
         let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 202, audibleEnd: nil, length: 16, grid: grid120,
@@ -28,32 +37,67 @@ final class TransitionDeadlineTests: XCTestCase {
         XCTAssertEqual(start, 170, accuracy: 1e-9)
         XCTAssertTrue(grid120.isDownbeat(Int(grid120.beatIndex(at: start).rounded())))
     }
+    #endif
 
+    #if os(Windows)
+    func testTheLatestStartPrefersAPhraseStartWhenItIsClose() async throws {
+        // Deadline 167 s = beat 334: the phrase at 320 is 14 beats back (within 16), so it wins over bar 332.
+        let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 198, audibleEnd: nil, length: 16, grid: grid120,
+                                                                 phraseStartBeats: [0, 32, 288, 320]))
+        XCTAssertEqual(start, 160, accuracy: 1e-9)
+    }
+    #else
     func testTheLatestStartPrefersAPhraseStartWhenItIsClose() throws {
         // Deadline 167 s = beat 334: the phrase at 320 is 14 beats back (within 16), so it wins over bar 332.
         let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 198, audibleEnd: nil, length: 16, grid: grid120,
                                                                  phraseStartBeats: [0, 32, 288, 320]))
         XCTAssertEqual(start, 160, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testTheEntryBeatIsWhatLandsOnTheBar() async throws {
+        // A slam with an 8-beat run-up (echo out): latest start beat 338 -> latest entry 346 -> bar 344 -> start 336.
+        let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 200, audibleEnd: nil, length: 16, grid: grid120,
+                                                                 entryOffsetBeats: 8))
+        XCTAssertEqual(start, 168, accuracy: 1e-9)
+    }
+    #else
     func testTheEntryBeatIsWhatLandsOnTheBar() throws {
         // A slam with an 8-beat run-up (echo out): latest start beat 338 -> latest entry 346 -> bar 344 -> start 336.
         let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 200, audibleEnd: nil, length: 16, grid: grid120,
                                                                  entryOffsetBeats: 8))
         XCTAssertEqual(start, 168, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testALowConfidenceGridIsNotSnappedTo() async throws {
+        var weak = grid120
+        weak.confidence = 0.2
+        let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 200.3, audibleEnd: nil, length: 16, grid: weak))
+        XCTAssertEqual(start, 169.3, accuracy: 1e-9)
+    }
+    #else
     func testALowConfidenceGridIsNotSnappedTo() throws {
         var weak = grid120
         weak.confidence = 0.2
         let start = try XCTUnwrap(TransitionDeadline.latestStart(duration: 200.3, audibleEnd: nil, length: 16, grid: weak))
         XCTAssertEqual(start, 169.3, accuracy: 1e-9)
     }
+    #endif
 
+    #if os(Windows)
+    func testAvailableLengthTellsHowMuchStillFits() async throws {
+        XCTAssertEqual(try XCTUnwrap(TransitionDeadline.availableLength(from: 175, duration: 200, audibleEnd: nil)), 10, accuracy: 1e-9)
+        XCTAssertLessThan(try XCTUnwrap(TransitionDeadline.availableLength(from: 190, duration: 200, audibleEnd: nil)), 0)
+    }
+    #else
     func testAvailableLengthTellsHowMuchStillFits() throws {
         XCTAssertEqual(try XCTUnwrap(TransitionDeadline.availableLength(from: 175, duration: 200, audibleEnd: nil)), 10, accuracy: 1e-9)
         XCTAssertLessThan(try XCTUnwrap(TransitionDeadline.availableLength(from: 190, duration: 200, audibleEnd: nil)), 0)
     }
+    #endif
 
     func testTheSafetyNetFiresAtFifteenSecondsLeftWithNoTransition() {
         XCTAssertFalse(TransitionDeadline.mustStartNow(position: 184.9, duration: 200, audibleEnd: nil, transitionRunning: false))
@@ -63,6 +107,18 @@ final class TransitionDeadlineTests: XCTestCase {
                        "a running transition is left alone")
     }
 
+    #if os(Windows)
+    func testASilentTailMovesTheDeadline() async throws {
+        // The audio stops at 180 s of a 200 s upload: the 15 s are counted from 180.
+        XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: 180), 180)
+        XCTAssertEqual(try XCTUnwrap(TransitionDeadline.deadline(duration: 200, audibleEnd: 180, length: 16)), 149, accuracy: 1e-9)
+        XCTAssertTrue(TransitionDeadline.mustStartNow(position: 166, duration: 200, audibleEnd: 180, transitionRunning: false))
+        // An audible end at or after the duration changes nothing; an unusable one is ignored.
+        XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: 205), 200)
+        XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: .nan), 200)
+        XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: 0), 200)
+    }
+    #else
     func testASilentTailMovesTheDeadline() throws {
         // The audio stops at 180 s of a 200 s upload: the 15 s are counted from 180.
         XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: 180), 180)
@@ -73,6 +129,7 @@ final class TransitionDeadlineTests: XCTestCase {
         XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: .nan), 200)
         XCTAssertEqual(TransitionDeadline.effectiveEnd(duration: 200, audibleEnd: 0), 200)
     }
+    #endif
 
     func testAnUnknownDurationHasNoDeadlineUntilItIsKnown() {
         XCTAssertNil(TransitionDeadline.effectiveEnd(duration: 0, audibleEnd: nil))

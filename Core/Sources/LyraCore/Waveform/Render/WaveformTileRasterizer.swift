@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 // Overhaul ownership: E4 (wave 1). Tile rasterization for the waveform lanes, overviews and mini waveforms
 // (waveform plan §2 Shape, §4 Rendering).
@@ -30,6 +32,7 @@ public struct WaveformBitmap: Sendable, Equatable {
         return (pixels[o], pixels[o + 1], pixels[o + 2], pixels[o + 3])
     }
 
+#if canImport(CoreGraphics)
     /// The bitmap as a `CGImage` (sRGB, premultiplied alpha), or nil when it is empty.
     public var cgImage: CGImage? {
         guard width > 0, height > 0, pixels.count == width * height * 4,
@@ -39,6 +42,7 @@ public struct WaveformBitmap: Sendable, Equatable {
                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
+#endif
 }
 
 /// Rasterizes lane tiles. Pure and thread-safe: call it on a background queue.
@@ -56,6 +60,7 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
     public static let placeholderOpacity: Float = 0.16
     public static let placeholderHalfPixels: Float = 1
 
+#if canImport(CoreGraphics)
     public func render(_ request: WaveformTileRequest, data: WaveformData) -> CGImage? {
         bitmap(for: request, data: data).cgImage
     }
@@ -63,6 +68,12 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
     /// `render` with the display gain and the not-known-yet placeholder (additive).
     public func render(_ request: WaveformTileRequest, data: WaveformData, display: WaveformDisplayOptions) -> CGImage? {
         bitmap(for: request, data: data, display: display).cgImage
+    }
+#endif
+
+    /// The tile as a bitmap with the standard display options (the platform-neutral `WaveformTileRendering` requirement).
+    public func bitmap(for request: WaveformTileRequest, data: WaveformData) -> WaveformBitmap {
+        bitmap(for: request, data: data, display: .standard)
     }
 
     /// The tile as a bitmap: `widthPixels` columns read from the matching mip level of `data` (one column per
@@ -85,6 +96,7 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
                            display: display, placeholderRange: leadingPixels..<max(leadingPixels, min(columns.count, knownPixels)))
     }
 
+#if canImport(CoreGraphics)
     /// The whole song as one image of `pixelsWide × pixelsHigh` (overviews and mini waveforms), made from the
     /// overview read of the waveform (peak = max, RMS = quadratic mean of the covered columns).
     public static func overviewImage(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
@@ -98,6 +110,14 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
         guard pixelsWide > 0, pixelsHigh > 0, !data.isEmpty else { return nil }
         let columns = data.overview(pixels: pixelsWide)
         return bitmap(columns: columns, height: pixelsHigh, style: style, tint: tint, display: display).cgImage
+    }
+#endif
+
+    /// The whole song as one bitmap of `pixelsWide × pixelsHigh` (platform-neutral; `overviewImage` wraps it on the Mac).
+    public static func overviewBitmap(data: WaveformData, pixelsWide: Int, pixelsHigh: Int, style: WaveformStyle,
+                                      tint: WaveformRGB, display: WaveformDisplayOptions = .standard) -> WaveformBitmap? {
+        guard pixelsWide > 0, pixelsHigh > 0, !data.isEmpty else { return nil }
+        return bitmap(columns: data.overview(pixels: pixelsWide), height: pixelsHigh, style: style, tint: tint, display: display)
     }
 
     /// Rasterizes `columns` with the display options: the gain is applied to the columns first (see

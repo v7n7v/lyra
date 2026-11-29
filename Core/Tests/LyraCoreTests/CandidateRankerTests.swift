@@ -500,6 +500,30 @@ final class CandidateRankerTests: XCTestCase {
 
     // MARK: - Persistence
 
+    #if os(Windows)
+    func testLearningSurvivesARestart() async throws {
+        let url = tempURL()
+        let first = makeRanker(url: url)
+        let c = song(1, artist: "Fave", plays: 1_000)
+        _ = first.rank([c], context: context(.pop))
+        first.learn(from: AIDJFeedbackEvent(feedback: .love, videoID: c.videoID), features: popularFeatures, genre: .pop)
+        first.learn(from: AIDJFeedbackEvent(feedback: .skip, videoID: "other"), features: popularFeatures, genre: .rock)
+
+        let second = makeRanker(url: url)
+        XCTAssertEqual(second.weights(for: .pop), first.weights(for: .pop))
+        XCTAssertEqual(second.weights(for: .rock), first.weights(for: .rock))
+        XCTAssertEqual(second.feedbackCount(for: .pop), 1)
+        XCTAssertEqual(second.songPreference(videoID: c.videoID, genre: .pop).positive, 1)
+        XCTAssertEqual(second.artistPreference("Fave", genre: .pop).positive, 1)
+        XCTAssertEqual(second.weights(for: .dance), GenreProfileCatalog.defaultWeights(for: .dance))
+
+        // Versioned JSON, written atomically (no temp files left behind).
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        XCTAssertEqual(json?["version"] as? Int, RankerStoredState.currentVersion)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+        XCTAssertEqual(leftovers, ["ai_ranker.json"])
+    }
+    #else
     func testLearningSurvivesARestart() throws {
         let url = tempURL()
         let first = makeRanker(url: url)
@@ -522,7 +546,21 @@ final class CandidateRankerTests: XCTestCase {
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
         XCTAssertEqual(leftovers, ["ai_ranker.json"])
     }
+    #endif
 
+    #if os(Windows)
+    func testCorruptFileGivesDefaults() async throws {
+        let url = tempURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{ this is not json".utf8).write(to: url)
+        let ranker = makeRanker(url: url)
+        XCTAssertEqual(ranker.weights(for: .pop), GenreProfileCatalog.defaultWeights(for: .pop))
+        XCTAssertEqual(ranker.feedbackCount(for: .pop), 0)
+        // And it recovers by writing a good file on the next lesson.
+        ranker.learn(from: AIDJFeedbackEvent(feedback: .love), features: popularFeatures, genre: .pop)
+        XCTAssertEqual(makeRanker(url: url).feedbackCount(for: .pop), 1)
+    }
+    #else
     func testCorruptFileGivesDefaults() throws {
         let url = tempURL()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -534,7 +572,25 @@ final class CandidateRankerTests: XCTestCase {
         ranker.learn(from: AIDJFeedbackEvent(feedback: .love), features: popularFeatures, genre: .pop)
         XCTAssertEqual(makeRanker(url: url).feedbackCount(for: .pop), 1)
     }
+    #endif
 
+    #if os(Windows)
+    func testUnknownVersionOrBadWeightsAreSanitised() async throws {
+        let url = tempURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"version":99,"genres":{"pop":{"weights":{},"feedbackCount":5,"artists":{},"songs":{}}}}"#.utf8).write(to: url)
+        XCTAssertEqual(makeRanker(url: url).feedbackCount(for: .pop), 0, "a newer file format is ignored")
+
+        let bad = RankerWeights(popularity: 5, energyFit: -2, artistSpacing: 0, tempoFit: 0, eraBalance: 0, feedback: 0, keyFit: 0)
+        var state = RankerStoredState()
+        state.genres["pop"] = RankerGenreLearning(weights: bad, feedbackCount: -3, artists: [:], songs: [:])
+        state.genres["polka"] = RankerGenreLearning(weights: bad, feedbackCount: 1, artists: [:], songs: [:])
+        try JSONEncoder().encode(state).write(to: url)
+        let ranker = makeRanker(url: url)
+        XCTAssertTrue(ranker.weights(for: .pop).isValid())
+        XCTAssertEqual(ranker.feedbackCount(for: .pop), 0)
+    }
+    #else
     func testUnknownVersionOrBadWeightsAreSanitised() throws {
         let url = tempURL()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -550,6 +606,7 @@ final class CandidateRankerTests: XCTestCase {
         XCTAssertTrue(ranker.weights(for: .pop).isValid())
         XCTAssertEqual(ranker.feedbackCount(for: .pop), 0)
     }
+    #endif
 
     func testResetLearningForOneGenreOrAll() {
         let url = tempURL()
