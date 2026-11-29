@@ -192,6 +192,16 @@ let package = Package(
             path: "Sources/LyraWin",
             linkerSettings: appResources
         ),
+        // Live check (phase P2 done criterion): a YouTube Music track on a streaming deck and Autopilot transitions
+        // between it and a local track, in the real model + helper + tap + engine stack. Plays audio.
+        .executableTarget(
+            name: "LyraWinStreamMixCheck",
+            dependencies: [
+                "LyraWinAppModel", "LyraAgentA", "LyraAgentB",
+                .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")
+            ],
+            path: "Sources/LyraWinStreamMixCheck"
+        ),
         .testTarget(
             name: "LyraWinConsoleTests",
             dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel", .product(name: "LyraCore", package: "lyra")],

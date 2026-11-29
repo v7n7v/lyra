@@ -34,6 +34,10 @@ extension DeckAgent {
             window.__lyraEndHold = setInterval(() => {
               const v = document.querySelector('#movie_player video, video.html5-main-video, video');
               if (!v || v.paused || !isFinite(v.duration) || v.duration < 5) return;
+              // An ad is never held: it has to run to its end for the song to start (without an account a
+              // pre-roll ad plays first; holding it at its last 0.3 s would leave the deck stuck there).
+              const pl = document.getElementById('movie_player');
+              if (pl && pl.classList && (pl.classList.contains('ad-showing') || pl.classList.contains('ad-interrupting'))) return;
               if (v.duration - v.currentTime < 0.3) {
                 try { v.pause(); } catch (_) {}
                 const p = document.getElementById('movie_player');
@@ -61,7 +65,7 @@ extension DeckAgent {
           try { videoID = new URL(window.location.href).searchParams.get('v'); } catch (e) {}
           let title = titleEl && titleEl.textContent ? titleEl.textContent.trim() : '';
           if (!title && document.title) {
-            title = document.title.replace(/ - YouTube Music$/, '').trim();
+            title = document.title.replace(/ [-|] YouTube Music$/, '').trim();
             if (title === 'YouTube Music') title = '';
           }
           return {
