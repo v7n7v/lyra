@@ -8,6 +8,8 @@ public final class TextField: View {
     public var onChange: ((String) -> Void)?
     public var onCommit: ((String) -> Void)?
     public var onCancel: (() -> Void)?
+    /// Called when the field loses keyboard focus (after any commit), so a host can store what was typed.
+    public var onBlur: (() -> Void)?
     public var isPassword = false { didSet { if let e = edit { lw_edit_set_password(e, isPassword ? 1 : 0) } } }
     public var textInsets = Insets(horizontal: 10, vertical: 0)
 
@@ -91,7 +93,7 @@ public final class TextField: View {
         if let e = edit { lw_edit_focus(e); lw_edit_select_all(e) }
     }
 
-    public override func resignFirstResponder() { syncNativeFrame() }
+    public override func resignFirstResponder() { syncNativeFrame(); onBlur?() }
 
     public override func mouseDown(_ e: MouseEvent) {
         // Reached only while the EDIT is hidden (unfocused); focusing shows it.
