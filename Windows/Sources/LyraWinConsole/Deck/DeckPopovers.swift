@@ -15,10 +15,10 @@ protocol PopupRefreshable: AnyObject {
 /// The tempo popover (spec §3.3, Mac `DeckBPMControl`): the analysed and your tempo, nudge keys, whole number,
 /// reset and tap tempo. 292 dp wide, flat controls.
 final class BPMPopoverView: View, PopupRefreshable {
-    static let size = Size(292, 252)
+    static let size = Size(292, 268)
     let model: StudioViewModel
     let deck: DeckID
-    private var nudges: [Button] = []
+    private var nudges: [EffectChoice] = []
     private let whole = Button("Whole number", frame: .zero)
     private let reset = Button("Reset to analysed", frame: .zero)
     private let tap = Button("Tap tempo", frame: .zero)
@@ -32,7 +32,7 @@ final class BPMPopoverView: View, PopupRefreshable {
         super.init(frame: Rect(0, 0, Self.size.width, Self.size.height))
         let steps: [(String, Double)] = [("−1", -1), ("−0.1", -0.1), ("−0.01", -0.01), ("+0.01", 0.01), ("+0.1", 0.1), ("+1", 1)]
         for (title, step) in steps {
-            let b = Button(title, frame: .zero)
+            let b = EffectChoice(title: title)
             b.onTap = { [unowned self] in self.model.nudgeBPM(self.deck, by: step); self.refresh() }
             nudges.append(b)
             addSubview(b)
@@ -203,6 +203,8 @@ final class EffectChoice: View {
     override func mouseExited() { hovering = false; setNeedsDisplay() }
     override func mouseUp(_ e: MouseEvent) { if e.button == .left, bounds.contains(e.location) { onTap?() } }
     override func draw(_ c: Canvas) {
+        if !isEnabled { c.pushOpacity(0.4) }
+        defer { if !isEnabled { c.popOpacity() } }
         let fill = isCurrent ? Color(1, 1, 1, 0.13) : (hovering ? Color(1, 1, 1, 0.08) : Color(1, 1, 1, 0.045))
         c.fillRoundedRect(bounds, radius: 6, fill)
         var x = 0.0

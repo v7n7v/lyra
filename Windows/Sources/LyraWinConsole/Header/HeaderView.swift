@@ -83,6 +83,39 @@ public final class HeaderView: View, ConsoleAnchored {
         master.sync()
         record.sync()
         cast.tint = model.castManager.activeDevice != nil ? Style.ledGreen : nil
+        syncTip()
+    }
+
+    // MARK: The one-time "What moved" tip (after the AI DJ merge)
+
+    private weak var tipView: UpdateTipView?
+    private var tipWasShown = false
+
+    /// A small flat popover under the strip says what moved; "Got it" (or a click anywhere else) closes it for good.
+    private func syncTip() {
+        guard let popups else { return }
+        if let tip = model.headerStatus.updateTip {
+            if let v = tipView, popups.content === v { return }
+            if tipWasShown {
+                // It was on screen and a click elsewhere closed it.
+                model.dismissMergeTip()
+                tipWasShown = false
+                return
+            }
+            guard !popups.isOpen else { return }
+            guard let g = window?.graphics else { return }
+            let v = UpdateTipView(text: tip, graphics: g) { [unowned self] in
+                self.model.dismissMergeTip()
+                self.tipWasShown = false
+                self.popups?.dismiss(notify: false)
+            }
+            tipView = v
+            tipWasShown = true
+            let a = strip.convert(.zero, to: popups)
+            popups.present(v, size: v.preferredSize, anchor: Rect(a.x, a.y, strip.bounds.width, strip.bounds.height), placement: .belowCenter)
+        } else {
+            tipWasShown = false
+        }
     }
 
     /// Display-rate updates (meters, the clock, the crossfader marker).
@@ -131,7 +164,34 @@ public final class HeaderView: View, ConsoleAnchored {
         }
         items.append(.separator)
         items.append(PopupMenuItem("Re-lock audio taps") { [model] in model.relockAudioTaps() })
+        // MIDI (routed to the model's controller; the Windows MIDI input is phase P4, so no devices show yet).
+        let midi = model.midiController
+        midi.refreshDevices()
+        items.append(.separator)
+        items.append(.header("MIDI"))
+        if midi.connectedDevices.isEmpty {
+            items.append(PopupMenuItem("No MIDI devices", enabled: false))
+        } else {
+            for d in midi.connectedDevices { items.append(PopupMenuItem(d, enabled: false)) }
+        }
+        if let learning = midi.learningTarget {
+            items.append(PopupMenuItem("Cancel learning \(learning.displayName)") { midi.cancelLearn() })
+        } else {
+            items.append(PopupMenuItem("MIDI Learn…") { [unowned self] in onMain(self) { $0.openMIDILearn() } })
+        }
+        items.append(PopupMenuItem(midi.lastMIDIActivity, enabled: false))
         popups.presentMenu(items, below: more, trailing: true, minWidth: 300)
+    }
+
+    /// One row per MIDI target: choosing it starts Learn (the next controller message binds to it); a bound target is checked.
+    func openMIDILearn() {
+        guard let popups else { return }
+        let midi = model.midiController
+        var items: [PopupMenuItem] = [.header("Learn a control")]
+        for t in MIDIControlTarget.allCases {
+            items.append(PopupMenuItem(t.displayName, checked: midi.bindings[t] != nil) { midi.beginLearn(target: t) })
+        }
+        popups.presentMenu(items, below: more, trailing: true, minWidth: 230)
     }
 
     func openCast() {

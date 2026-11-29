@@ -108,6 +108,19 @@ public final class Window {
     /// Accepts dropped files and text; they arrive through `onDrop` (and `onDragOver` while hovering).
     public func enableDrop() { if let h = handle { lw_window_enable_drop(h) } }
 
+    public var isDropEnabled: Bool { handle.map { lw_window_drop_enabled($0) != 0 } ?? false }
+
+    /// Drives the registered OLE drop target with a synthetic drop, as the shell would (tests). Returns false when the
+    /// window cannot take drops.
+    @discardableResult
+    public func simulateDrop(_ payload: DropPayload, at p: Point) -> Bool {
+        guard let h = handle else { return false }
+        switch payload {
+        case .files(let paths): return paths.joined(separator: "\n").withCString { lw_window_debug_drop(h, 1, $0, Float(p.x), Float(p.y)) } != 0
+        case .text(let text): return text.withCString { lw_window_debug_drop(h, 0, $0, Float(p.x), Float(p.y)) } != 0
+        }
+    }
+
     public func dispatchDragOver(at p: Point?) { onDragOver?(p) }
     public func dispatchDrop(at p: Point, _ payload: DropPayload) {
         onDragOver?(nil)

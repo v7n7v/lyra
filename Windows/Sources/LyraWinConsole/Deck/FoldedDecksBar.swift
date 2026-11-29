@@ -105,8 +105,8 @@ final class FoldedDeckHalf: View {
         syncKey.legendSize = 10
         syncKey.onClick = { [unowned self] in self.model.syncTempo(self.deck); self.model.noteDeckTouched(self.deck, kind: .tempo) }
         keyText.useMono = false
-        elapsed.style = Style.mono(11.5, weight: 700, align: deck == .a ? .leading : .trailing)
-        remaining.style = Style.mono(11, weight: 500, align: deck == .a ? .leading : .trailing)
+        elapsed.style = Style.mono(11.5, weight: 700, align: .leading)
+        remaining.style = Style.mono(11, weight: 500, align: .leading)
         bpm.style = Style.mono(11, weight: 600, align: deck == .a ? .leading : .trailing)
         title.style = Style.ui(12.5, weight: 600, align: deck == .a ? .leading : .trailing)
 
@@ -116,7 +116,8 @@ final class FoldedDeckHalf: View {
         let h = bounds.height
         // Fixed widths from the outside in; the title takes the rest.
         let items: [(View, Double)] = [(play, 36), (label, 56), (title, 0), (elapsed, 38), (remaining, 46), (bpm, 78), (keyText, 40), (syncKey, 56)]
-        let ordered = deck == .a ? items : items.reversed()
+        // Deck B mirrors the layout but keeps the times in reading order: SYNC, key, BPM, elapsed, remaining, title, name, play.
+        let ordered: [(View, Double)] = deck == .a ? items : [items[7], items[6], items[5], items[3], items[4], items[2], items[1], items[0]]
         let fixed = items.reduce(0.0) { $0 + $1.1 } + Double(items.count - 1) * 8
         let flex = max(0, bounds.width - fixed)
         var x = 0.0
@@ -140,7 +141,7 @@ final class FoldedDeckHalf: View {
         if let k = name.key {
             keyText.isHidden = false
             keyText.text = k
-            keyText.dot = nil
+
         } else {
             keyText.isHidden = true
         }

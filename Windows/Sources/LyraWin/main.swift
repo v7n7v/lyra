@@ -12,6 +12,7 @@ import WinSDK
 // Flags (for self-checks; a normal launch needs none):
 //   --screenshot PATH   draw the console once to a PNG (offscreen render of the same tree) and exit
 //   --seconds N         run N seconds with live frames, print frame time and CPU use, then exit
+//   --settle S          with --seconds: skip the first S seconds (loading, analysis) before measuring
 //   --isolated          use a throwaway data folder (settings, queue, cues) and the Advanced console; no deck helpers
 //   --lite              with --isolated: the Lite console
 //   --audio             with --isolated: start the audio output (meters move)
@@ -21,6 +22,7 @@ import WinSDK
 //   --load-a PATH --load-b PATH   load local audio files on the decks; --play-a / --play-b start them
 //   --crossfader V      -1...1
 //   --wait MS           let the app run this long before the screenshot (loading and analysis)
+//   --popup NAME        open a menu or popover before the screenshot: more, routing, aidj, curve, effect, effect-xy, bpm
 
 struct Arguments {
     let raw = Array(CommandLine.arguments.dropFirst())
@@ -103,6 +105,7 @@ MainActor.assumeIsolated {
         let deadline = Date().addingTimeInterval(wait / 1000)
         repeat { app.pump(timeoutMilliseconds: 20) } while Date() < deadline
         console.syncNow()
+        if let name = args.value("--popup") { console.debugOpenPopup(name) }
         window.renderFrame()
         for _ in 0..<5 { app.pump(timeoutMilliseconds: 10) }
         console.frame = window.rootView.bounds
@@ -119,14 +122,19 @@ MainActor.assumeIsolated {
 
     if let seconds = args.value("--seconds").flatMap(Double.init) {
         var started = false
-        var startWall = 0.0, startCPU = 0.0
+        var startWall = 0.0, startCPU = 0.0, startStatic = 0
+        let settle = args.value("--settle").flatMap(Double.init) ?? 0
+        let launched = monotonicSeconds()
         let inner = window.onFrame
         window.onFrame = { dt in
             inner?(dt)
+            // `--settle S` skips the first S seconds (loading and analysis) so the numbers are the steady state.
+            if monotonicSeconds() - launched < settle { return }
             if !started {
                 started = true
                 startWall = monotonicSeconds()
                 startCPU = processCPUSeconds()
+                startStatic = window.staticRenderCount
                 window.resetStats()
             }
             let wall = monotonicSeconds() - startWall
@@ -134,7 +142,7 @@ MainActor.assumeIsolated {
                 let cpu = processCPUSeconds() - startCPU
                 let s = window.stats
                 print(String(format: "lyra: %.1fs, %d frames, %.1f fps (avg interval %.2f ms, static re-renders %d)", wall, s.frames,
-                             s.framesPerSecond, s.averageIntervalMilliseconds, window.staticRenderCount))
+                             s.framesPerSecond, s.averageIntervalMilliseconds, window.staticRenderCount - startStatic))
                 print(String(format: "lyra: avg CPU frame time %.3f ms (max %.3f ms), process CPU %.1f%% of one core, device: %@",
                              s.averageDrawMilliseconds, s.maxDrawSeconds * 1000, cpu / wall * 100, app.graphics.isWARP ? "WARP" : "hardware"))
                 Application.shared.quit()

@@ -97,7 +97,7 @@ extension StudioViewModel {
     }
 
     /// Closes the tip ("Got it", or a click anywhere else).
-    func dismissMergeTip() {
+    public func dismissMergeTip() {
         headerStatus.updateTip = nil
     }
 

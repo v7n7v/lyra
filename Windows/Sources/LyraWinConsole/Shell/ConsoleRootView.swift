@@ -63,6 +63,8 @@ public final class ConsoleRootView: View {
         aiDJ.isHidden = true
         liteHost.isHidden = true
         ConsoleOverlays.attach(to: self, model: model)
+        if let lite = OverlayAdapter.liteConsole(for: model) { liteHost.content = lite }
+        registerAnchors()
         addSubview(popupLayer)
         popupLayer.onClose = { [weak self] in self?.syncNow() }
         model.applyConsoleLaunchState()
@@ -220,6 +222,40 @@ public final class ConsoleRootView: View {
         let active = deckA.isAnimating || deckB.isAnimating || header.master.isMeterActive || mixer.isMeterActive
             || model.transitionVisual.state != nil || model.isRecording || keepFramesFlowing
         if attachedWindow?.continuousFrames != active { attachedWindow?.continuousFrames = active }
+    }
+
+    /// Hands Learn Lyra the controls it can spotlight (through `OverlayAdapter`).
+    private func registerAnchors() {
+        let views: [(ConsoleAnchor, View)] = [
+            (.headerAIDJKey, header.aiDJ), (.headerStrip, header.strip), (.headerMaster, header.master), (.headerRecord, header.record),
+            (.headerCast, header.cast), (.headerMenu, header.more), (.mixerAIDJKey, mixer.aiKey), (.mixerCrossfader, mixer.crossfader),
+        ]
+        for (a, v) in views { OverlayAdapter.register(a, view: v) }
+        for d in [deckA, deckB] {
+            let id = d.deck
+            let deckViews: [(ConsoleAnchor, View)] = [
+                (.deckCard(id), d), (.deckPlatter(id), d.platter), (.deckPlay(id), d.playKey), (.deckSync(id), d.syncKey),
+                (.deckPitch(id), d.pitch), (.deckBPM(id), d.bpm), (.deckEffectKey(id), d.effectKey), (.deckProgress(id), d.progress),
+            ]
+            for (a, v) in deckViews { OverlayAdapter.register(a, view: v) }
+        }
+    }
+
+    // MARK: Diagnostics
+
+    /// Opens a menu or popover by name, for screenshots (`--popup`): more, routing, aidj, curve, effect, effect-xy, bpm, tempo-fix.
+    public func debugOpenPopup(_ name: String) {
+        layoutIfNeeded()
+        switch name {
+        case "more": header.openMenu()
+        case "routing": header.openRouting()
+        case "aidj": header.aiDJ.key.onSecondaryClick?(Point(40, 20))
+        case "curve": mixer.openCurveMenu(at: Point(100, 20))
+        case "effect": deckA.openEffectMenu(tab: 0)
+        case "effect-xy": deckA.openEffectMenu(tab: 1)
+        case "bpm": deckA.openBPMPopoverForDiagnostics()
+        default: break
+        }
     }
 
     // MARK: Anchors

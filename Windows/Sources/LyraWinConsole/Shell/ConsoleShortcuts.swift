@@ -64,6 +64,7 @@ enum ConsoleShortcuts {
         let context = ConsoleShortcutContext(blocksTransportInFull: model.interfaceMode == .lite, isTypingInTextInput: typing)
         switch action {
         case .shortcut(let s):
+            if s == .escape, OverlayAdapter.handleEscape(model: model) { return true }
             return model.performConsoleShortcut(s, context: context)
         case .aiDJToggle:
             guard model.isActionAllowed(.autopilot) else { return true }

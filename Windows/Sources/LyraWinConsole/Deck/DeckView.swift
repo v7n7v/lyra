@@ -267,6 +267,8 @@ public final class DeckView: View, ConsoleAnchored {
 
     private var isEffectMenuOpen: Bool { (popups?.content as? EffectMenuView)?.deck == deck }
 
+    func openBPMPopoverForDiagnostics() { openBPMPopover() }
+
     private func openBPMPopover() {
         guard let popups, model.deckState(deck).track != nil else { return }
         let a = bpm.convert(.zero, to: popups)
@@ -347,7 +349,8 @@ public final class DeckView: View, ConsoleAnchored {
         status.text = st.isPlaying ? "NOW PLAYING" : (hasTrack ? "CUED" : "READY TO MIX")
         status.color = st.isPlaying ? Style.ledGreen.mixed(with: .white, 0.3) : Style.textSecondary
         statusDot.isOn = st.isPlaying
-        statusDot.color = st.isPlaying ? Style.ledGreen : Color(1, 1, 1, 0.38)
+        let dotColor = st.isPlaying ? Style.ledGreen : Color(1, 1, 1, 0.38)
+        if statusDot.color != dotColor { statusDot.color = dotColor }
         titleView.text = hasTrack ? (st.track?.title ?? "Untitled Track") : "No Track Loaded"
         titleView.color = hasTrack ? Style.textTitle : Color(1, 1, 1, 0.68)
         if let adapter = model.deckAdapterStatus[deck] {
@@ -363,6 +366,18 @@ public final class DeckView: View, ConsoleAnchored {
             artistView.color = Style.textSecondary
         }
         albumView.text = st.track?.album ?? ""
+        // Artwork: a placeholder until the (https, known-host) image arrives.
+        let artKey = "\(st.track?.id ?? "")|\(st.track?.artworkURL ?? "")"
+        if artKey != artworkKey {
+            artworkKey = artKey
+            artwork.image = nil
+            if let url = ArtworkLoader.url(for: st.track?.artworkURL), let g = window?.graphics {
+                ArtworkLoader.load(url, target: self, graphics: g) { [weak self] image in
+                    guard let self, self.artworkKey == artKey else { return }
+                    self.artwork.image = image
+                }
+            }
+        }
         // The AI DJ's next pick (not on air yet).
         let next: Bool
         if let preview = model.autopilotReadoutPreview { next = preview.nextDeck == deck }
@@ -408,7 +423,8 @@ public final class DeckView: View, ConsoleAnchored {
         if lastPlaying != st.isPlaying { lastPlaying = st.isPlaying; playKey.invalidateLayers() }
         for (slot, pad) in pads.enumerated() {
             let cue = st.hotCues[slot]
-            pad.ledColor = [Style.ledBlue, Style.ledGreen, Style.ledAmber, Style.ledRed][slot % 4]
+            let slotColor = [Style.ledBlue, Style.ledGreen, Style.ledAmber, Style.ledRed][slot % 4]
+            if pad.ledColor != slotColor { pad.ledColor = slotColor }
             pad.ledIsOn = cue != nil
             let t = cue?.positionSeconds ?? -1
             if hotCueTimes[slot] != t { hotCueTimes[slot] = t; pad.invalidateLayers() }

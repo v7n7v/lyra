@@ -81,6 +81,9 @@ void lw_window_focus(LWWindow *w);
 void lw_window_set_min_size(LWWindow *w, float width_dip, float height_dip);
 // Accept dropped files and text (OLE drop target). Events: LW_EV_DROP_OVER / LW_EV_DROP_LEAVE / LW_EV_DROP.
 void lw_window_enable_drop(LWWindow *w);
+int lw_window_drop_enabled(LWWindow *w);
+// Test hook: drives the window's registered drop target with a synthetic drop (files: newline-separated paths).
+int lw_window_debug_drop(LWWindow *w, int files, const char *payload_utf8, float x_dip, float y_dip);
 // F11: borderless fullscreen on the current monitor, and back.
 void lw_window_toggle_fullscreen(LWWindow *w);
 // Posts a left click (down + up) to the window's message queue at a DIP position, as if the user clicked there.

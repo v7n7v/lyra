@@ -380,7 +380,7 @@ final class ArtworkView: View {
 /// A capsule readout: an LED dot and text ("8A fits"), or text alone ("124.0 BPM"). Clickable when `onTap` is set.
 final class ChipView: View {
     var text = "" { didSet { if text != oldValue { setNeedsDisplay() } } }
-    var dot: Color? { didSet { setNeedsDisplay() } }
+    var dot: Color? { didSet { if dot != oldValue { setNeedsDisplay() } } }
     var dotLit = false { didSet { if dotLit != oldValue { setNeedsDisplay() } } }
     var textColor = Style.textPrimary { didSet { if textColor != oldValue { setNeedsDisplay() } } }
     var border = Style.hairline { didSet { if border != oldValue { setNeedsDisplay() } } }
