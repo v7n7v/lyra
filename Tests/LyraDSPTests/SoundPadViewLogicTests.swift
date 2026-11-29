@@ -358,6 +358,17 @@ final class SoundPadViewLogicTests: XCTestCase {
         XCTAssertTrue(keyboard.contains("releaseAllPads()"), "losing focus also lets go of mouse-held pads")
     }
 
+    func testTheBankMenuHasNewRenameAndDeleteThroughTheCoreActions() throws {
+        let pane = try source("Sources/LyraApp/Views/Crate/SoundsPane.swift")
+        XCTAssertTrue(pane.contains(#"Button("New set…")"#) && pane.contains(#"Button("Rename…")"#))
+        XCTAssertTrue(pane.contains(#"Button("Delete set")"#) && pane.contains(".disabled(bank.isBuiltIn)"),
+                      "only the user's own sets can be deleted")
+        XCTAssertTrue(pane.contains("Delete Set") && pane.contains("role: .destructive"), "deleting asks first")
+        let model = try source("Sources/LyraApp/State/StudioViewModel+SoundPads.swift")
+        XCTAssertTrue(model.contains("addSoundBank(") && model.contains("renameSoundBank(") && model.contains("deleteSoundBank("),
+                      "the logic lives in LyraCore")
+    }
+
     func testKeyboardHostGuardsTextFieldsAndOnlyRunsInTheAdvancedConsole() throws {
         let keyboard = try source("Sources/LyraApp/Views/Deck/SoundPadKeyboard.swift")
         XCTAssertTrue(keyboard.contains("ConsoleShortcutButtons.isTypingInTextInput"))

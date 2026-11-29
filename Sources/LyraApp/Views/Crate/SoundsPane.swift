@@ -9,6 +9,16 @@ import LyraCore
 // its row's play button, assigned with the row's "Assign" menu, or dragged onto a slot here or onto a deck pad that
 // is in Sounds mode. LIGHT RULE: a small category dot is the only colour; nothing glows or animates.
 
+/// What the set-name prompt is for.
+private enum SetNamePrompt {
+    case create, rename
+
+    var title: String { self == .create ? "New set" : "Rename set" }
+    var message: String {
+        self == .create ? "Starts empty, or as a copy of the current set." : "Any set can be renamed."
+    }
+}
+
 @MainActor
 struct SoundsPane: View {
     let viewModel: StudioViewModel
@@ -16,6 +26,10 @@ struct SoundsPane: View {
     @State private var searchText = ""
     @State private var showOptions = false
     @State private var importProblem: String?
+    /// The set-name prompt (New set… / Rename…) and the delete confirmation.
+    @State private var namePrompt: SetNamePrompt?
+    @State private var setName = ""
+    @State private var confirmDelete = false
     /// Bumped when the model changes (throttled, so steady publishes still refresh it) and after the pane's own actions, so the lists redraw even where
     /// the model does not publish. The pane never observes the whole view model.
     @State private var tick = 0
@@ -36,6 +50,28 @@ struct SoundsPane: View {
         }
         .padding(.top, 2)
         .onReceive(viewModel.objectWillChange.throttle(for: .milliseconds(120), scheduler: RunLoop.main, latest: true)) { _ in tick &+= 1 }
+        .alert(namePrompt?.title ?? "", isPresented: Binding(
+            get: { namePrompt != nil }, set: { if !$0 { namePrompt = nil } })) {
+            TextField("Name", text: $setName)
+            switch namePrompt {
+            case .create:
+                Button("Create") { _ = viewModel.createSoundBank(named: setName, duplicatingActive: false); tick &+= 1 }
+                Button("Duplicate Current") { _ = viewModel.createSoundBank(named: setName, duplicatingActive: true); tick &+= 1 }
+            case .rename:
+                Button("Rename") { _ = viewModel.renameActiveSoundBank(to: setName); tick &+= 1 }
+            case nil:
+                EmptyView()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(namePrompt?.message ?? "")
+        }
+        .alert("Delete “\(bank.name)”?", isPresented: $confirmDelete) {
+            Button("Delete Set", role: .destructive) { _ = viewModel.deleteActiveSoundBank(); tick &+= 1 }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The pad assignments in this set are lost. The sounds themselves stay in the library. The pads go back to Party.")
+        }
         .alert("Couldn't import that sound", isPresented: Binding(
             get: { importProblem != nil }, set: { if !$0 { importProblem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -57,6 +93,17 @@ struct SoundsPane: View {
                         if item.id == bank.id { Label(item.name, systemImage: "checkmark") } else { Text(item.name) }
                     }
                 }
+                Divider()
+                Button("New set…") {
+                    setName = ""
+                    namePrompt = .create
+                }
+                Button("Rename…") {
+                    setName = bank.name
+                    namePrompt = .rename
+                }
+                Button("Delete set") { confirmDelete = true }
+                    .disabled(bank.isBuiltIn)
             } label: {
                 HStack(spacing: 5) {
                     CrateStyle.caption("Bank")
