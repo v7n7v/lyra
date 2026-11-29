@@ -65,11 +65,13 @@ final class AgentTests: XCTestCase {
         XCTAssertFalse(readLog(log).contains { $0.hasPrefix("[B] play") })
 
         // The tap handshake: after `ready` a streaming deck attaches to the helper's root PID (about 1.8 s later).
-        await waitUntil(15, "handshake result on deck B") {
-            model.statusMessage.contains("is hearing the streaming player") || model.statusMessage.contains("can't hear the player yet")
-        }
-        if model.deckB.isTapActive { XCTAssertEqual(model.deckBTapPID, pidB) } else { XCTAssertNil(model.deckBTapPID) }
-        XCTAssertEqual(model.deckB.isTapActive, model.engine.isTapActive(for: .b))
+        // Process-loopback capture exists on Windows, so the streaming deck's tap (`engine.attachProcessTap(deck:rootPID:)`)
+        // attaches to the live helper process: the deck reports it, remembers the PID and the engine is capturing.
+        await waitUntil(20, "tap attached on deck B") { model.deckB.isTapActive }
+        XCTAssertTrue(model.deckB.isTapActive)
+        XCTAssertEqual(model.deckBTapPID, pidB)
+        XCTAssertTrue(model.engine.isTapActive(for: .b))
+        XCTAssertEqual(model.engine.tappedPIDs(for: .b).first, pidB)
 
         model.shutdown()
         await waitUntil(15, "helpers stopped") { !ProcessTree.isProcessAlive(pidA) && !ProcessTree.isProcessAlive(pidB) }

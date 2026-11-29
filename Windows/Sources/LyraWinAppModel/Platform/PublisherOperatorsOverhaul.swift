@@ -75,6 +75,20 @@ struct CombineLatestPublisher<A: Publisher, B: Publisher>: Publisher {
     }
 }
 
+/// Runs `work` after `seconds` on `queue`. For the main queue it is a main-actor task (the same way the rest of the
+/// model waits, e.g. the transition visual): Windows has no Foundation run loop spinning on the main thread, and a
+/// main-actor job is what the model's own closures expect to run in.
+private func lyraSchedule(on queue: DispatchQueue, after seconds: Double, _ work: @escaping @Sendable () -> Void) {
+    if queue === DispatchQueue.main {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            work()
+        }
+    } else {
+        queue.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+}
+
 /// Holds a value that is only ever touched on one queue, so it can cross a `@Sendable` boundary.
 private final class QueueBound<Value>: @unchecked Sendable {
     let value: Value
@@ -103,7 +117,7 @@ struct DebouncePublisher<Upstream: Publisher>: Publisher {
         let token = upstream.attach { value in
             let g = state.next()
             let boxed = QueueBound(value)
-            queue.asyncAfter(deadline: .now() + interval.seconds) {
+            lyraSchedule(on: queue, after: interval.seconds) {
                 if state.isCurrent(g) { deliver.value(boxed.value) }
             }
         }
@@ -156,7 +170,7 @@ struct ThrottlePublisher<Upstream: Publisher>: Publisher {
 
     private static func closeWindow(_ state: State, _ queue: DispatchQueue, _ interval: LyraInterval,
                                     _ deliver: QueueBound<(Output) -> Void>) {
-        queue.asyncAfter(deadline: .now() + interval.seconds) {
+        lyraSchedule(on: queue, after: interval.seconds) {
             if let held = state.endWindow() {
                 deliver.value(held)
                 closeWindow(state, queue, interval, deliver)

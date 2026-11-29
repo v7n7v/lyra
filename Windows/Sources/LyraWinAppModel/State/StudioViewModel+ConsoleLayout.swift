@@ -115,7 +115,7 @@ public enum CompactConsolePlacement {
 
 extension StudioViewModel {
     /// The live strip's height in the slim style (Mac: `AIDJLiveStrip.slimHeight`).
-    public nonisolated static let aiDJLiveStripSlimHeight: Double = 36
+    public nonisolated static let aiDJLiveStripSlimHeight: Double = AIDJStripModel.slimStripHeight
 
     /// `AIDJStripDock`: the slim strip above the crate while a set is active, when the region can hold it plus the
     /// crate's floor.

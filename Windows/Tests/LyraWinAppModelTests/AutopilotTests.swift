@@ -28,6 +28,10 @@ final class AutopilotTests: XCTestCase {
         var phases: [AutopilotPhase] = []
         let token = model.autopilot.$phase.sink { phases.append($0) }
         defer { token.cancel() }
+        // The faders follow the transition (overhaul): a picture of it published while it runs, then let go.
+        var visuals: [TransitionVisualState] = []
+        let visualToken = model.transitionVisual.$state.sink { if let state = $0 { visuals.append(state) } }
+        defer { visualToken.cancel() }
 
         model.queue.append([
             QueueItem(source: .local(path: a.path), title: "song one", artist: "first"),
@@ -70,6 +74,9 @@ final class AutopilotTests: XCTestCase {
             if case .preparing = model.autopilot.phase { return true }
             return false
         }
+        XCTAssertGreaterThan(visuals.count, 2, "the transition visual published while the mix ran")
+        XCTAssertTrue(visuals.allSatisfy { (0...1).contains($0.progress) })
+        await waitUntil(10, "the transition visual is let go") { model.transitionVisual.state == nil }
         // The user's crossfader curve is handed back after the transition (the host restores it).
         XCTAssertNotEqual(model.liveMasterMixerParams().crossfaderCurve, .sharpCut)
         model.toggleAutopilot()
