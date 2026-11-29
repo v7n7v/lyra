@@ -894,13 +894,15 @@ int lw_window_end_frame(LWWindow *w) {
     LWGfx *g = w->g;
     if (!g->inDraw) return 0;
     while (!g->clips.empty()) lw_pop_clip(g);
-    HRESULT hr = g->dc->EndDraw();
+    if (lw_prof_enabled()) { static bool said = false; if (!said) { said = true; fprintf(stderr, "frame-profile: window %dx%d px, scale %.2f\n", w->pw, w->ph, w->scale); } }
+    HRESULT hr;
+    { LWProfScope ps("gpu.EndDraw"); hr = g->dc->EndDraw(); }
     g->dc->SetTarget(nullptr);
     g->inDraw = false;
     if (hr == D2DERR_RECREATE_TARGET) { lw_gfx_recover(g); return 0; }
     if (FAILED(hr)) return 0;
     double presentQpc = frame_stats_enabled() ? qpc_ms_now() : 0;
-    hr = w->sc->Present(present_sync_interval(), 0);
+    { LWProfScope ps("gpu.Present"); hr = w->sc->Present(present_sync_interval(), 0); }
     if (presentQpc > 0 && SUCCEEDED(hr)) frame_stats_record(w, presentQpc);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) { lw_gfx_recover(g); return 0; }
     return SUCCEEDED(hr) ? 1 : 0;
@@ -936,13 +938,16 @@ void lw_loop_quit(void) {
 
 static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
     if (hooks) { g_hooks = *hooks; g_haveHooks = true; }
-    MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-        if (msg.message == WM_QUIT) { g_quit = true; return false; }
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+    {
+        LWProfScope ps("loop.messages");
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) { g_quit = true; return false; }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
-    if (hooks && hooks->drain_main_queue) hooks->drain_main_queue(hooks->user);
+    if (hooks && hooks->drain_main_queue) { LWProfScope ps("loop.drain-1"); hooks->drain_main_queue(hooks->user); }
     if (g_quit) return false;
 
     // Deliver frames for windows whose swap chain is ready for another frame.
@@ -955,11 +960,15 @@ static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
                 w->frameReady = true;   // the waitable is consumed; remember that and start the frame at its phase
                 phaseDelay = phaseDelay < 0 ? d : std::min(phaseDelay, d);
             } else {
+                LWProfScope ps("frame (total)");
+                if (lw_prof_enabled()) lw_prof_note_cpu();
                 emit_frame_now(w);
             }
         }
     }
-    if (hooks && hooks->drain_main_queue) hooks->drain_main_queue(hooks->user);
+    // No second drain here: whatever a frame (or a message) queued on the main queue signals main_queue_handle, which is the
+    // first handle of the wait below, so the wait returns at once and the next iteration drains it. RunLoop.main timers
+    // made due or created by the frame are covered by next_wake_ms.
 
     HANDLE handles[16];
     LWWindow *owners[16];
@@ -968,6 +977,16 @@ static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
     bool framePending = false;
     for (LWWindow *w : g_windows) {
         if (w->frameRequested && w->waitable && !w->frameReady && n < 16) {
+            // One wake per frame: the frame is released at its phase, so sleep on the high-resolution timer until then and
+            // look at the frame-latency waitable (without waiting) when it fires. Waking on the waitable first (right after the
+            // previous vblank) and then again on the timer cost a second wake-up, with its context switch and cold caches, every
+            // frame. If the waitable is still not signalled at the phase, the next iteration falls back to waiting for it.
+            double d = frame_phase_enabled() ? frame_phase_delay_ms(w) : 0;
+            if (d > 0.3 && n < 15) {
+                phaseDelay = phaseDelay < 0 ? d : std::min(phaseDelay, d);
+                framePending = true;
+                continue;
+            }
             handles[n] = w->waitable;
             owners[n] = w;
             n++;
@@ -994,7 +1013,20 @@ static bool loop_iteration(const LWLoopHooks *hooks, DWORD timeoutMs) {
         }
         wait = std::min<DWORD>(wait, (DWORD)phaseDelay + 2);   // fallback if the high-resolution timer is unavailable
     }
-    DWORD r = MsgWaitForMultipleObjectsEx(n, n ? handles : nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    DWORD r;
+    {
+        LWProfScope ps("loop.wait");
+        lw_prof_set_wait(1);
+        r = MsgWaitForMultipleObjectsEx(n, n ? handles : nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        lw_prof_set_wait(0);
+    }
+    if (lw_prof_enabled()) {
+        const char *why = r == WAIT_TIMEOUT ? "wake: timeout" : r == WAIT_OBJECT_0 + n ? "wake: message"
+                          : (r == WAIT_OBJECT_0 + phaseIdx && phaseIdx != 0xFFFFFFFF) ? "wake: phase timer"
+                          : (r < WAIT_OBJECT_0 + n && owners[r - WAIT_OBJECT_0]) ? "wake: waitable"
+                          : (r == WAIT_OBJECT_0 && hooks && hooks->main_queue_handle) ? "wake: main queue" : "wake: other";
+        lw_prof_add(why, 0, 0);
+    }
     if (phaseIdx != 0xFFFFFFFF && r == WAIT_OBJECT_0 + phaseIdx) { /* phase reached: the next iteration emits the held frames */ }
     else if (r < WAIT_OBJECT_0 + n && owners[r - WAIT_OBJECT_0]) owners[r - WAIT_OBJECT_0]->frameReady = true;
     else if (r == WAIT_TIMEOUT && framePending) {

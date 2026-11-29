@@ -27,6 +27,20 @@ void lw_init(void) {
     if (done) return;
     done = true;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // A live audio and video app must not be throttled when its window is behind another one: Windows 11's automatic
+    // efficiency mode (EcoQoS) moves such a process to low clocks / efficiency cores and coarsens its timers, which makes
+    // the frame loop (and the CPU it costs per frame) worse exactly when the DJ is using another program on top.
+    // LYRA_ALLOW_THROTTLING=1 leaves the decision to the system.
+    {
+        char b[8];
+        if (!GetEnvironmentVariableA("LYRA_ALLOW_THROTTLING", b, sizeof b)) {
+            PROCESS_POWER_THROTTLING_STATE st = {};
+            st.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+            st.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4 /* PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION */;
+            st.StateMask = 0;   // controlled and off: never throttle
+            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &st, sizeof st);
+        }
+    }
     OleInitialize(nullptr);   // STA COM plus OLE (drag and drop)
 }
 
@@ -36,6 +50,182 @@ double lw_time_seconds(void) {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     return (double)t.QuadPart / (double)freq.QuadPart;
+}
+
+// LYRA_FRAME_PROFILE=1: per-section wall and thread-CPU time of the main thread (the frame loop and the frame
+// itself), printed to stderr at exit. Thread CPU comes from QueryThreadCycleTime scaled by a one-off calibration, so
+// a section that blocks (a GPU wait inside Present) shows wall time without CPU time.
+static double thread_cycles_per_second() {
+    static double rate = [] {
+        LARGE_INTEGER f, a, b;
+        QueryPerformanceFrequency(&f);
+        ULONG64 c0, c1;
+        QueryThreadCycleTime(GetCurrentThread(), &c0);
+        QueryPerformanceCounter(&a);
+        do { QueryPerformanceCounter(&b); } while ((b.QuadPart - a.QuadPart) * 1000 < f.QuadPart * 20);   // spin 20 ms
+        QueryThreadCycleTime(GetCurrentThread(), &c1);
+        return (double)(c1 - c0) / ((double)(b.QuadPart - a.QuadPart) / (double)f.QuadPart);
+    }();
+    return rate;
+}
+double lw_thread_cpu_seconds(void) {
+    ULONG64 c;
+    QueryThreadCycleTime(GetCurrentThread(), &c);
+    return (double)c / thread_cycles_per_second();
+}
+// LYRA_FRAME_PROFILE=2: also sample where the main thread is executing (every ~0.5 ms: suspend, read RIP, resume) and
+// report the share of busy samples per module, to tell the app's own code from Direct2D, the D3D runtime and the GPU
+// driver. Only samples where the thread consumed CPU since the last sample count.
+#include <psapi.h>
+#include <map>
+#include <string>
+#include <atomic>
+static std::atomic<bool> g_samplerRun{false};
+static std::atomic<int> g_inWait{0};
+void lw_prof_set_wait(int w) { g_inWait = w; }
+static HANDLE g_samplerThread = nullptr, g_samplerTarget = nullptr;
+static std::map<std::string, uint64_t> g_samples, g_chains, g_leaves;
+#include <dbghelp.h>
+typedef BOOL (WINAPI *PFN_StackWalk64)(DWORD, HANDLE, HANDLE, LPSTACKFRAME64, PVOID, PREAD_PROCESS_MEMORY_ROUTINE64, PFUNCTION_TABLE_ACCESS_ROUTINE64, PGET_MODULE_BASE_ROUTINE64, PTRANSLATE_ADDRESS_ROUTINE64);
+static std::string module_of(DWORD64 addr) {
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &m)) {
+        GetModuleFileNameA(m, name, MAX_PATH);
+        const char *base = strrchr(name, 0x5C);
+        return base ? base + 1 : name;
+    }
+    return name;
+}
+static uint64_t g_busySamples = 0, g_allSamples = 0;
+static DWORD WINAPI sampler_main(LPVOID) {
+    ULONG64 lastCycles = 0;
+    HMODULE dbg = LoadLibraryA("dbghelp.dll");
+    PFN_StackWalk64 walk = dbg ? (PFN_StackWalk64)GetProcAddress(dbg, "StackWalk64") : nullptr;
+    auto fnTable = dbg ? (PFUNCTION_TABLE_ACCESS_ROUTINE64)GetProcAddress(dbg, "SymFunctionTableAccess64") : nullptr;
+    auto fnBase = dbg ? (PGET_MODULE_BASE_ROUTINE64)GetProcAddress(dbg, "SymGetModuleBase64") : nullptr;
+    if (dbg) { auto init = (BOOL (WINAPI *)(HANDLE, PCSTR, BOOL))GetProcAddress(dbg, "SymInitialize"); if (init) init(GetCurrentProcess(), nullptr, TRUE); }
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    LARGE_INTEGER due;
+    due.QuadPart = -5000;   // 0.5 ms
+    SetWaitableTimer(timer, &due, 1, nullptr, nullptr, FALSE);
+    while (g_samplerRun) {
+        WaitForSingleObject(timer, 50);
+        if (SuspendThread(g_samplerTarget) == (DWORD)-1) continue;
+        CONTEXT ctx = {};
+        ctx.ContextFlags = CONTEXT_FULL;
+        bool ok = GetThreadContext(g_samplerTarget, &ctx) != 0;
+        DWORD64 chain[16] = {};
+        int depth = 0;
+        if (ok && !g_inWait && walk) {
+            STACKFRAME64 sf = {};
+            sf.AddrPC.Offset = ctx.Rip; sf.AddrPC.Mode = AddrModeFlat;
+            sf.AddrFrame.Offset = ctx.Rbp; sf.AddrFrame.Mode = AddrModeFlat;
+            sf.AddrStack.Offset = ctx.Rsp; sf.AddrStack.Mode = AddrModeFlat;
+            CONTEXT c2 = ctx;
+            chain[depth++] = ctx.Rip;
+            while (depth < 16 && walk(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), g_samplerTarget, &sf, &c2, nullptr, fnTable, fnBase, nullptr) && sf.AddrPC.Offset) chain[depth++] = sf.AddrPC.Offset;
+        }
+        ResumeThread(g_samplerTarget);
+        g_allSamples++;
+        (void)lastCycles;
+        HMODULE m = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &m)) {
+            GetModuleFileNameA(m, name, MAX_PATH);
+            const char *base = strrchr(name, 0x5C);
+            strcpy_s(name, base ? base + 1 : name);
+        }
+        if (!ok) continue;
+        if (g_inWait) continue;   // parked in the loop wait
+        g_samples[name]++;
+        g_busySamples++;
+        if (depth > 0) {
+            std::string c;
+            std::string last;
+            for (int i = 0; i < depth; i++) {
+                std::string mname = module_of(chain[i]);
+                if (mname == last) continue;
+                last = mname;
+                if (!c.empty()) c += " < ";
+                c += mname;
+                if (c.size() > 150) break;
+            }
+            g_chains[c]++;
+        }
+    }
+    return 0;
+}
+static void sampler_start() {
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_samplerTarget, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+    g_samplerRun = true;
+    g_samplerThread = CreateThread(nullptr, 0, sampler_main, nullptr, 0, nullptr);
+}
+static void sampler_print() {
+    if (!g_samplerRun) return;
+    g_samplerRun = false;
+    WaitForSingleObject(g_samplerThread, 2000);
+    std::vector<std::pair<uint64_t, std::string>> v;
+    for (auto &kv : g_samples) v.push_back({kv.second, kv.first});
+    std::sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.first > b.first; });
+    fprintf(stderr, "frame-profile: sampled %llu busy of %llu samples of the main thread\n", (unsigned long long)g_busySamples, (unsigned long long)g_allSamples);
+    for (size_t i = 0; i < v.size() && i < 12; i++)
+        fprintf(stderr, "frame-profile:   %-32s %5.1f%% of busy samples\n", v[i].second.c_str(), 100.0 * (double)v[i].first / (double)std::max<uint64_t>(1, g_busySamples));
+    std::vector<std::pair<uint64_t, std::string>> cv;
+    for (auto &kv : g_chains) cv.push_back({kv.second, kv.first});
+    std::sort(cv.begin(), cv.end(), [](auto &a, auto &b) { return a.first > b.first; });
+    for (size_t i = 0; i < cv.size() && i < 25; i++)
+        fprintf(stderr, "frame-profile:   chain %5.1f%%  %s\n", 100.0 * (double)cv[i].first / (double)std::max<uint64_t>(1, g_busySamples), cv[i].second.c_str());
+}
+
+struct LWProfSlot { const char *name; uint64_t calls; double wall, cpu; uint64_t extra; };
+static LWProfSlot g_prof[48];
+static uint64_t g_cpuHist[64];
+void lw_prof_note_cpu(void) { DWORD n = GetCurrentProcessorNumber(); if (n < 64) g_cpuHist[n]++; }
+static uint64_t g_cnt[12];   // draw-call counters: rect, rrect, ellipse, line, path, text, bitmap, clip-rect, clip-rrect (layer), opacity layer, bitmap-scaled
+static const char *kCntNames[12] = {"fill/stroke rect", "rrect", "ellipse", "line", "path", "text", "bitmap", "clip rect", "clip rrect (layer)", "opacity layer", "", ""};
+static int g_profCount = 0;
+static double g_profStartWall = 0, g_profStartCpu = 0;
+int lw_prof_enabled(void) {
+    static int v = -1;
+    if (v < 0) {
+        char b[8];
+        v = GetEnvironmentVariableA("LYRA_FRAME_PROFILE", b, sizeof b) ? 1 : 0;
+        if (v) { thread_cycles_per_second(); lw_prof_reset(); atexit(lw_prof_print); }
+        if (v && b[0] == '2') sampler_start();
+    }
+    return v;
+}
+void lw_prof_reset(void) {
+    memset(g_cnt, 0, sizeof g_cnt);
+    for (int i = 0; i < g_profCount; i++) { g_prof[i].calls = 0; g_prof[i].wall = 0; g_prof[i].cpu = 0; g_prof[i].extra = 0; }
+    g_profStartWall = lw_time_seconds();
+    g_profStartCpu = lw_thread_cpu_seconds();
+}
+uint64_t lw_prof_primitives(void) { uint64_t n = 0; for (int i = 0; i < 12; i++) n += g_cnt[i]; return n; }
+void lw_prof_add2(const char *name, double wall, double cpu, uint64_t extra) {
+    LWProfSlot *s = nullptr;
+    for (int i = 0; i < g_profCount; i++) if (g_prof[i].name == name || strcmp(g_prof[i].name, name) == 0) { s = &g_prof[i]; break; }
+    if (!s) { if (g_profCount >= 48) return; s = &g_prof[g_profCount++]; s->name = _strdup(name); s->calls = 0; s->wall = 0; s->cpu = 0; s->extra = 0; }
+    s->calls++; s->wall += wall; s->cpu += cpu; s->extra += extra;
+}
+void lw_prof_add(const char *name, double wall, double cpu) { lw_prof_add2(name, wall, cpu, 0); }
+void lw_prof_print(void) {
+    sampler_print();
+    double wall = lw_time_seconds() - g_profStartWall, cpu = lw_thread_cpu_seconds() - g_profStartCpu;
+    fprintf(stderr, "frame-profile: main thread %.1f%% CPU over %.1f s\n", cpu / wall * 100, wall);
+    for (int i = 0; i < g_profCount; i++) {
+        LWProfSlot &s = g_prof[i];
+        if (!s.calls) continue;
+        fprintf(stderr, "frame-profile: %-22s calls=%-6llu wall avg=%.3f ms  cpu avg=%.3f ms  cpu share=%.2f%%  prims/call=%.1f\n", s.name,
+                (unsigned long long)s.calls, s.wall / (double)s.calls * 1000, s.cpu / (double)s.calls * 1000, s.cpu / wall * 100,
+                (double)s.extra / (double)s.calls);
+    }
+    { uint64_t tot = 0; for (int i = 0; i < 64; i++) tot += g_cpuHist[i]; if (tot) { fprintf(stderr, "frame-profile: main thread ran on logical CPU:"); for (int i = 0; i < 64; i++) if (g_cpuHist[i]) fprintf(stderr, " %d=%.0f%%", i, 100.0 * (double)g_cpuHist[i] / (double)tot); fprintf(stderr, "\n"); } }
+    uint64_t frames = 1;
+    for (int i = 0; i < g_profCount; i++) if (strcmp(g_prof[i].name, "gpu.EndDraw") == 0 && g_prof[i].calls) frames = g_prof[i].calls;
+    for (int i = 0; i < 10; i++) if (g_cnt[i]) fprintf(stderr, "frame-profile: per frame %-20s %.1f\n", kCntNames[i], (double)g_cnt[i] / (double)frames);
+    fflush(stderr);
 }
 
 double lw_process_cpu_seconds(void) {
@@ -233,21 +423,27 @@ void lw_set_brush_radial(LWGfx *g, LWGradient *gr, float cx, float cy, float rx,
 
 void lw_clear(LWGfx *g, float r, float gg, float b, float a) { g->dc->Clear(D2D1::ColorF(r, gg, b, a)); }
 void lw_fill_rect(LWGfx *g, float x, float y, float w, float h) {
+    g_cnt[0]++;
     g->dc->FillRectangle(D2D1::RectF(x, y, x + w, y + h), g->brush);
 }
 void lw_stroke_rect(LWGfx *g, float x, float y, float w, float h, float width) {
+    g_cnt[0]++;
     g->dc->DrawRectangle(D2D1::RectF(x, y, x + w, y + h), g->brush, width);
 }
 void lw_fill_rrect(LWGfx *g, float x, float y, float w, float h, float rx, float ry) {
+    g_cnt[1]++;
     g->dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, ry), g->brush);
 }
 void lw_stroke_rrect(LWGfx *g, float x, float y, float w, float h, float rx, float ry, float width) {
+    g_cnt[1]++;
     g->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, ry), g->brush, width);
 }
 void lw_fill_ellipse(LWGfx *g, float cx, float cy, float rx, float ry) {
+    g_cnt[2]++;
     g->dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rx, ry), g->brush);
 }
 void lw_stroke_ellipse(LWGfx *g, float cx, float cy, float rx, float ry, float width) {
+    g_cnt[2]++;
     g->dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rx, ry), g->brush, width);
 }
 
@@ -266,6 +462,7 @@ static ID2D1StrokeStyle *round_stroke(LWGfx *g, bool caps) {
 }
 
 void lw_line(LWGfx *g, float x0, float y0, float x1, float y1, float width, int round_caps) {
+    g_cnt[3]++;
     g->dc->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), g->brush, width, round_stroke(g, round_caps != 0));
 }
 
@@ -321,6 +518,7 @@ LWPath *lw_path_create(LWGfx *g, const uint8_t *ops, int op_count, const float *
 void lw_path_destroy(LWPath *p) { delete p; }
 
 void lw_fill_path(LWGfx *g, LWPath *p, float tx, float ty) {
+    g_cnt[4]++;
     if (!p) return;
     D2D1_MATRIX_3X2_F old;
     g->dc->GetTransform(&old);
@@ -330,6 +528,7 @@ void lw_fill_path(LWGfx *g, LWPath *p, float tx, float ty) {
 }
 
 void lw_stroke_path(LWGfx *g, LWPath *p, float tx, float ty, float width, int round_joins) {
+    g_cnt[4]++;
     if (!p) return;
     D2D1_MATRIX_3X2_F old;
     g->dc->GetTransform(&old);
@@ -343,16 +542,30 @@ void lw_stroke_path(LWGfx *g, LWPath *p, float tx, float ty, float width, int ro
 // ---------------------------------------------------------------------------------------------------
 
 void lw_push_clip_rect(LWGfx *g, float x, float y, float w, float h) {
+    g_cnt[7]++;
     g->dc->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     g->clips.push_back(LWClipEntry());
 }
 
 void lw_push_clip_rrect(LWGfx *g, float x, float y, float w, float h, float rx, float ry) {
+    g_cnt[8]++;
     LWClipEntry e;
     e.layer = true;
+    // The same few rectangles clip every frame (lanes, cards): keep their geometries so Direct2D reuses what it built for them
+    // (its tessellation lives on the geometry object) instead of creating and tessellating a new one per frame.
     ComPtr<ID2D1RoundedRectangleGeometry> geo;
-    g->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, ry),
-                                                  geo.GetAddressOf());
+    const float key[6] = {x, y, w, h, rx, ry};
+    for (auto &c : g->rrectGeos) if (memcmp(c.k, key, sizeof key) == 0) { geo = c.geo; break; }
+    if (!geo) {
+        g->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, ry), geo.GetAddressOf());
+        if (geo) {
+            LWGfx::RRectGeo entry;
+            memcpy(entry.k, key, sizeof key);
+            entry.geo = geo;
+            if (g->rrectGeos.size() < 48) g->rrectGeos.push_back(entry);
+            else { g->rrectGeos[g->rrectNext] = entry; g->rrectNext = (g->rrectNext + 1) % g->rrectGeos.size(); }
+        }
+    }
     e.geometry = geo;
     D2D1_LAYER_PARAMETERS1 lp = D2D1::LayerParameters1(D2D1::InfiniteRect(), geo.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                        D2D1::IdentityMatrix(), 1.0f, nullptr, D2D1_LAYER_OPTIONS1_NONE);
@@ -367,6 +580,7 @@ void lw_pop_clip(LWGfx *g) {
 }
 
 void lw_push_opacity(LWGfx *g, float opacity) {
+    g_cnt[9]++;
     LWClipEntry e;
     e.layer = true;
     D2D1_LAYER_PARAMETERS1 lp = D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -445,6 +659,7 @@ void lw_text_metrics(LWText *t, float *width, float *height, float *baseline) {
 }
 
 void lw_draw_text(LWGfx *g, LWText *t, float x, float y) {
+    g_cnt[5]++;
     if (!t) return;
     g->dc->DrawTextLayout(D2D1::Point2F(x, y), t->layout.Get(), g->brush, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
 }
@@ -515,6 +730,7 @@ void lw_draw_bitmap(LWGfx *g, LWBitmap *b, float x, float y, float opacity) {
 }
 
 void lw_draw_bitmap_scaled(LWGfx *g, LWBitmap *b, float x, float y, float w, float h, float opacity) {
+    g_cnt[6]++;
     if (!lw_bitmap_valid(b)) return;
     D2D1_RECT_F dst = D2D1::RectF(x, y, x + w, y + h);
     g->dc->DrawBitmap(b->bmp.Get(), &dst, opacity, D2D1_INTERPOLATION_MODE_LINEAR, nullptr, nullptr);

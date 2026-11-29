@@ -1,3 +1,4 @@
+import CLyraWinUI
 /// Base class of the retained view tree. Main thread only.
 ///
 /// Coordinates: every view draws and hit-tests in its own local space (origin at its top-left);
@@ -123,7 +124,13 @@ open class View {
         if clipsToBounds { local.pushClip(bounds) }
         if alpha < 1 { local.pushOpacity(alpha) }
         if pass == .dynamicOnly && isDynamic {
-            draw(local)
+            if lw_prof_enabled() != 0 {
+                let w0 = lw_time_seconds(), c0 = lw_thread_cpu_seconds(), p0 = lw_prof_primitives()
+                draw(local)
+                lw_prof_add2("dyn." + String(describing: type(of: self)), lw_time_seconds() - w0, lw_thread_cpu_seconds() - c0, lw_prof_primitives() - p0)
+            } else {
+                draw(local)
+            }
             for s in subviews { s.drawTree(local, pass: .all) }
             drawOverlay(local)
         } else {

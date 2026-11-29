@@ -58,6 +58,9 @@ struct LWGfx {
     ID2D1GradientStopCollection *radColl = nullptr;
     ID2D1Brush *brush = nullptr;                       // current brush (borrowed)
     std::vector<LWClipEntry> clips;
+    struct RRectGeo { float k[6]; ComPtr<ID2D1RoundedRectangleGeometry> geo; };
+    std::vector<RRectGeo> rrectGeos;                   // rounded-rect clip geometries by rectangle, reused across frames
+    size_t rrectNext = 0;
     bool forceWarp = false;
     bool warp = false;
     bool inDraw = false;
@@ -143,3 +146,12 @@ bool lw_window_make_swapchain(LWWindow *w);
 void lw_window_release_swapchain(LWWindow *w);
 bool lw_save_png_pixels(LWGfx *g, const char *path_utf8, int w, int h, int stride, const uint8_t *bgra);
 int lw_emit(LWWindow *w, LWEvent &ev);
+
+// Scoped LYRA_FRAME_PROFILE section (no-ops unless the variable is set).
+struct LWProfScope {
+    const char *name;
+    double w0 = 0, c0 = 0;
+    bool on;
+    explicit LWProfScope(const char *n) : name(n), on(lw_prof_enabled() != 0) { if (on) { w0 = lw_time_seconds(); c0 = lw_thread_cpu_seconds(); } }
+    ~LWProfScope() { if (on) lw_prof_add(name, lw_time_seconds() - w0, lw_thread_cpu_seconds() - c0); }
+};

@@ -29,7 +29,7 @@ extension Color {
     public var paint: Paint { .solid(self) }
 }
 
-public enum PathElement: Equatable {
+public enum PathElement: Hashable {
     case move(Point)
     case line(Point)
     case cubic(Point, Point, Point)
@@ -41,11 +41,11 @@ public enum PathElement: Equatable {
 /// A vector path, built once and drawn many times. Device independent.
 public final class Path {
     public private(set) var elements: [PathElement] = []
-    private var handle: OpaquePointer?
+    private var handle: OpaquePointer?      // borrowed from `owner`'s shared path cache
+    private var handleGeneration = 0
     private weak var owner: Graphics?
     public init() {}
     public init(_ build: (Path) -> Void) { build(self) }
-    deinit { if let h = handle { lw_path_destroy(h) } }
 
     @discardableResult public func move(_ p: Point) -> Path { elements.append(.move(p)); invalidate(); return self }
     @discardableResult public func line(_ p: Point) -> Path { elements.append(.line(p)); invalidate(); return self }
@@ -59,12 +59,21 @@ public final class Path {
     }
     @discardableResult public func close() -> Path { elements.append(.close); invalidate(); return self }
 
-    private func invalidate() {
-        if let h = handle { lw_path_destroy(h); handle = nil }
+    private func invalidate() { handle = nil }
+
+    /// The device geometry for this path. Paths with the same elements share one geometry (kept by `Graphics`), so a path a
+    /// view rebuilds every frame (a playhead triangle, a cue flag) reuses the geometry, and the tessellation Direct2D caches
+    /// on it, instead of creating a new one per frame.
+    func resolve(_ g: Graphics) -> OpaquePointer? {
+        if let h = handle, owner === g, handleGeneration == g.pathGeneration { return h }
+        let h = g.sharedPath(elements)
+        handle = h
+        owner = g
+        handleGeneration = g.pathGeneration
+        return h
     }
 
-    func resolve(_ g: Graphics) -> OpaquePointer? {
-        if let h = handle { return h }
+    fileprivate static func create(_ elements: [PathElement], _ g: Graphics) -> OpaquePointer? {
         var ops: [UInt8] = []
         var pts: [Float] = []
         func f(_ p: Point) { pts.append(Float(p.x)); pts.append(Float(p.y)) }
@@ -79,12 +88,11 @@ public final class Path {
                 ops.append(5); f(p); pts += [Float(rx), Float(ry), Float(rot), cw ? 1 : 0, large ? 1 : 0]
             }
         }
-        handle = ops.withUnsafeBufferPointer { o in
+        return ops.withUnsafeBufferPointer { o in
             pts.withUnsafeBufferPointer { p in
                 lw_path_create(g.handle, o.baseAddress, Int32(ops.count), p.baseAddress, Int32(pts.count))
             }
         }
-        return handle
     }
 
     /// A rectangle with independently rounded corners and an optional chamfer on the top-left corner
@@ -169,8 +177,21 @@ public final class Graphics {
         guard let h = lw_gfx_create(forceWARP ? 1 : 0) else { return nil }
         handle = h
     }
+    private var pathCache: [[PathElement]: OpaquePointer] = [:]
+    /// Bumped when the shared path cache is emptied, so a Path drops the geometry it borrowed.
+    fileprivate(set) var pathGeneration = 0
+    public static let maxCachedPaths = 512
+
+    fileprivate func sharedPath(_ elements: [PathElement]) -> OpaquePointer? {
+        if let h = pathCache[elements] { return h }
+        guard let h = Path.create(elements, self) else { return nil }
+        pathCache[elements] = h
+        return h
+    }
+
     deinit {
         for (_, t) in textCache { lw_text_destroy(t) }
+        for (_, p) in pathCache { lw_path_destroy(p) }
         lw_gfx_destroy(handle)
     }
 
@@ -181,6 +202,11 @@ public final class Graphics {
 
     /// Call between frames. Drops text layouts when the cache grows past its cap.
     public func trimCaches() {
+        if pathCache.count > Graphics.maxCachedPaths {
+            for (_, p) in pathCache { lw_path_destroy(p) }
+            pathCache.removeAll(keepingCapacity: true)
+            pathGeneration += 1
+        }
         if textCache.count > Graphics.maxCachedLayouts {
             for (_, t) in textCache { lw_text_destroy(t) }
             textCache.removeAll(keepingCapacity: true)

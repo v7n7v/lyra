@@ -217,6 +217,16 @@ LWBitmap *lw_bitmap_create_from_pixels(LWGfx *g, const uint8_t *pixels, int widt
 // Frame-timing helpers
 double lw_time_seconds(void);          // QueryPerformanceCounter based
 double lw_process_cpu_seconds(void);   // user + kernel time of this process
+double lw_thread_cpu_seconds(void);    // CPU time of the calling thread (QueryThreadCycleTime, calibrated)
+// LYRA_FRAME_PROFILE=1 diagnostics: per-section main-thread wall / CPU time, printed to stderr at exit.
+int lw_prof_enabled(void);
+void lw_prof_reset(void);
+void lw_prof_add(const char *name, double wall_seconds, double cpu_seconds);
+void lw_prof_add2(const char *name, double wall_seconds, double cpu_seconds, uint64_t extra);
+uint64_t lw_prof_primitives(void);   // running total of D2D draw calls issued
+void lw_prof_print(void);
+void lw_prof_note_cpu(void);
+void lw_prof_set_wait(int waiting);   // the main thread is (not) parked in the loop wait; lets the sampler skip idle samples
 
 #ifdef __cplusplus
 }

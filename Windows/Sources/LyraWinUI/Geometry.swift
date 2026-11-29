@@ -1,6 +1,6 @@
 // Geometry and colour value types. Everything is in DIPs (1/96 inch).
 
-public struct Point: Equatable, Sendable {
+public struct Point: Hashable, Sendable {
     public var x: Double
     public var y: Double
     public init(_ x: Double, _ y: Double) { self.x = x; self.y = y }

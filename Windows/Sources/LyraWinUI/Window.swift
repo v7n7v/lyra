@@ -208,19 +208,17 @@ public final class Window {
         let dt = lastFrameTime == 0 ? 1.0 / 60 : t0 - lastFrameTime
         lastFrameTime = t0
         needsDisplay = false
-        graphics.trimCaches()
-        advanceAnimations(now: t0)
-        onFrame?(dt)
-        rootView.layoutIfNeeded()
-        for field in edits.values { field.syncNativeFrame() }
-        rootView.prepareTree(graphics: graphics, scale: scale)
-        prepareStatic()
+        profiled("ui.trimCaches+anim") { graphics.trimCaches(); advanceAnimations(now: t0) }
+        profiled("ui.onFrame") { onFrame?(dt) }
+        profiled("ui.layout") { rootView.layoutIfNeeded(); for field in edits.values { field.syncNativeFrame() } }
+        profiled("ui.prepareTree") { rootView.prepareTree(graphics: graphics, scale: scale) }
+        profiled("ui.prepareStatic") { prepareStatic() }
         if let h = handle {
-            if lw_window_begin_frame(h) != 0 {
+            if profiled("ui.beginFrame", { lw_window_begin_frame(h) }) != 0 {
                 let canvas = Canvas(graphics: graphics, scale: scale)
-                if let s = staticBitmap, s.isValid { canvas.draw(s, at: .zero) } else { canvas.clear(backgroundColor); rootView.drawTree(canvas, pass: .staticOnly) }
-                rootView.drawTree(canvas, pass: .dynamicOnly)
-                _ = lw_window_end_frame(h)
+                profiled("ui.staticBlit") { if let s = staticBitmap, s.isValid { canvas.draw(s, at: .zero) } else { canvas.clear(backgroundColor); rootView.drawTree(canvas, pass: .staticOnly) } }
+                profiled("ui.dynamicDraw") { rootView.drawTree(canvas, pass: .dynamicOnly) }
+                _ = profiled("ui.endFrame (EndDraw+Present)") { lw_window_end_frame(h) }
             }
         }
         let t1 = lw_time_seconds()
@@ -232,7 +230,7 @@ public final class Window {
         if continuousFrames || needsDisplay, let h = handle { lw_window_request_frame(h) }
     }
 
-    public func resetStats() { stats = FrameStats() }
+    public func resetStats() { stats = FrameStats(); if lw_prof_enabled() != 0 { lw_prof_reset() } }
 
     /// Runs `update` with eased progress 0...1 over `duration` seconds on the frame loop (headless windows jump to the end).
     public func animate(duration: Double, update: @escaping (Double) -> Void) {
@@ -465,4 +463,16 @@ private let windowEventCallback: LWEventCallback = { user, _, event in
         let window = Unmanaged<Window>.fromOpaque(userPtr).takeUnretainedValue()
         return window.handle(event: eventPtr.pointee)
     }
+}
+
+/// Times `body` into the LYRA_FRAME_PROFILE report (a no-op unless the variable is set).
+@inline(__always)
+func profiled<T>(_ name: StaticString, _ body: () -> T) -> T {
+    guard lw_prof_enabled() != 0 else { return body() }
+    let w0 = lw_time_seconds(), c0 = lw_thread_cpu_seconds()
+    let r = body()
+    name.withUTF8Buffer { buf in
+        buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { lw_prof_add($0, lw_time_seconds() - w0, lw_thread_cpu_seconds() - c0) }
+    }
+    return r
 }
