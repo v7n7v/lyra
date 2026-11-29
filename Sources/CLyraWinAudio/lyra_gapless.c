@@ -164,7 +164,10 @@ static int parse_mp3(HANDLE f, uint64_t file_size, ly_gapless *g) {
         if (flags & 4) q += 100;
         if (flags & 8) q += 4;
         // LAME extension: 9-byte encoder string, then 12 bytes of tag fields, then delay / padding (12 bits each).
-        if (ok && q + 24 <= want && ((buf[q] >= 'A' && buf[q] <= 'Z') || (buf[q] >= 'a' && buf[q] <= 'z'))) {
+        // Only the LAME / Lavf / Lavc encoder strings carry trustworthy delay / padding (FFmpeg's rule); other
+        // Xing extensions fall through to the ID3 iTunSMPB path.
+        if (ok && q + 24 <= want && (memcmp(buf + q, "LAME", 4) == 0 || memcmp(buf + q, "Lavf", 4) == 0 ||
+                                     memcmp(buf + q, "Lavc", 4) == 0)) {
             delay = ((int64_t)buf[q + 21] << 4) | (buf[q + 22] >> 4);
             padding = (((int64_t)buf[q + 22] & 15) << 8) | buf[q + 23];
             // (0, 0): the encoder did not record them

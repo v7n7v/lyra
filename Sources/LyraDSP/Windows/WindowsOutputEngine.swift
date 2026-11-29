@@ -38,11 +38,14 @@ public final class WindowsOutputEngine: @unchecked Sendable {
     /// Installed once, before the first `start()`; read from the render thread.
     public var renderHandler: RenderHandler?
     /// Called (on the stream thread) when the stream died on its own: the device went away or failed.
-    /// Install before the first `start()`: the stream thread reads it without a lock.
+    /// Install before the first `start()`: the stream thread reads it without a lock. Must not call back into
+    /// this engine synchronously (`isRunning`, `start()`, `stop()`): destroy holds the engine's lock while it waits
+    /// for in-flight callbacks, so that would deadlock. Hop to another queue instead.
     public var onDeviceLost: (@Sendable () -> Void)?
     /// Called (on a system notification thread) when the system default output changed while this engine
     /// follows it (no device chosen). The stream then counts as dead, so the next `start()` reopens it on
-    /// the new default. Install before the first `start()`.
+    /// the new default. Install before the first `start()`. Same rule as `onDeviceLost`: never call back into
+    /// this engine synchronously from here.
     public var onDefaultDeviceChanged: (@Sendable () -> Void)?
 
     /// `true` for the cue engine: it never falls back to (or follows) the system default device.
@@ -181,6 +184,10 @@ public final class WindowsOutputEngine: @unchecked Sendable {
     // MARK: Stream management (lock held)
 
     private func createStreamLocked() throws {
+        // Cleared before lyra_output_create registers the new stream for events, so an event that arrives
+        // while it opens isn't swallowed by the previous stream's flag. The old stream's callbacks have
+        // already drained (destroy waits for them).
+        streamDied.store(false, ordering: .releasing)
         var hr: Int32 = 0
         let notFound = Int32(bitPattern: 0x8007_0490) // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
         func create(_ endpoint: String?) -> OpaquePointer? {
@@ -218,7 +225,6 @@ public final class WindowsOutputEngine: @unchecked Sendable {
         allocateScratch(frames: max(buffer, 512))
         stream = created
         streamsCreated += 1
-        streamDied.store(false, ordering: .releasing)
     }
 
     private func destroyStreamLocked() {

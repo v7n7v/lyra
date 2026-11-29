@@ -48,6 +48,7 @@ struct lyra_decoder {
     int64_t pending_count; // frames held
     int64_t pending_cap;   // capacity in frames
     int eos;
+    HRESULT sticky_error; // a stream error that ends decoding for good (e.g. a gap too large to fill)
     int32_t resampler_quality; // -1 when no tunable resampler was found in the reader's chain
     int32_t transform_count;
     int com;               // ly_com_enter result for the opening thread (informational)
@@ -343,6 +344,7 @@ int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
             continue;
         }
         d->pending_pos = d->pending_count = 0;
+        if (d->sticky_error) { error = d->sticky_error; break; }
         if (d->eos) break;
         DWORD flags = 0;
         LONGLONG timestamp = 0;
@@ -367,7 +369,12 @@ int64_t lyra_decoder_read(lyra_decoder *d, float *out, int64_t max_frames) {
             // silence for the hole, through the same trim accounting as decoded audio.
             int64_t expected = (int64_t)((double)d->pulled * 1e7 / (double)d->target_rate);
             int64_t hole = (int64_t)((double)(timestamp - expected) * (double)d->target_rate / 1e7);
-            if (hole > (int64_t)d->target_rate * LY_MAX_GAP_SECONDS) { error = MF_E_INVALID_TIMESTAMP; break; }
+            if (hole > (int64_t)d->target_rate * LY_MAX_GAP_SECONDS) {
+                error = MF_E_INVALID_TIMESTAMP;
+                d->sticky_error = error; // fail at this point on every read, whatever the buffer boundaries
+                d->eos = 1;
+                break;
+            }
             if (hole > 0) {
                 BYTE *silence = (BYTE *)calloc((size_t)hole, 8);
                 if (!silence) { error = E_OUTOFMEMORY; break; }
