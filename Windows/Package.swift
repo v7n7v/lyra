@@ -108,12 +108,51 @@ let package = Package(
             path: "Tests/LyraWinAgentTests"
         ),
 
+        // MARK: Platform services (phase P4)
+
+        // WinMM MIDI input (midiIn*), plain C.
+        .target(
+            name: "CLyraWinMIDI",
+            path: "Sources/CLyraWinMIDI",
+            publicHeadersPath: "include",
+            linkerSettings: [.linkedLibrary("winmm")]
+        ),
+        .testTarget(
+            name: "LyraWinMIDITests",
+            dependencies: ["LyraWinAppModel", "CLyraWinMIDI", .product(name: "LyraCore", package: "lyra")],
+            path: "Tests/LyraWinMIDITests"
+        ),
+        // Google Cast native layer: DnsServiceBrowse discovery, WinSock sockets, Schannel TLS client (C++, plain-C header).
+        .target(
+            name: "CLyraWinCast",
+            path: "Sources/CLyraWinCast",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedLibrary("ws2_32"), .linkedLibrary("dnsapi"), .linkedLibrary("secur32"),
+                .linkedLibrary("crypt32"), .linkedLibrary("iphlpapi"), .linkedLibrary("advapi32"), .linkedLibrary("winmm")
+            ]
+        ),
+        // The Windows port of GoogleCastManager (Cast V2 control session, local WAV stream server, discovery).
+        .target(
+            name: "LyraWinCast",
+            dependencies: ["CLyraWinCast", .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")],
+            path: "Sources/LyraWinCast"
+        ),
+        .testTarget(
+            name: "LyraWinCastTests",
+            dependencies: ["LyraWinCast", "CLyraWinCast", .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")],
+            path: "Tests/LyraWinCastTests"
+        ),
+
         // MARK: App model
 
         // The app's brain: the Windows port of the Mac StudioViewModel (UI-agnostic).
         .target(
             name: "LyraWinAppModel",
-            dependencies: [.product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra")],
+            dependencies: [
+                .product(name: "LyraCore", package: "lyra"), .product(name: "LyraDSP", package: "lyra"),
+                "CLyraWinMIDI", "LyraWinCast"
+            ],
             path: "Sources/LyraWinAppModel",
             linkerSettings: [.linkedLibrary("advapi32")]
         ),
