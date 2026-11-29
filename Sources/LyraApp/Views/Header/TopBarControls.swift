@@ -290,9 +290,13 @@ private struct HeaderMixBar: View {
 struct HeaderMasterBlock: View {
     @ObservedObject var viewModel: StudioViewModel
     var isNarrow: Bool
+    /// The fader's value while it is being dragged. The view model publishes the master volume only when the drag
+    /// ends (publishing every tick re-renders the console), so the percent follows this instead, live.
+    @State private var dragVolume: Float?
 
     var body: some View {
         let volume = viewModel.masterParams.masterVolume
+        let shown = dragVolume ?? volume
         HStack(spacing: 10) {
             LevelMeter(
                 leftLevel: 0,
@@ -318,13 +322,16 @@ struct HeaderMasterBlock: View {
                         defaultValue: 0.9,
                         enableCenterDetent: false
                     ) { newValue, isFinal in
+                        dragVolume = isFinal ? nil : newValue
                         viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.masterVolume = newValue }
                     }
                     .frame(height: 20)
                     .help("Master volume (double-click resets to 90%)")
-                    Text("\(Int((volume * 100).rounded()))%")
+                    Text("\(Int((shown * 100).rounded()))%")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(volume > 1.0 ? StudioPalette.ledAmber : Color.white.opacity(0.85))
+                        .monospacedDigit()
+                        .contentTransition(.identity)
+                        .foregroundStyle(shown > 1.0 ? StudioPalette.ledAmber : Color.white.opacity(0.85))
                         .frame(width: 36, alignment: .trailing)
                         .lineLimit(1)
                 }
