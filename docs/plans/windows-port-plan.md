@@ -108,6 +108,25 @@ lyra/
   1. The Mac session moves LyraCore and its tests into `Core/`, points the Mac package at it, and checks that the Mac build and every test still pass.
   2. The Windows session then rebuilds its P0 work as `Windows/Package.swift` on top of that. Pull request #1 (the `#if os(Windows)` section in the root manifest) is closed, not merged; its shims (`CombineCompat`, `FoundationCompat`, the Windows `ProcessTree` and `UnixSocketIPC` code) move into `Core/` in a new pull request.
 
+**Done (2026-11-29, branch `split/core`): step 1 of the timing above.** Final layout:
+
+```
+Core/Package.swift                "Core"; products LyraCore, LyraDSPCore, LyraStyle, LyraStreamingAdapters
+  Sources/LyraCore                unchanged engine
+  Sources/LyraDSPCore             portable audio code; Seams/ (AudioOutputHost, DeckTapSource, AudioFileDecoding,
+                                  RecordingFileWriter, WAVAudioFileDecoder)
+  Sources/LyraStyle               the look as plain numbers (palette, LEDs, themes, keycap/LED/panel recipes)
+  Sources/LyraStreamingAdapters   the helper's service adapters
+  Tests/LyraCoreTests             1459 tests
+  Tests/LyraDSPCoreTests          469 tests (WAV fixtures, silent outputs: no AVFoundation)
+Package.swift                     the Mac app: LyraDSP (AVAudioEngine host, AVFoundation decoder, AVAudioFile writer,
+                                  process taps, devices, Cast; re-exports LyraDSPCore), LyraAgent, LyraApp,
+                                  Tests/LyraDSPTests (182 Mac-only tests)
+```
+
+What is where, the seams and the list of Core files that still import an Apple-only module (for the Windows Core PR)
+are in `Core/README.md`. `Scripts/test_all.sh` runs both packages and the release-warning check.
+
 **Not chosen: a C# / WinUI 3 app.**
 - It has the most mature Windows tooling (NAudio or WASAPI directly, WebView2, Win2D), and Claude is strong in C#.
 - The cost is that LyraCore is ported to C# and the two apps drift apart over time. Behaviour parity then needs shared JSON test fixtures that both test suites run.

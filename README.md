@@ -143,16 +143,20 @@ cd lyra
 open Lyra.app
 ```
 
-Run the tests with `./Scripts/test.sh` (it runs `swift test` with Xcode's toolchain; extra arguments are passed through, for example `./Scripts/test.sh --filter LibraryBridgeTests`). `./Scripts/package_release.sh <version>` builds the universal, ad-hoc signed zip that is published on the Releases page.
+Run all the tests with `./Scripts/test_all.sh` (the shared `Core` package, the Mac package and the release-warning check), or the Mac package's alone with `./Scripts/test.sh` (extra arguments go to `swift test`, for example `./Scripts/test.sh --filter StreamAdaptersTests`). `./Scripts/package_release.sh <version>` builds the universal, ad-hoc signed zip that is published on the Releases page.
 
 ### How it works
 
 | Module | Role |
 |---|---|
 | `LyraApp` | SwiftUI and AppKit interface, view model, MIDI |
-| `LyraDSP` | Real-time audio engine: local player, Core Audio process taps, EQ / filter / FX, mixer, recorder, Cast streaming |
-| `LyraCore` | Shared models, settings and cue storage, IPC |
-| `LyraAgent` | The helper app: one hidden WebKit player per deck, with a small adapter per streaming service |
+| `LyraDSP` | The Mac side of the audio engine: AVAudioEngine output, AVFoundation file decoding, Core Audio process taps and devices, Cast streaming |
+| `LyraAgent` | The helper app: one hidden WebKit player per deck |
+| `Core/`: `LyraCore` | Shared models, AI DJ, Autopilot, crate, settings and cue storage, IPC |
+| `Core/`: `LyraDSPCore` | The real-time engine: mixer, EQ / filter / FX, local player, recorder, analysis, transitions |
+| `Core/`: `LyraStyle`, `LyraStreamingAdapters` | The console's colours and control recipes as plain numbers; the helper's adapter per streaming service |
+
+`Core/` is a separate Swift package shared with the Windows port (see [Core/README.md](Core/README.md)).
 
 Each deck's streaming player runs in its own helper process, so Lyra can capture each deck's audio separately with a Core Audio process tap and feed it into the mixer alongside local files. The render path runs on pre-allocated buffers with no allocation, locking or disk I/O, and the platters, waveforms and meters are drawn by Core Animation so the UI stays smooth.
 
