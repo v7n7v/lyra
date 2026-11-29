@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "lyra_webview.h"
+#include "lyra_deckaudio.h"
+#include "lyra_deckaudio_shm.h"
 
 #ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
 #define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
@@ -242,6 +244,10 @@ struct LyraWVHost {
     bool visible = false;
     std::wstring popupTitle = L"Sign in";
     uint64_t pendingToken = 0;
+    // In-page audio capture: the shared buffer the page writes the deck's audio into (see lyra_deckaudio.h).
+    LyraDeckAudio *deckAudio = nullptr;
+    Com<ICoreWebView2SharedBuffer> tapBuffer;
+    bool documentLoaded = false;
 };
 
 namespace {
@@ -440,6 +446,51 @@ void installScripts(View *view, bool tracked) {
     if (tracked && host->scriptsPending == 0) flushAfterScripts(host);
 }
 
+// MARK: In-page audio tap (shared buffer)
+
+constexpr const wchar_t *kTapAdditionalData = L"{\"kind\":\"lyra-deckaudio\",\"v\":1}";
+
+// Posts the shared buffer to the main frame's script (read-write). The page script takes it from the
+// `sharedbufferreceived` event; until it has, the header's `attach` word stays 0.
+void postTapBuffer(Host *host) {
+    if (host->dead || !host->tapBuffer || !host->main || !host->main->webview || host->main->closed) return;
+    Com<ICoreWebView2_17> wv17 = host->main->webview.as<ICoreWebView2_17>();
+    if (!wv17) return;
+    wv17->PostSharedBufferToScript(host->tapBuffer.get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, kTapAdditionalData);
+}
+
+bool tapAttached(Host *host) {
+    if (!host->tapBuffer) return true;
+    BYTE *raw = nullptr;
+    if (FAILED(host->tapBuffer->get_Buffer(&raw)) || !raw) return true;
+    return lyra_deckaudio_load(&reinterpret_cast<lyra_deckaudio_header *>(raw)->attach) != 0;
+}
+
+struct TapRetry {
+    Host *host;
+    int remaining;
+};
+
+void tapRetryFire(void *context) {
+    std::unique_ptr<TapRetry> retry(static_cast<TapRetry *>(context));
+    Host *host = retry->host;
+    if (host->dead || !host->tapBuffer || tapAttached(host)) return;
+    postTapBuffer(host);
+    if (retry->remaining > 1) {
+        auto *next = new TapRetry{host, retry->remaining - 1};
+        if (!lyra_ui_timer(700, 0, tapRetryFire, next)) delete next;
+    }
+}
+
+// The document is ready (or finished loading): hand the page the buffer, and again shortly after if it
+// has not taken it (the document-created script may not have registered its listener yet).
+void deliverTapBuffer(Host *host) {
+    if (!host->tapBuffer) return;
+    postTapBuffer(host);
+    auto *retry = new TapRetry{host, 4};
+    if (!lyra_ui_timer(350, 0, tapRetryFire, retry)) delete retry;
+}
+
 // MARK: View lifecycle
 
 void closeView(View *view) {
@@ -545,6 +596,11 @@ void attachHandlers(View *view) {
                     args->put_Cancel(TRUE);
                     return S_OK;
                 }
+                if (!view->popup && host->deckAudio) {
+                    // A new document: whatever the old one said about the tap is stale.
+                    host->documentLoaded = false;
+                    lyra_deckaudio_page_reset(host->deckAudio);
+                }
                 if (!view->popup && host->cb.on_navigation_started) {
                     uint64_t requestToken = 0;
                     if (!redirected) {
@@ -560,7 +616,9 @@ void attachHandlers(View *view) {
     wv->add_NavigationCompleted(
         makeHandler<ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *>(
             [view, host](ICoreWebView2 *sender, ICoreWebView2NavigationCompletedEventArgs *args) -> HRESULT {
-                if (view->closed || host->dead || view->popup || !host->cb.on_navigation_completed) return S_OK;
+                if (view->closed || host->dead || view->popup) return S_OK;
+                if (host->deckAudio) deliverTapBuffer(host);
+                if (!host->cb.on_navigation_completed) return S_OK;
                 BOOL success = FALSE;
                 COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                 UINT64 navigationID = 0;
@@ -588,6 +646,23 @@ void attachHandlers(View *view) {
                 return S_OK;
             }).get(),
         &token);
+
+    // The page ring: the document-created script is in place by DOMContentLoaded, so this is the earliest
+    // moment the buffer can be taken (NavigationCompleted and the retries cover the rest).
+    if (!view->popup) {
+        Com<ICoreWebView2_2> wv2 = view->webview.as<ICoreWebView2_2>();
+        if (wv2) {
+            wv2->add_DOMContentLoaded(
+                makeHandler<ICoreWebView2DOMContentLoadedEventHandler, ICoreWebView2 *, ICoreWebView2DOMContentLoadedEventArgs *>(
+                    [view, host](ICoreWebView2 *, ICoreWebView2DOMContentLoadedEventArgs *) -> HRESULT {
+                        if (view->closed || host->dead || !host->deckAudio) return S_OK;
+                        host->documentLoaded = true;
+                        postTapBuffer(host);
+                        return S_OK;
+                    }).get(),
+                &token);
+        }
+    }
 
     wv->add_WindowCloseRequested(
         makeHandler<ICoreWebView2WindowCloseRequestedEventHandler, ICoreWebView2 *, IUnknown *>(
@@ -837,6 +912,14 @@ LyraWVHost *lyra_wv_create(const char *user_data_folder_utf8, const char *browse
 void lyra_wv_destroy(LyraWVHost *host) {
     if (!host || host->dead) return;
     host->dead = true;
+    if (host->deckAudio) {
+        lyra_deckaudio_attach_page(host->deckAudio, nullptr, 0);   // the drain thread lets go of the memory first
+        host->deckAudio = nullptr;
+    }
+    if (host->tapBuffer) {
+        host->tapBuffer->Close();
+        host->tapBuffer.reset();
+    }
     host->pending.clear();
     host->afterScripts.clear();
     auto popups = host->popups;
@@ -939,6 +1022,39 @@ void lyra_wv_add_cookies(LyraWVHost *host, const LyraWVCookie *cookies, int32_t 
             cookie->put_IsHttpOnly(item.httpOnly ? TRUE : FALSE);
             manager->AddOrUpdateCookie(cookie.get());
         }
+    });
+}
+
+void lyra_wv_enable_deck_audio_tap(LyraWVHost *host, LyraDeckAudio *audio) {
+    if (!host || !audio) return;
+    runWhenReady(host, [host, audio]() {
+        if (host->dead || host->deckAudio) return;
+        Com<ICoreWebView2Environment12> env12 = host->environment.as<ICoreWebView2Environment12>();
+        Com<ICoreWebView2SharedBuffer> buffer;
+        if (!env12 || FAILED(env12->CreateSharedBuffer(lyra_deckaudio_page_bytes(), buffer.put())) || !buffer) return;
+        BYTE *raw = nullptr;
+        if (FAILED(buffer->get_Buffer(&raw)) || !raw) return;
+        host->tapBuffer = buffer;
+        host->deckAudio = audio;
+        lyra_deckaudio_attach_page(audio, raw, lyra_deckaudio_page_bytes());
+        // The first document may already be loading; later ones are handled by the navigation events.
+        postTapBuffer(host);
+        deliverTapBuffer(host);
+    });
+}
+
+int32_t lyra_wv_deck_audio_tap_supported(LyraWVHost *host) {
+    if (!host || !host->environment) return 0;
+    return host->environment.as<ICoreWebView2Environment12>() ? 1 : 0;
+}
+
+void lyra_wv_set_virtual_host(LyraWVHost *host, const char *host_name_utf8, const char *folder_utf8) {
+    if (!host) return;
+    std::wstring name = widen(host_name_utf8), folder = widen(folder_utf8);
+    runWhenReady(host, [host, name, folder]() {
+        if (host->dead || !host->main || !host->main->webview) return;
+        Com<ICoreWebView2_3> wv3 = host->main->webview.as<ICoreWebView2_3>();
+        if (wv3) wv3->SetVirtualHostNameToFolderMapping(name.c_str(), folder.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
     });
 }
 

@@ -138,6 +138,8 @@ extension DeckAgent {
                 }
             }
 
+            self.deckAudioTick(playing: !reportedPaused)
+
             // Avoid spamming identical idle polls while keeping playing
             // decks responsive (currentTime advances, so those differ).
             let signature = "\(reportedPaused)|\(reportedTime)|\(duration)|\(playbackRate)|\(title)|\(artist)|\(artworkURL ?? "")|\(videoID ?? "")"
@@ -229,6 +231,8 @@ extension DeckAgent {
                         : self.pendingStartSeconds
                 }
             }
+
+            self.deckAudioTick(playing: !reportedPaused)
 
             let title = self.streamMeta.title
             let artist = self.streamMeta.artist

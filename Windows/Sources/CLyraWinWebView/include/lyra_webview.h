@@ -93,6 +93,16 @@ typedef struct {
 } LyraWVCookie;
 void lyra_wv_add_cookies(LyraWVHost *host, const LyraWVCookie *cookies, int32_t count);
 
+// In-page audio capture (see lyra_deckaudio.h): creates the WebView2 shared buffer the page writes the deck's
+// audio into, hands it to `audio`'s drain thread, and posts it to every new main-frame document. Needs the
+// runtime to support ICoreWebView2Environment12 / ICoreWebView2_17 (lyra_wv_deck_audio_tap_supported, valid
+// once the host is ready); otherwise nothing happens and the app falls back to process loopback.
+typedef struct LyraDeckAudio LyraDeckAudio;
+void lyra_wv_enable_deck_audio_tap(LyraWVHost *host, LyraDeckAudio *audio);
+int32_t lyra_wv_deck_audio_tap_supported(LyraWVHost *host);
+// Maps https://<host_name>/ to a local folder (tests serve a generated page this way).
+void lyra_wv_set_virtual_host(LyraWVHost *host, const char *host_name_utf8, const char *folder_utf8);
+
 void lyra_wv_set_title(LyraWVHost *host, const char *title_utf8);
 void lyra_wv_set_popup_title(LyraWVHost *host, const char *title_utf8);
 

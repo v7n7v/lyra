@@ -2,6 +2,7 @@
 import PackageDescription
 
 // WebView2 SDK (git-ignored; restore it with Scripts/fetch-webview2.ps1).
+let sharedAudioHeaders = Context.packageDirectory + "/../Sources/CLyraWinAudio/include"
 let webView2Native = Context.packageDirectory + "/.deps/webview2/build/native"
 
 let package = Package(
@@ -46,7 +47,9 @@ let package = Package(
             name: "CLyraWinWebView",
             path: "Sources/CLyraWinWebView",
             cxxSettings: [
-                .headerSearchPath("../../.deps/webview2/build/native/include")
+                .headerSearchPath("../../.deps/webview2/build/native/include"),
+                // The cross-process deck-audio ring layout (the one place it is defined; header only).
+                .unsafeFlags(["-I", sharedAudioHeaders])
             ],
             linkerSettings: [
                 .unsafeFlags(["-L", webView2Native + "/x64"]),
@@ -88,7 +91,10 @@ let package = Package(
         // Live check: drives a real LyraAgentA through YouTube Music and prints what it reports.
         .executableTarget(
             name: "LyraWinStreamProbe",
-            dependencies: [.product(name: "LyraCore", package: "lyra")],
+            dependencies: [
+                .product(name: "LyraCore", package: "lyra"),
+                .product(name: "LyraDSP", package: "lyra")
+            ],
             path: "Sources/LyraWinStreamProbe"
         ),
         .testTarget(
@@ -96,7 +102,8 @@ let package = Package(
             dependencies: [
                 "LyraWinAgentCore",
                 "LyraAgentA",
-                .product(name: "LyraCore", package: "lyra")
+                .product(name: "LyraCore", package: "lyra"),
+                .product(name: "LyraDSP", package: "lyra")
             ],
             path: "Tests/LyraWinAgentTests"
         )

@@ -136,6 +136,25 @@ public final class WebViewHost: @unchecked Sendable {
         for pointer in owned { free(pointer) }
     }
 
+    // MARK: In-page audio capture
+
+    /// Creates the WebView2 shared buffer the page writes the deck's audio into and hands it to `audio`.
+    func enableDeckAudioTap(_ audio: OpaquePointer) {
+        guard let handle else { return }
+        lyra_wv_enable_deck_audio_tap(handle, audio)
+    }
+
+    /// Lets go of the shared buffer (the drain thread stops reading it first).
+    func disableDeckAudioTap() {
+        // The host detaches on destroy; nothing else to do while it lives.
+    }
+
+    /// Maps `https://<hostName>/` to a local folder (tests serve a generated page this way).
+    func setVirtualHost(_ hostName: String, folder: String) {
+        guard let handle else { return }
+        lyra_wv_set_virtual_host(handle, hostName, folder)
+    }
+
     // MARK: Window
 
     public func setTitle(_ title: String) {
