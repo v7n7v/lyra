@@ -182,6 +182,61 @@ final class CrateDockViewSourceTests: XCTestCase {
 }
 
 extension CrateDockLayoutTests {
+    // Just above 920 pt with an AI DJ set, the standard stage left ~70 pt under the decks while the live strip and the
+    // crate strip need 92: the strip was pushed off the window. In that band the compact stage takes over.
+    func testFrom920To1000WithASetTheStripsAlwaysFitUnderTheDecks() {
+        for deckRow in [CrateShellLayout.deckRowBudget, 606, 620] {
+            for h in stride(from: 920.0, through: 1000, by: 1) {
+                for setActive in [false, true] {
+                    let l = CrateShellLayout.make(requested: .collapsed, width: 1600, height: h, aiDJSetActive: setActive,
+                                                  deckRowHeight: deckRow)
+                    let needed = CrateShellLayout.stripBlockHeight(setActive: setActive)
+                    switch l.stage {
+                    case .standard:
+                        let room = CrateShellLayout.estimatedRegionHeight(windowHeight: h, stage: .standard) - deckRow
+                        XCTAssertGreaterThanOrEqual(room, needed, "\(h) pt, decks \(deckRow), set \(setActive)")
+                    case .compact:
+                        // The compact stage sizes itself to what is left: decks, live strip and crate strip all fit.
+                        let region = CrateShellLayout.estimatedRegionHeight(windowHeight: h, stage: .compact)
+                        let plan = CrateShellLayout.compactPlan(regionHeight: region, deckRowHeight: deckRow,
+                                                                dockHeight: CrateBrowseRules.collapsedHeight,
+                                                                stripHeight: setActive ? AIDJStripModel.slimStripHeight : nil)
+                        XCTAssertLessThanOrEqual(plan.decksY + deckRow, (plan.stripY ?? plan.dockY) + 1e-6, "\(h) pt")
+                        XCTAssertLessThanOrEqual(plan.dockY + CrateBrowseRules.collapsedHeight, region + 1e-6)
+                    default:
+                        XCTFail("unexpected stage \(l.stage) at \(h)")
+                    }
+                }
+            }
+        }
+        // The band itself: with a set and the budgeted decks the standard stage needs 842 + 92 = 934 pt.
+        XCTAssertEqual(layout(925, setActive: true).stage, .compact)
+        XCTAssertEqual(layout(933, setActive: true).stage, .compact)
+        XCTAssertEqual(layout(934, setActive: true).stage, .standard)
+        XCTAssertEqual(layout(925).stage, .standard, "without a set the crate strip alone fits")
+        // Taller decks (measured) widen the band.
+        XCTAssertEqual(CrateShellLayout.make(requested: .collapsed, width: 1600, height: 950, aiDJSetActive: true,
+                                             deckRowHeight: 620).stage, .compact)
+    }
+
+    func testTheExpandedStageStepsDownToStandardBeforeCompact() {
+        // Very tall decks: the expanded lanes would leave no room, the standard ones do.
+        let l = CrateShellLayout.make(requested: .collapsed, width: 1600, height: 1060, aiDJSetActive: true, deckRowHeight: 700)
+        XCTAssertEqual(l.stage, .standard)
+        XCTAssertEqual(layout(1060, setActive: true).stage, .expanded)
+    }
+
+    // ⌘K with the list hidden on a window where the crate docks: the list is shown again and Search everything is
+    // picked in the same turn, before the docked crate has appeared. Picking must not open Browse.
+    func testPickingASourceDocksFromTheLayoutDataNotFromTheViewAppearing() {
+        XCTAssertFalse(CrateShellLayout.pickingASourceOpensBrowse(requested: .collapsed, dockFits: true, listHidden: false))
+        XCTAssertTrue(CrateShellLayout.pickingASourceOpensBrowse(requested: .collapsed, dockFits: true, listHidden: true),
+                      "the strip (list hidden): a source opens Browse")
+        XCTAssertTrue(CrateShellLayout.pickingASourceOpensBrowse(requested: .collapsed, dockFits: false, listHidden: false))
+        XCTAssertFalse(CrateShellLayout.pickingASourceOpensBrowse(requested: .browse, dockFits: false, listHidden: false))
+        XCTAssertFalse(CrateShellLayout.pickingASourceOpensBrowse(requested: .full, dockFits: true, listHidden: true))
+    }
+
     func testAShortDockedCrateFoldsUpNextIntoTheRail() {
         let short = CrateShellLayout.make(requested: .collapsed, width: 1600, height: 1200)
         XCTAssertEqual(short.presentation, .docked)

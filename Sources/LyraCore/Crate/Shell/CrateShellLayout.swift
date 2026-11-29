@@ -75,7 +75,14 @@ public struct CrateShellLayout: Sendable, Equatable {
             } else if height < stageMinHeight {
                 stage = .compact
             } else {
-                stage = height >= expandedStageMinHeight ? .expanded : .standard
+                // The tallest stage that still leaves the crate strip (and the AI DJ live strip while a set runs) its
+                // room under the decks; else the compact stage, which sizes itself to what is left. Decided from the
+                // window and the decks only, never from a measurement under a stage (that could flip back and forth).
+                let deckRow = deckRowHeight ?? deckRowBudget
+                let candidates: [CrateStageChoice] = height >= expandedStageMinHeight ? [.expanded, .standard] : [.standard]
+                stage = candidates.first {
+                    stripFitsUnderDecks(windowHeight: height, stage: $0, deckRowHeight: deckRow, setActive: aiDJSetActive)
+                } ?? .compact
             }
         case .browse:
             stage = .standard
@@ -153,6 +160,26 @@ public struct CrateShellLayout: Sendable, Equatable {
         let room = max(0, region - deck - dockGap - strip)
         let fits = room >= dockMinHeight
         return DockPlan(fits: fits, isDocked: fits && !listHidden, crateHeight: room)
+    }
+
+    /// Choosing a crate source opens Browse unless the crate is (or is about to be) docked: collapsed, with room for
+    /// the docked crate and the list not hidden. Pure, so ⌘K (show the list, then pick Search everything in the same
+    /// turn) docks before the docked crate has appeared.
+    public static func pickingASourceOpensBrowse(requested: CrateBrowseState, dockFits: Bool, listHidden: Bool) -> Bool {
+        requested == .collapsed && !(dockFits && !listHidden)
+    }
+
+    /// What the collapsed console needs under the decks when the crate is the strip: the gap, the AI DJ live strip
+    /// with its gap while a set is active, and the 40 pt crate strip.
+    public static func stripBlockHeight(setActive: Bool) -> Double {
+        dockGap + (setActive ? AIDJStripModel.slimStripHeight + AIDJStripModel.stripGap : 0) + CrateBrowseRules.collapsedHeight
+    }
+
+    /// The crate strip (and the live strip while a set is active) fits under the full decks below `stage`.
+    public static func stripFitsUnderDecks(windowHeight: Double, stage: CrateStageChoice, deckRowHeight: Double,
+                                           setActive: Bool) -> Bool {
+        let deck = deckRowHeight.isFinite ? max(0, deckRowHeight) : deckRowBudget
+        return estimatedRegionHeight(windowHeight: windowHeight, stage: stage) - deck >= stripBlockHeight(setActive: setActive)
     }
 
     /// The collapsed region's height estimated from the window: the window minus the header block, the stage (when

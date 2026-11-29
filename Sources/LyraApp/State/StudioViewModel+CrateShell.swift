@@ -56,9 +56,6 @@ public final class CrateShellModel: ObservableObject {
     /// Set by the crate's own Full button, so the "Sign-In Studio" menu command (which toggles the same flag from
     /// outside) can be told apart from it.
     var fullRequestedFromShell = false
-    /// The docked crate (the crate shell under the full decks) is on screen: choosing a source there must not open
-    /// Browse. Set by the docked crate as it appears and disappears.
-    var isDocked = false
     /// The collapsed Advanced console has room for the docked crate under the decks (`CrateShellLayout.dockFits`):
     /// ⌘K shows the docked crate instead of folding the decks. Kept current by the console, false once it is gone.
     var dockFits = false
@@ -223,7 +220,12 @@ extension StudioViewModel {
     /// sign-in flows and the lessons still read.
     public func selectCrateSource(_ source: CrateSource) {
         pickCrateSource(source)
-        if crateBrowseState == .collapsed, !crateShell.isDocked { crateBrowseState = .browse }
+        // Decided from the layout data and the stored flags, not from the docked crate having appeared: ⌘K shows the
+        // list again and picks Search everything in the same turn, before the docked crate is on screen.
+        if CrateShellLayout.pickingASourceOpensBrowse(requested: crateBrowseState, dockFits: crateShell.dockFits,
+                                                      listHidden: crateListHidden) {
+            crateBrowseState = .browse
+        }
     }
 
     private func pickCrateSource(_ source: CrateSource) {

@@ -40,8 +40,11 @@ public struct MainConsoleView: View {
     public var body: some View {
         GeometryReader { proxy in
             let isCompactMode = Self.userChoseCompact(viewModel)
+            // The stage depends on the window, the decks' height and a running set (the strips must fit under the
+            // decks), never on the measured region, so this first pass tells which measurement applies.
             let stage = CrateShellLayout.make(requested: viewModel.crateBrowseState, width: proxy.size.width,
-                                              height: proxy.size.height, isCompactMode: isCompactMode).stage
+                                              height: proxy.size.height, isCompactMode: isCompactMode,
+                                              aiDJSetActive: aiDJSetActive, deckRowHeight: deckRowHeight).stage
             let layout = CrateShellLayout.make(
                 requested: viewModel.crateBrowseState, width: proxy.size.width, height: proxy.size.height,
                 isCompactMode: isCompactMode, listHidden: viewModel.crateListHidden, aiDJSetActive: aiDJSetActive,
@@ -212,8 +215,6 @@ public struct MainConsoleView: View {
     private func dockedCrate(_ layout: CrateShellLayout, windowWidth: CGFloat) -> some View {
         CrateShellView(viewModel: viewModel, layout: layout, windowWidth: Double(windowWidth))
             .tutorialAnchor(.crateCollapsedStrip)
-            .onAppear { viewModel.crateShell.isDocked = true }
-            .onDisappear { viewModel.crateShell.isDocked = false }
     }
 
     /// The folded decks (play, name, time, BPM and key, SYNC, a mini crossfader) and the crate under the waveforms.
