@@ -6,6 +6,7 @@ import LyraWinUI
 //   --screenshot PATH   write a PNG of the window (offscreen render of the same tree), exit
 //   --capture PATH      write a PNG of what the desktop compositor shows for the window (includes native EDITs), exit
 
+@MainActor
 final class Gallery {
     let app = Application.shared
     var window: Window!

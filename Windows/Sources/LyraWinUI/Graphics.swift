@@ -389,6 +389,20 @@ public final class GPUBitmap {
         self.scale = scale
         self.graphics = graphics
     }
+    /// Decodes image bytes (PNG/JPEG/...) via WIC.
+    public init?(graphics: Graphics, imageData: Data, scale: Double = 1) {
+        let made: OpaquePointer? = imageData.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            return lw_bitmap_load_memory(graphics.handle, base, raw.count, Float(scale))
+        }
+        guard let h = made else { return nil }
+        var w: Int32 = 0, hh: Int32 = 0
+        lw_bitmap_pixel_size(h, &w, &hh)
+        handle = h
+        size = Size(Double(w) / scale, Double(hh) / scale)
+        self.scale = scale
+        self.graphics = graphics
+    }
     deinit { lw_bitmap_destroy(handle) }
 
     /// False after a device loss until the owner re-renders it.

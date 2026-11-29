@@ -40,6 +40,8 @@ public final class Fader: View {
         case fromMin(Color)
         /// Slot lit from the centre toward the cap; `low` colours the min side, `high` the max side.
         case bipolar(low: Color, high: Color)
+        /// Both halves of the slot coloured regardless of the cap (the crossfader: A side, B side), with a centre mark.
+        case split(left: Color, right: Color)
     }
 
     public let orientation: Orientation
@@ -54,6 +56,11 @@ public final class Fader: View {
     public var onChange: ((Double) -> Void)?
     /// Called once when a drag (or double-click reset) begins/ends, for hosts that care about gestures.
     public var onGestureBegan: (() -> Void)?
+    /// A value the fader snaps to when released within `detentWidth` of it (the crossfader centre).
+    public var detentValue: Double?
+    /// Right-click, with the pointer in local coordinates.
+    public var onSecondaryClick: ((Point) -> Void)?
+    public var detentWidth = 0.025
     public var onGestureEnded: (() -> Void)?
 
     public var value: Double {
@@ -69,13 +76,18 @@ public final class Fader: View {
 
     public static let capLong = 30.0    // along the travel direction
     public static let capShort = 44.0   // across it
+    /// Overrides the cap dimensions (width x height of the cap rectangle as drawn).
+    public var capSizeOverride: Size? { didSet { capLayer?.invalidate(); staticLayer?.invalidate(); setNeedsDisplay() } }
     public var capSize: Size {
-        orientation == .vertical ? Size(Fader.capShort, Fader.capLong) : Size(Fader.capLong + 4, Fader.capShort + 6)
+        if let o = capSizeOverride { return o }
+        return orientation == .vertical ? Size(Fader.capShort, Fader.capLong) : Size(Fader.capLong + 4, Fader.capShort + 6)
     }
 
     private var staticLayer: CachedLayer!
     private var capLayer: CachedLayer!
     private var dragging = false
+    /// True while a pointer gesture (drag or click-jump) is in progress.
+    public var isDragging: Bool { dragging }
     private var grabOffset = 0.0
     private var lastPos = 0.0
 
@@ -104,7 +116,7 @@ public final class Fader: View {
     public var slotRect: Rect {
         if orientation == .vertical {
             let long = trackRange
-            return Rect(bounds.midX - 4, long.start + Fader.capLong / 2 - 2, 8, long.length - Fader.capLong + 4)
+            return Rect(bounds.midX - 4, long.start + capLength / 2 - 2, 8, long.length - capLength + 4)
         }
         let long = trackRange
         return Rect(long.start + capSize.width / 2 - 2, bounds.midY - 4, long.length - capSize.width + 4, 8)
@@ -236,6 +248,11 @@ public final class Fader: View {
             } else {
                 c.fillRect(Rect(slot.x, slot.y + 1.5, cc - slot.x, slot.height - 3), color)
             }
+        case .split(let left, let right):
+            let mid = slot.midX
+            c.fillRoundedRect(Rect(slot.x, slot.y + 1.5, mid - slot.x - 4, slot.height - 3), radius: 1.5, left)
+            c.fillRoundedRect(Rect(mid + 4, slot.y + 1.5, slot.maxX - mid - 4, slot.height - 3), radius: 1.5, right)
+            c.fillRect(Rect(mid - 0.5, slot.y - 4, 1, slot.height + 8), Color(hex: 0x3A3F48))
         case .bipolar(let low, let high):
             let centre = orientation == .vertical ? slot.midY : slot.midX
             if orientation == .vertical {
@@ -252,13 +269,15 @@ public final class Fader: View {
     // MARK: Interaction
 
     private func setNormalized(_ n: Double) {
-        let nv = FaderMath.value(fromNormalized: n, min: minimum, max: maximum)
+        var nv = FaderMath.value(fromNormalized: n, min: minimum, max: maximum)
+        if let d = detentValue, abs(nv - d) < detentWidth { nv = d }
         let before = _value
         value = nv
         if _value != before { onChange?(_value) }
     }
 
     public override func mouseDown(_ e: MouseEvent) {
+        if e.button == .right { onSecondaryClick?(e.location); return }
         guard e.button == .left else { return }
         if e.clickCount >= 2 {
             let before = _value

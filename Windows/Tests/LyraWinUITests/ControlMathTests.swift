@@ -2,7 +2,7 @@ import XCTest
 @testable import LyraWinUI
 
 final class FaderMathTests: XCTestCase {
-    func testNormalizeAndBack() {
+    @MainActor func testNormalizeAndBack() async {
         XCTAssertEqual(FaderMath.normalized(5, min: 0, max: 10), 0.5)
         XCTAssertEqual(FaderMath.normalized(-3, min: 0, max: 10), 0)              // clamped
         XCTAssertEqual(FaderMath.normalized(99, min: 0, max: 10), 1)
@@ -10,7 +10,7 @@ final class FaderMathTests: XCTestCase {
         XCTAssertEqual(FaderMath.normalized(1, min: 1, max: 1), 0)                // degenerate range
     }
 
-    func testCapCentreVerticalAndHorizontal() {
+    @MainActor func testCapCentreVerticalAndHorizontal() async {
         // 200 long track, 30 long cap: cap centre travels 15...185. Vertical: max at the top.
         XCTAssertEqual(FaderMath.capCentre(normalized: 1, trackStart: 0, trackLength: 200, capLength: 30, inverted: false), 15)
         XCTAssertEqual(FaderMath.capCentre(normalized: 0, trackStart: 0, trackLength: 200, capLength: 30, inverted: false), 185)
@@ -25,7 +25,7 @@ final class FaderMathTests: XCTestCase {
         XCTAssertEqual(FaderMath.normalized(forCapCentre: 999, trackStart: 0, trackLength: 200, capLength: 30, inverted: false), 0)
     }
 
-    func testQuantizeAndFine() {
+    @MainActor func testQuantizeAndFine() async {
         XCTAssertEqual(FaderMath.quantize(0.37, step: 0.25, min: 0), 0.25)
         XCTAssertEqual(FaderMath.quantize(0.38, step: 0.25, min: 0), 0.5)
         XCTAssertEqual(FaderMath.quantize(0.37, step: 0, min: 0), 0.37)
@@ -35,13 +35,13 @@ final class FaderMathTests: XCTestCase {
 }
 
 final class FaderBehaviourTests: XCTestCase {
-    private func makeFader(_ window: Window, value: Double = 0.5) -> Fader {
+    @MainActor private func makeFader(_ window: Window, value: Double = 0.5) -> Fader {
         let f = Fader(frame: Rect(20, 20, 84, 250), orientation: .vertical, value: value, defaultValue: 0.75)
         window.rootView.addSubview(f)
         return f
     }
 
-    func testDragCapFollowsPointerWithGrabOffset() {
+    @MainActor func testDragCapFollowsPointerWithGrabOffset() async {
         let window = TestEnv.headlessWindow(200, 300)
         let f = makeFader(window)
         var changes: [Double] = []
@@ -61,7 +61,7 @@ final class FaderBehaviourTests: XCTestCase {
         window.dispatchMouseUp(at: Point(grab.x, -500))
     }
 
-    func testShiftDragIsTenTimesFiner() {
+    @MainActor func testShiftDragIsTenTimesFiner() async {
         let window = TestEnv.headlessWindow(200, 300)
         let f = makeFader(window)
         let cap = f.capRect
@@ -73,7 +73,7 @@ final class FaderBehaviourTests: XCTestCase {
         window.dispatchMouseUp(at: Point(p.x, p.y - 22))
     }
 
-    func testDoubleClickResetsToDefault() {
+    @MainActor func testDoubleClickResetsToDefault() async {
         let window = TestEnv.headlessWindow(200, 300)
         let f = makeFader(window, value: 0.1)
         var last = -1.0
@@ -85,7 +85,7 @@ final class FaderBehaviourTests: XCTestCase {
         window.dispatchMouseUp(at: p)
     }
 
-    func testClickOnTrackJumps() {
+    @MainActor func testClickOnTrackJumps() async {
         let window = TestEnv.headlessWindow(200, 300)
         let f = makeFader(window, value: 0.0)
         let target = FaderMath.capCentre(normalized: 0.8, trackStart: 0, trackLength: 250, capLength: Fader.capLong, inverted: false)
@@ -94,7 +94,7 @@ final class FaderBehaviourTests: XCTestCase {
         window.dispatchMouseUp(at: Point(f.frame.x + 70, f.frame.y + target))
     }
 
-    func testHorizontalFaderMinimumOnTheLeft() {
+    @MainActor func testHorizontalFaderMinimumOnTheLeft() async {
         let window = TestEnv.headlessWindow(400, 120)
         let f = Fader(frame: Rect(20, 10, 340, 84), orientation: .horizontal, value: 0, defaultValue: 0.5)
         window.rootView.addSubview(f)
@@ -105,7 +105,7 @@ final class FaderBehaviourTests: XCTestCase {
         XCTAssertEqual(f.capRect.midX, f.bounds.midX, accuracy: 1e-9)
     }
 
-    func testWheelAndKeys() {
+    @MainActor func testWheelAndKeys() async {
         let window = TestEnv.headlessWindow(200, 300)
         let f = makeFader(window, value: 0.5)
         window.dispatchScroll(at: Point(60, 100), dx: 0, dy: 1)
@@ -120,27 +120,27 @@ final class FaderBehaviourTests: XCTestCase {
 }
 
 final class KnobTests: XCTestCase {
-    func testAngles() {
+    @MainActor func testAngles() async {
         XCTAssertEqual(KnobMath.angle(forNormalized: 0), Double.pi * 0.75, accuracy: 1e-12)
         XCTAssertEqual(KnobMath.angle(forNormalized: 1), Double.pi * 2.25, accuracy: 1e-12)
         XCTAssertEqual(KnobMath.angle(forNormalized: 0.5), Double.pi * 1.5, accuracy: 1e-12)   // straight up
     }
 
-    func testDragMath() {
+    @MainActor func testDragMath() async {
         XCTAssertEqual(KnobMath.normalized(after: 90, from: 0.25, pixelsForFullRange: 180, fine: false), 0.75, accuracy: 1e-12)
         XCTAssertEqual(KnobMath.normalized(after: 90, from: 0.25, pixelsForFullRange: 180, fine: true), 0.30, accuracy: 1e-12)
         XCTAssertEqual(KnobMath.normalized(after: 1000, from: 0.25, pixelsForFullRange: 180, fine: false), 1)
         XCTAssertEqual(KnobMath.normalized(after: -1000, from: 0.25, pixelsForFullRange: 180, fine: false), 0)
     }
 
-    func testBipolarDetent() {
+    @MainActor func testBipolarDetent() async {
         XCTAssertEqual(KnobMath.detent(0.51), 0.5)
         XCTAssertEqual(KnobMath.detent(0.49), 0.5)
         XCTAssertEqual(KnobMath.detent(0.53), 0.53)
         XCTAssertEqual(KnobMath.detent(0.2), 0.2)
     }
 
-    func testBipolarKnobSticksAtCentreWhileDraggingThrough() {
+    @MainActor func testBipolarKnobSticksAtCentreWhileDraggingThrough() async {
         let window = TestEnv.headlessWindow(200, 200)
         let k = Knob(frame: Rect(20, 20, 64, 64), value: 0.3, bipolar: true)
         window.rootView.addSubview(k)
@@ -156,7 +156,7 @@ final class KnobTests: XCTestCase {
         XCTAssertEqual(k.value, 0.7, accuracy: 1e-9)
     }
 
-    func testDoubleClickResetsToCentreForBipolar() {
+    @MainActor func testDoubleClickResetsToCentreForBipolar() async {
         let window = TestEnv.headlessWindow(200, 200)
         let k = Knob(frame: Rect(20, 20, 64, 64), value: 0.9, bipolar: true)
         window.rootView.addSubview(k)
@@ -165,7 +165,7 @@ final class KnobTests: XCTestCase {
         window.dispatchMouseUp(at: Point(50, 50))
     }
 
-    func testShiftFineDoesNotJumpWhenToggled() {
+    @MainActor func testShiftFineDoesNotJumpWhenToggled() async {
         let window = TestEnv.headlessWindow(200, 200)
         let k = Knob(frame: Rect(20, 20, 64, 64), value: 0.2)
         window.rootView.addSubview(k)
@@ -181,7 +181,7 @@ final class KnobTests: XCTestCase {
 }
 
 final class MeterTests: XCTestCase {
-    func testPeakHoldHoldsThenFalls() {
+    @MainActor func testPeakHoldHoldsThenFalls() async {
         var p = PeakHold(holdSeconds: 1.0, fallPerSecond: 0.5)
         p.update(level: 0.8, dt: 0.016)
         XCTAssertEqual(p.peak, 0.8)
@@ -198,7 +198,7 @@ final class MeterTests: XCTestCase {
         XCTAssertEqual(p.peak, 0.1, accuracy: 1e-12)      // never falls below the live level
     }
 
-    func testLitSegments() {
+    @MainActor func testLitSegments() async {
         XCTAssertEqual(LevelMeter.litSegments(level: 0, count: 20), 0)
         XCTAssertEqual(LevelMeter.litSegments(level: 0.5, count: 20), 10)
         XCTAssertEqual(LevelMeter.litSegments(level: 1, count: 20), 20)
@@ -208,7 +208,7 @@ final class MeterTests: XCTestCase {
 }
 
 final class ListMathTests: XCTestCase {
-    func testVisibleRange() {
+    @MainActor func testVisibleRange() async {
         XCTAssertEqual(ListMath.visibleRange(offset: 0, viewport: 100, rowHeight: 30, count: 1000), 0..<4)
         XCTAssertEqual(ListMath.visibleRange(offset: 45, viewport: 100, rowHeight: 30, count: 1000), 1..<5)
         XCTAssertEqual(ListMath.visibleRange(offset: 0, viewport: 100, rowHeight: 30, count: 2), 0..<2)
@@ -216,7 +216,7 @@ final class ListMathTests: XCTestCase {
         XCTAssertEqual(ListMath.visibleRange(offset: 29_999_000, viewport: 90, rowHeight: 30, count: 1_000_000).count, 4)
     }
 
-    func testThumbAndReveal() {
+    @MainActor func testThumbAndReveal() async {
         XCTAssertNil(ListMath.thumb(offset: 0, count: 3, rowHeight: 30, viewport: 100, trackLength: 100))
         let t = ListMath.thumb(offset: 0, count: 1000, rowHeight: 30, viewport: 300, trackLength: 300)!
         XCTAssertEqual(t.start, 0)
@@ -228,7 +228,7 @@ final class ListMathTests: XCTestCase {
         XCTAssertEqual(ListMath.offset(toReveal: 3, current: 60, viewport: 100, rowHeight: 30), 60)
     }
 
-    func testVirtualisedListOnlyDrawsVisibleRows() {
+    @MainActor func testVirtualisedListOnlyDrawsVisibleRows() async {
         let window = TestEnv.headlessWindow(300, 300)
         let list = ScrollList(frame: Rect(0, 0, 300, 300), rowCount: 1_000_000, rowHeight: 30)
         var drawn = 0
@@ -243,7 +243,7 @@ final class ListMathTests: XCTestCase {
         XCTAssertEqual(list.lastDrawnRows.lowerBound, 500_000)
     }
 
-    func testListSelectionAndKeyboard() {
+    @MainActor func testListSelectionAndKeyboard() async {
         let window = TestEnv.headlessWindow(300, 300)
         let list = ScrollList(frame: Rect(0, 0, 300, 300), rowCount: 100, rowHeight: 30)
         window.rootView.addSubview(list)
@@ -261,7 +261,7 @@ final class ListMathTests: XCTestCase {
 }
 
 final class KeycapBehaviourTests: XCTestCase {
-    func testMomentaryPressRelease() {
+    @MainActor func testMomentaryPressRelease() async {
         let window = TestEnv.headlessWindow(200, 100)
         let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "Drop", mode: .momentary)
         window.rootView.addSubview(k)
@@ -275,7 +275,7 @@ final class KeycapBehaviourTests: XCTestCase {
         XCTAssertEqual(log, ["press", "release"])
     }
 
-    func testLatchingToggles() {
+    @MainActor func testLatchingToggles() async {
         let window = TestEnv.headlessWindow(200, 100)
         let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "AI DJ", mode: .latching)
         window.rootView.addSubview(k)
@@ -287,7 +287,7 @@ final class KeycapBehaviourTests: XCTestCase {
         XCTAssertEqual(k.visualState, .latched)
     }
 
-    func testReleasingOutsideDoesNotLatch() {
+    @MainActor func testReleasingOutsideDoesNotLatch() async {
         let window = TestEnv.headlessWindow(300, 200)
         let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "X", mode: .latching)
         window.rootView.addSubview(k)
@@ -298,7 +298,7 @@ final class KeycapBehaviourTests: XCTestCase {
         XCTAssertFalse(k.isOn)
     }
 
-    func testKeyboardSpace() {
+    @MainActor func testKeyboardSpace() async {
         let window = TestEnv.headlessWindow(200, 100)
         let k = Keycap(frame: Rect(0, 0, 136, 68), legend: "X", mode: .latching)
         window.rootView.addSubview(k)

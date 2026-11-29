@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <ole2.h>
 #include <d3d11.h>
 #include <dxgi1_3.h>
 #include <d2d1_1.h>
@@ -122,6 +123,10 @@ struct LWWindow {
     ComPtr<ID2D1Bitmap1> back;
     std::vector<LWEdit *> edits;
     wchar_t highSurrogate = 0;
+    float minW = 0, minH = 0;         // minimum client size in DIPs
+    bool dropEnabled = false;
+    bool fullscreen = false;
+    WINDOWPLACEMENT savedPlacement = {};
 };
 
 // shared helpers

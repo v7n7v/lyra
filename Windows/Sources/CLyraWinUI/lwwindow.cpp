@@ -152,6 +152,206 @@ static HCURSOR cursor_handle(int c) {
 static void layout_edit(LWEdit *e);
 static void rebuild_edit_font(LWEdit *e);
 
+// ---------------------------------------------------------------------------------------------------
+// OLE drop target: files (CF_HDROP) and text (CF_UNICODETEXT)
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+struct LWDropFiles { DWORD pFiles; POINT pt; BOOL fNC; BOOL fWide; };   // the shell's DROPFILES header
+struct DropTarget : IDropTarget {
+    LWWindow *w;
+    LONG refs = 1;
+    explicit DropTarget(LWWindow *win) : w(win) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override {
+        if (riid == IID_IUnknown || riid == IID_IDropTarget) { *out = static_cast<IDropTarget *>(this); AddRef(); return S_OK; }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = (ULONG)InterlockedDecrement(&refs);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    static bool accepts(IDataObject *d) {
+        FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        FORMATETC t = {CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        return d && (d->QueryGetData(&f) == S_OK || d->QueryGetData(&t) == S_OK);
+    }
+
+    void over(POINTL pt, DWORD *effect, int type) {
+        POINT p = {pt.x, pt.y};
+        ScreenToClient(w->hwnd, &p);
+        LWEvent ev = {};
+        ev.type = type;
+        ev.x = (float)p.x / w->scale;
+        ev.y = (float)p.y / w->scale;
+        ev.scale = w->scale;
+        lw_emit(w, ev);
+        if (effect) *effect = DROPEFFECT_COPY;
+    }
+
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *d, DWORD, POINTL pt, DWORD *effect) override {
+        if (!accepts(d)) { if (effect) *effect = DROPEFFECT_NONE; return S_OK; }
+        over(pt, effect, LW_EV_DROP_OVER);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD *effect) override {
+        over(pt, effect, LW_EV_DROP_OVER);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        LWEvent ev = {};
+        ev.type = LW_EV_DROP_LEAVE;
+        lw_emit(w, ev);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject *d, DWORD, POINTL pt, DWORD *effect) override {
+        std::string payload;
+        int isFiles = 0;
+        FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        FORMATETC t = {CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM m = {};
+        if (d && d->GetData(&f, &m) == S_OK) {
+            // DROPFILES header then a double-NUL terminated list of paths (read by hand: no shell32 dependency).
+            const BYTE *base = (const BYTE *)GlobalLock(m.hGlobal);
+            if (base) {
+                const LWDropFiles *df = (const LWDropFiles *)base;
+                if (df->fWide) {
+                    const wchar_t *p = (const wchar_t *)(base + df->pFiles);
+                    while (*p) {
+                        size_t n = wcslen(p);
+                        if (!payload.empty()) payload += "\n";
+                        payload += lw_narrow(p, (int)n);
+                        p += n + 1;
+                    }
+                }
+                GlobalUnlock(m.hGlobal);
+            }
+            ReleaseStgMedium(&m);
+            isFiles = 1;
+        } else if (d && d->GetData(&t, &m) == S_OK) {
+            const wchar_t *p = (const wchar_t *)GlobalLock(m.hGlobal);
+            if (p) { payload = lw_narrow(p, -1); GlobalUnlock(m.hGlobal); }
+            ReleaseStgMedium(&m);
+        }
+        POINT p = {pt.x, pt.y};
+        ScreenToClient(w->hwnd, &p);
+        LWEvent ev = {};
+        ev.type = LW_EV_DROP;
+        ev.x = (float)p.x / w->scale;
+        ev.y = (float)p.y / w->scale;
+        ev.button = isFiles;
+        ev.scale = w->scale;
+        ev.text = payload.c_str();
+        lw_emit(w, ev);
+        if (effect) *effect = payload.empty() ? DROPEFFECT_NONE : DROPEFFECT_COPY;
+        return S_OK;
+    }
+};
+}   // namespace
+
+void lw_window_enable_drop(LWWindow *w) {
+    if (!w || w->dropEnabled) return;
+    DropTarget *t = new DropTarget(w);
+    if (SUCCEEDED(RegisterDragDrop(w->hwnd, t))) w->dropEnabled = true;
+    t->Release();   // the registration holds its own reference
+}
+
+int lw_window_drop_enabled(LWWindow *w) { return w && w->dropEnabled ? 1 : 0; }
+
+namespace {
+// A one-format IDataObject (CF_HDROP or CF_UNICODETEXT) for driving the registered drop target in tests.
+struct TestData : IDataObject {
+    LONG refs = 1;
+    CLIPFORMAT format;
+    std::wstring wide;          // text, or the double-NUL terminated file list
+    explicit TestData(CLIPFORMAT f, std::wstring w) : format(f), wide(std::move(w)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override {
+        if (riid == IID_IUnknown || riid == IID_IDataObject) { *out = static_cast<IDataObject *>(this); AddRef(); return S_OK; }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = (ULONG)InterlockedDecrement(&refs); if (!r) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC *f, STGMEDIUM *m) override {
+        if (f->cfFormat != format) return DV_E_FORMATETC;
+        size_t header = format == CF_HDROP ? sizeof(LWDropFiles) : 0;
+        size_t bytes = header + (wide.size() + 1) * sizeof(wchar_t);
+        HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+        BYTE *p = (BYTE *)GlobalLock(g);
+        if (header) { LWDropFiles *df = (LWDropFiles *)p; df->pFiles = (DWORD)header; df->fWide = TRUE; }
+        memcpy(p + header, wide.c_str(), wide.size() * sizeof(wchar_t));
+        GlobalUnlock(g);
+        m->tymed = TYMED_HGLOBAL; m->hGlobal = g; m->pUnkForRelease = nullptr;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC *, STGMEDIUM *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC *f) override { return f->cfFormat == format ? S_OK : DV_E_FORMATETC; }
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC *, FORMATETC *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC *, STGMEDIUM *, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD, IEnumFORMATETC **) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC *, DWORD, IAdviseSink *, DWORD *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA **) override { return E_NOTIMPL; }
+};
+}   // namespace
+
+int lw_window_debug_drop(LWWindow *w, int files, const char *payload_utf8, float x_dip, float y_dip) {
+    if (!w || !w->dropEnabled) return 0;
+    // OLE keeps the registered target in a window property; drive it as the shell would.
+    IDropTarget *target = (IDropTarget *)GetPropW(w->hwnd, L"OleDropTargetInterface");
+    if (!target) return 0;
+    std::wstring wide;
+    if (files) {
+        // "a\nb" becomes "a\0b\0\0".
+        std::wstring in = lw_widen(payload_utf8);
+        for (wchar_t c : in) wide.push_back(c == L'\n' ? L'\0' : c);
+        wide.push_back(L'\0');
+    } else {
+        wide = lw_widen(payload_utf8);
+    }
+    TestData *d = new TestData(files ? CF_HDROP : CF_UNICODETEXT, wide);
+    POINT p = {(LONG)std::lround(x_dip * w->scale), (LONG)std::lround(y_dip * w->scale)};
+    ClientToScreen(w->hwnd, &p);
+    POINTL pl = {p.x, p.y};
+    DWORD effect = DROPEFFECT_COPY;
+    HRESULT hr = target->DragEnter(d, MK_LBUTTON, pl, &effect);
+    if (SUCCEEDED(hr)) hr = target->Drop(d, MK_LBUTTON, pl, &effect);
+    d->Release();
+    return SUCCEEDED(hr) ? 1 : 0;
+}
+
+void lw_window_toggle_fullscreen(LWWindow *w) {
+    if (!w) return;
+    LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
+    if (!w->fullscreen) {
+        MONITORINFO mi = {sizeof(mi)};
+        w->savedPlacement.length = sizeof(WINDOWPLACEMENT);
+        if (GetWindowPlacement(w->hwnd, &w->savedPlacement) &&
+            GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+            SetWindowLongPtrW(w->hwnd, GWL_STYLE, style & ~(LONG_PTR)WS_OVERLAPPEDWINDOW);
+            SetWindowPos(w->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                         mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            w->fullscreen = true;
+        }
+    } else {
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+        SetWindowPlacement(w->hwnd, &w->savedPlacement);
+        SetWindowPos(w->hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        w->fullscreen = false;
+    }
+}
+
+void lw_window_set_min_size(LWWindow *w, float wd, float hd) {
+    if (!w) return;
+    w->minW = wd;
+    w->minH = hd;
+}
+
 static void emit_frame_now(LWWindow *w) {
     LWEvent ev = {};
     ev.type = LW_EV_FRAME;
@@ -170,6 +370,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     LWWindow *w = (LWWindow *)GetWindowLongPtrW(h, GWLP_USERDATA);
     if (!w || !w->ready) return DefWindowProcW(h, m, wp, lp);
     switch (m) {
+    case WM_GETMINMAXINFO: {
+        if (w->minW > 0 && w->minH > 0) {
+            UINT dpi = GetDpiForWindow(h);
+            float s = (float)dpi / 96.0f;
+            RECT r = {0, 0, (LONG)std::lround(w->minW * s), (LONG)std::lround(w->minH * s)};
+            AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongPtrW(h, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(h, GWL_EXSTYLE), dpi);
+            MINMAXINFO *mm = (MINMAXINFO *)lp;
+            mm->ptMinTrackSize.x = r.right - r.left;
+            mm->ptMinTrackSize.y = r.bottom - r.top;
+            return 0;
+        }
+        break;
+    }
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -301,6 +514,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_DESTROY: {
+        if (w->dropEnabled) { RevokeDragDrop(h); w->dropEnabled = false; }
         auto it = std::find(g_windows.begin(), g_windows.end(), w);
         if (it != g_windows.end()) g_windows.erase(it);
         auto &gw = w->g->windows;

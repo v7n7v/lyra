@@ -27,6 +27,13 @@ public final class Knob: View {
     public var ringColor: Color { didSet { arcDirty = true; setNeedsDisplay() } }
     public var onChange: ((Double) -> Void)?
     public var pixelsForFullRange = 180.0
+    /// A killed band shows a red pointer.
+    public var isKilled = false { didSet { if isKilled != oldValue { setNeedsDisplay() } } }
+    /// True while a pointer drag is in progress (callers send "final" values when it ends or when it is false).
+    public var isDragging: Bool { dragging }
+    public var onGestureEnded: (() -> Void)?
+    /// Distance from the LED ring to the cap edge; smaller = a bigger cap.
+    public var capInset = 9.0 { didSet { staticLayer?.invalidate(); setNeedsDisplay() } }
 
     public var value: Double {
         get { _value }
@@ -64,7 +71,7 @@ public final class Knob: View {
     public override func frameSizeDidChange() { staticLayer.invalidate(); arcDirty = true }
 
     private var ringRadius: Double { min(bounds.width, bounds.height) / 2 - 3 }
-    private var capRadius: Double { ringRadius - 9 }
+    private var capRadius: Double { ringRadius - capInset }
 
     private func renderStatic(_ c: Canvas, _ size: Size) {
         let ctr = Point(size.width / 2, size.height / 2)
@@ -81,7 +88,7 @@ public final class Knob: View {
                    Color(hex: 0x5A5E6B), width: 1.5)
         }
         // Cap: metal-ish dark disc, lit from the top-left.
-        let cr = rr - 9
+        let cr = rr - capInset
         c.fillCircle(center: Point(ctr.x + 1, ctr.y + 2), radius: cr + 1, Color(0, 0, 0, 0.6))
         let g = Gradient([(0, Color(hex: 0x4B4D57)), (0.55, Color(hex: 0x32343B)), (1, Color(hex: 0x24262B))])
         c.fillCircle(center: ctr, radius: cr, .linear(g, from: Point(ctr.x - cr, ctr.y - cr), to: Point(ctr.x + cr, ctr.y + cr)))
@@ -115,9 +122,9 @@ public final class Knob: View {
         }
         // Pointer line on the cap.
         let a = KnobMath.angle(forNormalized: n)
-        let cr = rr - 9
+        let cr = rr - capInset
         canvas.line(from: Point(ctr.x + cos(a) * (cr * 0.35), ctr.y + sin(a) * (cr * 0.35)),
-                    to: Point(ctr.x + cos(a) * (cr - 3), ctr.y + sin(a) * (cr - 3)), Color(hex: 0xF1F2F5), width: 2, roundCaps: true)
+                    to: Point(ctr.x + cos(a) * (cr - 3), ctr.y + sin(a) * (cr - 3)), isKilled ? Theme.ledRed : Color(hex: 0xF1F2F5), width: 2, roundCaps: true)
         if isFirstResponder {
             canvas.strokeCircle(center: ctr, radius: rr + 2.5, Theme.accentA.withAlpha(0.85), width: 1)
         }
@@ -154,8 +161,8 @@ public final class Knob: View {
         dragStartNormalized = rawNormalized
     }
 
-    public override func mouseUp(_ e: MouseEvent) { dragging = false }
-    public override func mouseCancelled() { dragging = false }
+    public override func mouseUp(_ e: MouseEvent) { if dragging { dragging = false; onGestureEnded?() } }
+    public override func mouseCancelled() { if dragging { dragging = false; onGestureEnded?() } }
 
     public override func scrollWheel(_ e: ScrollEvent) -> Bool {
         let step = e.modifiers.contains(.shift) ? 0.005 : 0.03

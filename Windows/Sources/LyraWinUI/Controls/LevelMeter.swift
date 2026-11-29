@@ -31,6 +31,10 @@ public final class LevelMeter: View {
     /// Fractions of the scale where amber and red begin.
     public var amberStart = 0.7 { didSet { invalidate() } }
     public var redStart = 0.9 { didSet { invalidate() } }
+    /// Gap between segments in dp.
+    public var segmentGap = 2.0 { didSet { invalidate() } }
+    /// Draws the dark bezel around the ladder.
+    public var drawsBezel = true
     public private(set) var hold: PeakHold
     private var litLayer: CachedLayer!
     private var dimLayer: CachedLayer!
@@ -65,7 +69,7 @@ public final class LevelMeter: View {
     }
 
     private func segmentRect(_ i: Int, _ size: Size) -> Rect {
-        let gap = 2.0
+        let gap = segmentGap
         if orientation == .vertical {
             let h = (size.height - gap * Double(segmentCount - 1)) / Double(segmentCount)
             return Rect(0, size.height - Double(i + 1) * h - Double(i) * gap, size.width, h)
@@ -95,7 +99,7 @@ public final class LevelMeter: View {
     }
 
     public override func draw(_ canvas: Canvas) {
-        canvas.fillRoundedRect(bounds.inset(-2), radius: 3, Color(hex: 0x050608))
+        if drawsBezel { canvas.fillRoundedRect(bounds.inset(-2), radius: 3, Color(hex: 0x050608)) }
         dimLayer.draw(in: canvas)
         let lit = LevelMeter.litSegments(level: hold.level, count: segmentCount)
         if lit > 0 {

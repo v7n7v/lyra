@@ -8,7 +8,7 @@ enum TestEnv {
         return g
     }()
 
-    static func headlessWindow(_ w: Double, _ h: Double, scale: Double = 1) -> Window {
+    @MainActor static func headlessWindow(_ w: Double, _ h: Double, scale: Double = 1) -> Window {
         Window(headlessGraphics: graphics, size: Size(w, h), scale: scale)
     }
 }
@@ -29,6 +29,7 @@ struct PixelBuffer {
     }
 }
 
+@MainActor
 extension Window {
     /// Renders the tree offscreen and reads the pixels back (premultiplied BGRA).
     func pixels() -> PixelBuffer? {

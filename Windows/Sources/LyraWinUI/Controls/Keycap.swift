@@ -1,3 +1,27 @@
+/// The physical proportions of a keycap: how much well surrounds it and how tall its wall stands.
+public struct KeycapStyle: Equatable, Sendable {
+    public var wellMargin: Double
+    /// Wall height at rest (the face sits this far above the well floor).
+    public var maxLift: Double
+    /// Wall height of a latched key.
+    public var latchedLift: Double
+    public var wellRadius: Double
+    public var faceRadius: Double
+    public var chamfer: Double
+    public var legendSize: Double
+    public init(wellMargin: Double, maxLift: Double, latchedLift: Double, wellRadius: Double, faceRadius: Double,
+                chamfer: Double, legendSize: Double) {
+        self.wellMargin = wellMargin; self.maxLift = maxLift; self.latchedLift = latchedLift
+        self.wellRadius = wellRadius; self.faceRadius = faceRadius; self.chamfer = chamfer; self.legendSize = legendSize
+    }
+    /// Deck, mixer and header keys.
+    public static let standard = KeycapStyle(wellMargin: 5, maxLift: 6, latchedLift: 2, wellRadius: 13, faceRadius: 8, chamfer: 9, legendSize: 15)
+    /// Deck and mixer keys whose box is the whole key (the well hugs it): 44 to 58 dp tall.
+    public static let tight = KeycapStyle(wellMargin: 3, maxLift: 5, latchedLift: 2, wellRadius: 12, faceRadius: 9, chamfer: 8, legendSize: 14)
+    /// Small keys (SYNC, CUE, the folded deck line, row keys).
+    public static let small = KeycapStyle(wellMargin: 3, maxLift: 4, latchedLift: 1, wellRadius: 9, faceRadius: 6, chamfer: 6, legendSize: 11.5)
+}
+
 /// A hardware keycap: dark recessed well, a visible key wall, a top-left chamfer, an embossed legend and an
 /// optional LED bar inside the face. Latched keys sit lower than keys at rest; a held key is sunk flush.
 /// The three physical states are rendered once into cached layers.
@@ -15,22 +39,39 @@ public final class Keycap: View {
     public var isHeldDown = false { didSet { if isHeldDown != oldValue { setNeedsDisplay() } } }
     public var onPress: (() -> Void)?
     public var onRelease: (() -> Void)?
+    /// Called on a click: the pointer (or Space) was released while still inside the key.
+    public var onClick: (() -> Void)?
+    /// Overrides the LED: nil = lit while latched (or while held, for momentary keys).
+    public var ledIsOn: Bool? { didSet { if ledIsOn != oldValue { setNeedsDisplay() } } }
     /// Latching keys: called with the new state after a click.
     public var onChange: ((Bool) -> Void)?
 
-    public static let wellMargin = 5.0
-    public static let maxLift = 6.0
+    public static let wellMargin = KeycapStyle.standard.wellMargin
+    public static let maxLift = KeycapStyle.standard.maxLift
     /// Distance of the cap below its resting height for each state (wall height = lift).
-    public static func lift(for state: VisualState) -> Double {
-        switch state { case .rest: return maxLift; case .latched: return 2; case .pressed: return 0 }
+    public static func lift(for state: VisualState) -> Double { lift(for: state, style: .standard) }
+    public static func lift(for state: VisualState, style: KeycapStyle) -> Double {
+        switch state { case .rest: return style.maxLift; case .latched: return style.latchedLift; case .pressed: return 0 }
     }
+
+    /// Proportions (well, wall, radii). `.small` for keys under about 40 dp tall.
+    public var style: KeycapStyle { didSet { if style != oldValue { invalidateLayers() } } }
+    /// Draws the face content (instead of the text legend), in face-local coordinates of the given state's face
+    /// rectangle. Part of the cached layer: call `invalidateLayers()` when what it draws changes.
+    public var faceContent: ((Canvas, Rect, VisualState) -> Void)? { didSet { invalidateLayers() } }
+    /// Lit legend: tints the text legend (the LED colour mixed with white); nil = the normal legend colour.
+    public var legendTint: Color? { didSet { invalidateLayers() } }
+    /// Text legend size; nil = the style's.
+    public var legendSize: Double? { didSet { invalidateLayers() } }
+    /// Draws a keyboard-focus ring (off for keys that are driven by other means).
+    public var drawsFocusRing = true
 
     private var layers: [CachedLayer] = []
     private var hovering = false
 
     public init(frame: Rect = Rect(0, 0, 120, 64), legend: String, mode: Mode = .momentary, ledColor: Color = Theme.ledGreen,
-                showsLED: Bool = true) {
-        self.legend = legend; self.mode = mode; self.ledColor = ledColor; self.showsLED = showsLED
+                showsLED: Bool = true, style: KeycapStyle = .standard) {
+        self.legend = legend; self.mode = mode; self.ledColor = ledColor; self.showsLED = showsLED; self.style = style
         super.init(frame: frame)
         for state in [VisualState.rest, .latched, .pressed] {
             layers.append(CachedLayer { [unowned self] c, size in self.render(c, size, state) })
@@ -45,33 +86,34 @@ public final class Keycap: View {
     public override var acceptsFirstResponder: Bool { true }
     public override var cursor: Cursor { .hand }
 
-    func invalidateLayers() { layers.forEach { $0.invalidate() }; setNeedsDisplay() }
+    public func invalidateLayers() { layers.forEach { $0.invalidate() }; setNeedsDisplay() }
     public override func frameSizeDidChange() { invalidateLayers() }
 
     /// The face rectangle (the cap's top surface) for a state, in local coordinates.
     public func faceRect(for state: VisualState, size: Size? = nil) -> Rect {
         let s = size ?? bounds.size
-        let m = Keycap.wellMargin
-        let lift = Keycap.lift(for: state)
-        let top = m + (Keycap.maxLift - lift)
-        return Rect(m, top, s.width - m * 2 - lift * 0.4, s.height - m * 2 - Keycap.maxLift)
+        let m = style.wellMargin
+        let lift = Keycap.lift(for: state, style: style)
+        let top = m + (style.maxLift - lift)
+        return Rect(m, top, s.width - m * 2 - lift * 0.4, s.height - m * 2 - style.maxLift)
     }
 
     private func render(_ c: Canvas, _ size: Size, _ state: VisualState) {
         let all = Rect(0, 0, size.width, size.height)
+        let fr = style.faceRadius
         // Well: the recess in the console panel.
-        c.fillRoundedRect(all.inset(0.5), radius: 13, Color(hex: 0x111217))
-        c.strokeRoundedRect(all.inset(0.5), radius: 13, Color.black, width: 1.5)
-        c.strokeRoundedRect(all.inset(1.5), radius: 12, Color(1, 1, 1, 0.045), width: 1)
-        let lift = Keycap.lift(for: state)
+        c.fillRoundedRect(all.inset(0.5), radius: style.wellRadius, Color(hex: 0x111217))
+        c.strokeRoundedRect(all.inset(0.5), radius: style.wellRadius, Color.black, width: 1.5)
+        c.strokeRoundedRect(all.inset(1.5), radius: style.wellRadius - 1, Color(1, 1, 1, 0.045), width: 1)
+        let lift = Keycap.lift(for: state, style: style)
         let face = faceRect(for: state, size: size)
         // Key wall: the cap's sides, visible below and to the right of the face (light is top-left).
         if lift > 0 {
             let wall = Rect(face.x, face.y, face.width + lift * 0.4, face.height + lift)
             let wg = Gradient([(0, Color(hex: 0x2E3038)), (0.5, Color(hex: 0x17181D)), (1, Color(hex: 0x07080A))])
-            c.fillRoundedRect(wall, radius: 8, .linear(wg, from: Point(0, wall.y), to: Point(0, wall.maxY)))
+            c.fillRoundedRect(wall, radius: fr, .linear(wg, from: Point(0, wall.y), to: Point(0, wall.maxY)))
             // wall edge catching a little light along its lower-right
-            c.strokeRoundedRect(wall.inset(0.5), radius: 7.5, Color(0, 0, 0, 0.8), width: 1)
+            c.strokeRoundedRect(wall.inset(0.5), radius: fr - 0.5, Color(0, 0, 0, 0.8), width: 1)
         }
         // Contact shadow on the well floor beneath the cap.
         if lift > 0 {
@@ -79,7 +121,8 @@ public final class Keycap: View {
             c.fillRect(Rect(face.x + 3, face.maxY + lift, face.width, 3), .linear(sg, from: Point(0, face.maxY + lift), to: Point(0, face.maxY + lift + 3)))
         }
         // Face.
-        let path = Path.chamferedRect(face, chamfer: 9, radius: 8)
+        let ch = style.chamfer
+        let path = Path.chamferedRect(face, chamfer: ch, radius: fr)
         let pressed = state == .pressed
         let fg = pressed
             ? Gradient([(0, Color(hex: 0x2D2F36)), (1, Color(hex: 0x24262B))])
@@ -92,11 +135,17 @@ public final class Keycap: View {
         c.stroke(path, .linear(bevel, from: Point(face.x, face.y), to: Point(face.maxX, face.maxY)), width: 1.25, roundJoins: false)
         // Inner top-left chamfer highlight line.
         if !pressed {
-            c.line(from: Point(face.x + 1.5, face.y + 9), to: Point(face.x + 9, face.y + 1.5), Color(1, 1, 1, 0.45), width: 1)
+            c.line(from: Point(face.x + 1.5, face.y + ch), to: Point(face.x + ch, face.y + 1.5), Color(1, 1, 1, 0.45), width: 1)
         }
-        // Embossed legend.
-        let legendRect = Rect(face.x, face.y + (showsLED ? -3 : 0), face.width, face.height)
-        c.embossedText(legend, in: legendRect, style: Theme.text(15, weight: 650, align: .center), color: Theme.legend)
+        if let faceContent {
+            faceContent(c, face, state)
+        } else {
+            // Embossed legend.
+            let legendRect = Rect(face.x, face.y + (showsLED ? -3 : 0), face.width, face.height)
+            c.embossedText(legend, in: legendRect,
+                           style: Theme.text(legendSize ?? style.legendSize, weight: 650, align: .center),
+                           color: legendTint ?? Theme.legend)
+        }
     }
 
     public override func prepare(graphics: Graphics, scale: Double) {
@@ -111,15 +160,16 @@ public final class Keycap: View {
         let face = faceRect(for: state)
         if showsLED {
             // LED bar inside the face: lit when latched (or momentarily held), otherwise dark.
-            let on = mode == .latching ? isOn : isHeldDown
-            let bar = Rect(face.midX - 12, face.maxY - 11, 24, 3.5)
+            let on = ledIsOn ?? (mode == .latching ? isOn : isHeldDown)
+            let small = style.maxLift < 5
+            let bar = small ? Rect(face.midX - 8, face.maxY - 6, 16, 2.5) : Rect(face.midX - 12, face.maxY - (style.maxLift < 6 ? 9 : 11), 24, 3.5)
             LEDPainter.draw(canvas, rect: bar, color: ledColor, on: on, shape: .bar)
         }
         if hovering && isEnabled && state != .pressed {
-            canvas.fill(Path.chamferedRect(face, chamfer: 9, radius: 8), Color(1, 1, 1, 0.045))
+            canvas.fill(Path.chamferedRect(face, chamfer: style.chamfer, radius: style.faceRadius), Color(1, 1, 1, 0.045))
         }
-        if isFirstResponder {
-            canvas.strokeRoundedRect(bounds.inset(0.5), radius: 13, Theme.accentA.withAlpha(0.8), width: 1)
+        if isFirstResponder && drawsFocusRing {
+            canvas.strokeRoundedRect(bounds.inset(0.5), radius: style.wellRadius, Theme.accentA.withAlpha(0.8), width: 1)
         }
         if !isEnabled { canvas.popOpacity() }
     }
@@ -142,6 +192,7 @@ public final class Keycap: View {
         guard pressActive else { return }
         pressActive = false
         isHeldDown = false
+        if fire { onClick?() }
         if mode == .latching && fire {
             isOn.toggle()
             onChange?(isOn)
@@ -149,7 +200,11 @@ public final class Keycap: View {
         onRelease?()
     }
 
+    /// Right-click, with the pointer in local coordinates.
+    public var onSecondaryClick: ((Point) -> Void)?
+
     public override func mouseDown(_ e: MouseEvent) {
+        if e.button == .right { onSecondaryClick?(e.location); return }
         guard e.button == .left else { return }
         press()
     }
