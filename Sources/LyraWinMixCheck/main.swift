@@ -45,10 +45,11 @@ if offline {
 
 // MARK: - Test tracks
 
-/// 30 s of 120 BPM: a pitched kick on every beat, a noise hat on every off-beat 8th and a bass note per bar.
-func writeTestTrack(named name: String, bassHz: Double, in directory: URL) throws -> URL {
+/// 120 BPM, long enough to outlast the run (at least 30 s): a pitched kick on every beat, a noise hat on
+/// every off-beat 8th and a bass note per bar.
+func writeTestTrack(named name: String, bassHz: Double, seconds: Double, in directory: URL) throws -> URL {
     let rate = 48_000.0
-    let frames = Int(30 * rate)
+    let frames = Int(max(30, seconds + 5) * rate)
     let samplesPerBeat = Int(rate * 0.5)
     var left = [Float](repeating: 0, count: frames)
     var noise: UInt32 = 12345
@@ -93,8 +94,8 @@ do {
         urlB = URL(fileURLWithPath: files[1])
     } else {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        urlA = files.count == 1 ? URL(fileURLWithPath: files[0]) : try writeTestTrack(named: "track-a", bassHz: 55, in: work)
-        urlB = try writeTestTrack(named: "track-b", bassHz: 82.41, in: work)
+        urlA = files.count == 1 ? URL(fileURLWithPath: files[0]) : try writeTestTrack(named: "track-a", bassHz: 55, seconds: seconds, in: work)
+        urlB = try writeTestTrack(named: "track-b", bassHz: 82.41, seconds: seconds, in: work)
         say("synthesised test tracks in \(work.path)")
     }
 } catch {
