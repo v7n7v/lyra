@@ -114,7 +114,7 @@ final class Gallery {
         panel.addSubview(seg)
 
         section("TEXT FIELDS (native EDIT)", x: rx, y: 244, in: panel)
-        let tf1 = TextField(frame: Rect(rx, 268, 330, 34), placeholder: "Search the crate", text: "Temechesh Wey")
+        let tf1 = TextField(frame: Rect(rx, 268, 330, 34), placeholder: "Search the crate", text: "Deep house 124")
         let tf2 = TextField(frame: Rect(rx, 312, 330, 34), placeholder: "Search the crate")
         tf1.onCommit = { [weak self] t in self?.statusLabel.text = "Committed: \(t)" }
         panel.addSubview(tf1); panel.addSubview(tf2)
