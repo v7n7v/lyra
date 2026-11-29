@@ -2,6 +2,7 @@
 import XCTest
 import Foundation
 import CLyraWinAudio
+import CLyraWinAudioTestSupport
 
 // MARK: - Helpers
 
@@ -496,7 +497,10 @@ final class WinAudioLayerTests: XCTestCase {
         let period = lyra_output_period_frames(out)
         let buffer = lyra_output_buffer_frames(out)
         print("output[\(legacy ? "legacy" : "default")]: period=\(period) frames, buffer=\(buffer) frames, lowLatencyPath=\(lyra_output_uses_low_latency_path(out)), endpointChannels=\(lyra_output_endpoint_channels(out))")
-        XCTAssertEqual(lyra_output_uses_low_latency_path(out) != 0, !legacy)
+        // Whether IAudioClient3 low-latency periods are available depends on the machine's driver and
+        // endpoint, so the default run only logs which path it got; what must hold is that a path was
+        // chosen (a non-zero period). The forced-legacy run is deterministic: it must not use IAudioClient3.
+        if legacy { XCTAssertEqual(lyra_output_uses_low_latency_path(out), 0) }
         XCTAssertGreaterThan(period, 0)
         XCTAssertGreaterThanOrEqual(buffer, period)
 

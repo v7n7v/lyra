@@ -9,8 +9,10 @@ import LyraDSP
 //
 // Plays a two-deck mix through the real DualDeckAudioEngine on the default output device: deck A alone, then
 // deck B joins and a crossfade runs while B's low EQ comes up, A's filter sweeps and an FX is switched on for a
-// few seconds. The master is recorded to WAV. Prints the output stream's health every second and ends with a
-// PASS/FAIL line (PASS = zero underruns and the rendered frame count matching wall time).
+// few seconds. Meanwhile deck B also runs the key-lock time-stretcher: 1.06x for a quarter of the run, then
+// 0.94x for another quarter (so even a 10 ms-period run exercises the stretcher's render cost), and is put
+// back to normal speed afterwards. The master is recorded to WAV. Prints the output stream's health every
+// second and ends with a PASS/FAIL line (PASS = zero underruns and the rendered frame count matching wall time).
 
 func say(_ text: String) {
     print(text)
@@ -145,6 +147,11 @@ let startOfFade = seconds * 0.3
 let endOfFade = seconds * 0.7
 let fxStart = seconds * 0.45
 let fxEnd = fxStart + 3
+// Key-lock tempo phases on deck B: 0 = untouched, 1 = 1.06x, 2 = 0.94x, 3 = back to 1.0x (key lock off).
+let tempoUp = seconds * 0.25
+let tempoDown = seconds * 0.5
+let tempoEnd = seconds * 0.75
+var tempoPhase = 0
 
 while true {
     let t = Date().timeIntervalSince(started)
@@ -154,6 +161,26 @@ while true {
         bStarted = true
         engine.localPlayer(for: .b).isPlaying = true
         say(String(format: "%5.1fs  deck B starts", t))
+    }
+    let wantedPhase = t < tempoUp ? 0 : (t < tempoDown ? 1 : (t < tempoEnd ? 2 : 3))
+    if wantedPhase != tempoPhase {
+        tempoPhase = wantedPhase
+        let player = engine.localPlayer(for: .b)
+        switch tempoPhase {
+        case 1:
+            player.keyLockEnabled = true
+            player.playbackRate = 1.06
+            say(String(format: "%5.1fs  deck B: key lock on, tempo 1.06x", t))
+        case 2:
+            player.playbackRate = 0.94
+            say(String(format: "%5.1fs  deck B: key lock on, tempo 0.94x", t))
+        case 3:
+            player.playbackRate = 1.0
+            player.keyLockEnabled = false
+            say(String(format: "%5.1fs  deck B: tempo back to 1.00x, key lock off", t))
+        default:
+            break
+        }
     }
     let progress = Float(min(1, max(0, (t - startOfFade) / (endOfFade - startOfFade))))
     master.crossfader = -1 + 2 * progress

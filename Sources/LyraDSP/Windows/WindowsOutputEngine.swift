@@ -1,5 +1,6 @@
 #if os(Windows)
 import Foundation
+import Synchronization
 import CLyraWinAudio
 
 /// One WASAPI output stream behind the small surface `DualDeckAudioEngine` uses from `AVAudioEngine`.
@@ -8,6 +9,14 @@ import CLyraWinAudio
 /// (the engine's unchanged `renderMaster` / `renderCue`) works on planar buffers, so the thunk renders into
 /// pre-allocated planar scratch through a pre-built two-buffer `AudioBufferList` and interleaves. Nothing on
 /// that path allocates or takes a lock.
+///
+/// Roles: the master engine follows the system default output when no device is chosen (and falls back to
+/// it when the chosen device vanished, like the Mac); the cue (pre-listen) engine never does -- if its
+/// headphone device cannot be opened it stays stopped rather than playing the cue out of the main speakers.
+///
+/// Lifetime: the C callbacks hold a strong reference to the engine while they run, so the last reference
+/// being dropped on the audio thread (a render handler releasing the last owner) only deinitialises the
+/// engine after the callback finished, and the C layer defers freeing the stream until then.
 public final class WindowsOutputEngine: @unchecked Sendable {
 
     public typealias RenderHandler = (_ frameCount: Int, _ output: UnsafeMutablePointer<AudioBufferList>) -> Void
@@ -22,15 +31,34 @@ public final class WindowsOutputEngine: @unchecked Sendable {
 
     private static let sampleRate: UInt32 = 48000
 
-    /// Installed once, before `start()`; read from the render thread.
+    /// Installed once, before the first `start()`; read from the render thread.
     public var renderHandler: RenderHandler?
     /// Called (on the stream thread) when the stream died on its own: the device went away or failed.
+    /// Install before the first `start()`: the stream thread reads it without a lock.
     public var onDeviceLost: (@Sendable () -> Void)?
+    /// Called (on a system notification thread) when the system default output changed while this engine
+    /// follows it (no device chosen). The stream then counts as dead, so the next `start()` reopens it on
+    /// the new default. Install before the first `start()`.
+    public var onDefaultDeviceChanged: (@Sendable () -> Void)?
+
+    /// `true` for the cue engine: it never falls back to (or follows) the system default device.
+    public let isCue: Bool
+    private var allowsDefaultFallback: Bool { !isCue }
 
     private let lock = NSLock()
     private var stream: OpaquePointer?
     private var running = false
-    private var streamDied = false
+    /// Set from the stream / notification threads, read under `lock`.
+    private let streamDied = Atomic<Bool>(false)
+
+    // Test seams (internal): replace `lyra_output_start`, and count stream creations.
+    var startHook: ((OpaquePointer) -> Int32)?
+    private(set) var streamsCreated = 0
+    var hasStream: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stream != nil
+    }
     private var deviceID: AudioDeviceID?
     private var lastUnderruns: UInt64 = 0
     private var lastRendered: UInt64 = 0
@@ -43,7 +71,9 @@ public final class WindowsOutputEngine: @unchecked Sendable {
     private var scratchRight: UnsafeMutablePointer<Float>?
     private var bufferList: UnsafeMutableAudioBufferListPointer?
 
-    public init() {}
+    public init(isCue: Bool = false) {
+        self.isCue = isCue
+    }
 
     deinit {
         destroyStream()
@@ -53,7 +83,7 @@ public final class WindowsOutputEngine: @unchecked Sendable {
     public var isRunning: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return running && !streamDied
+        return running && !streamDied.load(ordering: .acquiring)
     }
 
     public func prepare() {}
@@ -61,11 +91,16 @@ public final class WindowsOutputEngine: @unchecked Sendable {
     public func start() throws {
         lock.lock()
         defer { lock.unlock() }
-        if running && !streamDied { return }
-        if streamDied { destroyStreamLocked() }
+        if running && !streamDied.load(ordering: .acquiring) { return }
+        if streamDied.load(ordering: .acquiring) { destroyStreamLocked() }
         if stream == nil { try createStreamLocked() }
-        let hr = lyra_output_start(stream)
+        guard let stream else { return }
+        let hr = startHook?(stream) ?? lyra_output_start(stream)
         guard hr >= 0 else {
+            // A stream that opened but cannot start (an HDMI/DisplayPort sink or a Bluetooth headset that is
+            // flapping) is dead weight. Drop it so the next start() opens the device afresh; keeping it would
+            // retry the same broken stream for ever and recovery could never succeed.
+            destroyStreamLocked()
             throw lyraWinAudioError("WASAPI output could not start", hresult: hr)
         }
         running = true
@@ -84,12 +119,17 @@ public final class WindowsOutputEngine: @unchecked Sendable {
     /// stream is restarted on the new device.
     public func setDevice(_ id: AudioDeviceID?) throws {
         if let id, AudioDeviceManager.endpointID(for: id) == nil {
+            // The registry only knows devices handed out by a listing; refresh once before giving up
+            // (a device plugged in since the last listing).
+            _ = AudioDeviceManager.outputDevices()
+        }
+        if let id, AudioDeviceManager.endpointID(for: id) == nil {
             throw NSError(domain: "LyraWinAudio", code: -1, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown output device \(id); list devices with AudioDeviceManager.outputDevices() first"
             ])
         }
         lock.lock()
-        let wasRunning = running && !streamDied
+        let wasRunning = running && !streamDied.load(ordering: .acquiring)
         let changed = deviceID != id
         deviceID = id
         if changed {
@@ -111,7 +151,8 @@ public final class WindowsOutputEngine: @unchecked Sendable {
         return lastUnderruns
     }
 
-    /// Frames delivered to the render handler since the stream was created.
+    /// Frames delivered to the render handler since the stream was last started (the C layer restarts the
+    /// count on every `start()`; after a stop it keeps the last run's value).
     public var renderedFrames: UInt64 {
         lock.lock()
         defer { lock.unlock() }
@@ -137,6 +178,7 @@ public final class WindowsOutputEngine: @unchecked Sendable {
 
     private func createStreamLocked() throws {
         var hr: Int32 = 0
+        let notFound = Int32(bitPattern: 0x8007_0490) // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
         func create(_ endpoint: String?) -> OpaquePointer? {
             let context = Unmanaged.passUnretained(self).toOpaque()
             if let endpoint {
@@ -145,18 +187,34 @@ public final class WindowsOutputEngine: @unchecked Sendable {
             return lyra_output_create(nil, Self.sampleRate, Self.periodFramesHint, Self.renderThunk, Self.eventThunk, context, &hr)
         }
         var created: OpaquePointer?
-        if let deviceID, let endpoint = AudioDeviceManager.endpointID(for: deviceID) {
-            created = create(endpoint)
+        if let deviceID {
+            if let endpoint = AudioDeviceManager.endpointID(for: deviceID) {
+                created = create(endpoint)
+            } else {
+                hr = notFound
+            }
+            if created == nil {
+                // The chosen device may have vanished (or be in use). Only the master falls back to the
+                // system default; the cue engine stays stopped instead of leaking pre-listen to the speakers.
+                guard allowsDefaultFallback else {
+                    throw lyraWinAudioError("The cue output device could not be opened", hresult: hr)
+                }
+                created = create(nil)
+            }
+        } else {
+            guard allowsDefaultFallback else {
+                throw lyraWinAudioError("The cue output has no device", hresult: notFound)
+            }
+            created = create(nil)
         }
-        // The chosen device may have vanished; then the stream follows the system default.
-        if created == nil { created = create(nil) }
         guard let created else {
             throw lyraWinAudioError("WASAPI output could not be opened", hresult: hr)
         }
         let buffer = Int(lyra_output_buffer_frames(created))
         allocateScratch(frames: max(buffer, 512))
         stream = created
-        streamDied = false
+        streamsCreated += 1
+        streamDied.store(false, ordering: .releasing)
     }
 
     private func destroyStreamLocked() {
@@ -207,18 +265,23 @@ public final class WindowsOutputEngine: @unchecked Sendable {
 
     // MARK: Audio thread
 
+    // The thunks take a strong reference for the duration of the callback (an atomic retain, no allocation):
+    // if the handler drops the last owner, deinit -- and with it the C stream's deferred destruction and the
+    // scratch free -- happens after the callback has finished with the scratch, not under it.
     private static let renderThunk: lyra_render_fn = { context, interleaved, frames in
         guard let context, let interleaved else { return }
-        Unmanaged<WindowsOutputEngine>.fromOpaque(context)._withUnsafeGuaranteedRef {
-            $0.render(into: interleaved, frames: Int(frames))
-        }
+        let engine = Unmanaged<WindowsOutputEngine>.fromOpaque(context).takeUnretainedValue()
+        engine.render(into: interleaved, frames: Int(frames))
     }
 
-    private static let eventThunk: lyra_event_fn = { context, _ in
+    private static let eventThunk: lyra_event_fn = { context, event in
         guard let context else { return }
-        Unmanaged<WindowsOutputEngine>.fromOpaque(context)._withUnsafeGuaranteedRef {
-            $0.streamDied = true
-            $0.onDeviceLost?()
+        let engine = Unmanaged<WindowsOutputEngine>.fromOpaque(context).takeUnretainedValue()
+        engine.streamDied.store(true, ordering: .releasing)
+        if event == Int32(LYRA_OUTPUT_EVENT_DEFAULT_CHANGED) {
+            engine.onDefaultDeviceChanged?()
+        } else {
+            engine.onDeviceLost?()
         }
     }
 

@@ -62,14 +62,27 @@ let package = Package(
                 "CrateCSSTests.swift"
             ]
         ),
+        // Test-only Media Foundation encoder / tag-writer helpers; linked by LyraWinAudioTests only.
+        .target(
+            name: "CLyraWinAudioTestSupport",
+            path: "Sources/CLyraWinAudioTestSupport",
+            linkerSettings: [
+                .linkedLibrary("ole32"),
+                .linkedLibrary("mfplat"),
+                .linkedLibrary("mfreadwrite"),
+                .linkedLibrary("mfuuid"),
+                .linkedLibrary("propsys"),
+                .linkedLibrary("shell32")
+            ]
+        ),
         .testTarget(
             name: "LyraWinDSPTests",
-            dependencies: ["LyraDSP", "LyraCore"],
+            dependencies: ["LyraDSP", "LyraCore", "CLyraWinAudio", "CLyraWinAudioTestSupport"],
             path: "Tests/LyraWinDSPTests"
         ),
         .testTarget(
             name: "LyraWinAudioTests",
-            dependencies: ["CLyraWinAudio"],
+            dependencies: ["CLyraWinAudio", "CLyraWinAudioTestSupport"],
             path: "Tests/LyraWinAudioTests"
         )
     ]

@@ -1,5 +1,5 @@
 // TEST-ONLY: Sink Writer encoding and tag writing for the decoder tests. See lyra_testsupport.h.
-#include "lyra_internal.h"
+#include "lyra_ts_internal.h"
 #include "lyra_testsupport.h"
 #include <mfapi.h>
 #include <mfidl.h>

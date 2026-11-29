@@ -58,6 +58,9 @@ public enum AudioDeviceManager {
         var id: String
         var name: String
         var isDefault: Bool
+        /// The endpoint's shared-mode mix format (stereo at 48 kHz when it could not be read).
+        var channels: Int
+        var sampleRate: Double
     }
 
     private static func endpoints() -> [Endpoint] {
@@ -71,7 +74,11 @@ public enum AudioDeviceManager {
             guard lyra_device_info(index, &idBuffer, 512, &nameBuffer, 512, &isDefault) == 0 else { continue }
             let id = idBuffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
             let name = nameBuffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-            result.append(Endpoint(id: id, name: name, isDefault: isDefault != 0))
+            var channels: Int32 = 0
+            var rate: Int32 = 0
+            let known = lyra_device_format(index, &channels, &rate) == 0 && channels > 0 && rate > 0
+            result.append(Endpoint(id: id, name: name, isDefault: isDefault != 0,
+                                   channels: known ? Int(channels) : 2, sampleRate: known ? Double(rate) : 48_000))
         }
         return result
     }
@@ -83,8 +90,8 @@ public enum AudioDeviceManager {
                 id: AudioDeviceRegistry.shared.deviceID(forEndpoint: endpoint.id),
                 uid: endpoint.id,
                 name: endpoint.name.isEmpty ? "Unknown Device" : endpoint.name,
-                outputChannels: 2,
-                sampleRate: 48000
+                outputChannels: endpoint.channels,
+                sampleRate: endpoint.sampleRate
             )
         }
     }

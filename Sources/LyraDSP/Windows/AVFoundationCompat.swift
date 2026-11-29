@@ -6,8 +6,9 @@ import CLyraWinAudio
 // non-decoding parts of LocalDeckPlayer use: formats, PCM buffers and `AVAudioFile`. Compiles to nothing
 // on macOS.
 //
-// - Writing produces RIFF/WAVE (integer PCM or IEEE float; WAVE_FORMAT_EXTENSIBLE above two channels).
-// - Reading parses WAV (PCM 8/16/24/32, float 32/64) directly with an exact `length`; any other file goes
+// - Writing produces RIFF/WAVE (integer PCM or IEEE float; WAVE_FORMAT_EXTENSIBLE above two channels),
+//   promoted to RF64 when the data outgrows 4 GB (about 3.1 hours of 48 kHz stereo float).
+// - Reading parses WAV and RF64 (PCM 8/16/24/32, float 32/64) directly with an exact `length`; any other file goes
 //   through the Media Foundation decoder in the C layer, opened at the file's own rate so nothing is
 //   resampled, and is read lazily.
 // - The processing format is float32, deinterleaved unless asked otherwise (Apple's semantics).
@@ -335,8 +336,10 @@ private final class WAVSource: FrameSource {
         func u32(_ d: Data, _ o: Int) -> UInt32 { UInt32(u16(d, o)) | UInt32(u16(d, o + 2)) << 16 }
 
         let riff = try bytes(12)
-        guard String(decoding: riff.prefix(4), as: UTF8.self) == "RIFF",
+        let magic = String(decoding: riff.prefix(4), as: UTF8.self)
+        guard magic == "RIFF" || magic == "RF64",
               String(decoding: riff.suffix(4), as: UTF8.self) == "WAVE" else { throw CocoaError(.fileReadCorruptFile) }
+        var ds64DataBytes: UInt64?
 
         var tag = 0, channels = 0, rate = 0, bits = 0, blockAlign = 0
         var haveFormat = false
@@ -348,7 +351,11 @@ private final class WAVSource: FrameSource {
             let header = try bytes(8)
             let id = String(decoding: header.prefix(4), as: UTF8.self)
             let size = UInt64(u32(header, 4))
-            if id == "fmt " {
+            if id == "ds64" {
+                // RF64: the 64-bit sizes (riff, data, sample count) that the 32-bit fields could not hold.
+                let ds = try bytes(Int(min(size, 24)))
+                if ds.count >= 16 { ds64DataBytes = UInt64(u32(ds, 8)) | UInt64(u32(ds, 12)) << 32 }
+            } else if id == "fmt " {
                 let fmt = try bytes(Int(min(size, 40)))
                 guard fmt.count >= 16 else { throw CocoaError(.fileReadCorruptFile) }
                 tag = u16(fmt, 0); channels = u16(fmt, 2); rate = Int(u32(fmt, 4))
@@ -359,8 +366,13 @@ private final class WAVSource: FrameSource {
                 guard haveFormat else { throw CocoaError(.fileReadCorruptFile) }
                 dataOffset = position + 8
                 let remaining = fileSize - dataOffset
-                // 0 or 0xFFFFFFFF: an unfinalised or streamed header; the data runs to the end of the file.
-                dataBytes = (size == 0 || size == 0xFFFF_FFFF || size > remaining) ? remaining : size
+                // 0 or 0xFFFFFFFF: an unfinalised or streamed header; the data runs to the end of the file
+                // (0xFFFFFFFF in an RF64 file means "see ds64").
+                if size == 0xFFFF_FFFF, let ds64DataBytes {
+                    dataBytes = min(ds64DataBytes, remaining)
+                } else {
+                    dataBytes = (size == 0 || size == 0xFFFF_FFFF || size > remaining) ? remaining : size
+                }
                 break
             }
             position += 8 + size + (size & 1)
@@ -413,6 +425,17 @@ private final class WAVSource: FrameSource {
 }
 
 /// Any other file, decoded by the C layer at the file's own sample rate (so nothing is resampled), lazily.
+///
+/// Length: Media Foundation reports a duration, not a frame count, so `length` starts as an estimate --
+/// exact when the container declares the original length (MP3 LAME tag, MP4 iTunSMPB / edit list; the C
+/// layer then also trims encoder priming and padding), otherwise duration x rate. Decode-to-end probing is
+/// avoided; instead the estimate is corrected where it is first contradicted, so `read` always stops
+/// exactly at the real end of the stream:
+/// - the stream ends before the estimate: `length` shrinks to the frames actually delivered;
+/// - the stream continues past the estimate: when a read reaches the estimated end, the remaining frames
+///   are decoded into a small tail buffer and appended to `length` (no truncation).
+/// Channels: mono stays mono, anything wider is mixed down to stereo by Media Foundation (the engine is
+/// stereo); `fileFormat.channelCount` is therefore at most 2.
 private final class DecoderSource: FrameSource {
     let fileFormat: AVAudioFormat
     private(set) var length: Int64 = 0
@@ -422,26 +445,37 @@ private final class DecoderSource: FrameSource {
     private var decoder: OpaquePointer?
     private var decoded: Int64 = 0
     private var stereo: [Float] = []
+    /// `true` when the container declared the exact length (the estimate is not refined by a tail probe).
+    private var lengthIsExact = false
+    /// Frames beyond the estimated length (interleaved in the file's channel count); valid once `tailStart >= 0`.
+    private var tail: [Float] = []
+    /// Where the tail starts (= the end of the decoder-served region); -1 until the stream's end was located.
+    private var tailStart: Int64 = -1
 
     init(url: URL) throws {
         self.url = url
         var hr: Int32 = 0
-        guard let probe = lyraWithWidePath(url, { lyra_decoder_open($0, 48_000, &hr) }) else {
+        // One open: the decoder is created at the file's own rate, which we learn from it.
+        guard let first = lyraWithWidePath(url, { lyra_decoder_open_native_rate($0, &hr) }) else {
             throw lyraWinAudioError("Cannot decode \(url.lastPathComponent)", hresult: hr)
         }
         var sourceRate: UInt32 = 0, sourceChannels: UInt32 = 0
         var duration: Int64 = 0
-        lyra_decoder_source_info(probe, &sourceRate, &sourceChannels, &duration)
-        lyra_decoder_close(probe)
+        lyra_decoder_source_info(first, &sourceRate, &sourceChannels, &duration)
         rate = sourceRate > 0 ? sourceRate : 48_000
         channels = Int(min(max(sourceChannels, 1), 2))
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate),
                                          channels: AVAudioChannelCount(channels), interleaved: true) else {
+            lyra_decoder_close(first)
             throw osStatusError(kAudioFormatUnsupportedDataFormatError, "bad format")
         }
         fileFormat = format
-        try reopen()
-        if duration > 0 {
+        decoder = first
+        let exact = lyra_decoder_exact_frames(first)
+        if exact >= 0 {
+            length = exact
+            lengthIsExact = true
+        } else if duration > 0 {
             length = Int64((Double(duration) / 1e7 * Double(rate)).rounded())
         } else {
             // Unknown duration: count the frames with a throwaway pass.
@@ -452,6 +486,7 @@ private final class DecoderSource: FrameSource {
                 total += Int64(n)
             }
             length = total
+            tailStart = total
             try reopen()
         }
     }
@@ -481,22 +516,69 @@ private final class DecoderSource: FrameSource {
         return Int(n)
     }
 
-    func readFrames(at position: Int64, count: Int, into out: UnsafeMutablePointer<Float>) throws -> Int {
-        if position < decoded { try reopen() }
-        while decoded < position {
-            let n = try pull(Int(min(position - decoded, 65_536)))
-            if n == 0 { return 0 }
+    /// Copies the first `n` frames of `stereo` to `out` in the file's channel count.
+    private func copyPulled(_ n: Int, to out: UnsafeMutablePointer<Float>) {
+        if channels == 2 {
+            out.update(from: stereo, count: n * 2)
+        } else {
+            for i in 0..<n { out[i] = stereo[i * 2] }
         }
-        var done = 0
-        while done < count {
-            let n = try pull(count - done)
+    }
+
+    /// The stream ended after `frames` frames: that is the real length.
+    private func endLocated(at frames: Int64) {
+        length = frames
+        tailStart = frames
+        tail = []
+    }
+
+    /// Called when the decoder has delivered exactly the estimated length: decodes whatever is left into
+    /// `tail` and extends `length` to the true end.
+    private func locateEnd() throws {
+        tailStart = length
+        var extra: [Float] = []
+        while true {
+            let n = try pull(16_384)
             if n == 0 { break }
             if channels == 2 {
-                (out + done * 2).update(from: stereo, count: n * 2)
+                extra.append(contentsOf: stereo[0..<(n * 2)])
             } else {
-                for i in 0..<n { out[done + i] = stereo[i * 2] }
+                for i in 0..<n { extra.append(stereo[i * 2]) }
             }
-            done += n
+        }
+        tail = extra
+        length += Int64(extra.count / channels)
+    }
+
+    func readFrames(at position: Int64, count: Int, into out: UnsafeMutablePointer<Float>) throws -> Int {
+        var done = 0
+        // 1. The part of the file the decoder stream serves (everything before the tail).
+        let decoderEnd = tailStart >= 0 ? tailStart : Int64.max
+        if position < decoderEnd {
+            if position < decoded { try reopen() }
+            while decoded < position {
+                let n = try pull(Int(min(position - decoded, 65_536)))
+                if n == 0 { endLocated(at: decoded); return 0 } // the stream ended before the estimate
+            }
+            let fromDecoder = decoderEnd == Int64.max ? count : Int(min(Int64(count), decoderEnd - position))
+            while done < fromDecoder {
+                let n = try pull(fromDecoder - done)
+                if n == 0 { endLocated(at: decoded); break }
+                copyPulled(n, to: out + done * channels)
+                done += n
+            }
+            if tailStart < 0, !lengthIsExact, position + Int64(done) >= length { try locateEnd() }
+        }
+        // 2. Frames past the estimate, decoded earlier by locateEnd().
+        if done < count, tailStart >= 0 {
+            let tailPosition = Int(position + Int64(done) - tailStart)
+            let available = tail.count / channels - tailPosition
+            if tailPosition >= 0, available > 0 {
+                let n = min(count - done, available)
+                (out + done * channels).update(from: Array(tail[(tailPosition * channels)..<((tailPosition + n) * channels)]),
+                                               count: n * channels)
+                done += n
+            }
         }
         return done
     }
@@ -504,12 +586,31 @@ private final class DecoderSource: FrameSource {
 
 // MARK: - WAV writer
 
+/// Test seams: the data size above which a written file becomes RF64 (default: when a 32-bit RIFF size no
+/// longer fits), and how many frames pass between header refreshes (default: 5 seconds of audio).
+nonisolated(unsafe) var lyraWAVRF64ThresholdForTesting: UInt64?
+nonisolated(unsafe) var lyraWAVPatchIntervalFramesForTesting: Int64?
+
+/// Writes RIFF/WAVE, promoting to RF64 when the audio no longer fits a 32-bit size.
+///
+/// Layout: `RIFF <size> WAVE`, a 28-byte `JUNK` chunk (the placeholder that becomes `ds64` on promotion),
+/// `fmt ` (16 bytes for integer PCM, 18 with cbSize = 0 for float, 40 for WAVE_FORMAT_EXTENSIBLE), a `fact`
+/// chunk for float, then `data`. The RIFF / data / fact sizes are refreshed every few seconds of written
+/// audio (a seek and three small writes), so a crash leaves a file that plays up to the last refresh; at
+/// the end they are exact. When the data exceeds what 32 bits can describe the header becomes `RF64`:
+/// `JUNK` turns into `ds64` (64-bit RIFF / data / sample counts) and the 32-bit sizes become 0xFFFFFFFF.
 private final class WAVWriter {
     private let handle: FileHandle
     private let channels: Int
     private let bits: Int
     private let isFloat: Bool
+    private let blockAlign: Int
+    private let headerLength: Int
     private let dataSizeOffset: UInt64
+    private let factOffset: UInt64?
+    private let rf64Threshold: UInt64
+    private let patchIntervalFrames: Int64
+    private var framesSincePatch: Int64 = 0
     private(set) var framesWritten: Int64 = 0
     private var finished = false
 
@@ -522,10 +623,10 @@ private final class WAVWriter {
         self.channels = channels
         self.bits = bits
         self.isFloat = isFloat
+        blockAlign = channels * bits / 8
 
         func le(_ value: Int, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
         let extensible = channels > 2
-        let blockAlign = channels * bits / 8
         var fmt: [UInt8] = []
         fmt += le(extensible ? 0xFFFE : (isFloat ? 3 : 1), 2)
         fmt += le(channels, 2)
@@ -539,12 +640,27 @@ private final class WAVWriter {
             fmt += le(0, 4)        // channel mask: unspecified
             fmt += le(isFloat ? 3 : 1, 2)
             fmt += [0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71]
+        } else if isFloat {
+            fmt += le(0, 2)        // cbSize = 0: the 18-byte form non-PCM formats are supposed to use
         }
         var header: [UInt8] = Array("RIFF".utf8) + le(0, 4) + Array("WAVE".utf8)
+        header += Array("JUNK".utf8) + le(28, 4) + [UInt8](repeating: 0, count: 28) // ds64 placeholder
         header += Array("fmt ".utf8) + le(fmt.count, 4) + fmt
+        if isFloat {
+            header += Array("fact".utf8) + le(4, 4)
+            factOffset = UInt64(header.count)
+            header += le(0, 4)
+        } else {
+            factOffset = nil
+        }
         header += Array("data".utf8)
         dataSizeOffset = UInt64(header.count)
         header += le(0, 4)
+        headerLength = header.count
+        // A RIFF size covers everything after the first 8 bytes, plus the pad byte of an odd data chunk.
+        let fitsRIFF = UInt64(0xFFFF_FFFF) - UInt64(header.count - 8) - 1
+        rf64Threshold = lyraWAVRF64ThresholdForTesting ?? fitsRIFF
+        patchIntervalFrames = lyraWAVPatchIntervalFramesForTesting ?? Int64(sampleRate) * 5
         try handle.write(contentsOf: Data(header))
     }
 
@@ -576,20 +692,55 @@ private final class WAVWriter {
         }
         try handle.write(contentsOf: out)
         framesWritten += Int64(frames)
+        framesSincePatch += Int64(frames)
+        if framesSincePatch >= patchIntervalFrames {
+            framesSincePatch = 0
+            try? patchHeader(final: false) // best effort: the final patch reports failures by leaving the file as is
+        }
     }
 
-    /// Patches the RIFF and data sizes so the file is a valid WAV, and closes it.
+    /// Rewrites the size fields for the audio written so far (RIFF form, or RF64 once the data outgrew 32
+    /// bits) and leaves the file position at the end, ready for more audio.
+    private func patchHeader(final: Bool) throws {
+        func le32(_ value: UInt64) -> Data { Data((0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) }) }
+        func le64(_ value: UInt64) -> Data { Data((0..<8).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) }) }
+        let dataBytes = UInt64(framesWritten) * UInt64(blockAlign)
+        let pad: UInt64 = (final && dataBytes & 1 == 1) ? 1 : 0
+        let riffBytes = UInt64(headerLength - 8) + dataBytes + pad
+        defer { _ = try? handle.seekToEnd() }
+        if dataBytes > rf64Threshold {
+            try handle.seek(toOffset: 0)
+            try handle.write(contentsOf: Data("RF64".utf8) + le32(0xFFFF_FFFF))
+            try handle.seek(toOffset: 12)
+            try handle.write(contentsOf: Data("ds64".utf8) + le32(28) + le64(riffBytes) + le64(dataBytes) + le64(UInt64(framesWritten)) + le32(0))
+            try handle.seek(toOffset: dataSizeOffset)
+            try handle.write(contentsOf: le32(0xFFFF_FFFF))
+            if let factOffset {
+                try handle.seek(toOffset: factOffset)
+                try handle.write(contentsOf: le32(0xFFFF_FFFF))
+            }
+        } else {
+            try handle.seek(toOffset: 4)
+            try handle.write(contentsOf: le32(riffBytes))
+            try handle.seek(toOffset: dataSizeOffset)
+            try handle.write(contentsOf: le32(dataBytes))
+            if let factOffset {
+                try handle.seek(toOffset: factOffset)
+                try handle.write(contentsOf: le32(UInt64(framesWritten)))
+            }
+        }
+    }
+
+    /// Patches the header so the file is a valid WAV (RF64 when needed), and closes it.
     func finalize() {
         guard !finished else { return }
         finished = true
-        let dataBytes = UInt64(framesWritten) * UInt64(channels * bits / 8)
-        func le32(_ value: UInt64) -> Data { Data((0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) }) }
         do {
-            if dataBytes & 1 == 1 { try handle.seekToEnd(); try handle.write(contentsOf: Data([0])) }
-            try handle.seek(toOffset: dataSizeOffset)
-            try handle.write(contentsOf: le32(min(dataBytes, 0xFFFF_FFFF)))
-            try handle.seek(toOffset: 4)
-            try handle.write(contentsOf: le32(min(dataBytes + dataSizeOffset - 4 + (dataBytes & 1), 0xFFFF_FFFF)))
+            if (UInt64(framesWritten) * UInt64(blockAlign)) & 1 == 1 {
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data([0])) // RIFF chunks are word aligned
+            }
+            try patchHeader(final: true)
             try handle.close()
         } catch {
             try? handle.close()

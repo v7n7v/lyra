@@ -74,3 +74,13 @@ void ly_mf_release(void);
 // Opens a Source Reader on an uncompressed AIFF/AIFC file through an in-memory WAV image.
 struct IMFSourceReader;
 HRESULT ly_open_aiff_reader(const wchar_t *path, struct IMFSourceReader **reader);
+
+// Gapless metadata declared by a container (see lyra_gapless.c), in frames at the source's own rate.
+typedef struct {
+    int64_t skip_frames;   // encoder priming (and decoder delay) to drop from the front
+    int64_t length_frames; // the original length without priming / padding, -1 when not declared
+    uint32_t rate;         // the rate the two counts refer to
+} ly_gapless;
+// Returns 1 and fills `out` when the file declares priming (MP3 LAME/Xing tag, MP4 iTunSMPB / edit list).
+int ly_read_gapless(const wchar_t *path, ly_gapless *out);
+LY_GUID(LY_MF_PROPERTY_HANDLER_SERVICE, 0xA3FACE02, 0x32B8, 0x41DD, 0x90, 0xE7, 0x5F, 0xEF, 0x7C, 0x89, 0x91, 0xB5);

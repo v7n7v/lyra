@@ -19,6 +19,10 @@ extern "C" {
 int32_t lyra_device_count(void);
 int32_t lyra_device_info(int32_t index, char *id_utf8, int32_t id_capacity,
                          char *name_utf8, int32_t name_capacity, int32_t *is_default);
+// The shared-mode mix format of entry `index` of the latest snapshot (PKEY_AudioEngine_DeviceFormat,
+// or the audio client's mix format when the property is missing). Returns 0, -1 for a bad index,
+// -2 when the format could not be read (the outputs are left untouched then).
+int32_t lyra_device_format(int32_t index, int32_t *channels, int32_t *sample_rate);
 
 // MARK: - Output stream
 
@@ -26,10 +30,17 @@ int32_t lyra_device_info(int32_t index, char *id_utf8, int32_t id_capacity,
 // interleaved stereo float32 at the stream's sample rate into `interleaved_stereo`. Must not block.
 typedef void (*lyra_render_fn)(void *context, float *interleaved_stereo, uint32_t frames);
 
-// Called (from the stream thread) when the stream stops on its own.
+// Called when the stream stops on its own (DEVICE_LOST / FAILED, on the stream thread) or when the
+// system default changes (DEFAULT_CHANGED, on a COM notification thread, never an audio thread).
+// The callback may call lyra_output_stop and (for DEVICE_LOST / FAILED) lyra_output_destroy -- destroy
+// on the stream thread is deferred until the callback returned -- but must never call
+// lyra_output_start. It must not destroy the stream synchronously from a DEFAULT_CHANGED callback.
 enum {
     LYRA_OUTPUT_EVENT_DEVICE_LOST = 1, // AUDCLNT_E_DEVICE_INVALIDATED or the endpoint went away
-    LYRA_OUTPUT_EVENT_FAILED = 2       // any other unrecoverable stream error
+    LYRA_OUTPUT_EVENT_FAILED = 2,      // any other unrecoverable stream error
+    // The default console render endpoint changed. Only streams created with a NULL device ID get
+    // this; the stream itself keeps playing on the old endpoint until the owner reopens it.
+    LYRA_OUTPUT_EVENT_DEFAULT_CHANGED = 3
 };
 typedef void (*lyra_event_fn)(void *context, int32_t event);
 
@@ -44,9 +55,12 @@ typedef struct lyra_output lyra_output;
 lyra_output *lyra_output_create(const char *device_id_utf8, uint32_t sample_rate,
                                 uint32_t period_frames_hint, lyra_render_fn render,
                                 lyra_event_fn event, void *context, int32_t *hr_out);
-int32_t lyra_output_start(lyra_output *output);   // 0 or a negative HRESULT
+// 0 or a negative HRESULT. Never call it from the render or event callback (E_ILLEGAL_METHOD_CALL).
+int32_t lyra_output_start(lyra_output *output);
 void lyra_output_stop(lyra_output *output);       // joins the stream thread; idempotent
-void lyra_output_destroy(lyra_output *output);    // stops first; NULL is ignored
+// Stops first; NULL is ignored. Safe to call on the stream thread (from inside a callback): the stream
+// thread then frees the object itself once the callback returned, and never calls back again.
+void lyra_output_destroy(lyra_output *output);
 uint32_t lyra_output_period_frames(lyra_output *output);  // the period actually in use
 uint32_t lyra_output_buffer_frames(lyra_output *output);  // the endpoint buffer size
 // Periods in which the endpoint buffer had already run dry when the thread woke (audible gaps).
@@ -59,15 +73,32 @@ uint64_t lyra_output_rendered_frames(lyra_output *output);
 int32_t lyra_output_uses_low_latency_path(lyra_output *output);
 uint32_t lyra_output_endpoint_channels(lyra_output *output);
 
+// Diagnostics / test seams for default-device following: pretend the default endpoint changed (raises
+// DEFAULT_CHANGED on every NULL-device stream, from the calling thread), how many streams are
+// currently registered for it, and whether the OS notification client is registered right now
+// (it is registered while at least one NULL-device stream exists, and unregistered with the last).
+void lyra_output_simulate_default_changed(void);
+int32_t lyra_output_default_followers(void);
+int32_t lyra_output_default_notifications_registered(void);
+
 // MARK: - Decoding
 
 typedef struct lyra_decoder lyra_decoder;
 
 // Opens `path` (UTF-16) with Media Foundation and configures it to deliver interleaved stereo
 // float32 at `target_rate`, resampling and up/down-mixing as needed (mono is duplicated to both
-// channels). Returns NULL on failure with the HRESULT in *hr_out.
+// channels). Returns NULL on failure with the HRESULT in *hr_out. Encoder priming and padding that
+// the container declares (MP3 LAME/Xing tag, MP4 iTunSMPB or edit list) is trimmed, so the decoded
+// length equals the original length (the CoreAudio convention).
 lyra_decoder *lyra_decoder_open(const wchar_t *path, uint32_t target_rate, int32_t *hr_out);
-// The source's native rate and channel count, and its duration in 100 ns units (0 if unknown).
+// Same, with the output rate set to the file's own sample rate (nothing is resampled; 48000 when the
+// rate is unknown). Lets callers learn the rate and decode with a single open.
+lyra_decoder *lyra_decoder_open_native_rate(const wchar_t *path, int32_t *hr_out);
+// Exact length in frames at the decoder's output rate when the container declares it (gapless
+// metadata), -1 when only the (approximate) duration is known.
+int64_t lyra_decoder_exact_frames(lyra_decoder *decoder);
+// The source's native rate and channel count, and its duration in 100 ns units (0 if unknown; the
+// declared length without priming / padding when the container states it).
 void lyra_decoder_source_info(lyra_decoder *decoder, uint32_t *source_rate,
                               uint32_t *source_channels, int64_t *duration_100ns);
 // Reads up to `max_frames` stereo frames into `out` (2 * max_frames floats). Returns the frames

@@ -45,8 +45,27 @@ static HRESULT read_whole_file(const wchar_t *path, uint8_t **data, size_t *size
     return S_OK;
 }
 
-// Converts an uncompressed AIFF/AIFC image to a WAV image. Returns MF_E_UNSUPPORTED_FORMAT-style
-// failures for anything else (compressed AIFC, odd sample sizes).
+// G.711 expansion (the Sun reference tables' arithmetic): 8-bit companded -> 16-bit linear.
+static int16_t ulaw_to_pcm(uint8_t u) {
+    u = (uint8_t)~u;
+    int t = ((u & 0x0F) << 3) + 0x84;
+    t <<= (u & 0x70) >> 4;
+    return (int16_t)((u & 0x80) ? (0x84 - t) : (t - 0x84));
+}
+
+static int16_t alaw_to_pcm(uint8_t a) {
+    a ^= 0x55;
+    int t = (a & 0x0F) << 4;
+    int seg = (a & 0x70) >> 4;
+    if (seg == 0) t += 8;
+    else if (seg == 1) t += 0x108;
+    else { t += 0x108; t <<= seg - 1; }
+    return (int16_t)((a & 0x80) ? t : -t);
+}
+
+// Converts an AIFF/AIFC image to a WAV image: integer PCM (any width, either byte order), float 32 / 64
+// (converted to float32) and G.711 mu-law / A-law (expanded to 16-bit). Returns MF_E_UNSUPPORTED_FORMAT
+// for any other AIFC compression (ima4 is not supported) and E_FAIL for malformed files.
 static HRESULT aiff_to_wav(const uint8_t *in, size_t n, uint8_t **wav_out, size_t *wav_len) {
     if (n < 12 || memcmp(in, "FORM", 4) != 0) return E_FAIL;
     int aifc = memcmp(in + 8, "AIFC", 4) == 0;
@@ -82,23 +101,40 @@ static HRESULT aiff_to_wav(const uint8_t *in, size_t n, uint8_t **wav_out, size_
     }
     if (!have_comm || !ssnd || channels == 0 || channels > 8 || rate < 1 || rate > 1e6) return E_FAIL;
 
-    int is_float = 0, swap = 1;
+    // Input encodings: big-endian integer PCM (NONE / twos), little-endian (sowt), float 32 / 64, G.711.
+    enum { PCM_BE, PCM_LE, FLOAT32, FLOAT64, ULAW, ALAW } mode = PCM_BE;
     if (!aifc || memcmp(comp, "NONE", 4) == 0 || memcmp(comp, "twos", 4) == 0) {
-        // big-endian integer PCM
+        mode = PCM_BE;
     } else if (memcmp(comp, "sowt", 4) == 0) {
-        swap = 0;
+        mode = PCM_LE;
     } else if (memcmp(comp, "fl32", 4) == 0 || memcmp(comp, "FL32", 4) == 0) {
-        is_float = 1;
+        mode = FLOAT32;
         if (bits != 32) return E_FAIL;
+    } else if (memcmp(comp, "fl64", 4) == 0 || memcmp(comp, "FL64", 4) == 0) {
+        mode = FLOAT64;
+        if (bits != 64) return E_FAIL;
+    } else if (memcmp(comp, "ulaw", 4) == 0 || memcmp(comp, "ULAW", 4) == 0) {
+        mode = ULAW;
+    } else if (memcmp(comp, "alaw", 4) == 0 || memcmp(comp, "ALAW", 4) == 0) {
+        mode = ALAW;
     } else {
+        // ima4 (Apple IMA ADPCM) and anything else: recognised as AIFC but not decodable here.
         return MF_E_UNSUPPORTED_FORMAT;
     }
-    if (bits < 1 || bits > 32) return E_FAIL;
-    uint32_t cb = (bits + 7) / 8; // container bytes per sample
+    if (mode != FLOAT64 && (bits < 1 || bits > 32)) return E_FAIL;
+    if (mode == FLOAT64 && bits != 64) return E_FAIL;
+    uint32_t in_cb = (mode == ULAW || mode == ALAW) ? 1 : (bits + 7) / 8; // container bytes per input sample
+    uint32_t in_frame = in_cb * channels;
+    size_t in_len = ssnd_len;
+    if ((size_t)frames * in_frame < in_len) in_len = (size_t)frames * in_frame;
+    in_len -= in_len % in_frame;
+    size_t samples = in_len / in_cb;
+
+    // Output: float32 for the float modes, 16-bit PCM for G.711, otherwise the same integer width.
+    int is_float = (mode == FLOAT32 || mode == FLOAT64);
+    uint32_t cb = is_float ? 4 : (mode == ULAW || mode == ALAW) ? 2 : in_cb;
     uint32_t frame_bytes = cb * channels;
-    size_t data_len = ssnd_len;
-    if ((size_t)frames * frame_bytes < data_len) data_len = (size_t)frames * frame_bytes;
-    data_len -= data_len % frame_bytes;
+    size_t data_len = samples * cb;
 
     int extensible = channels > 2;
     size_t header = extensible ? 68 : 44;
@@ -124,13 +160,39 @@ static HRESULT aiff_to_wav(const uint8_t *in, size_t n, uint8_t **wav_out, size_
     memcpy(w + header - 8, "data", 4);
     put32(w + header - 4, (uint32_t)data_len);
     uint8_t *dst = w + header;
-    if (cb == 1) {
-        for (size_t i = 0; i < data_len; i++) dst[i] = (uint8_t)(ssnd[i] + 128); // signed -> unsigned
-    } else if (swap) {
-        for (size_t i = 0; i + cb <= data_len; i += cb)
-            for (uint32_t b = 0; b < cb; b++) dst[i + b] = ssnd[i + cb - 1 - b];
-    } else {
-        memcpy(dst, ssnd, data_len);
+    switch (mode) {
+    case PCM_BE:
+        if (cb == 1) {
+            for (size_t i = 0; i < data_len; i++) dst[i] = (uint8_t)(ssnd[i] + 128); // signed -> unsigned
+        } else {
+            for (size_t i = 0; i + cb <= data_len; i += cb)
+                for (uint32_t b = 0; b < cb; b++) dst[i + b] = ssnd[i + cb - 1 - b];
+        }
+        break;
+    case PCM_LE:
+        if (cb == 1) for (size_t i = 0; i < data_len; i++) dst[i] = (uint8_t)(ssnd[i] + 128);
+        else memcpy(dst, ssnd, data_len);
+        break;
+    case FLOAT32:
+        for (size_t i = 0; i < samples; i++)
+            for (uint32_t b = 0; b < 4; b++) dst[i * 4 + b] = ssnd[i * 4 + 3 - b];
+        break;
+    case FLOAT64:
+        for (size_t i = 0; i < samples; i++) {
+            uint64_t raw = ((uint64_t)be32(ssnd + i * 8) << 32) | be32(ssnd + i * 8 + 4);
+            double d;
+            memcpy(&d, &raw, 8);
+            float f = (float)d;
+            memcpy(dst + i * 4, &f, 4);
+        }
+        break;
+    case ULAW:
+    case ALAW:
+        for (size_t i = 0; i < samples; i++) {
+            int16_t v = mode == ULAW ? ulaw_to_pcm(ssnd[i]) : alaw_to_pcm(ssnd[i]);
+            put16(dst + i * 2, (uint16_t)v);
+        }
+        break;
     }
     *wav_out = w;
     *wav_len = header + data_len;
