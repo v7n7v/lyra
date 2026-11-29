@@ -415,7 +415,7 @@ public struct CrateTrackDrag: Codable, Sendable, Equatable {
               let decoded = try? JSONDecoder().decode(CrateTrackDrag.self, from: data) else { return nil }
         switch decoded.source {
         case .local(let path):
-            guard path.hasPrefix("/"), !path.contains("\0"), path.count <= 4096 else { return nil }
+            guard lyraIsAbsolutePath(path), !path.contains("\0"), path.count <= 4096 else { return nil }
         case .youtube(let videoID):
             guard videoID.count == 11, videoID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }),
                   videoID.allSatisfy(\.isASCII) else { return nil }

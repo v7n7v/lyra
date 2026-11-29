@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Combine)
 import Combine
+#endif
 
 // Overhaul ownership: E2 (wave 1). The crates (playlists) store (crate plan §5 "Crates"): track references, never
 // copies, as JSON in Application Support/Lyra/crates.json, written atomically, read tolerantly, capped.
@@ -275,7 +277,7 @@ public final class CrateStore: ObservableObject, CrateStoring {
     public nonisolated static func isValid(_ source: QueueSource) -> Bool {
         switch source {
         case .local(let path):
-            return path.hasPrefix("/") && !path.contains("\0") && path.count <= 4096
+            return lyraIsAbsolutePath(path) && !path.contains("\0") && path.count <= 4096
         case .youtube(let videoID):
             return StreamingService.youtubeMusic.isValidTrackID(videoID)
         case .stream(let service, let trackID):

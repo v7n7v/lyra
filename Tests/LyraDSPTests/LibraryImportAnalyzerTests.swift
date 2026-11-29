@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import XCTest
 import LyraCore
 @testable import LyraDSP
@@ -426,7 +428,7 @@ final class LibraryImportAnalyzerTests: XCTestCase {
         XCTAssertTrue(snapshots.allSatisfy { $0.done <= $0.total })
     }
 
-    func testTheQueueHasACeiling() throws {
+    func testTheQueueHasACeiling() async throws {
         let rig = makeRig()
         rig.analyzer.pause()
         let urls = (0..<(LibraryImportAnalyzer.maxPending + 10)).map { URL(fileURLWithPath: "/nonexistent/\($0).mp3") }

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 // Overhaul ownership: E4 (wave 1). Tile rasterization for the waveform lanes, overviews and mini waveforms
 // (waveform plan §2 Shape, §4 Rendering).
@@ -30,6 +32,7 @@ public struct WaveformBitmap: Sendable, Equatable {
         return (pixels[o], pixels[o + 1], pixels[o + 2], pixels[o + 3])
     }
 
+#if canImport(CoreGraphics)
     /// The bitmap as a `CGImage` (sRGB, premultiplied alpha), or nil when it is empty.
     public var cgImage: CGImage? {
         guard width > 0, height > 0, pixels.count == width * height * 4,
@@ -39,6 +42,7 @@ public struct WaveformBitmap: Sendable, Equatable {
                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
+#endif
 }
 
 /// Rasterizes lane tiles. Pure and thread-safe: call it on a background queue.
@@ -51,9 +55,11 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
 
     public init() {}
 
+#if canImport(CoreGraphics)
     public func render(_ request: WaveformTileRequest, data: WaveformData) -> CGImage? {
         bitmap(for: request, data: data).cgImage
     }
+#endif
 
     /// The tile as a bitmap: `widthPixels` columns read from the matching mip level of `data` (one column per
     /// pixel), drawn at `heightPixels`.
@@ -64,12 +70,19 @@ public struct WaveformTileRasterizer: WaveformTileRendering {
 
     /// The whole song as one image of `pixelsWide × pixelsHigh` (overviews and mini waveforms), made from the
     /// overview read of the waveform (peak = max, RMS = quadratic mean of the covered columns).
-    public static func overviewImage(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
-                                     style: WaveformStyle, tint: WaveformRGB) -> CGImage? {
+    public static func overviewBitmap(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
+                                      style: WaveformStyle, tint: WaveformRGB) -> WaveformBitmap? {
         guard pixelsWide > 0, pixelsHigh > 0, !data.isEmpty else { return nil }
         let columns = data.overview(pixels: pixelsWide)
-        return bitmap(columns: columns, height: pixelsHigh, style: style, tint: tint).cgImage
+        return bitmap(columns: columns, height: pixelsHigh, style: style, tint: tint)
     }
+
+#if canImport(CoreGraphics)
+    public static func overviewImage(data: WaveformData, pixelsWide: Int, pixelsHigh: Int,
+                                     style: WaveformStyle, tint: WaveformRGB) -> CGImage? {
+        overviewBitmap(data: data, pixelsWide: pixelsWide, pixelsHigh: pixelsHigh, style: style, tint: tint)?.cgImage
+    }
+#endif
 
     // MARK: Core
 

@@ -305,7 +305,7 @@ final class TutorialOverhaulLessonsTests: XCTestCase {
 
     // MARK: Anchors resolve
 
-    func testEveryAnchorALessonUsesIsTaggedByAView() throws {
+    func testEveryAnchorALessonUsesIsTaggedByAView() async throws {
         let tagged = try taggedAnchorNames(in: swiftFiles(in: ["Sources/LyraApp"]))
         XCTAssertGreaterThan(tagged.count, 40, "the scan found the views' anchors")
         for (lesson, step) in allSteps() {
@@ -315,7 +315,7 @@ final class TutorialOverhaulLessonsTests: XCTestCase {
         }
     }
 
-    func testLiteLessonsOnlyPointAtAnchorsTheLiteConsoleTags() throws {
+    func testLiteLessonsOnlyPointAtAnchorsTheLiteConsoleTags() async throws {
         // What the Lite console draws: its own views, the header, and the crate pieces it shares with Advanced.
         let names = try taggedAnchorNames(in: swiftFiles(in: [
             "Sources/LyraApp/Views/Lite", "Sources/LyraApp/Views/Crate", "Sources/LyraApp/Views/Header",

@@ -642,4 +642,83 @@ public enum vForce {
     }
 }
 
+// MARK: - Double precision (the waveform column engine)
+
+public typealias vDSP_biquad_SetupD = OpaquePointer
+
+/// Coefficients of a biquad cascade, boxed behind the opaque setup handle.
+private final class BiquadCascadeD {
+    let sections: Int
+    let coefficients: [Double]   // b0 b1 b2 a1 a2 per section (Apple's order; a0 is 1)
+
+    init(coefficients: [Double], sections: Int) {
+        self.coefficients = coefficients
+        self.sections = sections
+    }
+}
+
+public func vDSP_biquad_CreateSetupD(_ coeffs: UnsafePointer<Double>, _ M: vDSP_Length) -> vDSP_biquad_SetupD? {
+    guard M > 0 else { return nil }
+    let box = BiquadCascadeD(coefficients: Array(UnsafeBufferPointer(start: coeffs, count: Int(M) * 5)), sections: Int(M))
+    return OpaquePointer(Unmanaged.passRetained(box).toOpaque())
+}
+
+public func vDSP_biquad_DestroySetupD(_ setup: vDSP_biquad_SetupD) {
+    Unmanaged<BiquadCascadeD>.fromOpaque(UnsafeRawPointer(setup)).release()
+}
+
+/// Cascaded direct-form-I biquads in Double. `Delay` holds 2 * M + 2 values like Apple's: the first section's
+/// two previous inputs, then each section's two previous outputs; it carries the state between calls.
+public func vDSP_biquadD(_ Setup: vDSP_biquad_SetupD,
+                         _ Delay: UnsafeMutablePointer<Double>,
+                         _ X: UnsafePointer<Double>, _ IX: vDSP_Stride,
+                         _ Y: UnsafeMutablePointer<Double>, _ IY: vDSP_Stride,
+                         _ N: vDSP_Length) {
+    let box = Unmanaged<BiquadCascadeD>.fromOpaque(UnsafeRawPointer(Setup)).takeUnretainedValue()
+    let sections = box.sections
+    box.coefficients.withUnsafeBufferPointer { c in
+        for n in 0..<Int(N) {
+            var v = X[n * IX]
+            // Input history of the current section before this sample: the first section's own
+            // (Delay[0], Delay[1]); a later section's is the previous section's old output history.
+            var x1 = Delay[0]
+            var x2 = Delay[1]
+            Delay[1] = Delay[0]
+            Delay[0] = v
+            for s in 0..<sections {
+                let k = s * 5
+                let y1 = Delay[2 + 2 * s]
+                let y2 = Delay[3 + 2 * s]
+                let y = c[k] * v + c[k + 1] * x1 + c[k + 2] * x2 - c[k + 3] * y1 - c[k + 4] * y2
+                Delay[3 + 2 * s] = y1
+                Delay[2 + 2 * s] = y
+                x1 = y1
+                x2 = y2
+                v = y
+            }
+            Y[n * IY] = v
+        }
+    }
+}
+
+public func vDSP_vspdp(_ A: UnsafePointer<Float>, _ IA: vDSP_Stride,
+                       _ C: UnsafeMutablePointer<Double>, _ IC: vDSP_Stride,
+                       _ N: vDSP_Length) {
+    for n in 0..<Int(N) { C[n * IC] = Double(A[n * IA]) }
+}
+
+public func vDSP_svesqD(_ A: UnsafePointer<Double>, _ IA: vDSP_Stride,
+                        _ C: UnsafeMutablePointer<Double>, _ N: vDSP_Length) {
+    var sum = 0.0
+    for n in 0..<Int(N) { let v = A[n * IA]; sum += v * v }
+    C.pointee = sum
+}
+
+public func vDSP_maxmgvD(_ A: UnsafePointer<Double>, _ IA: vDSP_Stride,
+                         _ C: UnsafeMutablePointer<Double>, _ N: vDSP_Length) {
+    var best = 0.0
+    for n in 0..<Int(N) { best = max(best, abs(A[n * IA])) }
+    C.pointee = best
+}
+
 #endif

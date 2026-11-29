@@ -19,7 +19,7 @@ final class WaveformStreamLearningTests: XCTestCase {
 
     // MARK: Learner
 
-    func testColumnsLandOnTheSongTimeline() throws {
+    func testColumnsLandOnTheSongTimeline() async throws {
         let learner = WaveformStreamLearner()
         XCTAssertNil(learner.current)
         XCTAssertNil(learner.activeTrackID)
@@ -38,7 +38,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertTrue(learner.hasNewColumns)
     }
 
-    func testHearingAPositionAgainReplacesItButSilenceNeverErasesIt() throws {
+    func testHearingAPositionAgainReplacesItButSilenceNeverErasesIt() async throws {
         let learner = WaveformStreamLearner()
         learner.begin(trackID: "t", duration: 10, existing: nil)
         learner.record(columns: [column(100), column(100)], startingAt: 1.0)
@@ -49,7 +49,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertEqual(wf.levels[0].column(at: 151), column(100))
     }
 
-    func testCurrentIsRebuiltOnlyWhenSomethingChanged() throws {
+    func testCurrentIsRebuiltOnlyWhenSomethingChanged() async throws {
         let learner = WaveformStreamLearner()
         learner.begin(trackID: "t", duration: 10, existing: nil)
         learner.record(columns: [column(60)], startingAt: 2)
@@ -60,7 +60,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertNotEqual(learner.current, a)
     }
 
-    func testResumingOnTopOfAnEarlierWaveformKeepsAndExtendsIt() throws {
+    func testResumingOnTopOfAnEarlierWaveformKeepsAndExtendsIt() async throws {
         let first = WaveformStreamLearner()
         first.begin(trackID: "t", duration: 10, existing: nil)
         first.record(columns: (0..<300).map { _ in column(80) }, startingAt: 0)
@@ -81,7 +81,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertEqual(extended.levels[0].column(at: 1000), .silent)
     }
 
-    func testAStreamLongerThanAnnouncedGrowsTheWaveform() throws {
+    func testAStreamLongerThanAnnouncedGrowsTheWaveform() async throws {
         let learner = WaveformStreamLearner()
         learner.begin(trackID: "t", duration: 0, existing: nil)           // length not known yet
         learner.record(columns: [column(50)], startingAt: 30)
@@ -120,7 +120,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertEqual(learner.activeTrackID, "t")
     }
 
-    func testBeginningAnotherTrackDropsTheFirst() throws {
+    func testBeginningAnotherTrackDropsTheFirst() async throws {
         let learner = WaveformStreamLearner()
         learner.begin(trackID: "one", duration: 5, existing: nil)
         learner.record(columns: [column(5)], startingAt: 1)
@@ -132,7 +132,7 @@ final class WaveformStreamLearningTests: XCTestCase {
 
     // MARK: Learned store
 
-    func testLearnedWaveformsRoundTripAndContainNoAudio() throws {
+    func testLearnedWaveformsRoundTripAndContainNoAudio() async throws {
         let dir = makeDirectory()
         let store = LearnedWaveformStore(directory: dir)
         let learner = WaveformStreamLearner()
@@ -153,7 +153,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertEqual(size, 26 + 9000 * 8)
     }
 
-    func testTrackIDsNeverAppearInFileNames() throws {
+    func testTrackIDsNeverAppearInFileNames() async throws {
         let dir = makeDirectory()
         let store = LearnedWaveformStore(directory: dir)
         let wf = WaveformData(duration: 2, columns: [column(9), column(9)])
@@ -170,7 +170,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertFalse(store.store(.empty, forTrackID: "x"))
     }
 
-    func testLearnedStoreTrimsLeastRecentlyUsed() throws {
+    func testLearnedStoreTrimsLeastRecentlyUsed() async throws {
         let dir = makeDirectory()
         let wf = WaveformData(duration: 20, columns: (0..<3000).map { column(UInt8($0 % 100 + 1)) })
         let size = Int64(wf.serialized().count)
@@ -243,7 +243,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertEqual(LearnedWaveformMigration.waveform(fromLegacySlices: sixtyFour, duration: 100).columnCount, 15_000)
     }
 
-    func testLegacySummaryRoundTripsTheShapeOfAFullWaveform() throws {
+    func testLegacySummaryRoundTripsTheShapeOfAFullWaveform() async throws {
         let learner = WaveformStreamLearner()
         learner.begin(trackID: "t", duration: 120, existing: nil)
         // Quiet first half, loud second half, bass first then highs.
@@ -266,7 +266,7 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertGreaterThan(back.levels[0].column(at: 16_000).highRMS, back.levels[0].column(at: 16_000).lowRMS)
     }
 
-    func testTheLibraryFileKeepsItsLearnedFlagThroughTheNewFormat() throws {
+    func testTheLibraryFileKeepsItsLearnedFlagThroughTheNewFormat() async throws {
         let dir = makeDirectory()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appendingPathComponent("library_memory.json")

@@ -10,13 +10,13 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertNil(R.place(pending: 40, secondsSinceLastDrain: nil, playhead: 30, rate: 1))
     }
 
-    func testColumnsEndAtThePlayhead() throws {
+    func testColumnsEndAtThePlayhead() async throws {
         let p = try XCTUnwrap(R.place(pending: 15, secondsSinceLastDrain: 0.1, playhead: 42.0, rate: 1))
         XCTAssertEqual(p.keepNewest, 15)
         XCTAssertEqual(p.startSeconds, 42.0 - 15.0 / 150, accuracy: 1e-9)
     }
 
-    func testABatchLargerThanTheElapsedTimeKeepsOnlyTheNewest() throws {
+    func testABatchLargerThanTheElapsedTimeKeepsOnlyTheNewest() async throws {
         let p = try XCTUnwrap(R.place(pending: 300, secondsSinceLastDrain: 0.2, playhead: 10, rate: 1))
         XCTAssertEqual(p.keepNewest, 34)                    // 0.2 s = 30 columns + 4 of slack
         XCTAssertEqual(p.startSeconds, 10 - 34.0 / 150, accuracy: 1e-9)
@@ -34,7 +34,7 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertNotNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: 1.02))
     }
 
-    func testStartNeverGoesBeforeTheSongStarts() throws {
+    func testStartNeverGoesBeforeTheSongStarts() async throws {
         let p = try XCTUnwrap(R.place(pending: 30, secondsSinceLastDrain: 0.2, playhead: 0.05, rate: 1))
         XCTAssertEqual(p.startSeconds, 0)
     }
@@ -133,7 +133,7 @@ final class StreamLearningRulesTests: XCTestCase {
         }
     }
 
-    func testBatchesFromAThirtyMillisecondWorkerLeaveNoHolesAndNoJitter() throws {
+    func testBatchesFromAThirtyMillisecondWorkerLeaveNoHolesAndNoJitter() async throws {
         let run = simulate(seconds: 18)
         let pairs = try learnedPairs(run.learner)
         XCTAssertGreaterThan(pairs.count, 2400)
@@ -167,11 +167,11 @@ final class StreamLearningRulesTests: XCTestCase {
         for (a, b) in zip(pairs, pairs.dropFirst()) { XCTAssertGreaterThanOrEqual(b.audio, a.audio) }
     }
 
-    func testAStreamPlayedThreePercentFastLearnsWithNoHolesAndNoDrift() throws { try assertOffSpeedRunIsClean(rate: 1.03) }
-    func testAStreamPlayedThreePercentSlowLearnsWithNoHolesAndNoDrift() throws { try assertOffSpeedRunIsClean(rate: 0.97) }
-    func testAStreamPlayedTwoPercentFastLearnsWithNoHolesAndNoDrift() throws { try assertOffSpeedRunIsClean(rate: 1.02) }
+    func testAStreamPlayedThreePercentFastLearnsWithNoHolesAndNoDrift() async throws { try assertOffSpeedRunIsClean(rate: 1.03) }
+    func testAStreamPlayedThreePercentSlowLearnsWithNoHolesAndNoDrift() async throws { try assertOffSpeedRunIsClean(rate: 0.97) }
+    func testAStreamPlayedTwoPercentFastLearnsWithNoHolesAndNoDrift() async throws { try assertOffSpeedRunIsClean(rate: 1.02) }
 
-    func testTheCursorMovesByTheSongTimeEachColumnCovers() throws {
+    func testTheCursorMovesByTheSongTimeEachColumnCovers() async throws {
         var c = R.ColumnCursor()
         _ = try XCTUnwrap(c.place(pending: 5, secondsSinceLastDrain: 1.0 / 60, playhead: 10, rate: 1.02))
         let anchor = try XCTUnwrap(c.next)
@@ -197,7 +197,7 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertTrue(R.resample([], to: 4).isEmpty)
     }
 
-    func testTheOffsetStaysSmallAgainstThePlayhead() throws {
+    func testTheOffsetStaysSmallAgainstThePlayhead() async throws {
         let run = simulate(seconds: 10, startSong: 40)
         let pairs = try learnedPairs(run.learner)
         let pair = try XCTUnwrap(pairs.first)
@@ -207,7 +207,7 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(pair.column - heard), 12)
     }
 
-    func testASeekDropsThePreSeekAudioAndAnchorsAgainWithNoHoles() throws {
+    func testASeekDropsThePreSeekAudioAndAnchorsAgainWithNoHoles() async throws {
         let run = simulate(seconds: 12, seek: (at: 5, toSong: 400))
         let pairs = try learnedPairs(run.learner)
         let after = pairs.filter { $0.column >= Int(399 * WaveformData.columnsPerSecond) }
@@ -223,7 +223,7 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertEqual(before.count, (before.last?.column ?? 0) - (before.first?.column ?? 0) + 1)
     }
 
-    func testTheCursorAnchorsToThePlayheadAndThenFollowsTheColumns() throws {
+    func testTheCursorAnchorsToThePlayheadAndThenFollowsTheColumns() async throws {
         var c = R.ColumnCursor()
         XCTAssertNil(c.next)
         // First drain: nothing is known about its age.
@@ -242,7 +242,7 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertEqual(c.next, 1504)
     }
 
-    func testAJumpDropsTheBatchAndTheNextOneAnchorsAgain() throws {
+    func testAJumpDropsTheBatchAndTheNextOneAnchorsAgain() async throws {
         var c = R.ColumnCursor()
         _ = c.place(pending: 5, secondsSinceLastDrain: nil, playhead: 10, rate: 1)
         _ = c.place(pending: 5, secondsSinceLastDrain: 1.0 / 60, playhead: 10, rate: 1)
@@ -274,7 +274,7 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertNil(c.next)
     }
 
-    func testTheCursorNeverStartsBeforeTheSong() throws {
+    func testTheCursorNeverStartsBeforeTheSong() async throws {
         var c = R.ColumnCursor()
         let p = try XCTUnwrap(c.place(pending: 6, secondsSinceLastDrain: 1.0 / 60, playhead: 0.01, rate: 1))
         XCTAssertEqual(p.startSeconds, 0)

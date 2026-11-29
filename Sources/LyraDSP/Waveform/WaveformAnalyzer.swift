@@ -1,5 +1,9 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
 import Synchronization
 import LyraCore

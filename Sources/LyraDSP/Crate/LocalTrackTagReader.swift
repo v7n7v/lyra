@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import AVFoundation
 import Foundation
 import LyraCore
@@ -44,3 +45,32 @@ public enum LocalTrackTagReader {
         return cleaned.isEmpty ? nil : cleaned
     }
 }
+#else
+// Windows: title and artist through the C layer (Media Foundation property store); the length through the
+// AVAudioFile stand-in. Genre needs a new C entry point (PKEY_Music_Genre via IPropertyStore) and is nil until then.
+import Foundation
+import CLyraWinAudio
+import LyraCore
+
+public enum LocalTrackTagReader {
+    static let maxReasonableSeconds: Double = 24 * 3600
+
+    public static func read(_ url: URL) async -> LocalTrackTags {
+        var tags = LocalTrackTags()
+        var title = [CChar](repeating: 0, count: 1024)
+        var artist = [CChar](repeating: 0, count: 1024)
+        let status = lyraWithWidePath(url) { lyra_read_tags($0, &title, 1024, &artist, 1024) }
+        if status >= 0 {
+            let t = ResolverText.cleanField(String(cString: title), max: TrackRecord.maxTextLength)
+            let a = ResolverText.cleanField(String(cString: artist), max: TrackRecord.maxTextLength)
+            tags.title = t.isEmpty ? nil : t
+            tags.artist = a.isEmpty ? nil : a
+        }
+        if let file = try? AVAudioFile(forReading: url) {
+            let seconds = Double(file.length) / file.processingFormat.sampleRate
+            if seconds.isFinite, seconds > 0, seconds < maxReasonableSeconds { tags.durationSeconds = seconds }
+        }
+        return tags
+    }
+}
+#endif

@@ -86,4 +86,33 @@ extension LiveKeyEnergyEngineWiringTests { func test0WindowsDiscoveryAnchor() as
 extension AnalysisServiceM7Tests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension TempoModeControllerTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension AnalysisServiceTempoTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJContinuationTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJGenreInferenceTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJSessionEndPolicyTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJSourceModeTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension CrateStoreTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension LibraryImportAnalyzerTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension TutorialOverhaulLessonsTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension StreamLearningRulesTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension WaveformStreamLearningTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJSessionTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJSessionIntegrationTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension AIDJInstantStartTests { func test0WindowsDiscoveryAnchor() async throws {} }
+
+// MARK: - Main thread, autorelease pools, resident memory (overhaul tests)
+
+/// pthread_main_np(): non-zero on the main thread.
+func pthread_main_np() -> Int32 { Thread.isMainThread ? 1 : 0 }
+
+/// Windows has no autorelease pools; the body just runs.
+func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
+
+/// The process working set in bytes (stands in for the Mach task_info resident size).
+func lyraResidentBytes() -> Int {
+    var counters = PROCESS_MEMORY_COUNTERS()
+    counters.cb = DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)
+    guard K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.cb) else { return 0 }
+    return Int(counters.WorkingSetSize)
+}
+
 #endif

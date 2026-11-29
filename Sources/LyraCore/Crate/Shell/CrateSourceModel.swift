@@ -33,7 +33,7 @@ extension CrateSource {
                 self = .crate(id)
             } else if storageID.hasPrefix("folder:") {
                 let path = String(storageID.dropFirst(7))
-                guard path.hasPrefix("/"), path.count <= 4096, !path.contains("\0") else { return nil }
+                guard lyraIsAbsolutePath(path), path.count <= 4096, !path.contains("\0") else { return nil }
                 self = .folder(path)
             } else if storageID.hasPrefix("streaming:"),
                       let service = StreamingService(rawValue: String(storageID.dropFirst(10))) {
@@ -189,7 +189,7 @@ public enum CrateFolderGrouping {
     public static func folders(paths: [String], minimumSongs: Int = CrateSidebarBuilder.minFolderSongs,
                                limit: Int = CrateSidebarBuilder.maxFolders) -> [(path: String, count: Int)] {
         var direct: [String: Int] = [:]
-        for path in paths where path.hasPrefix("/") {
+        for path in paths where lyraIsAbsolutePath(path) {
             let parent = (path as NSString).deletingLastPathComponent
             if parent.count > 1 { direct[parent, default: 0] += 1 }
         }

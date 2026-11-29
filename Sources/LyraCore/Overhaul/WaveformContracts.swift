@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 // Overhaul FROZEN contracts: waveforms (C7, waveform plan W0). Nobody edits this file during the waves.
 // Implemented by: E3 (analysis, cache, stream learning), E4 (tile rendering, colour), U4 (stage, settings UI).
@@ -199,5 +201,9 @@ public struct WaveformTileRequest: Hashable, Sendable {
 /// main thread per frame. The returned image is `widthPixels × heightPixels`, transparent where silent,
 /// with no glow or shadow (the light rule).
 public protocol WaveformTileRendering: Sendable {
+#if canImport(CoreGraphics)
     func render(_ request: WaveformTileRequest, data: WaveformData) -> CGImage?
+#endif
+    /// Windows/portable path: the tile as raw premultiplied RGBA bytes (the CGImage is just a wrap of this).
+    func bitmap(for request: WaveformTileRequest, data: WaveformData) -> WaveformBitmap
 }
