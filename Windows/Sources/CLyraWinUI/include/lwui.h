@@ -135,8 +135,7 @@ char *lw_clipboard_get_text(void);                                              
 int lw_clipboard_set_text(const char *utf8);
 void lw_free(void *p);
 
-// The system file / folder picker (IFileOpenDialog), modal. Returns absolute UTF-8 paths joined by "
-" (free with lw_free),
+// The system file / folder picker (IFileOpenDialog), modal. Returns absolute UTF-8 paths joined by newline (free with lw_free),
 // or NULL when cancelled. `owner_hwnd` may be NULL.
 char *lw_dialog_open(void *owner_hwnd, int folders, int multiple, const char *title_utf8);
 

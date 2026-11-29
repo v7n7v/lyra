@@ -1000,11 +1000,10 @@ char *lw_dialog_open(void *owner_hwnd, int folders, int multiple, const char *ti
         if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
             int len = WideCharToMultiByte(CP_UTF8, 0, path, -1, nullptr, 0, nullptr, nullptr);
             if (len > 1) {
-                std::string u((size_t)len - 1, ' ');
+                std::string u((size_t)len - 1, '\0');
                 WideCharToMultiByte(CP_UTF8, 0, path, -1, u.data(), len, nullptr, nullptr);
                 out += u;
-                out += "
-";
+                out += "\n";
             }
             CoTaskMemFree(path);
         }
