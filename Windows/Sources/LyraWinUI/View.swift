@@ -237,6 +237,9 @@ public final class Panel: View {
     public var cornerRadius: Double { didSet { layer.invalidate(); setNeedsDisplay() } }
     /// The raised console material: subtle top-left to bottom-right gradient and a top-left rim light.
     public var material: Bool { didSet { layer.invalidate(); setNeedsDisplay() } }
+    /// The Mac's anodised console panel (HardwareSurface): a top-to-bottom gradient and a rim that goes from a light
+    /// top edge to a dark bottom edge. Overrides `fill`/`border`/`material`.
+    public var hardware = false { didSet { layer.invalidate(); setNeedsDisplay() } }
     private var layer: CachedLayer!
 
     public init(frame: Rect = .zero, fill: Color? = Theme.panel, border: Color? = Theme.panelBorder, cornerRadius: Double = 16,
@@ -249,6 +252,13 @@ public final class Panel: View {
 
     private func renderBackground(_ c: Canvas, _ size: Size) {
         let r = Rect(0, 0, size.width, size.height)
+        if hardware {
+            let g = Gradient([(0, Color(hex: 0x1C1F24)), (0.5, Color(hex: 0x15171B)), (1, Color(hex: 0x111216))])
+            c.fillRoundedRect(r, radius: cornerRadius, .linear(g, from: Point(0, 0), to: Point(0, size.height)))
+            let rim = Gradient([(0, Color(1, 1, 1, 0.12)), (0.5, Color(1, 1, 1, 0.03)), (1, Color(0, 0, 0, 0.55))])
+            c.strokeRoundedRect(r.inset(0.5), radius: cornerRadius - 0.5, .linear(rim, from: Point(0, 0), to: Point(0, size.height)), width: 1)
+            return
+        }
         if let fill {
             if material {
                 let g = Gradient([(0, fill.lighter(0.035)), (1, fill.darker(0.12))])

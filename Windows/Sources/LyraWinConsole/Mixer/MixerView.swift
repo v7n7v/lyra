@@ -472,7 +472,8 @@ final class MoveKey: View {
     private func place(in g: Graphics?) {
         guard let g = g ?? window?.graphics else { return }
         let style = Style.ui(14, weight: 600)
-        let tw = g.measure(move.title + " ", style).width, lw = g.measure(target.rawValue, style).width
+        // DirectWrite drops trailing white space when measuring, so the gap is measured as "title A" minus "A".
+        let lw = g.measure(target.rawValue, style).width, tw = g.measure(move.title + " " + target.rawValue, style).width - lw
         let f = key.faceRect(for: .rest)
         let x0 = f.midX - (tw + lw) / 2
         letterZone.frame = Rect(x0 + tw - 6, 0, lw + 12, bounds.height)
@@ -483,7 +484,8 @@ final class MoveKey: View {
 
     private func drawFace(_ c: Canvas, _ f: Rect) {
         let style = Style.ui(14, weight: 600)
-        let tw = c.graphics.measure(move.title + " ", style).width, lw = c.graphics.measure(target.rawValue, style).width
+        let lw = c.graphics.measure(target.rawValue, style).width
+        let tw = c.graphics.measure(move.title + " " + target.rawValue, style).width - lw
         let x0 = f.midX - (tw + lw) / 2
         let deck = Style.deck(target)
         c.embossedText(move.title, in: Rect(x0, f.y - 1, tw, f.height), style: style, color: lit ? Style.litLegend(deck) : Style.legend)
@@ -530,7 +532,7 @@ final class MixNowKey: View {
 
     private func position() {
         let f = key.faceRect(for: key.visualState)
-        label.frame = Rect(f.x, f.midY - 9, f.width, 18)
+        label.frame = Rect(f.x, f.midY - 12, f.width, 18)
     }
 
     func sync() {

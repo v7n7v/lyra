@@ -11,7 +11,7 @@ public final class DeckView: View, ConsoleAnchored {
     public let model: StudioViewModel
     public let deck: DeckID
 
-    let card = Panel(fill: Style.panelCard, border: Style.hairline, cornerRadius: 26)
+    let card: Panel = { let p = Panel(fill: Style.panelCard, border: Style.hairline, cornerRadius: 26); p.hardware = true; return p }()
     let chip: DeckChipView
     let service = TextView("", style: Style.ui(12, weight: 500, align: .trailing), color: Style.textTertiary)
     let platter: PlatterView

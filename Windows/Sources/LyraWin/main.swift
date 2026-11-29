@@ -12,6 +12,7 @@ import WinSDK
 // Flags (for self-checks; a normal launch needs none):
 //   --screenshot PATH   draw the console once to a PNG (offscreen render of the same tree) and exit
 //   --seconds N         run N seconds with live frames, print frame time and CPU use, then exit
+//   --event-driven      with --seconds: do not force frames while nothing moves (idle CPU as a user sees it)
 //   --settle S          with --seconds: skip the first S seconds (loading, analysis) before measuring
 //   --isolated          use a throwaway data folder (settings, queue, cues) and the Advanced console; no deck helpers
 //   --lite              with --isolated: the Lite console
@@ -190,32 +191,44 @@ MainActor.assumeIsolated {
         let settle = args.value("--settle").flatMap(Double.init) ?? 0
         let launched = monotonicSeconds()
         let inner = window.onFrame
+        var finished = false
+        nonisolated(unsafe) let begin: () -> Void = {
+            guard !started else { return }
+            started = true
+            startWall = monotonicSeconds()
+            startCPU = processCPUSeconds()
+            startStatic = window.staticRenderCount
+            window.resetStats()
+        }
+        nonisolated(unsafe) let finish: () -> Void = {
+            guard !finished, started else { return }
+            finished = true
+            let wall = monotonicSeconds() - startWall
+            let cpu = processCPUSeconds() - startCPU
+            let s = window.stats
+            print(String(format: "lyra: %.1fs, %d frames, %.1f fps (avg interval %.2f ms, static re-renders %d)", wall, s.frames,
+                         s.framesPerSecond, s.averageIntervalMilliseconds, window.staticRenderCount - startStatic))
+            print(String(format: "lyra: avg CPU frame time %.3f ms (max %.3f ms), process CPU %.1f%% of one core, device: %@",
+                         s.averageDrawMilliseconds, s.maxDrawSeconds * 1000, cpu / wall * 100, app.graphics.isWARP ? "WARP" : "hardware"))
+            if let log = autopilotLog { print(log.summary) }
+            if let log = streamLog { print(log.summary); log.stop() }
+            Application.shared.quit()
+        }
         window.onFrame = { dt in
             inner?(dt)
             // `--settle S` skips the first S seconds (loading and analysis) so the numbers are the steady state.
             if monotonicSeconds() - launched < settle { return }
-            if !started {
-                started = true
-                startWall = monotonicSeconds()
-                startCPU = processCPUSeconds()
-                startStatic = window.staticRenderCount
-                window.resetStats()
-            }
-            let wall = monotonicSeconds() - startWall
-            if wall >= seconds {
-                let cpu = processCPUSeconds() - startCPU
-                let s = window.stats
-                print(String(format: "lyra: %.1fs, %d frames, %.1f fps (avg interval %.2f ms, static re-renders %d)", wall, s.frames,
-                             s.framesPerSecond, s.averageIntervalMilliseconds, window.staticRenderCount - startStatic))
-                print(String(format: "lyra: avg CPU frame time %.3f ms (max %.3f ms), process CPU %.1f%% of one core, device: %@",
-                             s.averageDrawMilliseconds, s.maxDrawSeconds * 1000, cpu / wall * 100, app.graphics.isWARP ? "WARP" : "hardware"))
-                if let log = autopilotLog { print(log.summary) }
-                if let log = streamLog { print(log.summary); log.stop() }
-                Application.shared.quit()
-            }
+            begin()
+            if monotonicSeconds() - startWall >= seconds { finish() }
         }
-        // Keep frames flowing for the measurement even when nothing animates.
-        console.keepFramesFlowing = true
+        if args.flag("--event-driven") {
+            // No forced frames: the clock decides when the window of measurement starts and ends.
+            Timer.scheduledTimer(withTimeInterval: settle, repeats: false) { _ in MainActor.assumeIsolated { begin() } }
+            Timer.scheduledTimer(withTimeInterval: settle + seconds, repeats: false) { _ in MainActor.assumeIsolated { finish() } }
+        } else {
+            // Keep frames flowing for the measurement even when nothing animates.
+            console.keepFramesFlowing = true
+        }
     }
 
     app.run()

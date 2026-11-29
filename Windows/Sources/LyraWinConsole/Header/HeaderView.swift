@@ -8,7 +8,7 @@ import LyraWinAppModel
 /// the master block are recessed readout windows; Cast and ⋯ are flat icon buttons.
 public final class HeaderView: View, ConsoleAnchored {
     public let model: StudioViewModel
-    let card = Panel(fill: Style.panelCard, border: Style.hairline, cornerRadius: 20)
+    let card: Panel = { let p = Panel(fill: Style.panelCard, border: Style.hairline, cornerRadius: 20); p.hardware = true; return p }()
     let lyra = LyraMarkView()
     let aiDJ: HeaderAIDJKey
     let strip: HeaderStrip

@@ -101,42 +101,45 @@ public final class Keycap: View {
     private func render(_ c: Canvas, _ size: Size, _ state: VisualState) {
         let all = Rect(0, 0, size.width, size.height)
         let fr = style.faceRadius
-        // Well: the recess in the console panel.
-        c.fillRoundedRect(all.inset(0.5), radius: style.wellRadius, Color(hex: 0x111217))
-        c.strokeRoundedRect(all.inset(0.5), radius: style.wellRadius, Color.black, width: 1.5)
-        c.strokeRoundedRect(all.inset(1.5), radius: style.wellRadius - 1, Color(1, 1, 1, 0.045), width: 1)
+        // Well: the recess cut into the panel (HardwareSurface.well), the panel's light catching its lower lip.
+        c.fillRoundedRect(all.inset(0.5), radius: style.wellRadius, Color(hex: 0x050607))
+        let lip = Gradient([(0, Color(0, 0, 0, 0.8)), (1, Color(1, 1, 1, 0.10))])
+        c.strokeRoundedRect(all.inset(0.5), radius: style.wellRadius, .linear(lip, from: Point(0, 0), to: Point(0, size.height)), width: 1)
         let lift = Keycap.lift(for: state, style: style)
         let face = faceRect(for: state, size: size)
-        // Key wall: the cap's sides, visible below and to the right of the face (light is top-left).
+        // Contact shadows on the well floor: fixed shapes, tight and dark then wide and faint (never a blur).
         if lift > 0 {
-            let wall = Rect(face.x, face.y, face.width + lift * 0.4, face.height + lift)
-            let wg = Gradient([(0, Color(hex: 0x2E3038)), (0.5, Color(hex: 0x17181D)), (1, Color(hex: 0x07080A))])
-            c.fillRoundedRect(wall, radius: fr, .linear(wg, from: Point(0, wall.y), to: Point(0, wall.maxY)))
-            // wall edge catching a little light along its lower-right
-            c.strokeRoundedRect(wall.inset(0.5), radius: fr - 0.5, Color(0, 0, 0, 0.8), width: 1)
+            let wallShape = Rect(face.x, face.y, face.width, face.height + lift)
+            c.fillRoundedRect(wallShape.offsetBy(0, lift * 0.55 + 1.2), radius: fr, Color(0, 0, 0, 0.22))
+            c.fillRoundedRect(wallShape.offsetBy(0, 1), radius: fr, Color(0, 0, 0, 0.5))
+            // The wall: the key's side, in shade (light from the top-left).
+            let wg = Gradient([(0, Color(hex: 0x07080A)), (1, Color(hex: 0x141518))])
+            c.fillRoundedRect(wallShape, radius: fr, .linear(wg, from: Point(0, wallShape.y), to: Point(0, wallShape.maxY)))
+            c.strokeRoundedRect(wallShape.inset(0.4), radius: fr - 0.4, Color(0, 0, 0, 0.9), width: 0.75)
         }
-        // Contact shadow on the well floor beneath the cap.
-        if lift > 0 {
-            let sg = Gradient([(0, Color(0, 0, 0, 0.5)), (1, Color(0, 0, 0, 0))])
-            c.fillRect(Rect(face.x + 3, face.maxY + lift, face.width, 3), .linear(sg, from: Point(0, face.maxY + lift), to: Point(0, face.maxY + lift + 3)))
-        }
-        // Face.
-        let ch = style.chamfer
-        let path = Path.chamferedRect(face, chamfer: ch, radius: fr)
+        // Face: matte rubber, a soft top-to-bottom body, a faint side-to-side shade and a top sheen.
         let pressed = state == .pressed
-        let fg = pressed
-            ? Gradient([(0, Color(hex: 0x2D2F36)), (1, Color(hex: 0x24262B))])
-            : Gradient([(0, Color(hex: 0x4D4F59)), (0.5, Color(hex: 0x383A42)), (1, Color(hex: 0x2A2C32))])
-        c.fill(path, .linear(fg, from: Point(face.x, face.y), to: Point(face.maxX, face.maxY)))
-        // Bevel: top-left edges catch light, bottom-right edges fall into shadow.
-        let bevel = pressed
-            ? Gradient([(0, Color(1, 1, 1, 0.10)), (0.5, Color(1, 1, 1, 0.02)), (1, Color(0, 0, 0, 0.30))])
-            : Gradient([(0, Color(1, 1, 1, 0.38)), (0.45, Color(1, 1, 1, 0.07)), (1, Color(0, 0, 0, 0.45))])
-        c.stroke(path, .linear(bevel, from: Point(face.x, face.y), to: Point(face.maxX, face.maxY)), width: 1.25, roundJoins: false)
-        // Inner top-left chamfer highlight line.
-        if !pressed {
-            c.line(from: Point(face.x + 1.5, face.y + ch), to: Point(face.x + ch, face.y + 1.5), Color(1, 1, 1, 0.45), width: 1)
+        let fg = Gradient([(0, Color(hex: 0x434650)), (0.5, Color(hex: 0x30323A)), (1, Color(hex: 0x23242A))])
+        c.fillRoundedRect(face, radius: fr, .linear(fg, from: Point(0, face.y), to: Point(0, face.maxY)))
+        let side = Gradient([(0, Color(1, 1, 1, 0.035)), (1, Color(0, 0, 0, 0.13))])
+        c.fillRoundedRect(face, radius: fr, .linear(side, from: Point(face.x, 0), to: Point(face.maxX, 0)))
+        let sheen = Gradient([(0, Color(1, 1, 1, 0.07)), (1, Color(1, 1, 1, 0))])
+        c.fillRoundedRect(face, radius: fr, .linear(sheen, from: Point(0, face.y), to: Point(0, face.midY)))
+        if pressed {
+            c.fillRoundedRect(face, radius: fr, Color(0, 0, 0, 0.14))
+            let top = Gradient([(0, Color(0, 0, 0, 0.5)), (1, Color(0, 0, 0, 0))])
+            c.fillRoundedRect(face, radius: fr, .linear(top, from: Point(0, face.y), to: Point(0, face.y + face.height * 0.34)))
+            let left = Gradient([(0, Color(0, 0, 0, 0.32)), (1, Color(0, 0, 0, 0))])
+            c.fillRoundedRect(face, radius: fr, .linear(left, from: Point(face.x, 0), to: Point(face.x + face.width * 0.16, 0)))
+        } else if state == .latched {
+            let top = Gradient([(0, Color(0, 0, 0, 0.22)), (1, Color(0, 0, 0, 0))])
+            c.fillRoundedRect(face, radius: fr, .linear(top, from: Point(0, face.y), to: Point(0, face.y + face.height * 0.22)))
         }
+        // Top-left chamfer: a stroke from light to dark along the diagonal (quieter when sunk).
+        let bevel = pressed
+            ? Gradient([(0, Color(1, 1, 1, 0.14)), (0.5, Color(1, 1, 1, 0.02)), (1, Color(0, 0, 0, 0.58))])
+            : Gradient([(0, Color(1, 1, 1, 0.34)), (0.5, Color(1, 1, 1, 0.06)), (1, Color(0, 0, 0, 0.58))])
+        c.strokeRoundedRect(face.inset(0.5), radius: fr - 0.5, .linear(bevel, from: Point(face.x, face.y), to: Point(face.maxX, face.maxY)), width: 1)
         if let faceContent {
             faceContent(c, face, state)
         } else {
@@ -166,7 +169,7 @@ public final class Keycap: View {
             LEDPainter.draw(canvas, rect: bar, color: ledColor, on: on, shape: .bar)
         }
         if hovering && isEnabled && state != .pressed {
-            canvas.fill(Path.chamferedRect(face, chamfer: style.chamfer, radius: style.faceRadius), Color(1, 1, 1, 0.045))
+            canvas.fillRoundedRect(face, radius: style.faceRadius, Color(1, 1, 1, 0.045))
         }
         if isFirstResponder && drawsFocusRing {
             canvas.strokeRoundedRect(bounds.inset(0.5), radius: style.wellRadius, Theme.accentA.withAlpha(0.8), width: 1)
