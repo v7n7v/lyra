@@ -331,7 +331,7 @@ private struct LiteEmptyState: View {
             return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to the queue are listed here.", false)
         case .crate:
             return ("tray", "This crate is empty", "Right-click a song and choose Add to Crate.", false)
-        case .streaming:
+        case .streaming, .sounds:
             return ("music.note", "", "", false)
         }
     }

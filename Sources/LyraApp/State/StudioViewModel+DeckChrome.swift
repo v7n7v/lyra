@@ -64,7 +64,7 @@ extension StudioViewModel {
         noteDeckTouched(deck, kind: .effect)
     }
 
-    /// FX ON / OFF.
+    /// The effect key's main area: effect on / off.
     public func toggleDeckEffect(_ deck: DeckID) {
         updateDeckParams(deck) { $0.fxEnabled.toggle() }
         noteDeckTouched(deck, kind: .effect)

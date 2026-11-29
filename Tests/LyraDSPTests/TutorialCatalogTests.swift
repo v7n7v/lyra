@@ -229,11 +229,14 @@ final class TutorialCatalogTests: XCTestCase {
     }
 
     func testEffectsCardsNameTheRealControls() {
-        // A slot only picks an effect; FX ON switches it on, and the knob is labelled WET.
+        // The effect key's main area switches the effect on and off, its arrow opens the menu, and the knob is labelled WET.
         let effects = TutorialCatalog.lesson(id: "adv-effects")!
         let rack = effects.steps.first { $0.id == "rack" }!
-        XCTAssertTrue(rack.body.contains("FX ON"))
-        XCTAssertTrue(rack.demo.contains { if case .caption(let c) = $0 { return c.contains("FX ON") }; return false })
+        XCTAssertTrue(rack.body.contains("switch the effect on or off"))
+        XCTAssertTrue(rack.body.contains("arrow"))
+        XCTAssertFalse(rack.body.contains("FX ON"), "there is no FX ON key any more")
+        XCTAssertTrue(rack.demo.contains { if case .caption(let c) = $0 { return c.contains("switching it on") }; return false })
+        XCTAssertTrue(rack.goal?.instruction.contains("effect key") ?? false)
         let wet = effects.steps.first { $0.id == "wet" }!
         XCTAssertTrue(wet.body.contains("WET"))
         XCTAssertTrue(wet.goal?.instruction.contains("WET") ?? false)

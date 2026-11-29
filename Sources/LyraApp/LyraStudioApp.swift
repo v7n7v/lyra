@@ -134,7 +134,7 @@ struct LyraStudioApp: App {
                 Button("Studio Settings…") {
                     viewModel.showSettings = true
                 }
-                .keyboardShortcut(",", modifiers: [.command])
+                .keyboardShortcut(ConsoleKeyTable.settings.keyEquivalent, modifiers: [.command])
             }
             // Help menu: Learn Lyra. Lyra has no help book, so these replace the empty default item.
             CommandGroup(replacing: .help) {
@@ -150,13 +150,13 @@ struct LyraStudioApp: App {
                     get: { viewModel.settings.interfaceMode == .lite },
                     set: { if $0 { viewModel.setInterfaceMode(.lite) } }
                 ))
-                .keyboardShortcut("1", modifiers: [.command])
+                .keyboardShortcut(ConsoleKeyTable.liteMode.keyEquivalent, modifiers: [.command])
                 .disabled(viewModel.needsInterfaceModeChoice)
                 Toggle("Advanced Mode", isOn: Binding(
                     get: { viewModel.settings.interfaceMode == .advanced },
                     set: { if $0 { viewModel.setInterfaceMode(.advanced) } }
                 ))
-                .keyboardShortcut("2", modifiers: [.command])
+                .keyboardShortcut(ConsoleKeyTable.advancedMode.keyEquivalent, modifiers: [.command])
                 .disabled(viewModel.needsInterfaceModeChoice)
             }
             CommandMenu("Deck A") {
@@ -193,7 +193,7 @@ struct LyraStudioApp: App {
                 Button(viewModel.autopilotIsEnabled ? "Stop Autopilot" : "Start Autopilot") {
                     viewModel.toggleAutopilot()
                 }
-                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .keyboardShortcut(ConsoleKeyTable.autopilot.keyEquivalent, modifiers: [.command, .shift])
                 Button("Skip to Next Transition") { viewModel.skipAutopilot() }
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
                     .disabled(!viewModel.autopilotIsEnabled)

@@ -60,7 +60,7 @@ public struct CrateListJob: Sendable {
                 if case .local(let p) = record.source { return p.hasPrefix(prefix) && !referencedOnly.contains(record.id) }
                 return false
             }.map(\.id)
-        case .streaming:
+        case .streaming, .sounds:
             return []
         }
     }
@@ -68,6 +68,7 @@ public struct CrateListJob: Sendable {
     /// The search over the source (a streaming source has no local songs).
     public func results() -> [TrackSearchResult] {
         if case .streaming = source { return [] }
+        if case .sounds = source { return [] }
         return index.search(query, reference: reference, within: candidateIDs())
     }
 

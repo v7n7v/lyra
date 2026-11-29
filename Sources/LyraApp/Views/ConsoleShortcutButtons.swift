@@ -8,6 +8,11 @@ import LyraDSP
 // has focus (`CrateTableKeyFocus.route`, frozen in Overhaul/OverhaulAppContracts.swift); U5 keeps that yield.
 // ⌘K and ⌘F open the crate in Browse with the cursor in the search field; Esc collapses it.
 
+extension ConsoleKey {
+    /// The SwiftUI key equivalent of a key declared with a character (not for Return or Escape).
+    var keyEquivalent: KeyEquivalent { character.first.map { KeyEquivalent($0) } ?? .escape }
+}
+
 /// Hidden keyboard-shortcut buttons shared by both consoles (text fields / web views keep their keys; the song
 /// table takes Space, Shift+Space, [ and ] while it has focus).
 /// Every action goes through `isActionAllowed`, so in Lite an action with no visible control stays disabled.
@@ -43,32 +48,32 @@ struct ConsoleShortcutButtons: View {
                           viewModel.isActionAllowed(.playPause) else { return }
                     viewModel.togglePlayPause(.a)
                 }
-                .keyboardShortcut(" ", modifiers: [])
+                .keyboardShortcut(ConsoleKeyTable.playPause.keyEquivalent, modifiers: [])
                 Button("") {
                     guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.shiftSpace),
                           viewModel.isActionAllowed(.playPause) else { return }
                     viewModel.togglePlayPause(.b)
                 }
-                .keyboardShortcut(" ", modifiers: [.shift])
+                .keyboardShortcut(ConsoleKeyTable.playPause.keyEquivalent, modifiers: [.shift])
                 Button("") {
                     guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.nudgeLeft),
                           viewModel.isActionAllowed(.crossfaderNudge) else { return }
                     viewModel.nudgeCrossfader(delta: -0.08)
                 }
-                .keyboardShortcut("[", modifiers: [])
+                .keyboardShortcut(ConsoleKeyTable.crossfaderLeft.keyEquivalent, modifiers: [])
                 Button("") {
                     guard !Self.isTypingInTextInput, !CrateTableKeyFocus.route(.nudgeRight),
                           viewModel.isActionAllowed(.crossfaderNudge) else { return }
                     viewModel.nudgeCrossfader(delta: 0.08)
                 }
-                .keyboardShortcut("]", modifiers: [])
+                .keyboardShortcut(ConsoleKeyTable.crossfaderRight.keyEquivalent, modifiers: [])
             }
             if !locked {
                 Button("") {
                     guard viewModel.isActionAllowed(.recording) else { return }
                     viewModel.toggleRecording()
                 }
-                .keyboardShortcut("r", modifiers: [.command])
+                .keyboardShortcut(ConsoleKeyTable.recording.keyEquivalent, modifiers: [.command])
                 Button("") {
                     guard viewModel.isActionAllowed(.library) else { return }
                     if blocksTransportInFull {
@@ -82,25 +87,25 @@ struct ConsoleShortcutButtons: View {
                         }
                     }
                 }
-                .keyboardShortcut("l", modifiers: [.command])
+                .keyboardShortcut(ConsoleKeyTable.library.keyEquivalent, modifiers: [.command])
                 // ⌘K and ⌘F: the one search field, with the cursor in it (the Advanced console's crate).
                 if !blocksTransportInFull {
                     Button("") {
                         guard viewModel.isActionAllowed(.library) else { return }
                         withCrateRegionSwap { viewModel.openCrateSearch() }
                     }
-                    .keyboardShortcut("k", modifiers: [.command])
+                    .keyboardShortcut(ConsoleKeyTable.crateSearch.keyEquivalent, modifiers: [.command])
                     Button("") {
                         guard viewModel.isActionAllowed(.library) else { return }
                         withCrateRegionSwap { viewModel.openCrateSearch() }
                     }
-                    .keyboardShortcut("f", modifiers: [.command])
+                    .keyboardShortcut(ConsoleKeyTable.crateFind.keyEquivalent, modifiers: [.command])
                 }
                 Button("") {
                     guard viewModel.isActionAllowed(.mixNow) else { return }
                     viewModel.mixNow()
                 }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .keyboardShortcut(ConsoleKeyTable.mixNow.keyEquivalent, modifiers: [.command, .shift])
                 Button("") {
                     // Esc always gets the learner out of Learn Lyra first (stopping a demo on the way).
                     if TutorialTourOffer.shared.isVisible {
@@ -137,7 +142,7 @@ struct ConsoleShortcutButtons: View {
                 Button("") {
                     viewModel.showSettings.toggle()
                 }
-                .keyboardShortcut(",", modifiers: [.command])
+                .keyboardShortcut(ConsoleKeyTable.settings.keyEquivalent, modifiers: [.command])
             }
         }
         .opacity(0)

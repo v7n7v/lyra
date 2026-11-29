@@ -323,6 +323,8 @@ public enum CrateSource: Hashable, Sendable {
     /// A watched folder (absolute path).
     case folder(String)
     case streaming(StreamingService)
+    /// The sound pads' pane: bank, search, import and the list of sounds to assign (no song table).
+    case sounds
 }
 
 /// Song table columns, in display order.

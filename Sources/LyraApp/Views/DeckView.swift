@@ -24,6 +24,8 @@ public struct DeckView: View {
     @State private var showEffectMenu: Bool = false
     @State private var effectMenuTab: DeckEffectMenu.Tab = .effects
     @State private var deckWidth: CGFloat = 640
+    /// Bumped when the pad mode is switched, so the header switch and the pads redraw even where the model does not publish.
+    @State private var padModeRefresh: Int = 0
 
     /// Narrow decks (small windows) switch to a compact layout so nothing overlaps.
     private var isCompact: Bool { deckWidth < 560 }
@@ -173,6 +175,9 @@ public struct DeckView: View {
             }
 
             Spacer(minLength: 4)
+
+            // Cues | Sounds: what the four pads under the platter do (in the header's free space, 24 pt keys).
+            DeckPadModeSwitch(deck: deck, viewModel: viewModel, refresh: $padModeRefresh)
 
             sourceLabel
         }
@@ -557,12 +562,24 @@ public struct DeckView: View {
             // One stack around the four pads so the tutorial can spotlight them together; the pads share the
             // width exactly as when they sat directly in the transport row.
             HStack(spacing: isCompact ? 8 : 10) {
+                let showsSounds = viewModel.padMode(deck) == .sounds
+                let _ = padModeRefresh
                 ForEach(0..<4, id: \.self) { slot in
-                    hotCuePad(slot)
+                    if showsSounds {
+                        DeckSoundPad(deck: deck, index: slot, sound: viewModel.padSound(deck, index: slot),
+                                     viewModel: viewModel, onOpenSounds: openSoundsPane)
+                    } else {
+                        hotCuePad(slot)
+                    }
                 }
             }
             .tutorialAnchor(.deckHotCues(deck))
         }
+    }
+
+    /// An empty sound pad was clicked: the crate opens on its Sounds pane (docked where it fits, else Browse).
+    private func openSoundsPane() {
+        viewModel.showCrateList(.sounds, canDock: viewModel.crateShell.dockFits)
     }
 
     private func hotCuePad(_ slot: Int) -> some View {
@@ -614,9 +631,10 @@ public struct DeckView: View {
         .help(helpText)
     }
 
-    // MARK: - Effects row: the effect key, WET and FX ON
+    // MARK: - Effects row: the effect key and WET
 
-    /// One row. The effect key opens the effect menu (beat length, the 4 slots, all 20 effects, the XY pad).
+    /// One row. The effect key switches the effect on and off; its chevron opens the effect menu (beat length, the 4
+    /// slots, all 20 effects, the XY pad). WET sets how much of it you hear.
     private var effectsRow: some View {
         let trayShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return HStack(spacing: isCompact ? 8 : 12) {
@@ -644,19 +662,6 @@ public struct DeckView: View {
                     if isFinal { touch(.effect) }
                 }
             )
-
-            Button {
-                viewModel.toggleDeckEffect(deck)
-            } label: {
-                Text(params.fxEnabled ? "FX ON" : "FX OFF")
-                    .font(.system(size: 12.5, weight: .black, design: .rounded))
-                    .ledLegend(StudioPalette.ledBlue, isOn: params.fxEnabled, offColor: Color.white.opacity(0.88))
-                    .offset(y: -3)
-                    .frame(width: isCompact ? 70 : 84, height: 56)
-            }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardwareKeycap(led: StudioPalette.ledBlue, pose: params.fxEnabled ? .latched : .rest)
-            .help(params.fxEnabled ? "Switch the effect off" : "Switch the effect on")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

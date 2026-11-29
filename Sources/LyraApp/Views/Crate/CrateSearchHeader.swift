@@ -107,13 +107,18 @@ struct CrateSearchHeader: View {
                 .tutorialAnchor(.crateSearch)
                 .onChange(of: shell.searchText) { _, text in
                     // One field searches everything: typing while a streaming site is open searches the songs instead.
-                    if !text.isEmpty, shell.source.streamingService != nil { viewModel.selectCrateSource(.searchEverything) }
+                    if !text.isEmpty, shell.source.streamingService != nil || shell.source == .sounds {
+                        viewModel.selectCrateSource(.searchEverything)
+                    }
                 }
 
-            ForEach(CrateFilterRules.chips(for: shell.filters)) { chip in
-                filterChip(chip)
+            // The Sounds pane has its own search and no song filters.
+            if shell.source != .sounds {
+                ForEach(CrateFilterRules.chips(for: shell.filters)) { chip in
+                    filterChip(chip)
+                }
+                filterMenu
             }
-            filterMenu
 
             Spacer(minLength: 8)
 
@@ -268,6 +273,7 @@ struct CrateSearchHeader: View {
         case .crate(let id): return crates.crate(withID: id)?.name ?? "Crate"
         case .folder(let path): return CrateSidebarBuilder.folderTitle(path)
         case .streaming(let service): return service.displayName
+        case .sounds: return "Sounds"
         }
     }
 

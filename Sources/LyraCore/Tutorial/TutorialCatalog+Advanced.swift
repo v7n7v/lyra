@@ -608,13 +608,13 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "rack", title: "The effect key",
-                body: "Each deck has one effect key. It shows the effect and its beat length. Click it to pick a beat length, one of your 4 slots or any of the 20 effects, then press FX ON to hear it.",
+                body: "Each deck has one effect key. Click it to switch the effect on or off; its light shows when it is on. Click its arrow to pick a beat length, one of your 4 slots or any of the 20 effects.",
                 anchor: .deckEffectKey(.a),
                 setup: deckAOnlyAdvanced + [.loadSample(sampleID: lostUtopia, deck: .a, autoPlay: false)],
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
-                    .caption("Choosing an effect, then FX ON"),
+                    .caption("Choosing an effect, then switching it on"),
                     .selectFX(.a, slot: 0),
                     .glideFXWet(.a, to: 0.6, seconds: 1),
                     .wait(seconds: 5),
@@ -622,7 +622,7 @@ extension TutorialCatalog {
                     .glideFXWet(.a, to: 0, seconds: 1),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Pick an effect slot on Deck A, then press FX ON")),
+                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Click the effect key on Deck A to switch its effect on")),
             TutorialStep(
                 id: "wet", title: "How much effect",
                 body: "The WET knob sets how much effect you hear. At zero you hear only the song; turn it up for more.",
