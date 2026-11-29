@@ -364,6 +364,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             window.__lyraEndHold = setInterval(() => {
               const v = document.querySelector('#movie_player video, video.html5-main-video, video');
               if (!v || v.paused || !isFinite(v.duration) || v.duration < 5) return;
+              // Never hold an ad (without Premium a pre-roll would freeze 0.3 s before its end and the song
+              // would never start).
+              const ep = document.getElementById('movie_player');
+              if (ep && ep.classList && (ep.classList.contains('ad-showing') || ep.classList.contains('ad-interrupting'))) return;
               if (v.duration - v.currentTime < 0.3) {
                 try { v.pause(); } catch (_) {}
                 const p = document.getElementById('movie_player');
@@ -391,7 +395,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
           try { videoID = new URL(window.location.href).searchParams.get('v'); } catch (e) {}
           let title = titleEl && titleEl.textContent ? titleEl.textContent.trim() : '';
           if (!title && document.title) {
-            title = document.title.replace(/ - YouTube Music$/, '').trim();
+            title = document.title.replace(/ [-|] YouTube Music$/, '').trim();
             if (title === 'YouTube Music') title = '';
           }
           return {
