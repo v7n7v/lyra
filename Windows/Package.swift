@@ -4,6 +4,10 @@ import PackageDescription
 // WebView2 SDK (git-ignored; restore it with Scripts/fetch-webview2.ps1).
 let sharedAudioHeaders = Context.packageDirectory + "/../Sources/CLyraWinAudio/include"
 let webView2Native = Context.packageDirectory + "/.deps/webview2/build/native"
+// Icon + application manifest (PerMonitorV2 DPI, longPathAware, UTF-8 code page, Common Controls v6) + version info,
+// compiled from Packaging/Lyra.rc by Scripts/build-resources.ps1 (rc.exe); the .res is committed. Linked into the
+// three shipped executables as a plain linker input.
+let appResources: [LinkerSetting] = [.unsafeFlags([Context.packageDirectory + "/Packaging/Lyra.res"])]
 
 let package = Package(
     name: "LyraWindows",
@@ -81,12 +85,14 @@ let package = Package(
         .executableTarget(
             name: "LyraAgentA",
             dependencies: ["LyraWinAgentCore"],
-            path: "Sources/LyraAgentA"
+            path: "Sources/LyraAgentA",
+            linkerSettings: appResources
         ),
         .executableTarget(
             name: "LyraAgentB",
             dependencies: ["LyraWinAgentCore"],
-            path: "Sources/LyraAgentB"
+            path: "Sources/LyraAgentB",
+            linkerSettings: appResources
         ),
         // Live check: drives a real LyraAgentA through YouTube Music and prints what it reports.
         .executableTarget(
@@ -183,7 +189,8 @@ let package = Package(
         .executableTarget(
             name: "LyraWin",
             dependencies: ["LyraWinConsole", "LyraWinUI", "LyraWinAppModel"],
-            path: "Sources/LyraWin"
+            path: "Sources/LyraWin",
+            linkerSettings: appResources
         ),
         .testTarget(
             name: "LyraWinConsoleTests",

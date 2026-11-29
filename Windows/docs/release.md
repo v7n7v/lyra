@@ -1,0 +1,225 @@
+# Releasing Lyra for Windows
+
+Phase P5 of `docs/plans/windows-port-plan.md`. Everything here lives under `Windows/`; the Mac release is
+`Scripts/package_release.sh` and is not touched.
+
+## What a release produces
+
+| File (in `Windows/.dist/`) | What |
+| --- | --- |
+| `Lyra-<version>-windows-x64.zip` + `.sha256` | Portable build: unzip anywhere, run `Lyra\LyraWin.exe`. Same naming as `Lyra-<version>-macOS.zip`; the checksum file is in `shasum -a 256` format. |
+| `Lyra-<version>-windows-x64.msix` | Installable package (Start menu entry, clean uninstall, OS-managed updates through an App Installer file). Must be signed to install. |
+| `Lyra/` | The staged folder both packages are made from. |
+
+The version is not duplicated: the scripts read it from the `LYRA_VERSION` default in the Mac `Scripts/bundle_app.sh`
+(currently 1.1.0), so a Mac version bump moves the Windows version too. Pass `-Version x.y.z` to any script to override.
+
+## Requirements
+
+Build machine:
+
+- Swift for Windows (swift.org installer, 6.4.x) with its `SDKROOT` user variable.
+- Visual Studio 2022 Build Tools: C++ x64 tools and the Windows 11 SDK (22621 or newer). `rc.exe`, `dumpbin.exe`,
+  `makeappx.exe` and `signtool.exe` come from these. The scripts load `vcvars64.bat` themselves when `rc.exe` is not on PATH.
+- The WebView2 SDK in `Windows/.deps` (git-ignored; `Scripts/fetch-webview2.ps1` restores it). WebView2Loader is linked
+  statically into the helpers.
+- The repository's `Assets/Narration` and `Assets/Samples` (they are copied into the package).
+
+End users:
+
+- **Windows 10 version 2004 (build 19041) or newer, x64.** Per-process loopback capture (the streaming decks' audio tap)
+  needs it. The MSIX manifest enforces `MinVersion="10.0.19041.0"`.
+- **WebView2 runtime** (the streaming decks). It ships with Windows 11 and with current Windows 10 via Windows Update /
+  Microsoft Edge; otherwise it is the Evergreen install (<https://developer.microsoft.com/microsoft-edge/webview2/>).
+  The helpers report a clear error if it is missing. The release notes should link the Evergreen installer.
+- **VC++ runtime: decision is app-local deployment.** `build-release.ps1` copies `vcruntime140.dll`,
+  `vcruntime140_1.dll` and `msvcp140.dll` (from Visual Studio's `VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT`, falling back to
+  the Swift runtime folder, which carries the same files) next to the executables. Microsoft permits redistributing these
+  files with an app, and it means a clean Windows install needs no "Visual C++ Redistributable" first. The Universal CRT
+  (`api-ms-win-crt-*`) is part of Windows 10+.
+- The Swift runtime (`swiftCore.dll`, `Foundation.dll`, `_FoundationICU.dll`, ...) is also app-local: the script walks the import
+  tables of the three executables with `dumpbin /dependents` and copies every DLL that exists in the Swift runtime folder
+  (`%LOCALAPPDATA%\Programs\Swift\Runtimes\<ver>\usr\bin`). Windows' own DLLs are left alone. DLLs loaded at runtime with
+  `LoadLibrary` are invisible to this walk; the clean-PATH check below is what catches them.
+
+## 1. Build and stage
+
+```powershell
+Windows\Scripts\build-release.ps1            # version from the Mac bundle_app.sh; -Version 1.2.0 to override
+```
+
+Steps, in order:
+
+1. `build-resources.ps1`: compiles `Packaging/Lyra.rc` with `rc.exe` into `Packaging/Lyra.res` (icon, application manifest,
+   version info for the release version).
+2. `swift build -c release --build-system native --package-path Windows --product LyraWin|LyraAgentA|LyraAgentB`.
+3. Stages `Windows/.dist/Lyra/`: the three executables, the Swift + MSVC runtime DLLs, `Narration\{female,male}`,
+   `Samples\` (Learn Lyra CC0 songs + `CREDITS.md`), `LICENSE`. The app finds narration and samples in its own folder
+   (`<exe folder>\Narration`, `<exe folder>\Samples`), and the helpers as `LyraAgentA.exe` / `LyraAgentB.exe` next to
+   `LyraWin.exe`, so the flat layout is exactly what the code expects.
+4. `verify-staged.ps1`, the **clean-PATH check**: starts `LyraWin.exe --seconds 5` and `LyraAgentA.exe --deck A --parent-pid <short-lived
+   process>` from a process whose PATH is only `System32` and `Windows` (no Swift, no Visual Studio, no SDK variables). The
+   app must still be running after 5 seconds and exit 0 when its window is closed (it exits by itself if it implements
+   `--seconds`; it does not yet); the helper must exit 0 when its parent ends. A missing DLL shows up as exit code
+   `0xC0000135`. Skip with `-SkipVerify`.
+5. `package-zip.ps1`: the portable zip and its checksum.
+
+Useful switches: `-SkipBuild` (reuse the last release binaries), `-SwiftRuntime <folder>`.
+
+### Embedded manifest, icon and version info
+
+`Windows/Package.swift` links `Packaging/Lyra.res` into `LyraWin.exe`, `LyraAgentA.exe` and `LyraAgentB.exe` through
+`linkerSettings: [.unsafeFlags([".../Packaging/Lyra.res"])]` (a compiled resource file is an ordinary linker input; the manifest
+is a root package, so `unsafeFlags` is allowed). The `.res` is committed and deterministic, so a plain `swift build` or
+`swift test` works without running any script; `build-release.ps1` regenerates it so the version info matches the release.
+`mt.exe` post-processing was not chosen because the icon needs `rc.exe` anyway and a link-time resource survives a rebuild
+without an extra step.
+
+`Packaging/Lyra.manifest` declares: PerMonitorV2 DPI awareness (`dpiAwareness` plus the legacy `dpiAware` for older builds),
+`longPathAware`, `activeCodePage` UTF-8, `supportedOS` GUIDs for Windows 7 through 11 (so the shell applies no compatibility
+shims), Common Controls v6 (the native EDIT control used for text fields is themed), and `asInvoker`.
+
+### Icon
+
+`Scripts/make-icons.ps1` (System.Drawing only) converts `Assets/AppIconSource.png`, the 1024 px master the Mac build also
+uses, into `Packaging/Lyra.ico` (16, 24, 32, 48, 64, 128, 256 px, PNG-compressed entries) and the MSIX tile images in
+`Packaging/Assets/`. The outputs are committed; rerun the script only when the master changes (then rerun
+`build-resources.ps1`).
+
+## 2. MSIX
+
+```powershell
+Windows\Scripts\package-msix.ps1 -IdentityName "<Owner.Lyra>" -Publisher "CN=<exact certificate subject>" -PublisherDisplayName "<Name>"
+```
+
+`Packaging/AppxManifest.xml` is a template: the identity name, publisher and display name are **placeholders** until the
+owner supplies them (defaults `Lyra.Placeholder` / `CN=Lyra Placeholder`; the script warns). It declares the capabilities
+`internetClient`, `privateNetworkClientServer` (Cast discovery and the local stream server) and `runFullTrust`; the app and the
+two helpers as `Windows.FullTrustApplication` entries (the helpers have no Start menu entry); the minimum OS 10.0.19041.
+`makeappx.exe pack` builds `Lyra-<version>-windows-x64.msix` from `Windows/.dist/msix-layout/`.
+
+Notes for the packaged app: files under `%APPDATA%` and `%LOCALAPPDATA%` are redirected by MSIX to a per-package store
+(transparent to the app; they are removed on uninstall). The install folder is read-only, which is fine because the app only
+reads `Narration\` and `Samples\` there. Check on a test install that process-loopback capture, MIDI and Cast work from the
+package (no extra capability is expected for them; if audio capture is refused, add the `microphone` capability and retest).
+
+## 3. Signing (needs the owner)
+
+`Scripts/sign.ps1` signs with `signtool` (SHA-256 digest, RFC 3161 timestamp). It never creates, imports or trusts a
+certificate. Certificate options, in the order of recommendation:
+
+- **Azure Trusted Signing** or an OV/EV code-signing certificate from a CA (SmartScreen reputation: EV is immediate, the
+  others build up with downloads). A certificate on a hardware token or cloud HSM is used with `-Thumbprint`.
+- A `.pfx` file: `-PfxPath <file> ` and the password in `$env:LYRA_PFX_PASSWORD` (or `-PfxPassword`).
+
+```powershell
+Windows\Scripts\sign.ps1 -Target Exes -PfxPath C:\path\owner.pfx           # LyraWin/LyraAgentA/LyraAgentB in .dist\Lyra
+Windows\Scripts\package-zip.ps1                                             # re-zip with the signed exes
+Windows\Scripts\package-msix.ps1 -IdentityName ... -Publisher "<cert subject>"   # re-package with the signed exes
+Windows\Scripts\sign.ps1 -Target Msix -PfxPath C:\path\owner.pfx
+```
+
+The MSIX `Publisher` must equal the certificate subject; `sign.ps1` checks that and stops with a clear message. The
+`-TimestampUrl` default is DigiCert's (`http://timestamp.digicert.com`); use the CA's own if it has one.
+
+### Test-installing without a purchased certificate (the owner's choice; do it on a test machine)
+
+Not scripted and not done by the build, because it changes the trust of the machine:
+
+1. Create a self-signed certificate whose subject equals the manifest publisher
+   (`New-SelfSignedCertificate -Type Custom -Subject "CN=Lyra Test" -KeyUsage DigitalSignature -FriendlyName "Lyra test"
+   -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")`).
+2. Build with `package-msix.ps1 -IdentityName Lyra.Test -Publisher "CN=Lyra Test"` and sign with `sign.ps1 -Thumbprint <thumbprint>`.
+3. Export the public certificate and import it into **Local Machine > Trusted People** (administrator), then
+   `Add-AppxPackage .\Lyra-<version>-windows-x64.msix`. Remove it later with `Get-AppxPackage *Lyra.Test* | Remove-AppxPackage`
+   and delete the certificate from Trusted People.
+4. Without any certificate, Developer Mode allows registering the unpacked layout:
+   `Add-AppxPackage -Register Windows\.dist\msix-layout\AppxManifest.xml`.
+
+## 4. Release on GitHub
+
+Attach to the release (alongside the Mac zip; releases are tagged `v<version>` like the Mac ones):
+`Lyra-<version>-windows-x64.zip`, its `.sha256`, `Lyra-<version>-windows-x64.msix`, and `Lyra.appinstaller` (below).
+Mention in the notes: Windows 10 2004+ x64, the WebView2 runtime, and SmartScreen ("More info > Run anyway") until the
+signing certificate has reputation.
+
+## 5. Auto-update plan (recommendation)
+
+**Recommended: MSIX + App Installer file on GitHub Releases, with the portable zip as the manual fallback.**
+
+- Publish `Lyra.appinstaller` next to the MSIX in each release and point the install link at
+  `https://github.com/v7n7v/lyra/releases/latest/download/Lyra.appinstaller`. Windows then installs from it, checks for a
+  newer version at launch (every 12 hours or so) and updates in the background, with delta downloads and rollback, no
+  update code in the app and no elevation:
+
+  ```xml
+  <AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018"
+                Version="1.1.0.0" Uri="https://github.com/v7n7v/lyra/releases/latest/download/Lyra.appinstaller">
+    <MainPackage Name="<identity name>" Publisher="<cert subject>" Version="1.1.0.0" ProcessorArchitecture="x64"
+                 Uri="https://github.com/v7n7v/lyra/releases/latest/download/Lyra-1.1.0-windows-x64.msix"/>
+    <UpdateSettings><OnLaunch HoursBetweenUpdateChecks="12" ShowPrompt="false" UpdateBlocksActivation="false"/></UpdateSettings>
+  </AppInstaller>
+  ```
+  The CI job generates it with the release version; verify once that App Installer follows the `releases/latest/download`
+  redirect for both URIs (it does for GitHub-hosted files today; if it ever stops, host the two files on a static URL).
+  The MSIX must be signed with a certificate the machine trusts (a CA-issued one), and `Version` must increase each release.
+- **Portable zip users** get a small in-app "new version" notice (not implemented yet): on launch, at most once a day, `GET
+  https://api.github.com/repos/v7n7v/lyra/releases/latest`, compare `tag_name` with the app's version, and show a link
+  to the release page. No self-replacing code (an exe that overwrites itself is where signing, permissions and
+  antivirus problems start). Because Mac and Windows share one repository and one version, the notice only fires when
+  the release has a `windows-x64` asset.
+- Rejected alternatives: Squirrel/Velopack (a second installer technology to maintain), a custom downloader (signature
+  verification and rollback to be written by us).
+
+## 6. GitHub Actions job (Windows)
+
+Run on `windows-latest` (Visual Studio 2022, the Windows SDK, PowerShell 7 and the signtool are preinstalled), on tag pushes
+`v*` and manual dispatch:
+
+```yaml
+windows-release:
+  runs-on: windows-latest
+  steps:
+    - uses: actions/checkout@v4
+    - uses: compnerd/gha-setup-swift@main          # or swift-actions/setup-swift; pin Swift 6.4.x
+      with: { swift-version: swift-6.4.3-release, swift-build: 6.4.3-RELEASE }
+    - name: WebView2 SDK
+      run: Windows\Scripts\fetch-webview2.ps1
+    - name: Test (Windows package)
+      run: swift test --build-system native --package-path Windows
+    - name: Build, stage, verify, zip
+      run: Windows\Scripts\build-release.ps1      # runs the clean-PATH check on the runner
+    - name: Sign and package MSIX               # only when the secrets exist
+      if: ${{ env.HAS_SIGNING == 'true' }}
+      env: { LYRA_PFX_PASSWORD: '${{ secrets.WINDOWS_PFX_PASSWORD }}' }
+      run: |
+        [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\lyra.pfx", [Convert]::FromBase64String("${{ secrets.WINDOWS_PFX_BASE64 }}"))
+        Windows\Scripts\sign.ps1 -Target Exes -PfxPath "$env:RUNNER_TEMP\lyra.pfx"
+        Windows\Scripts\package-zip.ps1
+        Windows\Scripts\package-msix.ps1 -IdentityName "${{ vars.MSIX_IDENTITY }}" -Publisher "${{ vars.MSIX_PUBLISHER }}" -PublisherDisplayName "${{ vars.MSIX_PUBLISHER_NAME }}"
+        Windows\Scripts\sign.ps1 -Target Msix -PfxPath "$env:RUNNER_TEMP\lyra.pfx"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: lyra-windows
+        path: |
+          Windows/.dist/Lyra-*-windows-x64.zip
+          Windows/.dist/Lyra-*-windows-x64.zip.sha256
+          Windows/.dist/Lyra-*-windows-x64.msix
+    - name: Attach to the release (tag builds)
+      if: startsWith(github.ref, 'refs/tags/v')
+      run: gh release upload "${{ github.ref_name }}" (Get-ChildItem Windows\.dist\Lyra-*-windows-x64.*).FullName --clobber
+      env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+```
+
+Without signing secrets the job still produces the (unsigned) zip, which is what the first public Windows builds can ship; add the
+MSIX and `Lyra.appinstaller` once the certificate and the publisher identity exist. Hosted runners have no audio device, so the
+audio tests that need real hardware must stay out of that job (the clean-PATH check only opens the app window).
+
+## Owner checklist before the first public Windows release
+
+1. Decide the signing route (Azure Trusted Signing, an OV/EV certificate, or none for a zip-only first release) and supply the
+   certificate (PFX or token thumbprint); decide the publisher identity (`Publisher` = certificate subject) and the permanent
+   MSIX identity name.
+2. Add the signing secrets / variables to the repository for the CI job.
+3. Test-install the signed MSIX on a clean Windows 10 and a Windows 11 machine, and run the clean-PATH check there too.
+4. Confirm the App Installer redirect behaviour on the first release, then keep `Lyra.appinstaller` in every release.

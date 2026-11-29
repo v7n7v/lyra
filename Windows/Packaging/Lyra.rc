@@ -1,0 +1,36 @@
+// Win32 resources linked into LyraWin.exe, LyraAgentA.exe and LyraAgentB.exe (compiled by Scripts/build-resources.ps1).
+// LYRA_VER_COMMA ("1,1,0,0") and LYRA_VER_STR ("1.1.0.0") come from rc's /d switches.
+#include <winres.h>
+
+// The lowest id sorts first: Explorer and the taskbar use this as the app icon.
+1 ICON "Lyra.ico"
+// CREATEPROCESS_MANIFEST_RESOURCE_ID (1) as RT_MANIFEST (24): the application manifest.
+1 24 "Lyra.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION LYRA_VER_COMMA
+ PRODUCTVERSION LYRA_VER_COMMA
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Lyra"
+            VALUE "FileDescription", "Lyra DJ"
+            VALUE "FileVersion", LYRA_VER_STR
+            VALUE "InternalName", "Lyra"
+            VALUE "LegalCopyright", "Lyra is free software (GPL-3.0)"
+            VALUE "ProductName", "Lyra"
+            VALUE "ProductVersion", LYRA_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
