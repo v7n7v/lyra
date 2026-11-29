@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreAudio)
 import CoreAudio
+#endif
 import LyraCore
 
 /// Describes a macOS CoreAudio output device for Master or Headphone Cue routing.
