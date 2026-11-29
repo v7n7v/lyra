@@ -62,7 +62,7 @@ public final class CredentialManagerSecretStore: SecretStore, @unchecked Sendabl
         let size = Int(credential.pointee.CredentialBlobSize)
         guard size > 0, let blob = credential.pointee.CredentialBlob else { return nil }
         let data = Data(bytes: blob, count: size)
-        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        guard let text = Self.decodeBlob(data) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
@@ -85,7 +85,9 @@ public final class CredentialManagerSecretStore: SecretStore, @unchecked Sendabl
             }
             return
         }
-        var blob = Array(trimmed.utf8)
+        // UTF-16LE without a terminator: what the Windows Credential Manager tools write and expect for a password
+        // blob. Older builds stored UTF-8; `secret(for:)` reads both.
+        var blob = Self.encodeBlob(trimmed)
         guard blob.count <= 2560 else {
             throw SecretStoreError(operation: "write (value too long)", code: UInt32(ERROR_BAD_LENGTH))
         }
@@ -106,6 +108,29 @@ public final class CredentialManagerSecretStore: SecretStore, @unchecked Sendabl
             }
         }
         guard ok else { throw SecretStoreError(operation: "write", code: GetLastError()) }
+    }
+
+    /// The credential blob for `text`: UTF-16 little endian, no terminator.
+    static func encodeBlob(_ text: String) -> [UInt8] {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(text.utf16.count * 2)
+        for unit in text.utf16 { bytes.append(UInt8(unit & 0xFF)); bytes.append(UInt8(unit >> 8)) }
+        return bytes
+    }
+
+    /// Reads a blob written by this version (UTF-16LE) or by an older one (UTF-8). UTF-16 text of the ASCII range has a
+    /// zero byte for every character, which UTF-8 text never has; a blob without one is read as UTF-8 first.
+    static func decodeBlob(_ data: Data) -> String? {
+        func utf16() -> String? {
+            guard data.count % 2 == 0 else { return nil }
+            var units: [UInt16] = []
+            units.reserveCapacity(data.count / 2)
+            var i = data.startIndex
+            while i < data.endIndex { units.append(UInt16(data[i]) | UInt16(data[i + 1]) << 8); i += 2 }
+            return String(decoding: units, as: UTF16.self)
+        }
+        if data.contains(0) { return utf16() ?? String(data: data, encoding: .utf8) }
+        return String(data: data, encoding: .utf8) ?? utf16()
     }
 
     private func wide<R>(_ text: String, _ body: (UnsafePointer<WCHAR>) -> R) -> R {

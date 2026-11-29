@@ -234,6 +234,7 @@ final class LoopbackTests: XCTestCase {
         XCTAssertEqual(baseline.1, 0.05, accuracy: 0.002)
 
         // 1. Session mute (what a per-process "mute target" would do): silences the speakers AND the tap.
+        defer { lyra_loopback_set_mute_target(p, 0) }   // sessions are un-muted whatever happens below
         lyra_loopback_set_mute_target(p, 1)
         let sessionMuted = phase(1.0)
         let muted = lyra_loopback_muted_sessions(p)
@@ -248,8 +249,11 @@ final class LoopbackTests: XCTestCase {
         XCTAssertEqual(restored.1, 0.05, accuracy: 0.002)
 
         // 2. Endpoint mute: the speakers go silent (the capture side of WASAPI cannot show that), the tap keeps full level.
-        let previous = lyra_endpoint_set_mute(1)
+        // The restore is registered BEFORE the endpoint is muted (read the state first, with -1), so no failure or early
+        // exit below can leave the user's default endpoint muted.
+        let previous = lyra_endpoint_set_mute(-1)
         defer { _ = lyra_endpoint_set_mute(previous) }
+        _ = lyra_endpoint_set_mute(1)
         let endpointMuted = phase(1.0)
         print("endpoint muted:         (loopback ahead of the mute) speakers=\(endpointMuted.0) tap=\(endpointMuted.1)")
         XCTAssertEqual(endpointMuted.0, baseline.0, accuracy: 0.002, "a device loopback sits ahead of the endpoint mute too, so it cannot show it")

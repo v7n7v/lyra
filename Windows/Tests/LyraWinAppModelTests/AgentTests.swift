@@ -45,6 +45,9 @@ final class AgentTests: XCTestCase {
         XCTAssertNotEqual(pidA, pidB)
         XCTAssertEqual(pidA, model.currentAgentProcess(.a)?.processIdentifier, "the connecting peer is the process we spawned")
         XCTAssertTrue(ProcessTree.isProcessAlive(pidA))
+        // Each helper is in its own kill-on-close job (shutdown ends it by handle, not by PIDs that may be reused).
+        XCTAssertEqual(model.agentJobs[.a]?.pid, pidA)
+        XCTAssertEqual(model.agentJobs[.b]?.pid, pidB)
 
         // Commands reach the right helper: key lock goes to both (re-sent once a helper connects too).
         model.setKeyLock(true)
@@ -77,6 +80,7 @@ final class AgentTests: XCTestCase {
         await waitUntil(15, "helpers stopped") { !ProcessTree.isProcessAlive(pidA) && !ProcessTree.isProcessAlive(pidB) }
         XCTAssertFalse(model.deckA.isAgentConnected)
         XCTAssertNil(model.currentAgentProcess(.a))
+        XCTAssertTrue(model.agentJobs.isEmpty, "the jobs are gone with the helpers")
         XCTAssertTrue(readLog(log).contains("[A] shutdown"), "helpers are asked to shut down before being terminated")
     }
 

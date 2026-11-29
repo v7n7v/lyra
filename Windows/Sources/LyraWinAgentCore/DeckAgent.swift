@@ -100,7 +100,6 @@ public final class DeckAgent: @unchecked Sendable {
     let masterDeviceID: String?
     let cueDeviceID: String?
     var deckAudio: OpaquePointer?
-    let directRoute = DirectAudioRoute()
 
     var parentWatcher: ParentWatcher?
     var hasConnectedToStudio = false

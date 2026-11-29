@@ -48,7 +48,7 @@ final class DeckAudioReaderTests: XCTestCase {
     private func write(_ count: Int, start: Int) {
         var block = [Float](repeating: 0, count: count * 2)
         for i in 0..<count { block[i * 2] = Float(start + i); block[i * 2 + 1] = -Float(start + i) }
-        _ = lyra_deckaudio_write(header, block, UInt32(count))
+        _ = lyra_deckaudio_write(header, frames, block, UInt32(count))
     }
 
     private func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
@@ -123,6 +123,26 @@ final class DeckAudioReaderTests: XCTestCase {
         lyra_deckaudio_reader_status(r, &status)
         XCTAssertGreaterThan(status.ms_since_advance, 500)
         XCTAssertEqual(status.advance_streak_ms, 0)
+    }
+
+    /// The helper owns the ring's memory: a capacity it rewrites AFTER the reader validated the header must not
+    /// send the reader outside the mapping (the reader keeps the capacity it validated).
+    func testACapacityRewrittenAfterAttachCannotSendTheReaderOutsideTheMapping() throws {
+        let collector = Collector()
+        let r = try XCTUnwrap(mapName.withCString { lyra_deckaudio_reader_start($0, { context, samples, count in
+            Unmanaged<Collector>.fromOpaque(context!).takeUnretainedValue().add(samples!, Int(count))
+        }, Unmanaged.passUnretained(collector).toOpaque()) })
+        defer { lyra_deckaudio_reader_stop(r) }
+        var status = lyra_deckaudio_status()
+        XCTAssertTrue(wait(2) { lyra_deckaudio_reader_status(r, &status); return status.attached != 0 })
+        lyra_deckaudio_reader_set_enabled(r, 1)
+        Thread.sleep(forTimeInterval: 0.05)
+        header!.pointee.capacity_frames = 1 << 30       // hostile: far beyond the mapping
+        write(1000, start: 0)
+        XCTAssertTrue(wait(2) { collector.snapshot.count >= 1000 }, "frames still arrive, read with the validated capacity")
+        let got = collector.snapshot
+        for i in 1..<max(got.count, 1) where got[i] != got[i - 1] + 1 { XCTFail("torn data at \(i)"); break }
+        header!.pointee.capacity_frames = frames        // (restore for tearDown symmetry)
     }
 
     func testEpochChangeAndOverrunResyncToTheNewestData() throws {

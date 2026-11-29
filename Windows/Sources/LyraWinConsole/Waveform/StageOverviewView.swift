@@ -23,7 +23,9 @@ final class StageOverviewImage {
     private weak var gfx: Graphics?
     private(set) var rasterizedCount = 0
     var onReady: (@MainActor () -> Void)?
-    private static let queue = DispatchQueue(label: "lyra.stage.overview", qos: .userInitiated, attributes: .concurrent)
+    private static let queue = DispatchQueue(label: "lyra.stage.overview", qos: .utility, attributes: .concurrent)
+    /// The newest request's ticket: an older job still waiting for a thread is skipped before it rasterises.
+    private let newestTicket = JobSerial()
     /// Tests run the rasterizer inline.
     var runsSynchronously = false
 
@@ -38,6 +40,7 @@ final class StageOverviewImage {
         requested = k
         generation += 1
         let ticket = generation
+        newestTicket.value = ticket
         let work: @Sendable () -> WaveformBitmap? = {
             WaveformTileRasterizer.overviewBitmap(data: waveform, pixelsWide: pixelsWide, pixelsHigh: pixelsHigh, style: style, tint: tint)
         }
@@ -46,7 +49,9 @@ final class StageOverviewImage {
             return
         }
         gfx = graphics
+        let newest = newestTicket
         Self.queue.async { [weak self] in
+            guard newest.value == ticket else { return }   // superseded while it waited
             let made = work()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -74,6 +79,7 @@ final class StageOverviewImage {
         key = k
         requested = k
         generation += 1
+        newestTicket.value = generation
         guard !slices.isEmpty else { bitmap = nil; return }
         let b = GPUBitmap(graphics: graphics, size: size, scale: scale)
         let barWidth = 2.0

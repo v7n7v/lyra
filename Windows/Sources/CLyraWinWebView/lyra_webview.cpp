@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <io.h>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -848,6 +850,42 @@ void lyra_ui_cancel_timer(uint64_t id) {
     if (it == g_timers.end()) return;
     if (g_messageWindow) KillTimer(g_messageWindow, it->first);
     g_timers.erase(it);
+}
+
+// MARK: - C API: runtime and console
+
+int32_t lyra_webview2_runtime_version(char *version_utf8, int32_t capacity) {
+    LPWSTR version = nullptr;
+    HRESULT hr = GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
+    if (FAILED(hr) || !version || !*version) {
+        if (version) CoTaskMemFree(version);
+        return 0;
+    }
+    if (version_utf8 && capacity > 0) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, version, -1, version_utf8, capacity, nullptr, nullptr);
+        if (n <= 0) version_utf8[0] = 0;
+    }
+    CoTaskMemFree(version);
+    return 1;
+}
+
+void lyra_attach_parent_console(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    auto missing = [](HANDLE h) { return h == nullptr || h == INVALID_HANDLE_VALUE; };
+    bool needOut = missing(GetStdHandle(STD_OUTPUT_HANDLE)), needErr = missing(GetStdHandle(STD_ERROR_HANDLE));
+    if (!needOut && !needErr) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    FILE *f = nullptr;
+    if (needOut && freopen_s(&f, "CONOUT$", "w", stdout) == 0) {
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)_get_osfhandle(_fileno(stdout)));   // children inherit it too
+    }
+    if (needErr && freopen_s(&f, "CONOUT$", "w", stderr) == 0) {
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
+    }
 }
 
 // MARK: - C API: power

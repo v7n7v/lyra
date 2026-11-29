@@ -33,6 +33,9 @@ public final class StudioAppLifecycle {
     #if os(Windows)
     private var handlerInstalled = false
     #endif
+    /// Signalled when `applicationWillTerminate()` has finished; the console control handler waits on it, because
+    /// Windows ends the process as soon as that handler returns.
+    nonisolated(unsafe) static let shutdownFinished = DispatchSemaphore(value: 0)
 
     /// Ends the host's message loop. Set by the host; the dev hooks (showcase "quit when done") use it too.
     public nonisolated(unsafe) static var quitHandler: (@MainActor () -> Void)?
@@ -66,6 +69,7 @@ public final class StudioAppLifecycle {
         terminated = true
         NotificationCenter.default.post(name: .lyraWillTerminate, object: nil)
         viewModel.shutdown()
+        Self.shutdownFinished.signal()
     }
 
     // MARK: Termination signals
@@ -81,6 +85,9 @@ public final class StudioAppLifecycle {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { StudioAppLifecycle.requestQuit() }
             }
+            // Windows terminates the process once this handler returns (close / logoff / shutdown events): hold it
+            // until the shutdown has finished, for at most 4 s (the system's own patience is about 5 s).
+            _ = StudioAppLifecycle.shutdownFinished.wait(timeout: .now() + 4)
             return true
         }, true)
         #endif

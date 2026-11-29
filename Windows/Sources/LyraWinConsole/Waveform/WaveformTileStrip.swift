@@ -17,6 +17,17 @@ import LyraWinUI
 
 public typealias WaveformTileRasterFunction = @Sendable (WaveformTileRequest, WaveformData) -> WaveformBitmap
 
+/// A serial the main actor bumps and background jobs read: a job whose serial is no longer current is skipped before it
+/// rasterises (a zoom change or a new song retires everything in flight).
+final class JobSerial: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = 0
+    var value: Int {
+        get { lock.lock(); defer { lock.unlock() }; return current }
+        set { lock.lock(); current = newValue; lock.unlock() }
+    }
+}
+
 @MainActor
 public final class WaveformTileStrip {
     /// What makes two tiles of the same index different.
@@ -53,7 +64,9 @@ public final class WaveformTileStrip {
     public private(set) var rasterizedTiles = 0
     public private(set) var uploadedTiles = 0
 
-    private static let renderQueue = DispatchQueue(label: "lyra.waveform.tiles", qos: .userInitiated, attributes: .concurrent)
+    // `.utility`: tiles are redrawn behind what is already on screen (stale tiles stay up until the new ones land),
+    // so they never need to pre-empt the audio, UI or analysis threads.
+    private static let renderQueue = DispatchQueue(label: "lyra.waveform.tiles", qos: .utility, attributes: .concurrent)
 
     private let rasterize: WaveformTileRasterFunction
     /// Tests set this to run rasterization inline (deterministic); the app leaves it false.
@@ -71,7 +84,11 @@ public final class WaveformTileStrip {
     private(set) var base: Double = 0
     private(set) var current: [Int: Entry] = [:]
     private var stale: [Entry] = []
-    private var inFlight: [Int: Int] = [:]               // tile index -> data revision being rendered
+    private var inFlight: [Int: Int] = [:]               // tile index -> data revision wanted from a job (no duplicates)
+    /// Jobs actually running or queued on the render queue. Counted apart from `inFlight`: that map is edited when
+    /// tiles are released or the epoch changes while their jobs still run, and the cap must follow the real jobs.
+    private var runningJobs = 0
+    private let jobSerial = JobSerial()
     private var lastTile: ClosedRange<Int>?
     private var lastTime: Double = 0
     private weak var graphics: Graphics?
@@ -85,7 +102,7 @@ public final class WaveformTileStrip {
     public var readyTiles: [Int] { current.values.filter(\.hasImage).map(\.index).sorted() }
     public var wantedTiles: ClosedRange<Int>? { lastTile }
     public var staleCount: Int { stale.count }
-    public var inFlightCount: Int { inFlight.count }
+    public var inFlightCount: Int { runningJobs }
 
     // MARK: Inputs
 
@@ -208,7 +225,7 @@ public final class WaveformTileStrip {
             if running >= entry.neededRevision { return }
             inFlight[entry.index] = nil                   // an older revision is still rendering: its result will be ignored
         }
-        guard inFlight.count < Self.maxConcurrentRenders else { return }
+        guard runningJobs < Self.maxConcurrentRenders else { return }
         let tileRequest = WaveformTileRequest(tileIndex: entry.index, secondsPerPixel: layout.secondsPerPixel,
                                               widthPixels: layout.tileWidthPixels, heightPixels: heightPixels,
                                               style: style, tint: tint)
@@ -217,23 +234,28 @@ public final class WaveformTileStrip {
         let index = entry.index
         let rasterize = self.rasterize
         inFlight[index] = revision
+        runningJobs += 1
         if runsSynchronously {
             let bitmap = rasterize(tileRequest, data)
             finish(index: index, serial: serial, revision: revision, bitmap: bitmap)
             return
         }
+        let cancel = jobSerial
         Self.renderQueue.async { [weak self] in
-            let bitmap = rasterize(tileRequest, data)
+            // Retired while it waited for a thread: do not rasterise (nothing will use the result).
+            let bitmap: WaveformBitmap? = cancel.value == serial ? rasterize(tileRequest, data) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.finish(index: index, serial: serial, revision: revision, bitmap: bitmap) }
             }
         }
     }
 
-    private func finish(index: Int, serial: Int, revision: Int, bitmap: WaveformBitmap) {
-        rasterizedTiles += 1
+    private func finish(index: Int, serial: Int, revision: Int, bitmap: WaveformBitmap?) {
+        runningJobs = max(0, runningJobs - 1)            // every job that ran or was skipped frees its slot
         if inFlight[index] == revision { inFlight[index] = nil }
         defer { pump() }
+        guard let bitmap else { return }                 // skipped before rasterising
+        rasterizedTiles += 1
         guard serial == epochSerial, let entry = current[index], let graphics, revision > entry.renderedRevision else { return }
         guard bitmap.width > 0, let uploaded = GPUBitmap(graphics: graphics, pixels: bitmap.pixels, width: bitmap.width,
                                                          height: bitmap.height, scale: layout?.scale ?? 1) else { return }
@@ -254,7 +276,7 @@ public final class WaveformTileStrip {
         let waiting = current.values.filter { $0.renderedRevision < $0.neededRevision && inFlight[$0.index] == nil }
             .sorted { abs($0.index - centre) < abs($1.index - centre) }
         for entry in waiting {
-            guard inFlight.count < Self.maxConcurrentRenders else { break }
+            guard runningJobs < Self.maxConcurrentRenders else { break }
             request(entry, data: data)
         }
     }
@@ -283,6 +305,7 @@ public final class WaveformTileStrip {
         }
         current.removeAll()
         epochSerial += 1
+        jobSerial.value = epochSerial
         while stale.count > Self.maxStaleTiles { stale.removeFirst() }
     }
 
@@ -302,6 +325,7 @@ public final class WaveformTileStrip {
         current.removeAll()
         stale.removeAll()
         epochSerial += 1
+        jobSerial.value = epochSerial
         lastTile = nil
     }
 

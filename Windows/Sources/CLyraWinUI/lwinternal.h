@@ -62,6 +62,8 @@ struct LWGfx {
     bool warp = false;
     bool inDraw = false;
     bool lost = false;                                  // EndDraw reported RECREATE_TARGET
+    bool recoverFailed = false;                         // the devices could not be re-created (retried, at most once a second)
+    unsigned long long lastRecoverTry = 0;              // GetTickCount64 of the last attempt after a failure
     uint64_t epoch = 1;
     std::set<struct LWBitmap *> bitmaps;
     std::set<LWGradient *> gradients;
@@ -110,6 +112,7 @@ struct LWWindow {
     int pw = 0, ph = 0;               // client size in pixels
     bool ready = false;
     bool inSizeMove = false;
+    bool inMenuLoop = false;
     bool frameRequested = false;
     bool frameReady = false;
     bool pendingResize = false;

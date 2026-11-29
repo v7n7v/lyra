@@ -31,9 +31,14 @@ End users:
   needs it. The MSIX manifest enforces `MinVersion="10.0.19041.0"`.
 - **WebView2 runtime** (the streaming decks). It ships with Windows 11 and with current Windows 10 via Windows Update /
   Microsoft Edge; otherwise it is the Evergreen install (<https://developer.microsoft.com/microsoft-edge/webview2/>).
-  The helpers report a clear error if it is missing. The release notes should link the Evergreen installer.
+  Lyra checks for it (`GetAvailableCoreWebView2BrowserVersionString`) before starting the helpers; when it is missing it
+  shows "Install the Microsoft Edge WebView2 Runtime" on the decks and does not respawn them. The release notes should link
+  the Evergreen installer.
+- **No console window.** `LyraWin.exe`, `LyraAgentA.exe`, `LyraAgentB.exe` (and `LyraWinAgent.exe`) are linked with
+  `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`. Started from a shell without redirected output they reattach to the shell's
+  console (so `LyraWin.exe --seconds 10` still prints its numbers there); started from Explorer they print nothing.
 - **VC++ runtime: decision is app-local deployment.** `build-release.ps1` copies `vcruntime140.dll`,
-  `vcruntime140_1.dll` and `msvcp140.dll` (from Visual Studio's `VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT`, falling back to
+  `vcruntime140_1.dll` and `msvcp140.dll` and **fails if any of the three is not staged** (from Visual Studio's `VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT`, falling back to
   the Swift runtime folder, which carries the same files) next to the executables. Microsoft permits redistributing these
   files with an app, and it means a clean Windows install needs no "Visual C++ Redistributable" first. The Universal CRT
   (`api-ms-win-crt-*`) is part of Windows 10+.

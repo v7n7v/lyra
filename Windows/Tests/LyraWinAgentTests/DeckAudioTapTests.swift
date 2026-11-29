@@ -291,9 +291,9 @@ final class DeckAudioTapTests: XCTestCase {
         XCTAssertGreaterThan(engine.liveFrameCounter(for: .a), 0)
     }
 
-    // MARK: DRM: the element is left alone and the app falls back to loopback
+    // MARK: DRM: the element is left alone and nothing is captured (it plays outside the mixer)
 
-    func testProtectedMediaIsNotTappedAndFallsBackToLoopback() throws {
+    func testProtectedMediaIsNotTappedAndIsNotCapturedByLoopback() throws {
         let probe = EndpointLoopbackProbe()
         defer { probe?.stop() }
         try launchHelper(query: "drm=1")
@@ -311,14 +311,14 @@ final class DeckAudioTapTests: XCTestCase {
         _ = drain(ring, seconds: 0.5)
         probe?.reset()
         let left = drain(ring, seconds: 2.5)
-        let heard = probe?.level
-        print("drm: source=\(tap.activeSource) loopback rms=\(rms(left[...])) endpoint peak=\(heard?.peak ?? -1) stats=\(tap.stats) root=\(tap.capturedRootPID) tree=\(tree) playing=\(events.playing) endpoints=\(RenderEndpoints.list().map { $0.name + ($0.isDefault ? " (default)" : "") }) errors=\(events.errors)")
-        XCTAssertEqual(tap.activeSource, .loopback)
-        // The loopback sits after the element: the tone arrives unless the helper moved it to a muted endpoint
-        // that process loopback does not see (reported in the notes of the run).
-        if events.errors.contains(where: { $0.hasPrefix("stream:direct-audio") }) {
-            print("drm: direct-audio warning sent: \(events.errors)")
-        }
+        print("drm: source=\(tap.activeSource) ring rms=\(rms(left[...])) stats=\(tap.stats) direct=\(DirectAudioDecks.isDirect(.a)) playing=\(events.playing) errors=\(events.errors)")
+        // The player plays directly; a loopback copy through the mixer would make it audible twice.
+        XCTAssertEqual(tap.activeSource, .none, "no loopback capture of a protected player")
+        XCTAssertEqual(tap.stats.frames, 0)
+        XCTAssertEqual(rms(left[...]), 0, accuracy: 1e-6, "nothing reaches the deck's ring")
+        XCTAssertTrue(DirectAudioDecks.isDirect(.a), "the deck is reported as playing outside the mixer")
+        XCTAssertTrue(tap.isRunning, "not a failure: the tap is up, it just has nothing to carry")
+        XCTAssertFalse(events.errors.contains(where: { $0.hasPrefix("stream:direct-audio") }), "no second-endpoint route is attempted")
     }
 
     // MARK: Test page

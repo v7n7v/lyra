@@ -132,7 +132,8 @@ extension StudioViewModel: AIDJHost {
 
     /// Stays off by default (the AI DJ does not turn it on; stream beat-matching is reported by the analysis package).
     public func setBeatMatchStreams(_ on: Bool) {
-        autopilot.beatMatchStreamingIncoming = on
+        beatMatchStreamsRequested = on
+        applyBeatMatchPolicy()
     }
 
     // MARK: Session wiring

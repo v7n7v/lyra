@@ -67,6 +67,17 @@ $searchFolders = @(Find-VCRuntimeFolder) + @($SwiftRuntime) | Where-Object { $_ 
 Write-Host "Runtime DLL sources: $($searchFolders -join '; ')"
 $copied = Copy-DependentDlls -Executables (Get-ChildItem $stage -Filter *.exe | ForEach-Object FullName) -SearchFolders $searchFolders -Destination $stage
 Write-Host "Copied $($copied.Count) runtime DLLs"
+# The app-local MSVC runtime is a hard requirement (the package must not depend on a separately installed
+# "VC++ Redistributable"): the three DLLs must be staged, found by name when no executable imports them directly.
+foreach ($required in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
+    if (-not (Test-Path (Join-Path $stage $required))) {
+        $source = $searchFolders | ForEach-Object { Join-Path $_ $required } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($source) { Copy-Item $source $stage }
+    }
+    if (-not (Test-Path (Join-Path $stage $required))) {
+        throw "$required is not staged. Install the Visual Studio C++ x64 build tools (their VC\Redist\MSVC\<ver>d\Microsoft.VC143.CRT folder is the source) or put it in the Swift runtime folder."
+    }
+}
 
 # Learn Lyra assets, in the places the app looks (exe folder).
 $narration = Join-Path $repoRoot 'Assets/Narration'

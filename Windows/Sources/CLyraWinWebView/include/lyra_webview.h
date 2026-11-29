@@ -117,6 +117,16 @@ int32_t lyra_wv_is_visible(LyraWVHost *host);
 int32_t lyra_wv_popup_count(LyraWVHost *host);
 void lyra_wv_close_popups(LyraWVHost *host);
 
+// MARK: - Runtime and console
+
+// Any thread. 1 when a WebView2 runtime (Evergreen or fixed version) is installed and `version_utf8` (may be NULL)
+// received its version string; 0 when none is. The deck helpers cannot start without it.
+int32_t lyra_webview2_runtime_version(char *version_utf8, int32_t capacity);
+
+// The helpers are windowed-subsystem programs: when started from a shell with standard streams not redirected,
+// attach to the parent console and reopen stdout/stderr so their logging still shows there. Call first in main.
+void lyra_attach_parent_console(void);
+
 #ifdef __cplusplus
 }
 #endif

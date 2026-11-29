@@ -17,6 +17,8 @@ final class CastAudioHTTPServer: @unchecked Sendable {
     /// The one client currently streaming. The cast buffer is single-consumer: a second reader would take every
     /// other chunk and starve both, so a newly opened stream replaces the previous one.
     private var streamingClient: ObjectIdentifier?
+    /// Open connections at most (a Cast device uses one or two; each costs a thread).
+    static let maxConnections = 8
     private var lowLatencyTurboMode: Bool
     private var timerResolutionRaised = false
     /// Called (on a client thread) when a client opens the stream path.
@@ -70,6 +72,13 @@ final class CastAudioHTTPServer: @unchecked Sendable {
     private func accept(_ socket: CastSocket) {
         lock.lock()
         guard listener != nil else {
+            lock.unlock()
+            socket.shutdown()
+            return
+        }
+        // The stream server listens on every interface (a Cast device on the LAN connects to it), and every connection
+        // costs a thread: a port scan or a misbehaving client must not be able to open them without limit.
+        guard clients.count < Self.maxConnections else {
             lock.unlock()
             socket.shutdown()
             return

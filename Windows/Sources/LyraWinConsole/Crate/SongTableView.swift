@@ -226,6 +226,8 @@ public final class SongTableView: View {
     @MainActor
     private func drawTable(_ canvas: Canvas) {
         let cols = columns
+        artwork.beginPass()
+        defer { artwork.endPass() }
         drawHeader(canvas, cols)
         canvas.pushClip(Rect(0, SongTableMetrics.headerHeight, bounds.width, bodyHeight))
         let range = ListMath.visibleRange(offset: scrollOffset, viewport: bodyHeight, rowHeight: SongTableMetrics.rowHeight, count: rows.count)

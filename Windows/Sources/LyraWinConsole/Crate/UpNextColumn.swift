@@ -90,6 +90,8 @@ public final class UpNextListView: View {
     private func drawList(_ canvas: Canvas) {
         let range = ListMath.visibleRange(offset: scrollOffset, viewport: bounds.height, rowHeight: UpNextMetrics.stride, count: rows.count)
         lastDrawnRows = range
+        artwork.beginPass()
+        defer { artwork.endPass() }
         for i in range {
             let row = rows[i]
             let r = rowRect(i)

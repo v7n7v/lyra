@@ -28,6 +28,9 @@ public struct StudioEnvironment {
     public var startsAudioOutput = true
     /// False: `start()` creates no IPC servers and spawns no deck helpers. Always true in the app.
     public var runsDeckHelpers = true
+    /// False in the sandbox: no WebView2 runtime check before spawning helpers, no endpoint-mute crash recovery.
+    /// Always true in the app.
+    public var checksWebView2Runtime = true
 
     public init(
         engine: DualDeckAudioEngine = DualDeckAudioEngine(),
@@ -104,6 +107,7 @@ public struct StudioEnvironment {
         )
         environment.startsAudioOutput = startsAudioOutput
         environment.runsDeckHelpers = runsDeckHelpers
+        environment.checksWebView2Runtime = false
         return environment
     }
 }

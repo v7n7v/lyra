@@ -48,6 +48,33 @@ final class MainQueueTests: XCTestCase {
         }
     }
 
+    /// Autopilot and the AI DJ schedule Foundation `Timer`s on RunLoop.main (mode .common). The Win32 loop has to
+    /// service that run loop, and sleep no longer than the next timer, so they fire on time without busy-waiting.
+    func testRunLoopMainTimersFireOnTimeWhileAWindowIsUp() throws {
+        nonisolated(unsafe) var made: Window?
+        MainActor.assumeIsolated {
+            made = Window(graphics: Application.shared.graphics, title: "Timer test", size: Size(320, 200))
+            made?.show()
+        }
+        guard made != nil else { throw XCTSkip("no desktop available to create a window") }
+        nonisolated(unsafe) var fires: [Double] = []
+        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in fires.append(monotonicSeconds()) }
+        RunLoop.main.add(timer, forMode: .common)
+        defer { timer.invalidate() }
+        let start = monotonicSeconds()
+        let cpu0 = processCPUSeconds()
+        var pumps = 0
+        // A long pump timeout: only the timer bound can wake the loop on time.
+        while monotonicSeconds() - start < 1.05 { Application.shared.pump(timeoutMilliseconds: 2000); pumps += 1 }
+        let cpu = processCPUSeconds() - cpu0
+        XCTAssertGreaterThanOrEqual(fires.count, 9, "a 10 Hz main-run-loop timer fired \(fires.count) times in a second")
+        XCTAssertLessThanOrEqual(fires.count, 11)
+        let gaps = zip(fires.dropFirst(), fires).map { $0 - $1 }
+        XCTAssertLessThan(gaps.max() ?? 0, 0.2, "no timer was held back by a long wait")
+        XCTAssertLessThan(pumps, 200, "the loop slept between timers instead of spinning (\(pumps) iterations)")
+        XCTAssertLessThan(cpu, 0.5, "and used little CPU while waiting")
+    }
+
     func testMainActorTaskThatAwaitsResumesOnMain() {
         nonisolated(unsafe) var order: [String] = []
         Task { @MainActor in
@@ -83,6 +110,25 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertEqual(got[1].1, .text("lyra-track:abc"))
         XCTAssertFalse(overs.isEmpty, "a hover was reported before the drop")
         XCTAssertNil(overs.last ?? nil, "the highlight is cleared by the drop")
+    }
+
+    /// Logoff / shutdown: the window never vetoes the query, and WM_ENDSESSION reaches the host synchronously (it saves and
+    /// shuts the model down inside that message, before Windows ends the process).
+    @MainActor func testEndSessionIsDeliveredSynchronouslyAndNeverVetoed() async throws {
+        guard let window = Window(graphics: Application.shared.graphics, title: "End session test", size: Size(320, 200)) else {
+            throw XCTSkip("no desktop available to create a window")
+        }
+        window.show()
+        var ended = 0
+        window.onEndSession = { ended += 1 }
+        let raw = try XCTUnwrap(window.nativeHandle)
+        let hwnd = raw.assumingMemoryBound(to: HWND__.self)
+        XCTAssertEqual(SendMessageW(hwnd, UINT(WM_QUERYENDSESSION), 0, 0), 1, "a logoff is never vetoed")
+        XCTAssertEqual(ended, 0, "the query alone is not the end")
+        _ = SendMessageW(hwnd, UINT(WM_ENDSESSION), 0, 0)     // the session end was cancelled by someone else
+        XCTAssertEqual(ended, 0)
+        _ = SendMessageW(hwnd, UINT(WM_ENDSESSION), 1, 0)     // it is ending: handled before SendMessage returns
+        XCTAssertEqual(ended, 1)
     }
 
     @MainActor func testMinimumSizeIsEnforcedByTheWindow() async throws {

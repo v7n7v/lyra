@@ -645,7 +645,9 @@ extension StudioViewModel: AutopilotDeckHost {
     /// engine clock advance together, so a fixed offset (engine − tracker, taken now) maps one onto
     /// the other. Track time at the beat comes from the deck's extrapolated playhead.
     public func liveBeat(_ deck: DeckID) -> AutopilotLiveBeat? {
-        guard !deckState(deck).isLocalMode, let estimate = engine.liveBeatEstimate(for: deck), estimate.bpm > 0 else {
+        // A deck that plays outside the mixer (protected media) has no capture, so no beat knowledge either.
+        guard !deckState(deck).isLocalMode, !DirectAudioDecks.isDirect(deck),
+              let estimate = engine.liveBeatEstimate(for: deck), estimate.bpm > 0 else {
             return nil
         }
         let rate = sampleRate
