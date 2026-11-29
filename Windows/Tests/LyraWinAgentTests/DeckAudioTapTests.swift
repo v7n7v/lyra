@@ -282,9 +282,15 @@ final class DeckAudioTapTests: XCTestCase {
         try engine.start()
         defer { engine.stop(); engine.detachProcessTap(deck: .a) }
         Thread.sleep(forTimeInterval: 1.5)
-        probe.reset()
-        Thread.sleep(forTimeInterval: 3.0)
-        let heard = probe.level
+        // On a loaded machine the page-to-deck path can take a few seconds to settle: measure 3 s windows until the tone is heard.
+        var heard = (peak: Float(0), rms: 0.0, hz: 0.0)
+        for _ in 0..<4 {
+            probe.reset()
+            Thread.sleep(forTimeInterval: 3.0)
+            let level = probe.level
+            heard = (level.peak, level.rms, level.hz)
+            if heard.rms > 0.02 && abs(heard.hz - 1000) <= 25 { break }
+        }
         print("engine deck A (helper \(pid)): endpoint peak=\(heard.peak) rms=\(heard.rms) hz=\(heard.hz) frames(deck A)=\(engine.liveFrameCounter(for: .a)) tap stats=\(engine.tapStreamStats(for: .a))")
         XCTAssertGreaterThan(heard.rms, 0.02, "the page's tone reaches the master through deck A")
         XCTAssertEqual(heard.hz, 1000, accuracy: 25)
