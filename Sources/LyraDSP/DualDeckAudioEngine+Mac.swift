@@ -123,4 +123,12 @@ final class ProcessTapPair: DeckTapSource, @unchecked Sendable {
         captureA.stop()
         captureB.stop()
     }
+
+    /// The process tap delivers the helper's audio one IO buffer after WebKit hands it to the HAL. Estimated at one
+    /// 512-frame buffer at 48 kHz; not yet measured end to end (the Windows in-page path was: windows-port-plan.md).
+    static let upstreamLatencyEstimateSeconds = 512.0 / 48_000.0
+
+    func upstreamLatencySeconds(_ deck: DeckID) -> Double {
+        Self.upstreamLatencyEstimateSeconds
+    }
 }
