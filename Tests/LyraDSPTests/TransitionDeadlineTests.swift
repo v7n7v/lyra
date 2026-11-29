@@ -286,3 +286,13 @@ final class AutopilotEndRuleTests: XCTestCase {
         await finishesBeforeTheEnd(rig, end: 200)
     }
 }
+
+final class PreScanPrerollTests: XCTestCase {
+    func testStreamGetsTheLongerScanPrerollOnlyWhenOn() {
+        XCTAssertEqual(AutopilotController.prerollSeconds(base: 45, streamIncoming: true, streamScanPreroll: 240), 240)
+        XCTAssertEqual(AutopilotController.prerollSeconds(base: 45, streamIncoming: true, streamScanPreroll: nil), 45)
+        XCTAssertEqual(AutopilotController.prerollSeconds(base: 45, streamIncoming: false, streamScanPreroll: 240), 45)
+        // A user preroll longer than the scan preroll wins.
+        XCTAssertEqual(AutopilotController.prerollSeconds(base: 300, streamIncoming: true, streamScanPreroll: 240), 300)
+    }
+}

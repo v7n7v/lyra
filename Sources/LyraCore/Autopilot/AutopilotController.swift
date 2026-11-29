@@ -72,6 +72,12 @@ public final class AutopilotController: ObservableObject {
     public weak var analysis: AutopilotAnalysisProviding?
     public let queue: QueueModel
 
+    /// How long before its mix the next song loads: the user's preroll, or the longer pre-scan preroll for a stream.
+    public nonisolated static func prerollSeconds(base: Double, streamIncoming: Bool, streamScanPreroll: Double?) -> Double {
+        guard streamIncoming, let scan = streamScanPreroll, scan.isFinite else { return base }
+        return max(base, scan)
+    }
+
     // MARK: Tunables (public so the app and tests can adjust them)
 
     /// Seconds a stream (YouTube) deck needs between `setPlaying(true)` and audible audio.
@@ -88,6 +94,10 @@ public final class AutopilotController: ObservableObject {
     public var endGuardSeconds: Double = TransitionDeadline.guardSeconds
     /// Extra lead the end-of-song rule allows for loading the incoming deck when it is not loaded yet.
     public var deadlineLoadAllowanceSeconds: Double = 2
+    /// Preroll for a streaming incoming song while the silent pre-scan is on: the next stream is loaded this long
+    /// before its mix (instead of `prerollSeconds`), so the idle deck has time to scan it at 2x and learn its full
+    /// waveform, beat grid and key before the transition. Nil turns it off (the app sets it from Settings).
+    public var streamScanPrerollSeconds: Double? = nil
     /// A streaming deck whose position does not advance for this long is considered stalled.
     public var stallTimeoutSeconds: Double = 3
     /// Seconds of audio-clock time the controller aims to leave between a skip request and the
@@ -1017,7 +1027,9 @@ public final class AutopilotController: ObservableObject {
 
         // Preroll: load the next track on the idle deck.
         let trigger = geometry.triggerLead(streamLead: streamLeadWall(p), latency: streamStartLatencySeconds, stream: streamIncoming)
-        let shouldLoad = geometry.toActivation <= max(settings.prerollSeconds, trigger + 3) || p.skip || emergencyWindow
+        let preroll = Self.prerollSeconds(base: settings.prerollSeconds, streamIncoming: streamIncoming,
+                                          streamScanPreroll: streamScanPrerollSeconds)
+        let shouldLoad = geometry.toActivation <= max(preroll, trigger + 3) || p.skip || emergencyWindow
         if shouldLoad, !loading {
             if let l = loaded, l.itemID == next.id, l.deck == idle {
                 let wanted = loadStartSeconds(p)

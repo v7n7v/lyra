@@ -69,8 +69,15 @@ extension StudioViewModel {
 
     /// Called on every telemetry frame: runs the sessions, and every half second checks whether an idle deck may
     /// start one.
+    /// How long before its mix the AI DJ loads the next stream while the pre-scan is on: enough for a 2x scan of a
+    /// song up to about 7 minutes (budget = this minus the stream run-up and the 10 s margin).
+    static let preScanStreamPrerollSeconds: Double = 240
+
     func preScanTick() {
         let now = CACurrentMediaTime()
+        // The AI DJ loads upcoming streams early while the pre-scan is on, so the scan has time to finish.
+        let wantedPreroll: Double? = settings.scanUpcomingStreams ? Self.preScanStreamPrerollSeconds : nil
+        if autopilot.streamScanPrerollSeconds != wantedPreroll { autopilot.streamScanPrerollSeconds = wantedPreroll }
         for deck in DeckID.allCases {
             noteLoadGeneration(deck, now: now)
             if var session = preScan.sessions[deck] {
