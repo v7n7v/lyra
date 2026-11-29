@@ -7,12 +7,21 @@ let package = Package(
     name: "Lyra",
     products: [
         .library(name: "LyraCore", targets: ["LyraCore"]),
-        .library(name: "LyraDSP", targets: ["LyraDSP"])
+        .library(name: "LyraDSP", targets: ["LyraDSP"]),
+        // The streaming helper's service adapters (pure Foundation + LyraCore). The Windows helper
+        // (Windows/Sources/LyraWinAgentCore) reuses them unchanged; at the package split they move into Core.
+        .library(name: "LyraAgentAdapters", targets: ["LyraAgentAdapters"])
     ],
     targets: [
         .target(
             name: "LyraCore",
             path: "Sources/LyraCore"
+        ),
+        .target(
+            name: "LyraAgentAdapters",
+            dependencies: ["LyraCore"],
+            path: "Sources/LyraAgent",
+            exclude: ["main.swift"]
         ),
         .target(
             name: "LyraDSP",
