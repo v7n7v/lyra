@@ -9,10 +9,19 @@ open class View {
     public var frame: Rect {
         didSet {
             if frame != oldValue {
-                if frame.size != oldValue.size { needsLayout = true; frameSizeDidChange() }
+                if frame.size != oldValue.size {
+                    needsLayout = true
+                    for s in subviews where s.fillsSuperview { s.frame = bounds }
+                    frameSizeDidChange()
+                }
                 setNeedsDisplay()
             }
         }
+    }
+    /// When true the view always covers its superview's bounds (set when it is added and whenever the superview resizes),
+    /// like the window's root content following the window size.
+    public var fillsSuperview = false {
+        didSet { if fillsSuperview, let s = superview { frame = s.bounds } }
     }
     public var bounds: Rect { Rect(0, 0, frame.width, frame.height) }
     public internal(set) weak var superview: View?
@@ -43,6 +52,7 @@ open class View {
         v.removeFromSuperview()
         v.superview = self
         subviews.append(v)
+        if v.fillsSuperview { v.frame = bounds }
         v.window = window
         needsLayout = true
         setNeedsDisplay()

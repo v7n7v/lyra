@@ -118,8 +118,8 @@ MainActor.assumeIsolated {
         print("Lyra: could not create the window"); exit(1)
     }
     let console = ConsoleRootView(model: model)
+    console.fillsSuperview = true   // follows the window through maximize, restore and drag-resize
     window.rootView.addSubview(console)
-    console.frame = window.rootView.bounds
     console.attach(to: window)
     window.onClose = {
         lifecycle.lastWindowClosed()

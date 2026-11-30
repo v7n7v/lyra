@@ -176,3 +176,31 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(c.frame.x, 30)
     }
 }
+
+final class FillsSuperviewTests: XCTestCase {
+    @MainActor func testFillingViewFollowsItsSuperviewAndOthersKeepTheirFrame() async {
+        let window = TestEnv.headlessWindow(800, 600)
+        let filler = View()
+        filler.fillsSuperview = true
+        let fixed = View(frame: Rect(10, 10, 50, 50))
+        window.rootView.addSubview(filler)
+        window.rootView.addSubview(fixed)
+        XCTAssertEqual(filler.frame, Rect(0, 0, 800, 600), "sized when added")
+
+        window.setHeadlessSize(Size(1920, 1080))       // maximize
+        XCTAssertEqual(filler.frame, Rect(0, 0, 1920, 1080))
+        window.setHeadlessSize(Size(800, 600))         // restore
+        XCTAssertEqual(filler.frame, Rect(0, 0, 800, 600))
+        window.setHeadlessSize(Size(640, 700))         // drag-resize
+        XCTAssertEqual(filler.frame, Rect(0, 0, 640, 700))
+        XCTAssertEqual(fixed.frame, Rect(10, 10, 50, 50), "views that don't opt in keep their frame")
+
+        // Nested: a filler inside a filler follows the window too, and turning it on later snaps it to the parent.
+        let inner = View(frame: Rect(5, 5, 20, 20))
+        filler.addSubview(inner)
+        inner.fillsSuperview = true
+        XCTAssertEqual(inner.frame, Rect(0, 0, 640, 700))
+        window.setHeadlessSize(Size(1000, 500))
+        XCTAssertEqual(inner.frame, Rect(0, 0, 1000, 500))
+    }
+}
