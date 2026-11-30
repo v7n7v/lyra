@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/v7n7v/lyra/releases/latest"><b>⬇︎ Download for macOS</b></a> ·
+  <a href="#windows-preview"><b>Windows (preview)</b></a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#privacy--security">Privacy</a>
 </p>
@@ -77,8 +78,18 @@ To update, replace Lyra.app with the new one. If you use the AI DJ, macOS may th
 Each release ships with a `.sha256` file. To check your download:
 
 ```bash
-shasum -a 256 -c Lyra-1.1.0-macOS.zip.sha256
+shasum -a 256 -c Lyra-1.2.0-macOS.zip.sha256
 ```
+
+### Windows (preview)
+
+Lyra also runs on **Windows 10 (version 2004 or newer) and Windows 11, 64-bit**, built from the same shared engine as the Mac app. It plays your own music files and YouTube Music; Apple Music and Spotify are Mac only for now.
+
+1. Download `Lyra-<version>-windows-x64.zip` from the [latest release](https://github.com/v7n7v/lyra/releases/latest) and unzip the whole **Lyra** folder (don't run it from inside the zip).
+2. Double-click **Lyra.exe**. No installer and no administrator password are needed.
+3. The Windows build isn't signed with a paid certificate yet, so the first time Windows shows **"Windows protected your PC"**: click **More info → Run anyway**.
+
+YouTube Music needs the Microsoft Edge WebView2 Runtime, which is already part of Windows 11 and up-to-date Windows 10. The `README.txt` inside the folder covers where Lyra keeps your data and how to uninstall it.
 
 ### Permissions Lyra asks for
 

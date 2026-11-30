@@ -1,0 +1,49 @@
+name: Windows release build
+
+# Builds the portable Windows download (Lyra-<version>-windows-x64.zip + .sha256) from a tag or branch
+# with Windows/Scripts/build-release.ps1, and keeps it as a workflow artifact. The owner (or the Mac
+# session) checks it and attaches it to the GitHub Release; this workflow never publishes anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag or branch to build (for example v1.2.0)
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  windows-zip:
+    name: Windows x64 zip
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Swift 6.4.3 for Windows
+        uses: compnerd/gha-setup-swift@main
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build, stage, check on a clean PATH and zip
+        shell: pwsh
+        run: pwsh -File Windows/Scripts/build-release.ps1
+      - name: Checksum
+        shell: pwsh
+        run: Get-Content Windows/.dist/*.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lyra-windows-x64
+          path: |
+            Windows/.dist/Lyra-*-windows-x64.zip
+            Windows/.dist/Lyra-*-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
