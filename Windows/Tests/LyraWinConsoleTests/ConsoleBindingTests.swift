@@ -131,6 +131,46 @@ final class ConsoleBindingTests: XCTestCase {
         XCTAssertTrue(console.liteHost.isHidden)
     }
 
+    /// Lite with the crate in Browse (the owner's 1.2.0 report: Lite's cards, AI DJ column and Up next strip drawn over the
+    /// header and the crate): only the folded line, without SYNC, sits above the crate; Advanced gets its SYNC keys back.
+    @MainActor func testLiteBrowseShowsTheFoldedLineWithoutSyncAndNothingSpillsOverTheCrate() async {
+        let (model, console, _) = make()
+        model.setInterfaceMode(.lite)
+        model.crateBrowseState = .browse
+        console.syncNow()
+        console.layoutIfNeeded()
+        XCTAssertTrue(console.liteHost.isHidden, "the Lite console is not drawn while the crate is open")
+        XCTAssertFalse(console.foldedBar.isHidden)
+        XCTAssertTrue(console.foldedBar.a.syncKey.isHidden && console.foldedBar.b.syncKey.isHidden, "Lite has no SYNC key")
+        XCTAssertLessThanOrEqual(console.foldedBar.frame.maxY, console.crate.frame.minY)
+        XCTAssertGreaterThanOrEqual(console.foldedBar.frame.minY, console.header.frame.maxY)
+        // Every visible region sits inside the console, and none but the popup layer and the AI DJ panel overlaps the crate.
+        for v in console.subviews where !v.isHidden && v !== console.crate && v !== console.popupLayer && v !== console.aiDJ {
+            XCTAssertTrue(v.frame.intersection(console.crate.frame).isEmpty, "\(type(of: v)) overlaps the crate")
+        }
+        // The folded halves keep their parts inside the line.
+        for half in [console.foldedBar.a, console.foldedBar.b] {
+            for part in half.subviews where !part.isHidden {
+                XCTAssertGreaterThanOrEqual(part.frame.minX, -0.5)
+                XCTAssertLessThanOrEqual(part.frame.maxX, half.bounds.width + 0.5)
+            }
+        }
+
+        model.setInterfaceMode(.advanced)
+        console.syncNow()
+        console.layoutIfNeeded()
+        XCTAssertTrue(console.liteHost.isHidden)
+        XCTAssertFalse(console.foldedBar.isHidden)
+        XCTAssertFalse(console.foldedBar.a.syncKey.isHidden, "Advanced's folded line has SYNC")
+
+        model.setInterfaceMode(.lite)
+        model.crateBrowseState = .collapsed
+        console.syncNow()
+        console.layoutIfNeeded()
+        XCTAssertFalse(console.liteHost.isHidden, "collapsed: the Lite console is back")
+        XCTAssertTrue(console.foldedBar.isHidden)
+    }
+
     @MainActor func testTheMoreMenuHasThreeGroupsAndRoutesToTheModel() async {
         let (model, console, window) = make()
         click(console.header.more, in: window)
