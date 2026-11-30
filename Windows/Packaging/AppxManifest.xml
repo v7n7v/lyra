@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX manifest template for Lyra. Scripts/package-msix.ps1 fills the @TOKENS@ and writes the result as
+  AppxManifest.xml at the root of the package layout.
+
+  >>> OWNER ACTION: the Identity Name and Publisher below are PLACEHOLDERS. <<<
+  Publisher must match the Subject of the code-signing certificate EXACTLY (for example "CN=Jane Doe, O=Lyra, C=US"),
+  otherwise signtool cannot sign the package. Name is the permanent package identity (once published, never change it).
+  Pass the real values with: Scripts/package-msix.ps1 -IdentityName ... -Publisher ... -PublisherDisplayName ...
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity Name="@IDENTITY_NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64"/>
+
+  <Properties>
+    <DisplayName>Lyra</DisplayName>
+    <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <!-- Windows 10 2004 (19041): the first build with per-process loopback capture (the streaming decks' audio tap). -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us"/>
+  </Resources>
+
+  <Applications>
+    <Application Id="Lyra" Executable="Lyra.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Lyra"
+        Description="Lyra: a DJ app with two decks, a mixer, effects, Autopilot and an AI DJ."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png"
+                         Square71x71Logo="Assets\Square71x71Logo.png"
+                         Square310x310Logo="Assets\Square310x310Logo.png"/>
+      </uap:VisualElements>
+    </Application>
+
+    <!-- The two WebView2 deck helpers: full-trust executables of the same package that Lyra starts itself
+         (not user-launchable, so no Start menu entry). -->
+    <Application Id="LyraAgentA" Executable="LyraAgentA.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Lyra Deck A Helper" Description="Lyra streaming deck A helper"
+        BackgroundColor="transparent" AppListEntry="none"
+        Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/>
+    </Application>
+    <Application Id="LyraAgentB" Executable="LyraAgentB.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Lyra Deck B Helper" Description="Lyra streaming deck B helper"
+        BackgroundColor="transparent" AppListEntry="none"
+        Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient"/>             <!-- streaming decks, AI providers, update checks -->
+    <Capability Name="privateNetworkClientServer"/> <!-- Google Cast: mDNS discovery, Cast V2, the local WAV stream server -->
+    <rescap:Capability Name="runFullTrust"/>        <!-- a Win32 desktop app: WASAPI, WinMM MIDI, Credential Manager, the helpers -->
+  </Capabilities>
+</Package>
