@@ -45,6 +45,8 @@ public final class ConsoleRootView: View {
     private var syncScheduled = false
     private weak var attachedWindow: Window?
     private var fading: [View] = []
+    /// Bumped by every mode or crate swap; a fade only acts while its generation is the current one.
+    private var fadeGeneration = 0
     private var lastMode: InterfaceMode?
     private var lastShowsDecks: Bool?
 
@@ -167,6 +169,13 @@ public final class ConsoleRootView: View {
         needsPlanApply = false
         let showsDecks = p.decks != nil || p.liteHost != nil
         let swapped = lastMode != nil && (lastMode != p.mode || lastShowsDecks != showsDecks || (plan.folded == nil) != (p.folded == nil))
+        if swapped {
+            // A new swap supersedes a fade still running: its closure stops at the generation check, the views it was fading
+            // are back at full opacity (still on screen, so they count as shown below), and this plan alone decides them.
+            fadeGeneration += 1
+            fading = []
+            for v in [deckA, mixer, deckB, foldedBar, liteHost] as [View] { v.alpha = 1 }
+        }
         let before: [(View, Bool)] = [(deckA, deckA.isHidden), (mixer, mixer.isHidden), (deckB, deckB.isHidden), (foldedBar, foldedBar.isHidden),
                                       (liteHost, liteHost.isHidden)]
         plan = p
@@ -199,14 +208,16 @@ public final class ConsoleRootView: View {
                 if wasHidden && !v.isHidden { into.append(v) }
             }
             if !out.isEmpty || !into.isEmpty {
-                fading += out
+                fading = out
+                let generation = fadeGeneration
                 w.animate(duration: 0.22) { [weak self] t in
+                    guard let self, self.fadeGeneration == generation else { return }   // superseded by a later swap
                     for v in out { v.alpha = 1 - t }
                     for v in into { v.alpha = t }
                     if t >= 1 {
                         for v in out { v.isHidden = true; v.alpha = 1 }
                         for v in into { v.alpha = 1 }
-                        self?.fading.removeAll { f in out.contains { $0 === f } }
+                        self.fading = []
                     }
                 }
             }
