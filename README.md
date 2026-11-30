@@ -78,7 +78,7 @@ To update, replace Lyra.app with the new one. If you use the AI DJ, macOS may th
 Each release ships with a `.sha256` file. To check your download:
 
 ```bash
-shasum -a 256 -c Lyra-1.2.0-macOS.zip.sha256
+shasum -a 256 -c Lyra-1.2.1-macOS.zip.sha256
 ```
 
 ### Windows (preview)

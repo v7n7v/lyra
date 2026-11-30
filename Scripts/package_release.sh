@@ -4,7 +4,7 @@
 # songs in Contents/Resources/Samples), zipped with a
 # SHA-256 checksum, ready to attach to a GitHub Release.
 #
-#   ./Scripts/package_release.sh 1.2.0
+#   ./Scripts/package_release.sh 1.2.1
 set -euo pipefail
 
 VERSION="${1:?usage: Scripts/package_release.sh <version>}"
