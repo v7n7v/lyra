@@ -33,6 +33,9 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: WebView2 SDK (headers and loader for the deck helpers)
+        shell: pwsh
+        run: pwsh -File Windows/Scripts/fetch-webview2.ps1
       - name: Build, stage, check on a clean PATH and zip
         shell: pwsh
         run: pwsh -File Windows/Scripts/build-release.ps1
