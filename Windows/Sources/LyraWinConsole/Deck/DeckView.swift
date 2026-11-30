@@ -31,13 +31,20 @@ public final class DeckView: View, ConsoleAnchored {
     let progress: ProgressBarView
     let playKey: Keycap
     var pads: [Keycap] = []
+    /// The Cues | Sounds switch (Mac: `DeckPadModeSwitch`): two mini keycaps in the header.
+    let cuesKey = Keycap(legend: "Cues", mode: .latching, ledColor: Style.ledBlue, showsLED: false, style: .small)
+    let soundsKey = Keycap(legend: "Sounds", mode: .latching, ledColor: Style.ledBlue, showsLED: false, style: .small)
     let tray = Panel(fill: Style.panelTray, border: Style.hairline, cornerRadius: 16)
-    let effectKey: Keycap
+    let effectKey: DeckEffectKey
     let wet: Knob
     let wetLabel = TextView("WET", style: Style.ui(10, weight: 700, align: .center, spacing: 0.4), color: Style.textSecondary)
-    let fxOnKey: Keycap
 
-    private var fxTitle = "", fxDetail = "", fxOn = false
+    private var fxOn = false
+    /// Sounds mode: what each pad last showed (to redraw only on a change), and which pads this view has down.
+    private(set) var padShown: [PadFace] = Array(repeating: PadFace(), count: 4)
+    private var padFired: [Bool] = [false, false, false, false]
+    private var padPressedEmpty: [Bool] = [false, false, false, false]
+    private var anyPadPlaying = false
     private var hotCueTimes: [Int: Double] = [:]
     private var lastPlaying: Bool?
     private var isNextUp = false
@@ -57,14 +64,13 @@ public final class DeckView: View, ConsoleAnchored {
                       fillMode: .none, capAccent: Style.deckB)
         progress = ProgressBarView(model: model, deck: deck)
         playKey = Keycap(legend: "", mode: .latching, ledColor: Style.ledGreen, showsLED: true, style: .tight)
-        effectKey = Keycap(legend: "", mode: .latching, ledColor: Style.deckLED(deck), showsLED: false, style: .tight)
+        effectKey = DeckEffectKey(ledColor: Style.ledBlue)
         wet = Knob(frame: Rect(0, 0, 48, 48), minimum: 0, maximum: 1, value: 0.35, defaultValue: 0.35, bipolar: false,
-                   ringColor: Style.deckLED(deck))
-        fxOnKey = Keycap(legend: "", mode: .latching, ledColor: Style.deckLED(deck), showsLED: false, style: .tight)
+                   ringColor: Style.ledBlue)
         super.init(frame: .zero)
         for _ in 0..<4 { pads.append(Keycap(legend: "", mode: .momentary, ledColor: Style.ledBlue, showsLED: true, style: .tight)) }
         let views: [View] = [card, chip, service, platter, artwork, status, statusDot, titleView, artistView, albumView, keyBadge, bpmPill, bpm,
-                             syncKey, pitch, rate, rateZone, progress, playKey, tray, effectKey, wet, wetLabel, fxOnKey] + pads
+                             syncKey, pitch, rate, rateZone, progress, playKey, tray, effectKey, wet, wetLabel, cuesKey, soundsKey] + pads
         for v in views { addSubview(v) }
         wire()
         sync()
@@ -105,7 +111,11 @@ public final class DeckView: View, ConsoleAnchored {
         let g = window?.graphics
         card.frame = bounds
         chip.frame = Rect(f.header.x, f.header.y, 190, 28)
-        service.frame = Rect(f.header.maxX - 200, f.header.y, 200, 28)
+        service.frame = Rect(f.header.maxX - 110, f.header.y, 110, 28)
+        // Cues | Sounds: 28 dp keys (the header's height) in the header's free space, left of the source text.
+        let keyW = (cuesKey.style.wellMargin * 2) + 46, soundsW = (soundsKey.style.wellMargin * 2) + 58
+        soundsKey.frame = Rect(service.frame.x - 8 - soundsW, f.header.y, soundsW, 28)
+        cuesKey.frame = Rect(soundsKey.frame.x - 4 - keyW, f.header.y, keyW, 28)
         platter.frame = f.platter
         artwork.frame = f.artwork
         artwork.radius = f.isCompact ? 12 : 16
@@ -149,9 +159,7 @@ public final class DeckView: View, ConsoleAnchored {
         // Effects tray.
         tray.frame = f.tray
         let ty = f.tray.y
-        let fxW: Double = 76
-        fxOnKey.frame = Rect(f.tray.maxX - 10 - fxW, ty + 16, fxW, 44)
-        wet.frame = Rect(fxOnKey.frame.x - 12 - 48, ty + 4, 48, 48)
+        wet.frame = Rect(f.tray.maxX - 10 - 48 - 4, ty + 4, 48, 48)
         wetLabel.frame = Rect(wet.frame.x - 4, wet.frame.maxY, 56, 14)
         effectKey.frame = Rect(f.tray.x + 10, ty + 16, max(60, wet.frame.x - 12 - f.tray.x - 10), 44)
         positionOverlays()
@@ -196,19 +204,28 @@ public final class DeckView: View, ConsoleAnchored {
             self.touch(.transport)
         }
         for (slot, pad) in pads.enumerated() {
-            pad.faceContent = { [unowned self] c, face, _ in self.drawHotCue(c, face, slot) }
-            pad.onClick = { [unowned self] in
-                self.model.triggerHotCue(self.deck, slot: slot)
-                self.touch(.hotCue)
+            pad.faceContent = { [unowned self] c, face, _ in self.drawPad(c, face, slot) }
+            pad.onPress = { [unowned self] in self.padPressed(slot) }
+            pad.onRelease = { [unowned self] in self.padReleased(slot) }
+            pad.onClick = { [unowned self] in self.padClicked(slot) }
+            pad.onSecondaryClick = { [unowned self] p in self.openPadMenu(slot, at: p) }
+        }
+        // Cues | Sounds
+        for (key, mode) in [(cuesKey, PadMode.cues), (soundsKey, .sounds)] {
+            key.legendSize = 11
+            key.onChange = { [unowned self] _ in
+                self.model.setPadMode(self.deck, mode)
+                self.sync()
             }
-            pad.onSecondaryClick = { [unowned self] p in self.openHotCueMenu(slot, at: p) }
         }
 
         // Effects
-        effectKey.faceContent = { [unowned self] c, face, _ in self.drawEffectKey(c, face) }
-        effectKey.setClickAction(latched: { [unowned self] in self.isEffectMenuOpen }) { [unowned self] in self.openEffectMenu() }
-        fxOnKey.faceContent = { [unowned self] c, face, _ in self.drawFxOn(c, face) }
-        fxOnKey.setClickAction(latched: { [unowned self] in self.fxOn }) { [unowned self] in self.model.toggleDeckEffect(self.deck) }
+        // One split key: the main area switches the effect on and off, the chevron opens the menu.
+        effectKey.onToggle = { [unowned self] in
+            guard self.model.isActionAllowed(.effects) else { return }
+            self.model.toggleDeckEffect(self.deck)
+        }
+        effectKey.onMenu = { [unowned self] in self.openEffectMenu() }
         wet.onChange = { [unowned self] v in
             self.model.updateDeckParamsLive(self.deck, isFinal: !self.wet.isDragging) { $0.fxWet = Float(v) }
         }
@@ -237,6 +254,29 @@ public final class DeckView: View, ConsoleAnchored {
         }
     }
 
+    /// A pad's face: the hot cue in Cues mode, the slot's sound in Sounds mode.
+    private func drawPad(_ c: Canvas, _ f: Rect, _ slot: Int) {
+        if model.padMode(deck) == .sounds { drawSoundPad(c, f, slot) } else { drawHotCue(c, f, slot) }
+    }
+
+    /// Mac `DeckSoundPad.label`: the sound's name on the legend (lit while it plays), its category beneath; an empty pad
+    /// shows a dash and its slot label.
+    private func drawSoundPad(_ c: Canvas, _ f: Rect, _ slot: Int) {
+        let face = padFace(slot)
+        let number = Rect(f.x + 4, f.y + 3, f.width - 8, 20)
+        let lit = face.isPlaying || pads[slot].isHeldDown
+        if let name = face.name {
+            c.embossedText(SoundPadText.legend(forName: name), in: number, style: Style.ui(13, weight: 800, align: .center),
+                           color: lit ? Style.litLegend(face.color) : Color(1, 1, 1, 0.88))
+            c.text(face.category, in: Rect(f.x + 4, f.y + 22, f.width - 8, 14), style: Style.ui(10.5, weight: 600, align: .center),
+                   color: Color(1, 1, 1, 0.45))
+        } else {
+            c.embossedText(SoundPadText.emptyLegend, in: number, style: Style.ui(15, weight: 800, align: .center), color: Color(1, 1, 1, 0.34))
+            c.text(SoundPadSlotMap.label(deck: deck, index: slot), in: Rect(f.x, f.y + 22, f.width, 14),
+                   style: Style.mono(10.5, weight: 600, align: .center), color: Color(1, 1, 1, 0.30))
+        }
+    }
+
     private func drawHotCue(_ c: Canvas, _ f: Rect, _ slot: Int) {
         let cue = model.deckState(deck).hotCues[slot]
         let slotColor = [Style.ledBlue, Style.ledGreen, Style.ledAmber, Style.ledRed][slot % 4]
@@ -246,18 +286,6 @@ public final class DeckView: View, ConsoleAnchored {
         let time = cue.map { Style.clock($0.positionSeconds) } ?? "--:--"
         c.text(time, in: Rect(f.x, f.y + 22, f.width, 14), style: Style.mono(11, weight: 600, align: .center),
                color: cue != nil ? Color(1, 1, 1, 0.9) : Style.textQuiet)
-    }
-
-    private func drawEffectKey(_ c: Canvas, _ f: Rect) {
-        c.embossedText(fxTitle, in: Rect(f.x + 16, f.y + 1, f.width - 44, 18), style: Style.ui(15, weight: 700), color: Style.legend)
-        c.text(fxDetail, in: Rect(f.x + 16, f.y + 17, f.width - 44, 14), style: Style.ui(11), color: Style.textSecondary)
-        LEDPainter.draw(c, rect: Rect(f.maxX - 24, f.midY - 4, 8, 8), color: Style.deckLED(deck), on: fxOn, shape: .dot)
-    }
-
-    private func drawFxOn(_ c: Canvas, _ f: Rect) {
-        LEDPainter.draw(c, rect: Rect(f.x + 12, f.midY - 4, 8, 8), color: Style.deckLED(deck), on: fxOn, shape: .dot)
-        c.embossedText(fxOn ? "FX ON" : "FX OFF", in: Rect(f.x + 22, f.y - 1, f.width - 22, f.height), style: Style.ui(12.5, weight: 800, align: .center),
-                       color: fxOn ? Style.litLegend(Style.deckLED(deck)) : Style.legend)
     }
 
     private func positionOverlays() {}
@@ -317,7 +345,92 @@ public final class DeckView: View, ConsoleAnchored {
         let a = effectKey.convert(.zero, to: popups)
         popups.present(EffectMenuView(model: model, deck: deck, initialTab: tab), size: EffectMenuView.size,
                        anchor: Rect(a.x, a.y, effectKey.bounds.width, effectKey.bounds.height), placement: .above)
-        effectKey.isOn = true
+        effectKey.isMenuOpen = true
+    }
+
+    // MARK: Pads (Cues | Sounds)
+
+    /// What a pad shows in Sounds mode (Cues mode: the default, so a switch of mode changes it and redraws the pad).
+    struct PadFace: Equatable {
+        var isSounds = false
+        var name: String?
+        var category = ""
+        var color = Color(0.55, 0.55, 0.55)
+        var isPlaying = false
+    }
+
+    private func padFace(_ slot: Int) -> PadFace { padShown[slot] }
+
+    private func currentFace(_ slot: Int) -> PadFace {
+        guard model.padMode(deck) == .sounds else { return PadFace() }
+        guard let sound = model.padSound(deck, index: slot) else { return PadFace(isSounds: true) }
+        return PadFace(isSounds: true, name: sound.name, category: sound.category.displayName,
+                       color: SoundCategoryStyle.color(for: sound.category), isPlaying: model.isPadPlaying(deck, index: slot))
+    }
+
+    /// Reads the mode and the pad LEDs from the model (the engine's playing state does not publish, so the frame tick
+    /// asks again) and redraws only the pads that changed.
+    func refreshPads() {
+        var any = false
+        for (slot, pad) in pads.enumerated() {
+            let face = currentFace(slot)
+            any = any || face.isPlaying
+            if face != padShown[slot] { padShown[slot] = face; pad.invalidateLayers() }
+            if face.isSounds {
+                if pad.ledColor != face.color { pad.ledColor = face.color }
+                pad.ledIsOn = face.isPlaying
+            }
+        }
+        anyPadPlaying = any
+    }
+
+    /// The Cues | Sounds keys show the deck's mode.
+    private func syncPadMode() {
+        let sounds = model.padMode(deck) == .sounds
+        cuesKey.isOn = !sounds; cuesKey.legendTint = sounds ? nil : Style.litLegend(Style.ledBlue)
+        soundsKey.isOn = sounds; soundsKey.legendTint = sounds ? Style.litLegend(Style.ledBlue) : nil
+    }
+
+    private func padPressed(_ slot: Int) {
+        guard model.padMode(deck) == .sounds else { return }
+        if model.padSound(deck, index: slot) != nil {
+            padPressedEmpty[slot] = false
+            padFired[slot] = true
+            model.firePad(deck, index: slot)
+        } else {
+            padPressedEmpty[slot] = true
+        }
+    }
+
+    /// Lets go of what this key fired, whatever the pad shows now.
+    private func padReleased(_ slot: Int) {
+        padPressedEmpty[slot] = false
+        guard padFired[slot] else { return }
+        padFired[slot] = false
+        model.releasePad(deck, index: slot)
+    }
+
+    /// A click that ends on the key: the hot cue in Cues mode; on an empty sound pad the crate's Sounds list opens.
+    private func padClicked(_ slot: Int) {
+        if model.padMode(deck) == .cues {
+            model.triggerHotCue(deck, slot: slot)
+            touch(.hotCue)
+        } else if padPressedEmpty[slot] {
+            padPressedEmpty[slot] = false
+            model.selectCrateSource(.sounds)
+        }
+    }
+
+    private func openPadMenu(_ slot: Int, at p: Point) {
+        guard model.padMode(deck) == .sounds else { openHotCueMenu(slot, at: p); return }
+        guard let popups else { return }
+        let sound = model.padSound(deck, index: slot)
+        let sl = SoundPadSlotMap.slot(deck: deck, index: slot) ?? 0
+        let items = [
+            PopupMenuItem("Choose a sound\u{2026}") { [model] in model.selectCrateSource(.sounds) },
+            PopupMenuItem("Clear", enabled: sound != nil) { [model] in model.assignSound("", toSlot: sl) },
+        ]
+        popups.presentMenu(items, at: pads[slot].convert(p, to: popups), minWidth: 170)
     }
 
     // MARK: Model
@@ -420,26 +533,30 @@ public final class DeckView: View, ConsoleAnchored {
         // Transport
         playKey.isOn = st.isPlaying
         if lastPlaying != st.isPlaying { lastPlaying = st.isPlaying; playKey.invalidateLayers() }
+        syncPadMode()
+        refreshPads()
+        let sounds = model.padMode(deck) == .sounds
         for (slot, pad) in pads.enumerated() {
-            let cue = st.hotCues[slot]
-            let slotColor = [Style.ledBlue, Style.ledGreen, Style.ledAmber, Style.ledRed][slot % 4]
-            if pad.ledColor != slotColor { pad.ledColor = slotColor }
-            pad.ledIsOn = cue != nil
-            let t = cue?.positionSeconds ?? -1
-            if hotCueTimes[slot] != t { hotCueTimes[slot] = t; pad.invalidateLayers() }
-            pad.isEnabled = model.isActionAllowed(.hotCue)
+            if !sounds {
+                let cue = st.hotCues[slot]
+                let slotColor = [Style.ledBlue, Style.ledGreen, Style.ledAmber, Style.ledRed][slot % 4]
+                if pad.ledColor != slotColor { pad.ledColor = slotColor }
+                pad.ledIsOn = cue != nil
+            }
+            let t = st.hotCues[slot]?.positionSeconds ?? -1
+            if hotCueTimes[slot] != t { hotCueTimes[slot] = t; if !sounds { pad.invalidateLayers() } }
+            pad.isEnabled = sounds || model.isActionAllowed(.hotCue)
         }
-        // Effects
-        let text = DeckEffectKeyText.make(mode: params.fxMode, beatFraction: Double(params.fxBeatFraction))
-        if text.title != fxTitle || text.detail + " ▾" != fxDetail || params.fxEnabled != fxOn {
-            fxTitle = text.title; fxDetail = text.detail + " ▾"; fxOn = params.fxEnabled
-            effectKey.invalidateLayers(); fxOnKey.invalidateLayers()
-        }
-        effectKey.isOn = isEffectMenuOpen
-        fxOnKey.isOn = fxOn
+        // Effects: one split key (the main area is on / off, the chevron opens the menu).
+        let text = DeckEffectKeyText.make(mode: params.fxMode, beatFraction: Double(params.fxBeatFraction), isOn: params.fxEnabled)
+        fxOn = params.fxEnabled
+        effectKey.title = text.title
+        effectKey.detail = text.detail
+        effectKey.isOn = fxOn
+        effectKey.isMenuOpen = isEffectMenuOpen
         if !wet.isDragging { wet.value = Double(params.fxWet) }
         let fxAllowed = model.isActionAllowed(.effects)
-        effectKey.isEnabled = fxAllowed; fxOnKey.isEnabled = fxAllowed; wet.isEnabled = fxAllowed
+        effectKey.isEnabled = fxAllowed; effectKey.cap.isEnabled = fxAllowed; wet.isEnabled = fxAllowed
         needsLayout = true
     }
 
@@ -455,13 +572,14 @@ public final class DeckView: View, ConsoleAnchored {
         let time = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : st.currentTime
         let duration = live.duration > 0 ? live.duration : st.duration
         platter.advance(dt: dt)
+        if model.padMode(deck) == .sounds { refreshPads() }
         platter.setClock(elapsed: String(format: "%02d:%02d", Int(max(0, time)) / 60, Int(max(0, time)) % 60),
                          remaining: duration > 0 ? DeckClockText.remaining(elapsed: time, duration: duration).replacingOccurrences(of: "−", with: "-") : "--:--",
                          progress: duration > 0 ? min(1, max(0, time / duration)) : 0)
         progress.update(time: time, duration: duration, range: st.songRange)
     }
 
-    var isAnimating: Bool { state.isPlaying }
+    var isAnimating: Bool { state.isPlaying || anyPadPlaying }
 
     // MARK: Drawing
 
@@ -479,8 +597,10 @@ public final class DeckView: View, ConsoleAnchored {
     func anchorFrames() -> [(ConsoleAnchor, Rect)] {
         [(.deckCard(deck), windowFrame), (.deckPlatter(deck), platter.windowFrame), (.deckPlay(deck), playKey.windowFrame),
          (.deckSync(deck), syncKey.windowFrame), (.deckPitch(deck), pitch.windowFrame), (.deckBPM(deck), bpm.windowFrame),
+         (.deckFX(deck), tray.windowFrame),
          (.deckHotCues(deck), Rect(pads[0].windowFrame.x, pads[0].windowFrame.y, pads[3].windowFrame.maxX - pads[0].windowFrame.x, 58)),
          (.deckEffectKey(deck), effectKey.windowFrame), (.deckProgress(deck), progress.windowFrame)]
+            + (deck == .a ? [(.xyPad, tray.windowFrame)] : [])
     }
 }
 

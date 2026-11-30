@@ -89,6 +89,8 @@ public enum ConsoleAnchor: Hashable, Sendable {
     case mixerAIDJKey, mixerCrossfader
     case deckCard(DeckID), deckPlatter(DeckID), deckPlay(DeckID), deckSync(DeckID), deckPitch(DeckID)
     case deckBPM(DeckID), deckHotCues(DeckID), deckEffectKey(DeckID), deckProgress(DeckID)
+    /// The effects tray (Learn Lyra's FX strip), and the XY pad, which Deck A's tray stands for (the pad is in the menu).
+    case deckFX(DeckID), xyPad
 }
 
 /// A view that can say where it sits for `ConsoleAnchor`s (window coordinates).
