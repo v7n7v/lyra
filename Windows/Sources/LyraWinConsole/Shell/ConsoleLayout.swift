@@ -51,19 +51,19 @@ public struct ConsoleLayoutPlan: Equatable {
         let crateLine = Rect(x, bottom - crateLineHeight, w, crateLineHeight)
 
         if mode == .lite {
-            // Lite has no stage. Collapsed: the Lite console fills the region above the crate line. Browse: the
-            // folded line is the Lite console's top 40 dp and the crate takes the rest. Full: the crate alone.
-            let lite = LiteCrateLayout.make(requested: requested)
+            // Lite has no stage. Collapsed: the Lite console fills the region above the crate line. Browse: the decks
+            // fold into the one-line bar (Mac `LiteFoldedDecks`: the folded line without SYNC) and the crate takes the
+            // rest; the Lite console itself is not drawn. Full: the crate alone.
             switch requested {
             case .collapsed:
                 return ConsoleLayoutPlan(mode: mode, shell: shell, header: header, stage: nil, decks: nil, folded: nil, aiDJStrip: nil,
                                          crate: crateLine, liteHost: Rect(x, top, w, max(0, crateLine.y - sectionGap - top)))
             case .browse:
                 let fh = LiteCrateLayout.foldedBarHeight
-                _ = lite
-                return ConsoleLayoutPlan(mode: mode, shell: shell, header: header, stage: nil, decks: nil, folded: nil, aiDJStrip: nil,
+                return ConsoleLayoutPlan(mode: mode, shell: shell, header: header, stage: nil, decks: nil,
+                                         folded: Rect(x, top, w, fh), aiDJStrip: nil,
                                          crate: Rect(x, top + fh + sectionGap, w, max(0, bottom - top - fh - sectionGap)),
-                                         liteHost: Rect(x, top, w, fh))
+                                         liteHost: nil)
             case .full:
                 return ConsoleLayoutPlan(mode: mode, shell: shell, header: header, stage: nil, decks: nil, folded: nil, aiDJStrip: nil,
                                          crate: Rect(x, top, w, max(0, bottom - top)), liteHost: nil)

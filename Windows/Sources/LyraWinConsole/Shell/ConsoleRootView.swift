@@ -183,6 +183,7 @@ public final class ConsoleRootView: View {
         } else {
             place(deckA, nil); place(mixer, nil); place(deckB, nil)
         }
+        foldedBar.showsSync = p.mode != .lite   // Lite has no SYNC key (Mac `LiteFoldedDecks`)
         place(foldedBar, p.folded)
         place(liteHost, p.liteHost)
         place(crate, p.crate)

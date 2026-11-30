@@ -14,6 +14,10 @@ public final class FoldedDecksBar: View {
     let b: FoldedDeckHalf
     let crossfader: Fader
     public var dropHighlight: DeckID? { didSet { if dropHighlight != oldValue { setNeedsDisplay() } } }
+    /// The SYNC keys (Advanced). Lite's folded line has none (Mac `LiteFoldedDecks`).
+    public var showsSync = true {
+        didSet { if showsSync != oldValue { a.showsSync = showsSync; b.showsSync = showsSync } }
+    }
 
     public init(model: StudioViewModel) {
         self.model = model
@@ -80,6 +84,7 @@ final class FoldedDeckHalf: View {
     let keyText = ChipView()
     let syncKey: Keycap
     private var isPlayingShown: Bool?
+    var showsSync = true { didSet { if showsSync != oldValue { syncKey.isHidden = !showsSync; setNeedsLayout() } } }
 
     init(model: StudioViewModel, deck: DeckID) {
         self.model = model
@@ -115,9 +120,11 @@ final class FoldedDeckHalf: View {
     override func layoutSubviews() {
         let h = bounds.height
         // Fixed widths from the outside in; the title takes the rest.
-        let items: [(View, Double)] = [(play, 36), (label, 56), (title, 0), (elapsed, 38), (remaining, 46), (bpm, 78), (keyText, 40), (syncKey, 56)]
+        var items: [(View, Double)] = [(play, 36), (label, 56), (title, 0), (elapsed, 38), (remaining, 46), (bpm, 78), (keyText, 40), (syncKey, 56)]
+        if !showsSync { items.removeLast() }
         // Deck B mirrors the layout but keeps the times in reading order: SYNC, key, BPM, elapsed, remaining, title, name, play.
-        let ordered: [(View, Double)] = deck == .a ? items : [items[7], items[6], items[5], items[3], items[4], items[2], items[1], items[0]]
+        let mirrored: [(View, Double)] = (showsSync ? [items[7]] : []) + [items[6], items[5], items[3], items[4], items[2], items[1], items[0]]
+        let ordered: [(View, Double)] = deck == .a ? items : mirrored
         let fixed = items.reduce(0.0) { $0 + $1.1 } + Double(items.count - 1) * 8
         let flex = max(0, bounds.width - fixed)
         var x = 0.0

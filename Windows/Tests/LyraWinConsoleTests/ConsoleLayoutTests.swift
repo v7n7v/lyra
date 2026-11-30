@@ -95,6 +95,19 @@ final class ConsoleLayoutTests: XCTestCase {
         XCTAssertEqual(full.crate.y, 76)
     }
 
+    /// Lite Browse: the decks fold into the one-line bar (Mac `LiteFoldedDecks`) and the Lite console is not drawn. It used
+    /// to be squeezed into a 40 dp host, where its cards and AI DJ column spilled over the header and the crate.
+    @MainActor func testLiteBrowseFoldsTheDecksIntoTheLineAndDropsTheLiteConsole() async {
+        let p = plan(1440, 900, mode: .lite, crate: .browse)
+        XCTAssertNil(p.liteHost)
+        XCTAssertNil(p.decks)
+        XCTAssertNil(p.stage)
+        let folded = try! XCTUnwrap(p.folded)
+        XCTAssertEqual(folded, Rect(14, 76, 1412, 40))
+        XCTAssertEqual(p.crate.y, folded.maxY + 10)
+        XCTAssertEqual(p.crate.maxY, 890)
+    }
+
     @MainActor func testTheLiveStripSitsInTheSlackAboveTheCrateLine() async {
         let p = plan(1440, 1100, setActive: true)
         let strip = try! XCTUnwrap(p.aiDJStrip)
