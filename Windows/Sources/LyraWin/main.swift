@@ -159,7 +159,7 @@ MainActor.assumeIsolated {
         }
         if exitAfter {
             let limit = args.value("--timeout").flatMap(Double.init) ?? 900
-            Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { _ in
+            _ = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { _ in
                 MainActor.assumeIsolated { print("lyra: timeout after \(Int(limit)) s"); autopilotLog?.finish() }
             }
         }
@@ -231,8 +231,8 @@ MainActor.assumeIsolated {
         }
         if args.flag("--event-driven") {
             // No forced frames: the clock decides when the window of measurement starts and ends.
-            Timer.scheduledTimer(withTimeInterval: settle, repeats: false) { _ in MainActor.assumeIsolated { begin() } }
-            Timer.scheduledTimer(withTimeInterval: settle + seconds, repeats: false) { _ in MainActor.assumeIsolated { finish() } }
+            _ = Timer.scheduledTimer(withTimeInterval: settle, repeats: false) { _ in MainActor.assumeIsolated { begin() } }
+            _ = Timer.scheduledTimer(withTimeInterval: settle + seconds, repeats: false) { _ in MainActor.assumeIsolated { finish() } }
         } else {
             // Keep frames flowing for the measurement even when nothing animates.
             console.keepFramesFlowing = true
