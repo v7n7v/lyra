@@ -49,4 +49,5 @@ jobs:
             Windows/.dist/Lyra-*-windows-x64.zip
             Windows/.dist/Lyra-*-windows-x64.zip.sha256
           if-no-files-found: error
+          include-hidden-files: true   # the output folder is Windows/.dist
           retention-days: 30
