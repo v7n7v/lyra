@@ -354,10 +354,15 @@ public final class Window {
 
     /// Runs `update` with eased progress 0...1 over `duration` seconds on the frame loop (headless windows jump to the end).
     public func animate(duration: Double, update: @escaping (Double) -> Void) {
-        if isHeadless || duration <= 0 { update(1); return }
-        animations.append(Animation(start: lw_time_seconds(), duration: duration, update: update))
+        if (isHeadless && animationClock == nil) || duration <= 0 { update(1); return }
+        animations.append(Animation(start: animationClock?() ?? lw_time_seconds(), duration: duration, update: update))
         setNeedsDisplay()
     }
+
+    /// Tests: a clock (seconds) that lets a headless window run animations over time instead of jumping to their end;
+    /// `stepAnimations()` advances them to the clock's current time.
+    public var animationClock: (() -> Double)?
+    public func stepAnimations() { advanceAnimations(now: animationClock?() ?? lw_time_seconds()) }
 
     private func advanceAnimations(now: Double) {
         guard !animations.isEmpty else { return }
