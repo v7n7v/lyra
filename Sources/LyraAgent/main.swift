@@ -58,8 +58,6 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private var youtubeExpectedVideoID: String?
     private var youtubeLastTime: Double = 0
     private var youtubeLastDuration: Double = 0
-    /// The loaded song's page, until it arrives. The page before it still answers then, and knows nothing about this song.
-    private var youtubeNavigation: WKNavigation?
     /// YouTube without Premium: the advert before a song that waits on this deck.
     private var advert = WaitingAdvert()
     /// The page showed an advert, or was about to, when it last answered.
@@ -71,18 +69,20 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     /// The page of the deck's song, on any site, and its last opening.
     private var songPage: URL?
     private var songNavigation: WKNavigation?
+    /// It has arrived, whatever it shows. Until then the page before it answers, which knows nothing about this song.
+    private var hasSongPageArrived = false
     /// It did not open: the page before it is still there and knows nothing about this song.
     private var isSongPageMissing = false
     /// It wants something from the user first, and is opened again after that.
     private var songPageWaitsForUser = false
     private var failedOpenings = 0
+    private var pageCrashes = PageCrashes()
     /// Bumped by every load / sign-in so late async work (seek, self-test, metadata) can tell it is stale.
     private var loadToken = 0
-    /// A non-YouTube navigation is under way: run `pendingAfterLoadScript` and the post-load steps at didFinish.
+    /// A non-YouTube navigation is under way: run the song's `afterLoadScript` and the post-load steps at didFinish.
     private var streamPostLoadPending = false
     /// The navigation started by the current stream load (didFinish of any other navigation is ignored).
     private var pendingStreamNavigation: WKNavigation?
-    private var pendingAfterLoadScript: String?
     private var streamSeeksIssued = 0
     /// Volume the page's media element is held at for non-YouTube services (1.0: level stays in Lyra's mixer).
     private var streamVolume = 1.0
@@ -396,8 +396,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     /// The shipped YouTube Music poll. Unchanged except that the element lookup tries YouTube's own
     /// selectors before the tracker, and the event carries the service.
     private func pollYouTubeState() {
-        if youtubeNavigation != nil, !webView.isLoading { youtubeNavigation = nil }   // it came to nothing
-        guard youtubeNavigation == nil, !isSongPageMissing else {
+        guard isOnSongPage else {
+            if !isSongPageMissing, !webView.isLoading { songPageFailed() }   // it came to nothing
             if !pendingAutoPlay { guardCue() }   // however long the page takes, it must not start by itself
             return
         }
@@ -805,8 +805,6 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             // The existing YouTube path, unchanged, apart from making YouTube the current service first.
             switchService(.youtubeMusic)
             loadedTrackID = nil
-            pendingAfterLoadScript = nil
-            streamPostLoadPending = false
             signInActive = false
             loadToken &+= 1
             desiredPlaybackRate = nil
@@ -833,10 +831,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             } else {
                 target = nil
             }
-            if let target {
-                if !autoPlay { evaluate(youTube.pauseScript) }   // the song before it does not play on until the page is there
-                openSongPage(target)
-            }
+            if let target { openSongPage(target) }
 
         case .play:
             performPlay()
@@ -901,12 +896,17 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
         case .seek(let seconds):
             guard seconds.isFinite else { return }
-            if currentService == .youtubeMusic, youtubeNavigation != nil || isSongPageMissing || advert.isRunning || showsAdvert {
+            if currentService == .youtubeMusic, !isOnSongPage || advert.isRunning || showsAdvert {
                 // Not into the page before it, and not into an advert: the song goes there once it is on.
                 pendingStartSeconds = max(0, seconds)
                 seekWhenOn = WaitingSeek(to: pendingStartSeconds)
                 youtubeLastTime = pendingStartSeconds
                 scheduleImmediateStatePoll()
+                return
+            }
+            if currentService != .youtubeMusic, streamPostLoadPending {
+                pendingStartSeconds = max(0, seconds)   // nor into the page before it: the song starts there
+                hasAppliedInitialSeek = false
                 return
             }
             hasAppliedInitialSeek = true
@@ -993,16 +993,23 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
     // MARK: The song's page
 
+    /// The page that answers is the one of the deck's song.
+    private var isOnSongPage: Bool { songPage == nil || (hasSongPageArrived && !isSongPageMissing) }
+
     private func forgetSongPage() {
         songPage = nil
         songNavigation = nil
+        pendingStreamNavigation = nil
+        streamPostLoadPending = false
         isSongPageMissing = false
         songPageWaitsForUser = false
         failedOpenings = 0
     }
 
     private func openSongPage(_ url: URL) {
+        silencePage()
         songPage = url
+        hasSongPageArrived = false
         isSongPageMissing = false
         songPageWaitsForUser = false
         #if DEBUG || LYRA_DEV_HOOKS
@@ -1013,20 +1020,29 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         #endif
         let navigation = webView.load(URLRequest(url: page))
         songNavigation = navigation
-        guard currentService != .youtubeMusic else {
-            youtubeNavigation = navigation
-            return
+        if currentService != .youtubeMusic {
+            pendingStreamNavigation = navigation
+            streamPostLoadPending = true
         }
-        pendingStreamNavigation = navigation
-        // If the page never reaches the player (for example a redirect to a login page), say so.
         let token = loadToken
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(20))
-            guard let self, token == self.loadToken, self.pendingStreamNavigation === navigation,
-                  self.streamPostLoadPending, !self.isSongPageMissing else { return }
-            self.streamPostLoadPending = false
-            self.sendError("adapter:\(self.currentService.rawValue):off-player")
+            guard let self, token == self.loadToken, self.songNavigation === navigation, !self.isSongPageMissing else { return }
+            if !self.hasSongPageArrived {
+                // The connection hangs. The page may still come.
+                if self.failedOpenings == 0 { self.songDoesNotComeOn(SongRefusal.unreachable) }
+            } else if self.streamPostLoadPending {
+                // It never reached the player, for example because the site went on to a login page.
+                self.streamPostLoadPending = false
+                self.sendError("adapter:\(self.currentService.rawValue):off-player")
+            }
         }
+    }
+
+    /// The song before it does not play on until its page is there, nor if that page never comes.
+    private func silencePage() {
+        let site = StreamingService.allCases.first { isOnPlayerPage(of: $0) } ?? currentService
+        evaluate(ServiceAdapters.adapter(for: site).pauseScript)
     }
 
     #if DEBUG || LYRA_DEV_HOOKS
@@ -1036,7 +1052,6 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
     /// A page did not open. One that only made room for the next one is no failure.
     private func pageFailed(_ navigation: WKNavigation?, _ error: Error) {
-        if navigation === youtubeNavigation { youtubeNavigation = nil }
         let code = (error as NSError).code
         guard code != NSURLErrorCancelled else { return }
         guard let navigation, navigation === songNavigation else {
@@ -1060,14 +1075,14 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         sendError("adapter:\(currentService.rawValue):\(code)")
     }
 
-    /// The song's page did not open, or its player never came: the app is told once, and it is tried again until it opens or
-    /// the deck gets another song.
-    private func songPageFailed() {
+    /// The song's page did not open, its player never came, or it keeps crashing: the app is told once, and it is tried
+    /// again until it opens or the deck gets another song.
+    private func songPageFailed(_ code: String = SongRefusal.unreachable) {
         guard let songPage else { return }
         isSongPageMissing = true
         failedOpenings += 1
-        if failedOpenings == 1 { songDoesNotComeOn(SongRefusal.unreachable) }
-        let token = loadToken, wait = min(20, 3 * failedOpenings)
+        if failedOpenings == 1 { songDoesNotComeOn(code) }
+        let token = loadToken, wait = code == SongRefusal.crashing ? 20 : min(20, 3 * failedOpenings)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard let self, token == self.loadToken, self.isSongPageMissing else { return }
@@ -1111,20 +1126,15 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         lastMetaFetch = .distantPast
         lastPlaybackSignature = ""
         signInActive = false
-        pendingAfterLoadScript = nil
-        streamPostLoadPending = false
-        pendingStreamNavigation = nil
         loadToken &+= 1
         forgetSongPage()
 
         switch adapter.loadPlan(trackID: trackID, autoPlay: autoPlay, startSeconds: start, pageIsOnService: onService) {
-        case .navigate(let url, let afterLoadScript):
+        case .navigate(let url, _):
             guard service.allowsNavigation(to: url) else {
                 sendError("load:\(service.rawValue):blocked-url")
                 return
             }
-            pendingAfterLoadScript = afterLoadScript
-            streamPostLoadPending = true
             openSongPage(url)
         case .script(let script):
             evaluate(script)
@@ -1140,11 +1150,16 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         guard streamPostLoadPending, isOnPlayerPage(of: currentService) else { return }
         streamPostLoadPending = false
         pendingStreamNavigation = nil
-        if let script = pendingAfterLoadScript {
-            pendingAfterLoadScript = nil
-            evaluate(script)
-        }
+        if let script = afterLoadScript() { evaluate(script) }
         beginStreamPostLoad()
+    }
+
+    /// Puts the song on once its page is there: as the deck wants it by now, not as it was when the page was asked for.
+    private func afterLoadScript() -> String? {
+        guard let loadedTrackID, case .navigate(_, let script) = ServiceAdapters.adapter(for: currentService)
+            .loadPlan(trackID: loadedTrackID, autoPlay: pendingAutoPlay, startSeconds: pendingStartSeconds, pageIsOnService: false)
+        else { return nil }
+        return script
     }
 
     /// After a non-YouTube load: extend the cue guard, force the player volume, apply startSeconds once the
@@ -1263,9 +1278,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     /// sign-in page lives on the player origin, once the adapter reports a signed-in user).
     private func beginSignIn(_ service: StreamingService) {
         switchService(service)
+        // The deck's song gives way to the sign-in page.
         loadedTrackID = nil
-        pendingAfterLoadScript = nil
-        streamPostLoadPending = false
+        youtubeExpectedVideoID = nil
+        forgetSongPage()
         pendingAutoPlay = false
         cuePauseGuardUntil = .distantPast
         loadToken &+= 1
@@ -1402,13 +1418,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         endAdvert()
         pendingAutoPlay = true
         cuePauseGuardUntil = .distantPast
-        if isSongPageMissing {
-            // The song starts once its page is there.
-        } else if currentService != .youtubeMusic {
-            evaluate(ServiceAdapters.adapter(for: currentService).playScript)
-        } else if youtubeNavigation == nil {
-            evaluate(youTube.playScript)
-        }   // else the song starts when its page is there (didFinish)
+        // Without its page the song can't play yet: it starts when that is there (didFinish).
+        if isOnSongPage, !streamPostLoadPending {
+            evaluate(currentService == .youtubeMusic ? youTube.playScript : ServiceAdapters.adapter(for: currentService).playScript)
+        }
         scheduleImmediateStatePoll()
     }
 
@@ -1515,7 +1528,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if navigation === youtubeNavigation { youtubeNavigation = nil }
+        if navigation === songNavigation { hasSongPageArrived = true }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1584,6 +1597,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         advert = WaitingAdvert()
         showsAdvert = false
         refusal = SongRefusal()
+        guard pageCrashes.crashed(now: ProcessInfo.processInfo.systemUptime) else {
+            songPageFailed(SongRefusal.crashing)
+            return
+        }
         if !pendingAutoPlay { guardCue() }
         openSongPage(songPage)
     }

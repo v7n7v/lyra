@@ -31,4 +31,16 @@ final class WaitingPlaceTests: XCTestCase {
         XCTAssertNil(WaitingPlace(.nan, now: 0).start(now: 1, grid: nil, duration: 200))
         XCTAssertNil(WaitingPlace(-1, now: 0).start(now: 1, grid: nil, duration: 200))
     }
+
+    /// Ready for its mix, a song stands a few silent beats before its place. Pushed from there, it takes its place along.
+    func testASongThatIsPushedTakesItsPlaceAlong() {
+        var place = WaitingPlace(40, now: 0)
+        XCTAssertEqual(place.runUp(at: 40), 0)
+        XCTAssertNil(place.runUp(at: 36), "it was moved there for the mix")
+        place.move(to: 40.5, standingAt: 36.5, now: 10)
+        XCTAssertEqual(place.runUp(at: 36.5), 4)
+        XCTAssertTrue(place.isMoving(now: 10.3))
+        XCTAssertFalse(place.isMoving(now: 10.5))
+        XCTAssertEqual(place.start(now: 10.5, grid: nil, duration: 200), 40.5)
+    }
 }

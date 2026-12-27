@@ -263,6 +263,8 @@ public final class StudioViewModel: ObservableObject {
     /// Video ID the agent most recently reported per deck (load completion check).
     /// For a streaming deck this holds the service's own track ID (no key prefix).
     var agentReportedVideoID: [DeckID: String] = [:]
+    /// Tells a report on the song before from the first ones of the song that was loaded just now.
+    private var lateReport: [DeckID: LateReport] = [:]
     /// The newest session (cookies + web storage) the Library captured per service. Held in memory only,
     /// so a helper that connects after the capture (or restarts) can be brought up to date.
     private var sessionCache: [StreamingService: (cookies: [SerializableCookie], storage: [String: [String: String]])] = [:]
@@ -446,8 +448,8 @@ public final class StudioViewModel: ObservableObject {
                 self.togglePlayPause(deck)
             }
         }
-        //   LYRA_QA_STREAM_STEPS="9 A seek 60; 10 A play; 12 B load <videoID>"   so many seconds after the start, and
-        //                                    twice a second what both decks say
+        //   LYRA_QA_STREAM_STEPS="9 A seek 60; 10 A play; 12 B load <videoID, am=<id>, sp=<id> or path>"   so many seconds
+        //                                    after the start, and twice a second what both decks say
         if let steps = env["LYRA_QA_STREAM_STEPS"] {
             func log(_ line: String) { FileHandle.standardError.write(Data((String(format: "[steps] %.2f ", CACurrentMediaTime()) + line + "\n").utf8)) }
             for step in steps.split(separator: ";").map({ $0.split(separator: " ").map(String.init) }) {
@@ -459,6 +461,12 @@ public final class StudioViewModel: ObservableObject {
                     switch step[2] {
                     case "play" where !self.isPlaying(deck), "pause" where self.isPlaying(deck): self.togglePlayPause(deck)
                     case "seek": self.seek(deck, to: Double(step.last ?? "") ?? 0)
+                    case "load" where step.last?.hasPrefix("/") == true:
+                        self.loadLocalFile(deck: deck, url: URL(fileURLWithPath: step.last ?? ""), autoPlay: false)
+                    case "load" where step.last?.dropFirst(2).first == "=":
+                        let id = String(step.last?.dropFirst(3) ?? "")
+                        self.loadStreamTrack(deck: deck, service: step.last?.hasPrefix("sp") == true ? .spotify : .appleMusic, trackID: id,
+                                             title: id, artist: "", artworkURL: nil, autoPlay: false)
                     case "load": self.loadYouTubeTrack(deck: deck, videoID: step.last ?? "", title: step.last ?? "", artist: "YouTube Music",
                                                        artworkURL: nil, autoPlay: false)
                     default: break
@@ -469,8 +477,9 @@ public final class StudioViewModel: ObservableObject {
                 while let self {
                     for deck in DeckID.allCases where self.deckState(deck).track != nil {
                         let head = self.telemetry.playhead(for: deck), meter = self.telemetry.meter(for: deck)
-                        log(String(format: "%@ %@ %@ %.2f of %.1f level %.3f", deck.rawValue, self.deckState(deck).track?.id ?? "-",
-                                   self.isPlaying(deck) ? "plays" : "waits", head.currentTime, head.duration, max(meter.peakLeft, meter.peakRight)))
+                        log(String(format: "%@ %@ %@ %.2f of %.1f level %.3f %@", deck.rawValue, self.deckState(deck).track?.id ?? "-",
+                                   self.isPlaying(deck) ? "plays" : "waits", head.currentTime, head.duration, max(meter.peakLeft, meter.peakRight),
+                                   self.deckAdapterStatus[deck]?.short ?? ""))
                     }
                     try? await Task.sleep(for: .milliseconds(500))
                 }
@@ -763,7 +772,7 @@ public final class StudioViewModel: ObservableObject {
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
                             let playbackRate, let pageTitle, let byline, let artworkURL, let videoID, let reportedService):
             let currentState = deckState(deck)
-            guard !currentState.isLocalMode else { return }
+            guard !currentState.isLocalMode, lateReport[deck]?.matches(videoID, now: CACurrentMediaTime()) != true else { return }
             // The site writes "Artist • Album • Year" in one line.
             let page = StreamNames(title: pageTitle, artist: StreamByline.artist(byline))
             let pageID = videoID.map { (reportedService ?? .youtubeMusic).keyPrefix + $0 }
@@ -890,6 +899,8 @@ public final class StudioViewModel: ObservableObject {
             }
 
         case .error(let deck, let message):
+            // The page of a song that a file has replaced: what it says is not about the file.
+            guard !deckState(deck).isLocalMode else { return }
             // Adapter problems (a streaming page changed, signed out, …) get a clear per-deck line built
             // from the stable code only; the page-derived detail is never shown.
             if let problem = ConsoleWords.streamProblem(service: deckState(deck).track?.source.streamingService, message: message) {
@@ -903,6 +914,13 @@ public final class StudioViewModel: ObservableObject {
     }
 
     // MARK: Deck state helpers
+
+    /// The deck gets another song: what its helper said so far was about the one before.
+    private func forgetReports(of deck: DeckID) {
+        lateReport[deck] = LateReport(after: agentReportedVideoID[deck], now: CACurrentMediaTime())
+        agentReportedVideoID[deck] = nil
+        agentPlayheadStamp[deck] = nil
+    }
 
     public func deckState(_ deck: DeckID) -> DeckUIState {
         deck == .a ? deckA : deckB
@@ -1258,8 +1276,7 @@ public final class StudioViewModel: ObservableObject {
         engine.setDeckMode(deck, isLocal: false)
         engine.resetLiveAnalysis(for: deck)
         // The helper's reports carry the service's own ID (no prefix); autopilot waits on this value.
-        agentReportedVideoID[deck] = nil
-        agentPlayheadStamp[deck] = nil
+        forgetReports(of: deck)
         deckLoadGeneration[deck, default: 0] += 1
         if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
         modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo
@@ -1330,8 +1347,7 @@ public final class StudioViewModel: ObservableObject {
         engine.localPlayer(for: deck).unload()
         engine.setDeckMode(deck, isLocal: false)
         engine.resetLiveAnalysis(for: deck)
-        agentReportedVideoID[deck] = nil
-        agentPlayheadStamp[deck] = nil
+        forgetReports(of: deck)
         deckLoadGeneration[deck, default: 0] += 1
         if autopilotReadoutPreview == nil { deckAnalysis[deck] = nil }
         modifyDeck(deck) { $0.trackedBPM = nil }   // the previous track's tempo

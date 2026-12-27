@@ -473,14 +473,14 @@ final class ConsoleWordsTests: XCTestCase {
             try XCTUnwrap(ConsoleWords.streamProblem(service: service, message: "adapter:\(service.rawValue):\(code)"))
         }
         let refused = try problem(SongRefusal.unplayable), signIn = try problem(SongRefusal.signInRequired)
-        let asks = try problem(SongRefusal.elsewhere), away = try problem(SongRefusal.unreachable)
+        let asks = try problem(SongRefusal.elsewhere), away = try problem(SongRefusal.unreachable), crashing = try problem(SongRefusal.crashing)
         XCTAssertTrue(refused.isOnlyThisSong, "the AI DJ goes on to the next song at once")
-        for other in [signIn, asks, away] { XCTAssertFalse(other.isOnlyThisSong, "the next song would not play either") }
+        for other in [signIn, asks, away, crashing] { XCTAssertFalse(other.isOnlyThisSong, "the next song would not play either") }
         XCTAssertTrue(signIn.text.contains("click Sign in"))
         XCTAssertTrue(away.text.contains("keeps trying"))
-        XCTAssertTrue(away.isTriedAgain, "a short gap in the connection costs the AI DJ no song")
+        for other in [away, crashing] { XCTAssertTrue(other.isTriedAgain, "a short gap costs the AI DJ no song") }
         for other in [refused, signIn, asks] { XCTAssertFalse(other.isTriedAgain) }
-        for found in [refused, signIn, asks, away] {
+        for found in [refused, signIn, asks, away, crashing] {
             XCTAssertFalse(found.isOver(isPlaying: false, hasLength: false))
             XCTAssertTrue(found.isOver(isPlaying: false, hasLength: true), "the song stands ready after all")
             XCTAssertTrue(found.isOver(isPlaying: true, hasLength: true))

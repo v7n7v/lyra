@@ -165,7 +165,7 @@ public struct DeckView: View {
                 let state = viewModel.deckState(deck)
                 let position = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : state.currentTime
                 let length = live.duration > 0 ? live.duration : state.duration
-                viewModel.moveSong(deck, to: min(length > 0 ? length : .greatestFiniteMagnitude, position + delta))
+                viewModel.pushSong(deck, to: min(length > 0 ? length : .greatestFiniteMagnitude, position + delta))
             }
         )
         .frame(width: Self.platterSize, height: Self.platterSize)

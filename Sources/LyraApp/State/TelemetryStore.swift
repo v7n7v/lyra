@@ -47,20 +47,15 @@ public final class TelemetryStore: ObservableObject {
 
     public init() {}
 
-    /// Updates a deck's live playhead clock without triggering SwiftUI `objectWillChange`.
+    /// Updates a deck's live playhead clock without triggering SwiftUI `objectWillChange`. A length of 0 is one that is not
+    /// known (yet): the length of the song before must not stand in for it.
     public func updatePlayhead(deck: DeckID, currentTime: Double, duration: Double) {
         let safeTime = currentTime.isFinite ? max(0, currentTime) : 0
         let safeDuration = duration.isFinite ? max(0, duration) : 0
         if deck == .a {
-            playheadTimeA = safeTime
-            if safeDuration > 0 || safeTime == 0 {
-                durationA = safeDuration
-            }
+            (playheadTimeA, durationA) = (safeTime, safeDuration)
         } else {
-            playheadTimeB = safeTime
-            if safeDuration > 0 || safeTime == 0 {
-                durationB = safeDuration
-            }
+            (playheadTimeB, durationB) = (safeTime, safeDuration)
         }
     }
 

@@ -63,4 +63,13 @@ final class SongRefusalTests: XCTestCase {
         XCTAssertNil(refusal.look(playability: "OK", isElsewhere: false, hasLength: false, now: 40), "the question is answered")
         XCTAssertFalse(refusal.isRefused)
     }
+
+    func testAPageThatKeepsCrashingIsNotOpenedOverAndOver() {
+        var crashes = PageCrashes()
+        XCTAssertTrue(crashes.crashed(now: 100))
+        XCTAssertTrue(crashes.crashed(now: 105))
+        XCTAssertFalse(crashes.crashed(now: 110))
+        XCTAssertFalse(crashes.crashed(now: 150))
+        XCTAssertTrue(crashes.crashed(now: 300), "long ago")
+    }
 }

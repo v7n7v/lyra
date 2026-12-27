@@ -31,9 +31,9 @@ extension StudioViewModel {
         reportTutorial(.mixPointSet, deck: deck)
     }
 
-    /// Sets one mix point at the deck's current position.
+    /// Sets one mix point where the song stands; for one that stands ready for its mix that is where it comes in.
     public func setMixPointHere(_ deck: DeckID, _ kind: MixPointKind) {
-        setMixPoint(deck, kind, at: position(deck).current)
+        setMixPoint(deck, kind, at: position(deck).current + (kind == .mixIn ? runUp(deck) : 0))
     }
 
     /// The user chose where the loaded song starts or ends in a mix.
@@ -51,11 +51,21 @@ extension StudioViewModel {
 
     // MARK: A waiting song comes in where you put it
 
-    /// The user moves a song: on its strip, its waveform or its platter, or back to a saved spot.
+    /// The user puts a song somewhere: on its strip, or back to a saved spot.
     public func moveSong(_ deck: DeckID, to seconds: Double) {
+        move(deck, to: seconds, runUp: 0)
+    }
+
+    /// The user pushes a song on or back, on its platter or by its waveform. One that stands ready, a few silent beats
+    /// before its place, takes its place along.
+    func pushSong(_ deck: DeckID, to seconds: Double) {
+        move(deck, to: seconds, runUp: runUp(deck))
+    }
+
+    private func move(_ deck: DeckID, to seconds: Double, runUp: Double) {
         let seconds = max(0, seconds)
         seek(deck, to: seconds)
-        noteWaitingPlace(deck, at: seconds)
+        noteWaitingPlace(deck, at: seconds + runUp, standingAt: seconds)
         guard let moved = waitingPlace(deck), isNextInMix(deck) else { return }
         // The song may still be on the move: say where it ended up.
         Task { [weak self] in
@@ -72,17 +82,30 @@ extension StudioViewModel {
     }
 
     /// The user moved or paused the song on `deck`: the next mix brings it in there, unless they press Play first.
-    func noteWaitingPlace(_ deck: DeckID, at seconds: Double) {
+    func noteWaitingPlace(_ deck: DeckID, at seconds: Double, standingAt position: Double? = nil) {
         guard !isPlaying(deck) else {
             waitingPlaces[deck] = nil
             return
         }
         let now = CACurrentMediaTime()
         if waitingPlace(deck) != nil {
-            waitingPlaces[deck]?.place.move(to: seconds, now: now)
+            waitingPlaces[deck]?.place.move(to: seconds, standingAt: position, now: now)
         } else {
-            waitingPlaces[deck] = (deckLoadGeneration[deck] ?? 0, WaitingPlace(seconds, now: now))
+            waitingPlaces[deck] = (deckLoadGeneration[deck] ?? 0, WaitingPlace(seconds, standingAt: position, now: now))
         }
+    }
+
+    /// The AI DJ loads the song that waits on `deck` again, ready for its mix: it keeps the place the user gave it.
+    func keepingWaitingPlace(_ deck: DeckID, of trackID: String, load: () -> Void) {
+        let place = deckState(deck).track?.id == trackID ? waitingPlace(deck) : nil
+        load()
+        waitingPlaces[deck] = place.map { (deckLoadGeneration[deck] ?? 0, $0) }
+    }
+
+    /// How far before its place the song that waits on `deck` stands: the silent beats it starts early in its mix.
+    private func runUp(_ deck: DeckID) -> Double {
+        guard !isPlaying(deck) else { return 0 }
+        return waitingPlace(deck)?.runUp(at: position(deck).current) ?? autopilot.runUpSeconds(on: deck)
     }
 
     private func waitingPlace(_ deck: DeckID) -> WaitingPlace? {
@@ -94,6 +117,11 @@ extension StudioViewModel {
     public func chosenStart(_ deck: DeckID) -> Double? {
         waitingPlace(deck)?.start(now: CACurrentMediaTime(), grid: StageDeckReader(viewModel: self, stage: waveformStage).grid(deck),
                                   duration: knownDuration(deck))
+    }
+
+    /// `AutopilotDeckHost`: the user has hold of the song that waits on `deck`.
+    public func isBeingMoved(_ deck: DeckID) -> Bool {
+        waitingPlace(deck)?.isMoving(now: CACurrentMediaTime()) ?? false
     }
 
     /// Persists the range and updates every deck holding this track (the same track can sit on both).

@@ -15,6 +15,8 @@ public struct SongRefusal: Sendable, Equatable {
     public static let elsewhere = "asks-first"
     /// The page did not open, or its player never came.
     public static let unreachable = "unreachable"
+    /// The page crashed again and again (`PageCrashes`).
+    public static let crashing = "crashing"
 
     private var code: String?
     private var began = 0.0
@@ -49,5 +51,21 @@ public struct SongRefusal: Sendable, Equatable {
         guard let found, !isTold, now - began >= patience else { return nil }
         isTold = true
         return found
+    }
+}
+
+/// A song's page that crashes is opened again at once, but not over and over.
+public struct PageCrashes: Sendable, Equatable {
+    static let mostAtOnce = 2
+    static let withinSeconds = 60.0
+
+    private var times: [Double] = []
+
+    public init() {}
+
+    /// The page has crashed. Whether it may be opened again right away.
+    public mutating func crashed(now: Double) -> Bool {
+        times = times.filter { now - $0 < Self.withinSeconds } + [now]
+        return times.count <= Self.mostAtOnce
     }
 }

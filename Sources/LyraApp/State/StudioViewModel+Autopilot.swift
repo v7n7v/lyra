@@ -460,15 +460,17 @@ extension StudioViewModel: AutopilotDeckHost {
             return false
         }
         updateDeckParams(deck) { $0.trimDB = 0 }
-        loadYouTubeTrack(
-            deck: deck,
-            videoID: videoID,
-            title: item.title,
-            artist: item.artist,
-            artworkURL: item.artworkURL ?? "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
-            autoPlay: autoPlay,
-            startAt: startAt
-        )
+        keepingWaitingPlace(deck, of: item.trackID) {
+            loadYouTubeTrack(
+                deck: deck,
+                videoID: videoID,
+                title: item.title,
+                artist: item.artist,
+                artworkURL: item.artworkURL ?? "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
+                autoPlay: autoPlay,
+                startAt: startAt
+            )
+        }
         let generation = deckLoadGeneration[deck] ?? 0
 
         // Wait until the agent reports this video with a known duration: a cold agent first has to load YouTube Music,
@@ -479,12 +481,23 @@ extension StudioViewModel: AutopilotDeckHost {
             isOnSong: deckAdapterStatus[deck]?.isTriedAgain ?? (agentReportedVideoID[deck] == videoID)) {
             guard deckLoadGeneration[deck] == generation else { return false }
             if agentReportedVideoID[deck] == videoID, telemetry.playhead(for: deck).duration > 0 { return true }
-            if deckAdapterStatus[deck]?.isOnlyThisSong == true { break }
+            if deckAdapterStatus[deck]?.isOnlyThisSong == true || hasToGoOn(without: item, on: deck, waited: CACurrentMediaTime() - began) { break }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
         statusMessage = autopilotLoadFailure(item, deck: deck)
         return false
+    }
+
+    /// A site out of reach is tried again and again, but not until the music has stopped: a song from somewhere else in Up
+    /// next has to come on while the one on the other deck still plays. Without such a song there is nothing to go on to.
+    private func hasToGoOn(without item: QueueItem, on deck: DeckID, waited: Double) -> Bool {
+        guard deckAdapterStatus[deck]?.isTriedAgain == true,
+              queue.upcoming.contains(where: { $0.source.service != item.source.service }) else { return false }
+        let other: DeckID = deck == .a ? .b : .a
+        guard isPlaying(other) else { return waited > 15 }
+        let at = position(other)
+        return at.duration > 0 && (at.duration - at.current) / max(0.1, playbackRate(other)) < 40
     }
 
     /// Why a song did not come on: what its deck says, if it says anything.
@@ -511,16 +524,18 @@ extension StudioViewModel: AutopilotDeckHost {
         let waitSeconds: Double = sameServiceAsBefore ? 15 : 25
 
         updateDeckParams(deck) { $0.trimDB = 0 }
-        loadStreamTrack(
-            deck: deck,
-            service: service,
-            trackID: trackID,
-            title: item.title,
-            artist: item.artist,
-            artworkURL: item.artworkURL,
-            autoPlay: autoPlay,
-            startAt: startAt
-        )
+        keepingWaitingPlace(deck, of: item.trackID) {
+            loadStreamTrack(
+                deck: deck,
+                service: service,
+                trackID: trackID,
+                title: item.title,
+                artist: item.artist,
+                artworkURL: item.artworkURL,
+                autoPlay: autoPlay,
+                startAt: startAt
+            )
+        }
         // Never accept the previous track's report: the new one must arrive after this load started.
         agentReportedVideoID[deck] = nil
         let generation = deckLoadGeneration[deck] ?? 0
@@ -530,6 +545,7 @@ extension StudioViewModel: AutopilotDeckHost {
                                                   ? WaitingAdvert.patienceSeconds(isOnSong: true) : waitSeconds) {
             guard deckLoadGeneration[deck] == generation else { return false }   // superseded by another load
             if agentReportedVideoID[deck] == trackID, telemetry.playhead(for: deck).duration > 0 { return true }
+            if hasToGoOn(without: item, on: deck, waited: CACurrentMediaTime() - began) { break }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }

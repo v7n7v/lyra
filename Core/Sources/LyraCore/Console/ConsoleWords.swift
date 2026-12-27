@@ -613,6 +613,10 @@ public enum ConsoleWords {
             return StreamProblem(short: "\(name) can't be reached",
                                  text: "\(name) can't be reached. Check your internet connection. Lyra keeps trying",
                                  endsWhenReady: true, isTriedAgain: true)
+        case SongRefusal.crashing:
+            return StreamProblem(short: "\(name) keeps crashing",
+                                 text: "\(name)'s page crashed several times. Lyra opens it again in a moment",
+                                 endsWhenReady: true, isTriedAgain: true)
         case SongRefusal.unplayable:
             return StreamProblem(short: "This song doesn't play",
                                  text: "\(name) won't play this song. It may be blocked in your country. Try another version of it",
