@@ -63,8 +63,7 @@ struct CrateStreamingSource: View {
                 onSite: side == .left ? nil : { site in
                     crates.update { $0.settingService(site, on: side, enabled: CrateLayoutStore.sites) }
                 },
-                sideBySide: side == .left ? sideBySide : nil,
-                tagsSearchAnchor: false
+                sideBySide: side == .left ? sideBySide : nil
             )
             .padding(.horizontal, 4)
 
@@ -85,10 +84,12 @@ struct CrateStreamingSource: View {
 
     // MARK: Layout bookkeeping
 
-    /// The left pane shows the selected service; a right pane (two panes) shows the same service's other page.
+    /// The left pane shows the selected service; a right pane (two panes) shows the same service's other page. An older
+    /// Lyra could show the right pane alone: it becomes the left one, which has the keys for all of it.
     private func align() {
         crates.update { current in
-            var next = current
+            var next = current.mode == .rightOnly
+                ? CrateLayout(mode: .leftOnly, left: current.right, right: current.left) : current
             if next.left.service != service { next = next.settingService(service, on: .left, enabled: CrateLayoutStore.sites) }
             if next.right.service != service { next = next.settingService(service, on: .right, enabled: CrateLayoutStore.sites) }
             return next
@@ -100,7 +101,7 @@ struct CrateStreamingSource: View {
         guard !defaults.bool(forKey: Self.paneMigrationKey) else { return }
         defaults.set(true, forKey: Self.paneMigrationKey)
         // The new one-pane default only applies when the layout was never saved: a stored layout is the user's own
-        // choice (and the Lite drawer shares it), so it is left alone.
+        // choice, so it is left alone.
         guard crates.layouts.stored[CrateLayoutStore.sharedKey] == nil else { return }
         crates.update { $0.settingMode(.leftOnly) }
     }

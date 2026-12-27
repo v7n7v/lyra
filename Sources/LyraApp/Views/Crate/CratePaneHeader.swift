@@ -3,15 +3,14 @@ import AppKit
 import WebKit
 import LyraCore
 
-// X1 / free crates: the pieces that make every crate pane free.
-//  - CrateLayoutStore: the shared, persisted layouts (the inline drawer and the full-height sheet read
-//    the same store, so both show the same panes).
+// The pieces of a streaming site's page in the song list.
+//  - CrateLayoutStore: which pages are shown, kept between launches.
 //  - CratePaneBridge: resolves a pane slot (service + Browse/Search) to its web view and acts on it. The
 //    web views stay owned by their stores (SharedYTMusicWebStore, ServiceLibraryStore), so switching a
 //    pane's service never reloads a page; browsers are created only when a pane first shows them.
 //  - CratePaneWebView: hosts a slot's web view (re-attaching it, never two hosts at once).
-//  - CratePaneHeader: the slim per-pane header (service menu, Library | Search, back / forward,
-//    add-playlist-to-queue, and a ⋯ menu for the rest).
+//  - CratePaneHeader: the slim line above a page (Library | Search, back / forward, "Add all to Up next" and
+//    the "Page" menu for the rest).
 
 // MARK: - Shared layout store
 
@@ -183,9 +182,6 @@ struct CratePaneHeader: View {
     var onSite: ((StreamingService) -> Void)? = nil
     /// Shows the site's two pages side by side, or one again; nil where there is no such choice.
     var sideBySide: Binding<Bool>? = nil
-    /// The crate's own search field carries the `crateSearch` lesson anchor; the pane tabs keep it only where
-    /// there is no such field (the Lite drawer).
-    var tagsSearchAnchor = true
 
     @State private var searchText = ""
 
@@ -298,7 +294,6 @@ struct CratePaneHeader: View {
             }
         }
         .hint(ConsoleHints.pageTabs(slot.service.displayName))
-        .modifier(OptionalSearchAnchor(isOn: tagsSearchAnchor))
     }
 
     /// The other page, or back to the start of the one that is shown.
@@ -355,14 +350,5 @@ struct CratePaneHeader: View {
     private func submitSearch() {
         guard let url = CrateServiceSections.searchURL(for: slot.service, query: searchText) else { return }
         CratePaneBridge.load(url, in: slot, viewModel)
-    }
-}
-
-/// `.tutorialAnchor(.crateSearch)` on the pane tabs only where nothing else in the crate carries it.
-private struct OptionalSearchAnchor: ViewModifier {
-    let isOn: Bool
-
-    func body(content: Content) -> some View {
-        if isOn { content.tutorialAnchor(.crateSearch) } else { content }
     }
 }

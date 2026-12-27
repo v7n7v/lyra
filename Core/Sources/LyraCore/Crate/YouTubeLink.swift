@@ -26,11 +26,13 @@ public enum YouTubeLink {
         return id.flatMap { SearchRow.isValidVideoID($0) ? $0 : nil }
     }
 
+    static let unknownTitle = "The song from your link", unknownArtist = "YouTube"
+
     /// What the search shows for a link: the song itself when the search found it, else a row that learns its title once
     /// it is on a deck. Never the other songs of that search.
     public static func song(_ videoID: String, among found: [TrackRecord]) -> TrackRecord {
         found.first { $0.source == .youtube(videoID: videoID) }
-            ?? TrackRecord(source: .youtube(videoID: videoID), origin: .youTubeMusic, title: "The song from your link",
-                           artist: "YouTube", artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
+            ?? TrackRecord(source: .youtube(videoID: videoID), origin: .youTubeMusic, title: unknownTitle,
+                           artist: unknownArtist, artworkURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
     }
 }

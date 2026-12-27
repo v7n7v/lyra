@@ -759,11 +759,16 @@ public final class StudioViewModel: ObservableObject {
             noteAgentReady(deck)
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
-                            let playbackRate, let title, let byline, let artworkURL, let videoID, let reportedService):
-            // The site writes "Artist • Album • Year" in one line.
-            let artist = StreamByline.artist(byline)
+                            let playbackRate, let pageTitle, let byline, let artworkURL, let videoID, let reportedService):
             let currentState = deckState(deck)
             guard !currentState.isLocalMode else { return }
+            // The site writes "Artist • Album • Year" in one line.
+            let page = StreamNames(title: pageTitle, artist: StreamByline.artist(byline))
+            let pageID = videoID.map { (reportedService ?? .youtubeMusic).keyPrefix + $0 }
+            let names = currentState.track.map { track in
+                StreamNames(title: track.title, artist: track.artist).updated(from: page, id: track.id, pageID: pageID)
+            } ?? page
+            let title = names.title, artist = names.artist
             // A report from another service than the one loaded here is a stale page (a service switch is
             // still navigating); it must not touch the deck. Older helpers send no service: accepted.
             if let reportedService, let loadedService = currentState.track?.source.streamingService,
@@ -771,7 +776,7 @@ public final class StudioViewModel: ObservableObject {
             // A silent pre-scan owns the deck: its reports feed the scan, never the deck's transport or playhead.
             if preScanHandlesReport(deck: deck, isPlaying: isPlaying, currentTime: currentTime, duration: duration,
                                     playbackRate: playbackRate, title: title, videoID: videoID) { return }
-            if isPlaying, deckAdapterStatus[deck]?.staysWhilePlaying == false { deckAdapterStatus[deck] = nil }
+            if deckAdapterStatus[deck]?.isOver(isPlaying: isPlaying, hasLength: duration > 0) == true { deckAdapterStatus[deck] = nil }
 
             let effectiveDuration = duration > 0 ? duration : currentState.duration
             telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
@@ -864,8 +869,12 @@ public final class StudioViewModel: ObservableObject {
             if wasPlaying && !deckState(deck).isPlaying {
                 persistLearnedWaveformIfNeeded(for: deck)
             }
-            if metadataChanged, deckState(deck).isPlaying {
-                updateCastMetadataIfActive(for: deck)
+            if metadataChanged, let track = deckState(deck).track {
+                // Not a song somebody picked on the deck's own page: the deck still stands for the one before it.
+                if pageID == track.id, cueStore.rename(track.id, title: track.title, artist: track.artist) {
+                    history = cueStore.recentHistory(limit: 100)
+                }
+                if deckState(deck).isPlaying { updateCastMetadataIfActive(for: deck) }
             }
 
         case .audioProcessesChanged(let deck, _):
@@ -883,6 +892,7 @@ public final class StudioViewModel: ObservableObject {
             // from the stable code only; the page-derived detail is never shown.
             if let problem = ConsoleWords.streamProblem(service: deckState(deck).track?.source.streamingService, message: message) {
                 deckAdapterStatus[deck] = problem
+                if !problem.staysWhilePlaying { modifyDeck(deck) { $0.isPlaying = false } }   // the helper says when it does play
                 statusMessage = "Deck \(deck.rawValue): \(problem.text)"
             } else {
                 statusMessage = "Deck \(deck.rawValue): \(message)"

@@ -471,16 +471,24 @@ extension StudioViewModel: AutopilotDeckHost {
         let generation = deckLoadGeneration[deck] ?? 0
 
         // Wait until the agent reports this video with a known duration: a cold agent first has to load YouTube Music,
-        // and without Premium the song stands behind an advert, which the deck lets run out in silence.
+        // and without Premium the song stands behind an advert, which the deck lets run out in silence. A site that can't be
+        // reached is tried again all the time: a short gap in the connection costs no song.
         let began = CACurrentMediaTime()
-        while CACurrentMediaTime() - began < WaitingAdvert.patienceSeconds(isOnSong: agentReportedVideoID[deck] == videoID) {
+        while CACurrentMediaTime() - began < WaitingAdvert.patienceSeconds(
+            isOnSong: deckAdapterStatus[deck]?.isTriedAgain ?? (agentReportedVideoID[deck] == videoID)) {
             guard deckLoadGeneration[deck] == generation else { return false }
             if agentReportedVideoID[deck] == videoID, telemetry.playhead(for: deck).duration > 0 { return true }
+            if deckAdapterStatus[deck]?.isOnlyThisSong == true { break }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
-        statusMessage = "\(item.title) did not load in time on deck \(deck.rawValue)"
+        statusMessage = autopilotLoadFailure(item, deck: deck)
         return false
+    }
+
+    /// Why a song did not come on: what its deck says, if it says anything.
+    private func autopilotLoadFailure(_ item: QueueItem, deck: DeckID) -> String {
+        deckAdapterStatus[deck].map { "\(item.title): \($0.text)" } ?? "\(item.title) did not load in time on deck \(deck.rawValue)"
     }
 
     /// Phase D: loads a track of a non-YouTube streaming service (Apple Music, Spotify, ...) on `deck`,
@@ -516,14 +524,15 @@ extension StudioViewModel: AutopilotDeckHost {
         agentReportedVideoID[deck] = nil
         let generation = deckLoadGeneration[deck] ?? 0
 
-        let deadline = CACurrentMediaTime() + waitSeconds
-        while CACurrentMediaTime() < deadline {
+        let began = CACurrentMediaTime()
+        while CACurrentMediaTime() - began < (deckAdapterStatus[deck]?.isTriedAgain == true
+                                                  ? WaitingAdvert.patienceSeconds(isOnSong: true) : waitSeconds) {
             guard deckLoadGeneration[deck] == generation else { return false }   // superseded by another load
             if agentReportedVideoID[deck] == trackID, telemetry.playhead(for: deck).duration > 0 { return true }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
-        statusMessage = "\(item.title) did not load in time on deck \(deck.rawValue)"
+        statusMessage = autopilotLoadFailure(item, deck: deck)
         return false
     }
 

@@ -110,6 +110,7 @@ Type a song's name in the search box, or paste a YouTube link, and press **A** o
 
 - **Reading ahead.** To have a whole waveform, beat and key ready before a song plays, Lyra plays it once by itself, silently and faster, in a hidden player. This uses more data, and the song can show up an extra time in your listening history. You can turn it off: **More ▸ Settings ▸ Read songs ahead**.
 - **Without YouTube Premium** a song may open with an advert, as on the website. Lyra never skips one. When the song is only waiting on a deck, the advert plays out silently, so the song is ready when you press Play.
+- **When a song doesn't come on**, its deck says why: YouTube blocks it in your country, wants you to sign in, or can't be reached. In that last case Lyra keeps trying, and the song is ready once you're online again.
 
 > Lyra is an independent project and is not affiliated with, endorsed by or sponsored by YouTube or Google. YouTube and YouTube Music are trademarks of Google LLC. Use it for personal mixing, and respect YouTube's Terms of Service and the rights of artists.
 

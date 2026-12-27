@@ -250,6 +250,29 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// A song that was played under a stand-in name (a bare link) has one now: its history and its memory get it too.
+    /// Returns whether that changed anything.
+    @discardableResult
+    public func rename(_ trackID: String, title: String, artist: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var isChanged = false
+        for index in file.history.indices where file.history[index].track.id == trackID {
+            guard file.history[index].track.title != title || file.history[index].track.artist != artist else { continue }
+            file.history[index].track.title = title
+            file.history[index].track.artist = artist
+            isChanged = true
+        }
+        if var memory = file.tracks[trackID], memory.title != title || memory.artist != artist {
+            memory.title = title
+            memory.artist = artist
+            file.tracks[trackID] = memory
+            isChanged = true
+        }
+        if isChanged { saveLocked() }
+        return isChanged
+    }
+
     /// Removes every history entry matching `shouldRemove` and returns how many went. Track memories (cues,
     /// tempo, analysis) stay. Writes to disk only when something was removed.
     @discardableResult

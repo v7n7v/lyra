@@ -464,4 +464,31 @@ final class ConsoleWordsTests: XCTestCase {
             XCTAssertLessThanOrEqual("Deck A: \(problem.text)".count, 130)
         }
     }
+
+    func testADeckSaysWhyASongDoesNotComeOn() throws {
+        func problem(_ code: String, _ service: StreamingService = .youtubeMusic) throws -> ConsoleWords.StreamProblem {
+            try XCTUnwrap(ConsoleWords.streamProblem(service: service, message: "adapter:\(service.rawValue):\(code)"))
+        }
+        let refused = try problem(SongRefusal.unplayable), signIn = try problem(SongRefusal.signInRequired)
+        let asks = try problem(SongRefusal.elsewhere), away = try problem(SongRefusal.unreachable)
+        XCTAssertTrue(refused.isOnlyThisSong, "the AI DJ goes on to the next song at once")
+        for other in [signIn, asks, away] { XCTAssertFalse(other.isOnlyThisSong, "the next song would not play either") }
+        XCTAssertTrue(signIn.text.contains("click Sign in"))
+        XCTAssertTrue(away.text.contains("keeps trying"))
+        XCTAssertTrue(away.isTriedAgain, "a short gap in the connection costs the AI DJ no song")
+        for other in [refused, signIn, asks] { XCTAssertFalse(other.isTriedAgain) }
+        for found in [refused, signIn, asks, away] {
+            XCTAssertFalse(found.isOver(isPlaying: false, hasLength: false))
+            XCTAssertTrue(found.isOver(isPlaying: false, hasLength: true), "the song stands ready after all")
+            XCTAssertTrue(found.isOver(isPlaying: true, hasLength: true))
+            XCTAssertLessThanOrEqual(found.short.count, 30)
+            XCTAssertLessThanOrEqual("Deck A: \(found.text)".count, 130)
+        }
+        let spotify = try problem("sign-in-required", .spotify)
+        XCTAssertFalse(spotify.isOver(isPlaying: false, hasLength: true), "Spotify shows a length before anybody is signed in")
+        XCTAssertFalse(try problem("preview", .appleMusic).isOver(isPlaying: true, hasLength: true))
+        for service in StreamingService.allCases {
+            XCTAssertLessThanOrEqual(try problem(SongRefusal.unreachable, service).short.count, 30)
+        }
+    }
 }

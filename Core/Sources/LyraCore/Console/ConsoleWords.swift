@@ -578,6 +578,16 @@ public enum ConsoleWords {
         public let text: String
         /// It is still true while the deck plays; any other problem is over then.
         public var staysWhilePlaying = false
+        /// It is over as soon as the song has a length.
+        public var endsWhenReady = false
+        /// The site's other songs may well play.
+        public var isOnlyThisSong = false
+        /// The deck opens the song by itself as soon as it can.
+        public var isTriedAgain = false
+
+        public func isOver(isPlaying: Bool, hasLength: Bool) -> Bool {
+            isPlaying ? !staysWhilePlaying : endsWhenReady && hasLength
+        }
     }
 
     /// The problem in a helper's error `message`; nil when it is about something else.
@@ -585,6 +595,22 @@ public enum ConsoleWords {
         guard let code = LibraryBridge.adapterCode(message) else { return nil }
         let name = service?.displayName ?? "This site"
         switch code {
+        case SongRefusal.unreachable:
+            return StreamProblem(short: "\(name) can't be reached",
+                                 text: "\(name) can't be reached. Check your internet connection. Lyra keeps trying",
+                                 endsWhenReady: true, isTriedAgain: true)
+        case SongRefusal.unplayable:
+            return StreamProblem(short: "This song doesn't play",
+                                 text: "\(name) won't play this song. It may be blocked in your country. Try another version of it",
+                                 endsWhenReady: true, isOnlyThisSong: true)
+        case SongRefusal.elsewhere:
+            return StreamProblem(short: "\(name) asks something",
+                                 text: "\(name) asks something before it plays. Open its page in the song list and answer there",
+                                 endsWhenReady: true)
+        case SongRefusal.signInRequired where service == .youtubeMusic:
+            return StreamProblem(short: "Sign in to \(name) first",
+                                 text: "\(name) plays this song only when you are signed in. Open its page in the song list and click Sign in",
+                                 endsWhenReady: true)
         case "not-signed-in", "signed-out", "sign-in-required", "off-player":
             return StreamProblem(short: "Sign in to \(service?.displayName ?? "the site") first",
                                  text: "\(name) plays only when you are signed in. Open its page in the song list and click Sign in")
