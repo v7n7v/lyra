@@ -4,7 +4,7 @@ import LyraDSP
 
 /// The tempo you hear, as a number: the song's own at the deck's speed, so two matched decks show the same. Click it for
 /// the tempo panel; a long press or a right-click corrects a song that was read at half or double its tempo. A changed
-/// speed and a correction stay visible as small lit tags beside the number.
+/// speed and a correction stay visible in amber beside the number.
 @MainActor
 struct DeckBPMControl: View {
     let deck: DeckID
@@ -12,7 +12,6 @@ struct DeckBPMControl: View {
 
     @State private var showPanel = false
     @State private var showHalfOrDouble = false
-    @State private var isPressing = false
     /// A long-press that just opened the menu must not also count as a click when the button comes up.
     @State private var longPressFired = false
 
@@ -23,39 +22,23 @@ struct DeckBPMControl: View {
     private var isSpeedChanged: Bool { hasTrack && abs(state.playbackRate - 1) > 0.0005 }
 
     var body: some View {
-        readout
-            .contentShape(Rectangle())
-            .opacity(hasTrack ? (isPressing ? 0.72 : 1) : 0.45)
-            .onTapGesture {
-                guard hasTrack, !longPressFired else { return }
-                showPanel.toggle()
-            }
-            .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 8) {
-                guard hasTrack else { return }
+        Button { if !longPressFired { showPanel.toggle() } } label: { readout }
+            .buttonStyle(KeyButtonStyle(fill: .soft, color: nil, isOn: showPanel))
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
                 longPressFired = true
                 showPanel = false
                 showHalfOrDouble = true
-            } onPressingChanged: { pressing in
-                isPressing = pressing && hasTrack
-                if !pressing && longPressFired {
-                    // The click that follows a long-press arrives right after the release: ignore it, then reset.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(300))
-                        longPressFired = false
-                    }
-                }
-            }
+            })
+            .onChange(of: showHalfOrDouble) { _, isShown in if !isShown { longPressFired = false } }
+            .disabled(!hasTrack)
             .contextMenu {
                 if hasTrack { halfOrDoubleItems }
             }
             .popover(isPresented: $showPanel, arrowEdge: .bottom) { DeckTempoPanel(deck: deck, viewModel: viewModel) }
             .popover(isPresented: $showHalfOrDouble, arrowEdge: .bottom) { halfOrDoubleMenu }
             .hint(hasTrack ? ConsoleHints.songTempo : "")
-            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Tempo")
             .accessibilityValue(state.heardBPM > 0 ? String(format: "%.1f BPM", state.heardBPM) : "unknown")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if hasTrack { showPanel = true } }
             .accessibilityAction(named: "Half or double time") { if hasTrack { showHalfOrDouble = true } }
             .tutorialAnchor(.deckBPM(deck))
             .tutorialAnchor(.deckTempoFix(deck))
@@ -66,18 +49,18 @@ struct DeckBPMControl: View {
             if isSpeedChanged {
                 Text(ConsoleWords.tempo(rate: state.playbackRate))
                     .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                    .ledLegend(StudioPalette.ledAmber, isOn: true)
+                    .foregroundStyle(StudioPalette.amber)
                     .padding(.trailing, 2)
             }
             if choice != .normal {
                 Text(choice.shortTitle)
                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .ledLegend(StudioPalette.ledAmber, isOn: true)
+                    .foregroundStyle(StudioPalette.amber)
             }
             Text(state.heardBPM > 0 ? String(format: "%.1f", state.heardBPM) : "—")
                 .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                // Amber = a tempo you set yourself.
-                .ledLegend(StudioPalette.ledAmber, isOn: isExact, offColor: .white)
+                // Amber: a tempo you set yourself.
+                .foregroundStyle(isExact ? StudioPalette.amber : .white)
             Text("BPM")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.55))
@@ -91,7 +74,8 @@ struct DeckBPMControl: View {
         }
         .lineLimit(1)
         .fixedSize()
-        .frame(height: 24)
+        .padding(.horizontal, 8)
+        .frame(height: 26)
     }
 
     // MARK: Half or double
@@ -132,5 +116,6 @@ struct DeckBPMControl: View {
         }
         .padding(10)
         .frame(width: 214)
+        .background(HardwareSurface.panel)
     }
 }

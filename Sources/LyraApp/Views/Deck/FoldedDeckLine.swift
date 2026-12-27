@@ -4,7 +4,6 @@ import LyraDSP
 
 // The decks folded into one line over the bigger list: per deck Play, the song, its time, BPM and key, and Match speed;
 // between the two a small crossfader.
-// LIGHT RULE: the keys are keycaps (light only in the LED lens and the lit legend); nothing glows.
 
 // MARK: - The bar
 
@@ -24,7 +23,7 @@ struct FoldedDecksBar: View {
         .padding(.horizontal, 12)
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
-        .hardwarePanel(tint: nil, cornerRadius: 14)
+        .consolePanel()
         .tutorialAnchor(.foldedDecks)
     }
 }
@@ -86,19 +85,11 @@ struct FoldedDeckLine: View {
         return Button {
             viewModel.togglePlayPause(deck)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 10, weight: .bold))
-                Text(ConsoleWords.playKey(isPlaying: playing)).font(.system(size: 11.5, weight: .semibold, design: .rounded))
-            }
-            .ledLegend(StudioPalette.ledGreen, isOn: playing, offColor: Color.white.opacity(0.92))
-            .lineLimit(1)
-            .offset(y: -1.5)
-            .frame(width: 68, height: 28)
+            KeyLine(title: ConsoleWords.playKey(isPlaying: playing), symbol: playing ? "pause.fill" : "play.fill", tint: KeyLook.green)
+                .frame(width: 72, height: 28)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: StudioPalette.ledGreen, pose: playing ? .latched : .rest, metrics: .small)
+        .buttonStyle(KeyButtonStyle(color: KeyLook.green, isOn: playing))
         .disabled(state.track == nil)
-        .opacity(state.track == nil ? 0.5 : 1)
         .hint(ConsoleHints.play(deck, isPlaying: playing, hasSong: state.track != nil))
         .accessibilityLabel(ConsoleWords.playKey(isPlaying: playing) + " deck \(deck.rawValue)")
     }
@@ -151,7 +142,7 @@ struct FoldedDeckLine: View {
             .fixedSize()
         let keyBadge = HStack(spacing: 4) {
             if let camelot = text.key {
-                HarmonicKeyLED(verdict: verdict, size: 5.5)
+                KeyFitDot(verdict: verdict)
                 Text(camelot)
                     .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(Color.white.opacity((key?.confidence ?? 1) >= HarmonicBadge.minimumKeyConfidence ? 0.92 : 0.6))
@@ -169,17 +160,11 @@ struct FoldedDeckLine: View {
         Button {
             viewModel.syncTempo(deck)
         } label: {
-            Text(ConsoleWords.matchSpeed)
-                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                .ledLegend(StudioPalette.ledBlue, isOn: viewModel.speedsMatch, offColor: Color.white.opacity(0.9))
-                .lineLimit(1)
-                .offset(y: -1.5)
-                .frame(width: 92, height: 28)
+            KeyLine(title: ConsoleWords.matchSpeed)
+                .frame(width: 96, height: 28)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest, isLit: viewModel.speedsMatch, metrics: .small)
+        .buttonStyle(KeyButtonStyle(color: KeyLook.blue, isOn: viewModel.speedsMatch))
         .disabled(state.track == nil)
-        .opacity(state.track == nil ? 0.5 : 1)
         .contextMenu { MatchSpeedMenu(viewModel: viewModel) }
         .hint(ConsoleHints.matchSpeed(deck, isMatched: viewModel.speedsMatch))
     }
@@ -246,11 +231,10 @@ private struct FoldedMiniCrossfader: View {
     var body: some View {
         TransitionVisualReader(model: viewModel.transitionVisual) { visual in
             HardwareLinearFader(
-                orientation: .horizontal,
+                kind: .crossfader(NSColor(viewModel.colorTheme.deckA), NSColor(viewModel.colorTheme.deckB)),
                 value: visual?.crossfader ?? viewModel.masterParams.crossfader,
                 range: -1...1,
                 defaultValue: 0,
-                enableCenterDetent: true,
                 glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
             ) { newPosition, isFinal in
                 viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }

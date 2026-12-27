@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import LyraCore
+import LyraDSP
 
 #if DEBUG || LYRA_DEV_HOOKS
 /// Test hooks that put the console in a state worth a picture (compiled out of release builds; none plays a sound):
@@ -12,8 +13,9 @@ import LyraCore
 ///   LYRA_QA_SETTINGS=general|aidj   open Settings on that tab
 ///   LYRA_QA_AIDJ_SETUP=1|more       open the AI DJ's options (read by their button); more: "More about mixing" too
 ///   LYRA_QA_AIDJ_PICKS=1            the AI DJ picks the songs itself (with LYRA_QA_FRESH, which saves nothing)
-///   LYRA_QA_PANEL=outputs|lessons|moved   open the speakers panel (read by the More menu), the lesson list, or the
-///                                   note that tells who knew the two consoles what moved
+///   LYRA_QA_PANEL=outputs|cast|lessons|moved   open the speakers panel or the casting panel (read by the More menu; made-up
+///                                   speakers, nothing is looked for on the network), the lesson list, or the note that
+///                                   tells who knew the two consoles what moved
 ///   LYRA_QA_SOURCE=<service>|history|picks|upnext   show that source in the song list
 ///   LYRA_QA_PAGE=<address>          with LYRA_QA_SOURCE=<service>: open this page of the site in the pane
 ///   LYRA_QA_TWO_PAGES=1             with LYRA_QA_SOURCE=<service>: its library and its search side by side
@@ -31,6 +33,14 @@ enum ConsoleQAHooks {
     static var opensMoreMixing: Bool { environment["LYRA_QA_AIDJ_SETUP"] == "more" }
     static var opensEffectMenu: Bool { environment["LYRA_QA_EFFECT_MENU"] != nil }
     static var panel: String? { environment["LYRA_QA_PANEL"] }
+
+    /// Two speakers that don't exist, one of them playing: enough for a picture of the casting panel.
+    static func pretendToCast(_ manager: GoogleCastManager) {
+        let names = ["Living room TV", "Kitchen speaker"]
+        manager.devices = names.map { CastDevice(id: $0, name: $0, model: "Test", host: "127.0.0.1", port: 9) }
+        manager.activeDevice = manager.devices[0]
+        manager.state = .casting(names[0])
+    }
 
     /// Moves every waveform in `view` to where the music is, just before a picture of it is taken.
     static func catchUp(_ view: NSView) {

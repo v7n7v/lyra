@@ -94,7 +94,7 @@ struct TutorialPickerView: View {
             footer
         }
         .frame(width: 560, height: 640)
-        .background(HardwareSurface.panelMid)
+        .background(HardwareSurface.panel)
         .preferredColorScheme(.dark)
     }
 
@@ -102,7 +102,7 @@ struct TutorialPickerView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "graduationcap.fill")
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(StudioPalette.ledBlue)
+                .foregroundStyle(StudioPalette.blue)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Learn Lyra")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
@@ -123,7 +123,7 @@ struct TutorialPickerView: View {
         HStack(spacing: 10) {
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(viewModel.settings.tutorialVoice == .off ? Color.white.opacity(0.4) : StudioPalette.ledBlue)
+                .foregroundStyle(viewModel.settings.tutorialVoice == .off ? Color.white.opacity(0.4) : StudioPalette.blue)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Narration")
@@ -164,7 +164,7 @@ struct TutorialPickerView: View {
             HStack(spacing: 12) {
                 Image(systemName: "play.rectangle.fill")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(StudioPalette.ledBlue)
+                    .foregroundStyle(StudioPalette.blue)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Watch the tour")
@@ -182,7 +182,7 @@ struct TutorialPickerView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioPalette.ledBlue.opacity(0.55), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioPalette.blue.opacity(0.55), lineWidth: 1))
         }
         .buttonStyle(FlatButtonStyle())
         .accessibilityLabel("Watch the tour, about \(tourMinutes) minutes")
@@ -245,7 +245,7 @@ private struct LessonRow: View {
                     if done {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 13))
-                            .foregroundStyle(StudioPalette.ledGreen)
+                            .foregroundStyle(StudioPalette.green)
                             .accessibilityLabel("Completed")
                     }
                     Text(TutorialFlow.minutesLabel(lesson.minutes))

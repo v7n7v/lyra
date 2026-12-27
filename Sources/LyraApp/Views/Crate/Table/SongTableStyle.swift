@@ -4,7 +4,7 @@ import LyraCore
 
 // Overhaul ownership: U6 (wave 2). The song table's measurements, colours and text styles in one place, so the
 // header, the rows and the cells agree to the pixel (crate plan §2 design rules, concept image `crate.png`).
-// LIGHT RULE: nothing here glows. Colour means something: deck blue / orange = on that deck; green / amber / grey =
+// Colour means something: deck blue / orange = on that deck; green / amber / grey =
 // fit; RGB = frequency (the mini waveforms). Rows are flat; the selected row is only slightly lighter.
 
 enum SongTableMetrics {
@@ -57,12 +57,9 @@ enum SongTablePalette {
     static let segmentOff = NSColor(white: 1, alpha: 0.15)
     static let segmentOn = NSColor(white: 1, alpha: 0.80)
 
-    static let green = NSColor(StudioPalette.ledGreen)
-    static let amber = NSColor(StudioPalette.ledAmber)
+    static let green = NSColor(StudioPalette.green)
+    static let amber = NSColor(StudioPalette.amber)
     static let grey = NSColor(white: 1, alpha: 0.42)
-    /// The text of a fit difference (a little softer than the LED lens).
-    static let greenText = NSColor(StudioPalette.emerald)
-    static let amberText = NSColor(StudioPalette.amber)
 
     /// How much a played row is dimmed.
     static let playedAlpha: CGFloat = 0.62
@@ -73,8 +70,8 @@ enum SongTablePalette {
 
     static func tempoTextColor(_ light: TempoFitLight) -> NSColor {
         switch light {
-        case .green: return greenText
-        case .amber: return amberText
+        case .green: return green
+        case .amber: return amber
         case .grey, .unknown: return tertiary
         }
     }

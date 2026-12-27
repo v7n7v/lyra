@@ -630,6 +630,14 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     }
 
     private var pageLogged = (line: "", at: 0.0)
+
+    /// LYRA_QA_PAGE_LOG=1: which process draws this deck's page, for tests that end it as a crash would.
+    private func logPageProcess() {
+        let key = "_webProcessIdentifier"
+        guard ProcessInfo.processInfo.environment["LYRA_QA_PAGE_LOG"] != nil, webView.responds(to: Selector((key))),
+              let number = webView.value(forKey: key) as? Int else { return }
+        FileHandle.standardError.write(Data("[page \(deck.rawValue)] process \(number)\n".utf8))
+    }
     #endif
 
     private func guardCue() {
@@ -1529,6 +1537,9 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if navigation === songNavigation { hasSongPageArrived = true }
+        #if DEBUG || LYRA_DEV_HOOKS
+        if webView === self.webView { logPageProcess() }
+        #endif
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

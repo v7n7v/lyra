@@ -4,7 +4,7 @@ import XCTest
 /// The explanations on the top line: short, plain, and about what a press does.
 final class ConsoleHintsTests: XCTestCase {
     private var all: [String] {
-        var texts = [ConsoleHints.aiDJOptions, ConsoleHints.skip, ConsoleHints.volume, ConsoleHints.help, ConsoleHints.recording,
+        var texts = [ConsoleHints.aiDJOptions, ConsoleHints.volume, ConsoleHints.help, ConsoleHints.recording,
                      ConsoleHints.lanes, ConsoleHints.songStrip(), ConsoleHints.songStrip(isWaiting: true), ConsoleHints.platter, ConsoleHints.opening, ConsoleHints.songTempo, ConsoleHints.savedSpots,
                      ConsoleHints.sounds(keys: "Z X C V"), ConsoleHints.effectMenu, ConsoleHints.speed, ConsoleHints.loudness,
                      ConsoleHints.crossfader, ConsoleHints.sources, ConsoleHints.search, ConsoleHints.filter, ConsoleHints.addAll,
@@ -16,7 +16,8 @@ final class ConsoleHintsTests: XCTestCase {
                       ConsoleHints.toneDrawer(isOpen: flag), ConsoleHints.listSize(isBig: flag),
                       ConsoleHints.pin(isPinned: flag), ConsoleHints.whenSongsRunOut(keepsGoing: flag),
                       ConsoleHints.mixNow(isReady: flag, isAIDJOn: false), ConsoleHints.mixNow(isReady: flag, isAIDJOn: true),
-                      ConsoleHints.mixNow(isReady: false, isAIDJOn: false, isMixing: flag)]
+                      ConsoleHints.mixNow(isReady: false, isAIDJOn: false, isMixing: flag),
+                      ConsoleHints.mixNow(isReady: true, isAIDJOn: true, isMixing: flag), ConsoleHints.skip(isMixing: flag)]
             texts += ConsoleHints.Tone.allCases.map { ConsoleHints.cut($0, isCut: flag) }
             texts += DeckFXMode.allCases.map { ConsoleHints.effect($0, isOn: flag) }
         }

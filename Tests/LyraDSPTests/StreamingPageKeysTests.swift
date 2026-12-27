@@ -91,7 +91,7 @@ final class StreamingPageKeysTests: XCTestCase {
             """
         let page = try await open(sites[0].row + cover, on: sites[0])
         let shown = try await texts("document.querySelectorAll('.lyra-keys')).map(k => getComputedStyle(k).opacity", on: page)
-        XCTAssertEqual(shown, ["0.7", "0"], "always on a row; on a cover only under the pointer")
+        XCTAssertEqual(shown, ["0.85", "0"], "always on a row; on a cover only under the pointer")
         _ = try await page.evaluate("document.querySelector('ytmusic-two-row-item-renderer .lyra-key').click()")
         let sent = await page.message(after: 0)
         XCTAssertEqual(sent?["artist"] as? String, "Mulatu Astatke")
@@ -218,7 +218,7 @@ final class StreamingPageKeysTests: XCTestCase {
             XCTAssertEqual(sent?["artist"] as? String, "Mulatu Astatke")
         }
         let shown = try await texts("document.querySelectorAll('.lyra-keys')).map(k => getComputedStyle(k).opacity", on: page)
-        XCTAssertEqual(shown, ["0.7", "0"], "always on a card; on a small tile only under the pointer")
+        XCTAssertEqual(shown, ["0.85", "0"], "always on a card; on a small tile only under the pointer")
     }
 
     // MARK: Spotify

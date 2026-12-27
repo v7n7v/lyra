@@ -5,8 +5,9 @@ import LyraCore
 /// Points at and presses the real controls in an unattended test (compiled out of release builds):
 ///
 ///   LYRA_QA_POINTER="move 62,392; click 62,392; wait 2; drag 583,318 640,318; double 300,600; key k cmd; type temple;
-///                    dragmix 120 2"
+///                    hold 420,345 1; dragmix 120 2"
 ///
+/// `hold` presses and lets go after so many seconds.
 /// `dragmix` takes the start of the mix area on a waveform, wherever it is by then, so many points along and holds it there
 /// for so many seconds before it lets go.
 /// The events go straight to Lyra's own window. The pointer on the screen stays where it is, and no other app sees any of
@@ -63,6 +64,13 @@ enum ConsoleQAPointer {
                 send(.leftMouseUp, at, window, clicks: count)
                 try? await Task.sleep(for: .milliseconds(60))
             }
+            try? await Task.sleep(for: .milliseconds(450))
+        case "hold":
+            guard let at = points.first else { return }
+            self.point(at: at, window)
+            send(.leftMouseDown, at, window)
+            try? await Task.sleep(for: .seconds(step.last.flatMap(Double.init) ?? 1))
+            send(.leftMouseUp, at, window)
             try? await Task.sleep(for: .milliseconds(450))
         case "drag":
             guard points.count == 2 else { return }

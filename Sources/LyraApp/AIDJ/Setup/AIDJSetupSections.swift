@@ -1,9 +1,7 @@
 import SwiftUI
 import LyraCore
 
-// The parts of the AI DJ's options. Flat controls only (this is a settings surface, not the instrument): text on soft
-// fills, the selected choice with a brighter fill, no keycaps, no glow. Every edit goes through
-// `viewModel.updateAIDJSetup`, which stores it.
+// The parts of the AI DJ's options. Every edit goes through `viewModel.updateAIDJSetup`, which stores it.
 //
 // The choices come from `AIDJSetupPanelModel`, their names and explanations from `ConsoleWords` (both LyraCore, tested);
 // these views only draw them.

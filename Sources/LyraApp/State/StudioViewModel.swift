@@ -546,7 +546,7 @@ public final class StudioViewModel: ObservableObject {
                 }
             }
         }
-        //   LYRA_DEMO=1   stage a screenshot scene: hot cues, a lit effect
+        //   LYRA_DEMO=1   stage a screenshot scene: hot cues, an effect
         if env["LYRA_DEMO"] != nil {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(6))
@@ -1092,7 +1092,7 @@ public final class StudioViewModel: ObservableObject {
         }
     }
 
-    /// Both decks hold a song and play at one speed: the light on Match speed.
+    /// Both decks hold a song and play at one speed: Match speed is on.
     var speedsMatch: Bool { ConsoleWords.isSameTempo(deckA.heardBPM, deckB.heardBPM) }
 
     /// 1-click tempo sync matching `deck` effective BPM to the opposite deck. With the Tempo + beat sync mode

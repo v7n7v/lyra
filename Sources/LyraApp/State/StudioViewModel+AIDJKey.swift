@@ -21,7 +21,7 @@ extension StudioViewModel {
         return AIDJKeyDisplay.make(status: status, setup: aiDJSetup, mixNowReady: mixNowAvailable)
     }
 
-    /// The light beside the AI DJ's button. Views that show it observe `aiDJMerge`.
+    /// The color of the AI DJ's key while it works. Views that show it observe `aiDJMerge`.
     var aiDJLight: AIDJKeyDisplay.Tone {
         if let preview = autopilotReadoutPreview {
             return preview.enabled ? ConsoleWords.aiDJLight(phase: preview.phase, session: .playing) : .off

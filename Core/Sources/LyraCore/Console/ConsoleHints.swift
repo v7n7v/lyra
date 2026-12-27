@@ -14,7 +14,9 @@ public enum ConsoleHints {
                           : "Plays and mixes the songs in Up next for you. Press + on a song to put it there."
     }
     public static let aiDJOptions = "What the AI DJ plays, how long its mixes last, and what happens when your songs run out."
-    public static let skip = "Mixes into the next song now."
+    public static func skip(isMixing: Bool) -> String {
+        isMixing ? "The next song is coming in already." : "Mixes into the next song now."
+    }
     public static let volume = "How loud everything is. Double-click the slider for the usual 90%."
     public static let help = "Short lessons that show you every button, on the real console."
     public static func more(isCasting: Bool) -> String {
@@ -35,7 +37,7 @@ public enum ConsoleHints {
         return "\(isPlaying ? "Pauses" : "Plays") the song on Deck \(deck.rawValue). So does \(key)."
     }
     public static func matchSpeed(_ deck: DeckID, isMatched: Bool = false) -> String {
-        if isMatched { return "The light is on: both songs play at the same speed, so the beats fit together." }
+        if isMatched { return "Both songs play at the same speed, so the beats fit together." }
         let other: DeckID = deck == .a ? .b : .a
         return "Plays this song at Deck \(other.rawValue)'s speed, so the beats fit together. DJs call it SYNC."
     }
@@ -126,6 +128,7 @@ public enum ConsoleHints {
     }
     public static let crossfader = "Slides from one song to the other: left is Deck A, right is Deck B, the middle is both."
     public static func mixNow(isReady: Bool, isAIDJOn: Bool, isMixing: Bool = false) -> String {
+        if isAIDJOn, isMixing { return "The AI DJ is mixing into the next song. Press Stop AI DJ to finish the mix yourself." }
         if isAIDJOn { return "Mixes into the next song now, instead of waiting for the right moment." }
         if isMixing { return "Press again to stop the mix. The volumes stay where they are then." }
         return isReady ? "Blends into the song on the other deck by itself, with the beats together."
@@ -185,7 +188,7 @@ public enum ConsoleHints {
     public static func pageKey(_ deck: DeckID) -> String {
         "Plays this song on Deck \(deck.rawValue). While the other deck plays, it waits there."
     }
-    public static func pageTabs(_ name: String) -> String { "Your own library on \(name), or its search. Click the lit one to go back to its start." }
+    public static func pageTabs(_ name: String) -> String { "Your own library on \(name), or its search. Click the open one to go back to its start." }
     public static let pageAddAll = "Adds every song of the playlist or album you have open to Up next."
     public static let pageMenu = "The parts of the site and your account there. Also loads the page again, or shows two side by side."
     public static let pageSite = "The site on this side. Click to have another one here."

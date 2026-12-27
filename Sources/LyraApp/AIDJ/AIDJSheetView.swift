@@ -1,36 +1,9 @@
 import SwiftUI
 import LyraCore
 
-// The small pieces the AI DJ setup panel shares (status LED, connection line, section title).
+// The small pieces the AI DJ setup panel shares (connection line, section title).
 
-/// A small round status LED (the console's HardwareLED lens): lit in its colour inside the lens only, or dark when off.
-struct AIDJStatusLED: View {
-    let color: Color
-    let lit: Bool
-    var size: CGFloat = 8
-
-    var body: some View {
-        HardwareLED(color: color, isOn: lit, width: size, height: size)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-
-    static func color(for status: AIDJConnectionStatus) -> Color {
-        switch status {
-        case .ready: return StudioPalette.ledGreen
-        case .checking: return StudioPalette.ledAmber
-        case .failed: return StudioPalette.ledRed
-        case .notConfigured: return StudioPalette.ledGreen
-        }
-    }
-
-    static func isLit(_ status: AIDJConnectionStatus) -> Bool {
-        if case .notConfigured = status { return false }
-        return true
-    }
-}
-
-/// The setup's connection line: an LED and what it means, with Retry / Open Settings when something is wrong.
+/// The setup's connection line: a dot and what it means, with Retry / Open Settings when something is wrong.
 struct AIDJConnectionLine: View {
     @ObservedObject var viewModel: StudioViewModel
     let openSettings: () -> Void
@@ -38,11 +11,11 @@ struct AIDJConnectionLine: View {
     var body: some View {
         let status = viewModel.aiDJConnection
         HStack(alignment: .center, spacing: 9) {
-            AIDJStatusLED(color: AIDJStatusLED.color(for: status), lit: AIDJStatusLED.isLit(status), size: 9)
+            StatusDot(color: Self.color(status), isOn: status != .notConfigured, size: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Self.headline(status, active: false))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(status.isReady ? StudioPalette.ledGreen : Color.white.opacity(0.88))
+                    .foregroundStyle(status.isReady ? StudioPalette.green : Color.white.opacity(0.88))
                 if let detail = Self.detail(status, picksSongs: viewModel.aiDJSetup.source == .pickForMe) {
                     Text(detail)
                         .font(.system(size: 11))
@@ -66,6 +39,14 @@ struct AIDJConnectionLine: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.045)))
+    }
+
+    private static func color(_ status: AIDJConnectionStatus) -> Color {
+        switch status {
+        case .ready, .notConfigured: return StudioPalette.green
+        case .checking: return StudioPalette.amber
+        case .failed: return StudioPalette.red
+        }
     }
 
     static func headline(_ status: AIDJConnectionStatus, active: Bool) -> String {

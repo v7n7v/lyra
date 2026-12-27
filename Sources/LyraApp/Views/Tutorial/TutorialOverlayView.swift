@@ -170,7 +170,7 @@ struct TutorialOverlayView: View {
 
 // MARK: - Spotlight
 
-/// A dim layer with a rounded cut-out around the spotlighted control and a thin LED-blue ring.
+/// A dim layer with a rounded cut-out around the spotlighted control and a thin blue ring.
 /// The layer is one even-odd path, so the control underneath stays at full brightness.
 private struct SpotlightLayer: View {
     let cutout: CGRect?
@@ -185,7 +185,7 @@ private struct SpotlightLayer: View {
 
             if let cutout {
                 RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-                    .strokeBorder(StudioPalette.ledBlue, lineWidth: 1.5)
+                    .strokeBorder(StudioPalette.blue, lineWidth: 1.5)
                     .frame(width: cutout.width, height: cutout.height)
                     .offset(x: cutout.minX, y: cutout.minY)
             }

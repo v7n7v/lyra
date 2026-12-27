@@ -334,7 +334,7 @@ The drawer in each deck: saved spots, one-press moves, effects and sounds. About
 
 4. **The Effect key**
 
-   Click the Effect key to switch the deck's effect on or off; its light shows when it is on. Its arrow opens all 20 effects: click one to hear it, click it again to stop it.
+   Click the Effect key to switch the deck's effect on or off; it is blue while it is on. Its arrow opens all 20 effects: click one to hear it, click it again to stop it.
 
    ![The Effect key](images/adv-effects--effect.jpg)
 

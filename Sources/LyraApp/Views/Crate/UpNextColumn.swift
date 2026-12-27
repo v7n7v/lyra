@@ -236,7 +236,6 @@ private struct WhenItEndsRow: View {
     /// The genre the continuation heard last (published by the AI DJ store).
     @ObservedObject var aiDJ: AIDJMergeState
     @State private var settingsTick = 0
-    @State private var hovering = false
 
     var body: some View {
         if aiDJ.keyStatus.isOn { row }
@@ -250,21 +249,16 @@ private struct WhenItEndsRow: View {
         } label: {
             HStack(spacing: 8) {
                 Text(WhenItEndsLine.text(behavior, genre: viewModel.crateWhenItEndsGenre()))
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(hovering ? CrateStyle.primaryText : CrateStyle.secondaryText)
+                    .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                Circle()
-                    .fill(behavior == .keepGoing ? StudioPalette.ledGreen : Color.white.opacity(0.22))
-                    .frame(width: 6, height: 6)
+                StatusDot(color: StudioPalette.green, isOn: behavior == .keepGoing)
             }
-            .padding(.horizontal, 2)
-            .frame(height: 24)
-            .contentShape(Rectangle())
+            .padding(.horizontal, ControlSize.regular.keyPadding)
+            .frame(height: ControlSize.regular.keyHeight)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(KeyButtonStyle(fill: .soft))
         .onReceive(viewModel.crateSettingsChanges) { _ in settingsTick &+= 1 }
         .hint(ConsoleHints.whenSongsRunOut(keepsGoing: behavior == .keepGoing))
         .accessibilityLabel("When Up next ends")

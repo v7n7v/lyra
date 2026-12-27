@@ -47,7 +47,7 @@ struct SongListPanel: View {
         }
         .padding([.horizontal, .top], CGFloat(OneConsoleLayout.listPadding))
         .padding(.bottom, CGFloat(OneConsoleLayout.listBottomPadding))
-        .background(CratePanelBackground())
+        .consolePanel()
         .tutorialAnchor(.crate)
         .onAppear { shell.results.attach(viewModel, owner: ownerID) }
         .onDisappear { shell.results.detach(owner: ownerID) }

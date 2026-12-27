@@ -3,20 +3,20 @@ import UniformTypeIdentifiers
 import LyraCore
 
 // Sound pads, the deck side. In a deck's "Sounds" pad mode its four hot-cue keys show the slot's sound instead of
-// the cue: the name on the legend, the category where the cue time was, and an LED in the category colour that
-// lights while the sound plays. A press fires it, the release lets go (holdable sounds stop on release), so the key
-// is a press / release gesture, not a click. LIGHT RULE: the only light is the key's LED lens and its lit legend.
+// the cue: its name, the category where the cue time was, and the whole key in the category's colour while the sound
+// plays. A press fires it, the release lets go (holdable sounds stop on release), so the key is a press / release gesture,
+// not a click.
 
 // MARK: - Category colours (the UI layer's; the model only knows the category)
 
 enum SoundCategoryStyle {
     static func color(for category: SoundCategory) -> Color {
         switch category {
-        case .horns: return StudioPalette.ledAmber
-        case .sirens: return StudioPalette.ledRed
-        case .risers: return StudioPalette.ledBlue
+        case .horns: return KeyLook.amber
+        case .sirens: return KeyLook.red
+        case .risers: return KeyLook.blue
         case .impacts: return Color(red: 0.62, green: 0.40, blue: 1.0)
-        case .rewinds: return StudioPalette.ledGreen
+        case .rewinds: return KeyLook.green
         case .lasers: return Color(red: 0.10, green: 0.90, blue: 0.95)
         case .whistles: return Color(red: 1.0, green: 0.88, blue: 0.20)
         case .percussion: return Color(red: 1.0, green: 0.38, blue: 0.08)
@@ -24,9 +24,6 @@ enum SoundCategoryStyle {
         case .crowd: return Color(white: 0.96)
         }
     }
-
-    /// The lens colour of an empty pad: a dark, neutral lens.
-    static let emptyLED = Color(white: 0.55)
 }
 
 // MARK: - One sound pad
@@ -39,7 +36,7 @@ struct DeckSoundPad: View {
     let index: Int
     let sound: SoundItem?
     let viewModel: StudioViewModel
-    var height: CGFloat = 48
+    var height = KeyLook.drawerKeyHeight
     /// Opens the crate's Sounds pane (an empty pad was clicked).
     let onOpenSounds: () -> Void
 
@@ -56,21 +53,20 @@ struct DeckSoundPad: View {
 
     private var slot: Int { SoundPadSlotMap.slot(deck: deck, index: index) ?? 0 }
     private var slotLabel: String { SoundPadSlotMap.label(deck: deck, index: index) }
-    private var color: Color { sound.map { SoundCategoryStyle.color(for: $0.category) } ?? SoundCategoryStyle.emptyLED }
-    private var pose: KeycapPose { isDown ? .pressed : (isPlaying ? .latched : .rest) }
+    private var color: Color? { sound.map { SoundCategoryStyle.color(for: $0.category) } }
 
     var body: some View {
         label
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-            .hardwareKeycap(led: color, pose: pose, metrics: .legacy(cornerRadius: 12))
+            .keyPlate(color: color, isOn: sound != nil && (isPlaying || isDown), isPressed: isDown)
             .overlay {
                 if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.7), lineWidth: 1.5)
                         .allowsHitTesting(false)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($isDown) { _, state, _ in state = true }
@@ -116,31 +112,12 @@ struct DeckSoundPad: View {
         viewModel.releasePad(deck, index: index)
     }
 
-    @ViewBuilder
     private var label: some View {
-        VStack(spacing: 1) {
-            if let sound {
-                Text(SoundPadText.legend(forName: sound.name))
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .ledLegend(color, isOn: isPlaying || isDown, offColor: Color.white.opacity(0.88))
-                Text(sound.category.displayName)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(Color.white.opacity(0.45))
-            } else {
-                Text(SoundPadText.emptyLegend)
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.34))
-                Text(slotLabel)
-                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.30))
-            }
-        }
-        .padding(.horizontal, 6)
-        .offset(y: -3)
+        KeyLines(title: sound.map { SoundPadText.legend(forName: $0.name) } ?? "Empty",
+                 detail: sound?.category.displayName ?? "Add a sound")
+            .minimumScaleFactor(0.6)
+            .opacity(sound == nil ? 0.6 : 1)
+            .padding(.horizontal, 6)
     }
 
     /// ~15 times a second asks whether the sound is sounding, and writes `isPlaying` only when the answer changes.

@@ -18,8 +18,6 @@ public struct DeckView: View {
     @State private var effectMenuTab: DeckEffectMenu.Tab = .effects
 
     private static let platterSize: CGFloat = 76
-    private static let keyHeight: CGFloat = 46
-    private static let cornerRadius: CGFloat = 18
 
     public init(deck: DeckID, viewModel: StudioViewModel) {
         self.deck = deck
@@ -53,8 +51,10 @@ public struct DeckView: View {
             }
         }
         .padding(14)
+        // As tall as its neighbours: an open drawer beside it leaves no hole under this deck.
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(backdrop)
-        .hardwarePanel(tint: nil, cornerRadius: Self.cornerRadius)
+        .consolePanel()
         .tutorialAnchor(.deckCard(deck))
         .overlay { if isDropTargeted { dropHint } }
         .onDrop(of: DeckDrop.types, isTargeted: $isDropTargeted) { providers in
@@ -106,7 +106,7 @@ public struct DeckView: View {
                     DeckClock(viewModel: viewModel, deck: deck, isLoaded: hasSong, duration: reader.duration(deck), shows: .remaining)
                 }
                 HStack(alignment: .center, spacing: 10) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 12) {
                         keyTag
                         if isNextUp { nextTag }
                     }
@@ -178,13 +178,13 @@ public struct DeckView: View {
 
     /// "A" in the deck's colour: filled while the audience hears this deck.
     private var deckLetter: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous)
         return Text(deck.rawValue)
             .font(.system(size: 13, weight: .heavy, design: .rounded))
             .foregroundStyle(isOnAir ? Color.black.opacity(0.85) : accent)
             .frame(width: 22, height: 22)
-            .background(isOnAir ? accent : HardwareSurface.panelMid, in: shape)
-            .overlay { shape.strokeBorder(isOnAir ? Color.white.opacity(0.35) : accent.opacity(0.55), lineWidth: 1) }
+            .background(isOnAir ? accent : HardwareSurface.panel, in: shape)
+            .overlay { shape.strokeBorder(accent.opacity(0.55), lineWidth: isOnAir ? 0 : 1) }
             .offset(x: -5, y: -5)
             .allowsHitTesting(false)
             .accessibilityLabel("Deck \(deck.rawValue)" + (isOnAir ? ", on air" : ""))
@@ -197,14 +197,12 @@ public struct DeckView: View {
             let isSure = key.confidence >= HarmonicBadge.minimumKeyConfidence
             let verdict = viewModel.deckKeyVerdict(deck)
             HStack(spacing: 5) {
-                HarmonicKeyLED(verdict: verdict)
+                KeyFitDot(verdict: verdict)
                 Text(ConsoleWords.songKey(key.camelot, verdict: verdict))
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(isSure ? 0.9 : 0.6))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(isSure ? 0.8 : 0.55))
             }
-            .padding(.horizontal, 8)
             .frame(height: 22)
-            .hardwarePill(tint: nil, interactive: false)
             .fixedSize()
             .hint(ConsoleHints.songKey(ConsoleWords.keyName(key), isSure: isSure, verdict))
         }
@@ -219,14 +217,12 @@ public struct DeckView: View {
 
     private var nextTag: some View {
         HStack(spacing: 5) {
-            HardwareLED(color: StudioPalette.ledAmber, isOn: true, width: 6, height: 6).frame(width: 6, height: 6)
+            StatusDot(color: StudioPalette.amber, size: 6)
             Text("Next")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.9))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.8))
         }
-        .padding(.horizontal, 8)
         .frame(height: 22)
-        .hardwarePill(tint: nil, interactive: false)
         .fixedSize()
         .help("The AI DJ plays this song next")
     }
@@ -234,25 +230,23 @@ public struct DeckView: View {
     // MARK: - Play, Match speed and the song strip
 
     private var transportRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: KeyLook.gap) {
             Button { viewModel.togglePlayPause(deck) } label: {
-                keyFace(ConsoleWords.playKey(isPlaying: state.isPlaying), symbol: state.isPlaying ? "pause.fill" : "play.fill",
-                        light: StudioPalette.ledGreen, isOn: state.isPlaying)
-                    .frame(width: 68, height: Self.keyHeight)
+                KeyPicture(title: ConsoleWords.playKey(isPlaying: state.isPlaying), symbol: state.isPlaying ? "pause.fill" : "play.fill",
+                           tint: KeyLook.green)
+                    .frame(width: 66, height: KeyLook.deckKeyHeight)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardwareKeycap(led: StudioPalette.ledGreen, pose: state.isPlaying ? .latched : .rest)
+            .buttonStyle(KeyButtonStyle(color: KeyLook.green, isOn: state.isPlaying))
             .disabled(!hasSong)
             .hint(ConsoleHints.play(deck, isPlaying: state.isPlaying, hasSong: hasSong))
             .accessibilityLabel(ConsoleWords.playKey(isPlaying: state.isPlaying) + " deck \(deck.rawValue)")
             .tutorialAnchor(.deckPlay(deck))
 
             Button { viewModel.syncTempo(deck) } label: {
-                keyFace(ConsoleWords.matchSpeed, symbol: "speedometer", light: StudioPalette.ledBlue, isOn: viewModel.speedsMatch)
-                    .frame(width: 88, height: Self.keyHeight)
+                KeyPicture(title: ConsoleWords.matchSpeed, symbol: "speedometer")
+                    .frame(width: 86, height: KeyLook.deckKeyHeight)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest, isLit: viewModel.speedsMatch)
+            .buttonStyle(KeyButtonStyle(color: KeyLook.blue, isOn: viewModel.speedsMatch))
             .disabled(!hasSong)
             .contextMenu { MatchSpeedMenu(viewModel: viewModel) }
             .hint(ConsoleHints.matchSpeed(deck, isMatched: viewModel.speedsMatch))
@@ -264,25 +258,12 @@ public struct DeckView: View {
                 viewModel?.moveSong(deck, to: seconds)
             }
             .frame(maxWidth: .infinity)
+            .padding(.leading, 4)
             .contextMenu { mixPointItems }
             .hint(hasSong ? ConsoleHints.songStrip(isWaiting: viewModel.isNextInMix(deck)) : "", tooltip: false)
             .tutorialAnchor(.deckMixPoints(deck))
         }
-        .frame(height: Self.keyHeight)
-    }
-
-    /// A key's face: a picture and the word for it.
-    private func keyFace(_ title: String, symbol: String, light: Color, isOn: Bool) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .frame(height: 16)
-            Text(title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .lineLimit(1)
-        }
-        .ledLegend(light, isOn: isOn, offColor: Color.white.opacity(0.92))
-        .offset(y: -3)
+        .frame(height: KeyLook.deckKeyHeight)
     }
 
     /// Where the AI DJ and Mix now come in and go out.
@@ -307,16 +288,15 @@ public struct DeckView: View {
                     Image(nsImage: blurred)
                         .resizable()
                         .scaledToFill()
-                        .opacity(state.isPlaying ? 0.24 : 0.16)
+                        .opacity(state.isPlaying ? 0.15 : 0.10)
                 }
             }
-            .overlay { Color.black.opacity(0.36) }
-            .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: KeyLook.panelRadius, style: .continuous))
             .allowsHitTesting(false)
     }
 
     private var dropHint: some View {
-        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: KeyLook.panelRadius, style: .continuous)
         return ZStack {
             shape.fill(Color.black.opacity(0.45))
             shape.strokeBorder(accent.opacity(0.8), lineWidth: 1.5)

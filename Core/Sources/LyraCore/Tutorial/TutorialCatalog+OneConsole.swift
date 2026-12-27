@@ -710,7 +710,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.stuntTriggered, instruction: "Press Drop, Echo or Brake")),
             TutorialStep(
                 id: "effect", title: "The Effect key",
-                body: "Click the Effect key to switch the deck's effect on or off; its light shows when it is on. Its arrow opens all 20 effects: click one to hear it, click it again to stop it.",
+                body: "Click the Effect key to switch the deck's effect on or off; it is blue while it is on. Its arrow opens all 20 effects: click one to hear it, click it again to stop it.",
                 anchor: .deckFX(.a),
                 setup: oneSong(lostUtopia),
                 demo: [

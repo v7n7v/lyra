@@ -12,40 +12,31 @@ import LyraDSP
 struct DrawerKey: View {
     let title: String
     let isOpen: Bool
-    /// What is on or changed in the closed drawer, and its light.
+    /// What is on or changed in the closed drawer, and its colour.
     var note: String?
-    var noteColor = StudioPalette.ledBlue
+    var noteColor = StudioPalette.blue
     let hint: String
     let action: () -> Void
 
-    static let height: CGFloat = 36
+    static let height: CGFloat = 28
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.6))
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.9))
+            HStack(spacing: 6) {
+                KeyLine(title: title, arrow: isOpen ? "chevron.up" : "chevron.down")
                 Spacer(minLength: 8)
                 if !isOpen, let note {
-                    HardwareLED(color: noteColor, isOn: true, width: 6, height: 6)
-                        .frame(width: 6, height: 6)
+                    StatusDot(color: noteColor, size: 6)
                     Text(note)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(noteColor)
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .offset(y: -1.5)
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: nil, pose: .rest, metrics: .small)
+        .buttonStyle(KeyButtonStyle(fill: .soft))
         .hint(hint)
         .accessibilityValue((isOpen ? "open" : "closed") + (note.map { ", \($0)" } ?? ""))
     }
@@ -61,9 +52,9 @@ struct DeckDrawer: View {
     @State private var showTempo = false
     @State private var showGain = false
 
-    private static let keyHeight: CGFloat = 46
-    private static let gap: CGFloat = 8
-    private static let cueColors: [Color] = [StudioPalette.ledBlue, StudioPalette.ledGreen, StudioPalette.ledAmber, StudioPalette.ledRed]
+    private static let keyHeight = KeyLook.drawerKeyHeight
+    private static let gap = KeyLook.gap
+    private static let cueColors = [KeyLook.blue, KeyLook.green, KeyLook.amber, KeyLook.red]
 
     private var state: DeckUIState { viewModel.deckState(deck) }
     private var params: DeckChannelParams { state.params }
@@ -105,11 +96,13 @@ struct DeckDrawer: View {
 
     /// What the four keys below are now: saved spots, or sounds.
     private var padChoice: some View {
-        HStack(spacing: 2) {
-            FlatTab(title: "Saved spots", isOn: !showsSounds) { viewModel.setPadMode(deck, .cues) }
-                .hint(ConsoleHints.savedSpots)
-            FlatTab(title: "Sounds", isOn: showsSounds) { viewModel.setPadMode(deck, .sounds) }
-                .hint(ConsoleHints.sounds(keys: deck == .a ? "Z X C V" : "M , . /"))
+        HStack(spacing: 0) {
+            FlatTabGroup {
+                FlatTab(title: "Saved spots", isOn: !showsSounds) { viewModel.setPadMode(deck, .cues) }
+                    .hint(ConsoleHints.savedSpots)
+                FlatTab(title: "Sounds", isOn: showsSounds) { viewModel.setPadMode(deck, .sounds) }
+                    .hint(ConsoleHints.sounds(keys: deck == .a ? "Z X C V" : "M , . /"))
+            }
             Spacer(minLength: 0)
         }
     }
@@ -136,20 +129,10 @@ struct DeckDrawer: View {
         return Button {
             viewModel.triggerHotCue(deck, slot: slot)
         } label: {
-            VStack(spacing: 1) {
-                Text("Spot \(slot + 1)")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .ledLegend(color, isOn: cue != nil, offColor: Color.white.opacity(0.88))
-                Text(ConsoleWords.spot(at: time))
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(cue == nil ? 0.45 : 0.85))
-            }
-            .lineLimit(1)
-            .offset(y: -3)
-            .frame(maxWidth: .infinity, minHeight: Self.keyHeight, maxHeight: Self.keyHeight)
+            KeyLines(title: "Spot \(slot + 1)", detail: ConsoleWords.spot(at: time))
+                .frame(maxWidth: .infinity, minHeight: Self.keyHeight, maxHeight: Self.keyHeight)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: color, pose: cue == nil ? .rest : .latched)
+        .buttonStyle(KeyButtonStyle(color: color, isOn: cue != nil))
         .contextMenu {
             Button("Start Mixing In Here") {
                 if let cue { viewModel.setMixPoint(deck, .mixIn, at: cue.positionSeconds) }
@@ -178,20 +161,10 @@ struct DeckDrawer: View {
             case .brake: viewModel.triggerVinylBrake(deck)
             }
         } label: {
-            VStack(spacing: 1) {
-                Text(move.title)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .ledLegend(color, isOn: lit, offColor: Color.white.opacity(0.92))
-                Text(ConsoleWords.moveDetail(move))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.55))
-            }
-            .lineLimit(1)
-            .offset(y: -3)
-            .frame(maxWidth: .infinity, minHeight: Self.keyHeight, maxHeight: Self.keyHeight)
+            KeyLines(title: move.title, detail: ConsoleWords.moveDetail(move))
+                .frame(maxWidth: .infinity, minHeight: Self.keyHeight, maxHeight: Self.keyHeight)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: color, pose: lit ? .latched : .rest)
+        .buttonStyle(KeyButtonStyle(color: color, isOn: lit))
         .hint(ConsoleHints.move(move))
         .accessibilityLabel(move.label(target: deck))
     }
@@ -200,20 +173,10 @@ struct DeckDrawer: View {
 
     private func valueKey(_ title: String, value: String, isChanged: Bool, hint: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 1) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                Text(value)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .ledLegend(StudioPalette.ledAmber, isOn: isChanged, offColor: Color.white.opacity(0.55))
-            }
-            .lineLimit(1)
-            .offset(y: -3)
-            .frame(maxWidth: .infinity, minHeight: Self.keyHeight, maxHeight: Self.keyHeight)
+            KeyLines(title: title, detail: value, detailTint: isChanged ? KeyLook.amber : nil)
+                .frame(maxWidth: .infinity, minHeight: Self.keyHeight, maxHeight: Self.keyHeight)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: nil, pose: .rest)
+        .buttonStyle(KeyButtonStyle())
         .hint(hint)
         .accessibilityLabel(title)
         .accessibilityValue(value)
@@ -228,9 +191,9 @@ struct DeckDrawer: View {
                 Spacer()
                 Text(ConsoleWords.gain(decibels: params.trimDB))
                     .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                    .ledLegend(StudioPalette.ledAmber, isOn: abs(params.trimDB) >= 0.5, offColor: .white)
+                    .foregroundStyle(abs(params.trimDB) >= 0.5 ? StudioPalette.amber : .white)
             }
-            HardwareLinearFader(orientation: .horizontal, value: params.trimDB, range: -12...12, defaultValue: 0, enableCenterDetent: true) { gain, isFinal in
+            HardwareLinearFader(kind: .balance, value: params.trimDB, range: -12...12, defaultValue: 0) { gain, isFinal in
                 viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.trimDB = gain }
             }
             .frame(height: 24)
@@ -243,5 +206,6 @@ struct DeckDrawer: View {
         }
         .padding(16)
         .frame(width: 280)
+        .background(HardwareSurface.panel)
     }
 }

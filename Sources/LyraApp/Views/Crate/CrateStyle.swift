@@ -3,16 +3,11 @@ import AppKit
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). The crate's visual vocabulary (crate plan §2 design rules): flat surfaces, light only
-// in an LED lens. Colour means something: deck blue / orange is "on that deck", green / amber / grey LEDs are fit,
-// nothing is coloured for decoration. No glow, no halo, no tinted rows, no backdrop blur: every fill below is opaque
-// or a flat white at low opacity, and nothing here animates per frame.
+// The song list's surfaces and texts: flat, opaque or a flat white at low opacity, nothing that animates per frame. Colour
+// means something: a deck's colour is "on that deck", green / amber / gray dots are how well a song fits.
 
 enum CrateStyle {
-    static let panelFill = Color(red: 0.058, green: 0.062, blue: 0.076)
-    static let panelStroke = Color.white.opacity(0.07)
     static let cardFill = Color.white.opacity(0.045)
-    static let cardStroke = Color.white.opacity(0.07)
     static let rowHover = Color.white.opacity(0.05)
     static let rowSelected = Color.white.opacity(0.085)
     static let divider = Color.white.opacity(0.06)
@@ -31,28 +26,15 @@ enum CrateStyle {
 
     static func ledColor(_ light: KeyFitLight) -> Color {
         switch light {
-        case .fits: return StudioPalette.ledGreen
-        case .lifts: return StudioPalette.ledAmber
+        case .fits: return StudioPalette.green
+        case .lifts: return StudioPalette.amber
         case .clashes: return Color.white.opacity(0.36)
         case .unknown: return .clear
         }
     }
 }
 
-/// The crate panel's surface: opaque, with a hairline. (`hardwarePanel` adds a drop shadow the crate does not need.)
-struct CratePanelBackground: View {
-    var cornerRadius: CGFloat = 18
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(CrateStyle.panelFill)
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(CrateStyle.panelStroke, lineWidth: 1))
-            .allowsHitTesting(false)
-    }
-}
-
-/// A key-fit or tempo-fit light: a flat 6 pt lens (green fits, amber lifts, grey clashes). `.unknown` keeps the space
+/// A key-fit or tempo-fit dot (green fits, amber lifts, gray clashes). `.unknown` keeps the space
 /// and draws nothing.
 struct CrateFitLight: View {
     let light: KeyFitLight

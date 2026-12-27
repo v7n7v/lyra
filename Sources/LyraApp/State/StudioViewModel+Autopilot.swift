@@ -164,7 +164,7 @@ extension StudioViewModel {
         }
     }
 
-    /// Skip keycap: starts the next transition as soon as it is musically possible.
+    /// The Skip key: starts the next transition as soon as it is musically possible.
     public func skipAutopilot() {
         guard autopilot.isEnabled else { return }
         autopilot.skipToNext()

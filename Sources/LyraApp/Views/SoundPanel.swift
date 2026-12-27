@@ -31,7 +31,7 @@ struct SoundPanel: View {
         .frame(width: 380)
         .frame(maxHeight: 640)
         .fixedSize(horizontal: false, vertical: true)
-        .background(HardwareSurface.panelMid)
+        .background(HardwareSurface.panel)
         .preferredColorScheme(.dark)
         .onAppear { viewModel.refreshAudioDevices() }
     }
@@ -62,9 +62,9 @@ struct SoundPanel: View {
             if viewModel.selectedCueDeviceID != nil {
                 HStack(spacing: 16) {
                     HardwareKnob(title: "Volume", value: master(\.cueVolume), range: 0...1.25, defaultValue: 0.85,
-                                 accentColor: StudioPalette.ledAmber, size: 44, valueFormatter: { "\(Int($0 * 100))%" })
+                                 accentColor: StudioPalette.amber, size: 44, valueFormatter: { "\(Int($0 * 100))%" })
                     HardwareKnob(title: "Mix", value: master(\.cueMasterMix), range: 0...1, defaultValue: 0.25,
-                                 accentColor: StudioPalette.ledAmber, size: 44, valueFormatter: { "\(Int($0 * 100))% of the mix" })
+                                 accentColor: StudioPalette.amber, size: 44, valueFormatter: { "\(Int($0 * 100))% of the mix" })
                     SettingsCaption("Press the headphones key over a deck in the mixer to hear that deck. Mix adds what everybody hears.")
                 }
             }
@@ -80,8 +80,7 @@ struct SoundPanel: View {
                 ForEach(DeckID.allCases, id: \.self) { deck in
                     let isOn = viewModel.deckState(deck).isTapActive
                     HStack(spacing: 8) {
-                        HardwareLED(color: isOn ? StudioPalette.ledGreen : StudioPalette.ledAmber, isOn: true, width: 7, height: 7)
-                            .frame(width: 7, height: 7)
+                        StatusDot(color: isOn ? StudioPalette.green : StudioPalette.amber)
                         Text("Deck \(deck.rawValue)").font(.system(size: 12.5, weight: .medium))
                         Text(isOn ? "Works" : viewModel.deckState(deck).isAgentConnected ? "No sound yet" : "Starting…")
                             .font(.system(size: 12.5))
@@ -116,7 +115,7 @@ struct SoundPanel: View {
                 HStack(spacing: 10) {
                     Text("Now move the knob, fader or button for \(target.displayName)")
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(StudioPalette.ledAmber)
+                        .foregroundStyle(StudioPalette.amber)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     FlatTextButton(title: "Cancel", help: "Leave it as it was") { midi.cancelLearn() }
@@ -148,14 +147,14 @@ struct SoundPanel: View {
     private func deviceMenu<Items: View>(name: String, label: String, @ViewBuilder items: () -> Items) -> some View {
         Menu(content: items) {
             HStack {
-                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9.5, weight: .bold)).opacity(0.6)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.07)))
             .contentShape(Rectangle())
+            .keyPlate()
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

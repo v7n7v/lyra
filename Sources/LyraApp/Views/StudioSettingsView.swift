@@ -38,7 +38,7 @@ struct StudioSettingsView: View {
                     FlatTab(title: "AI DJ", isOn: tab == .aiDJ) { tab = .aiDJ }
                 }
                 Spacer()
-                Button("Done") { dismiss() }
+                FlatTextButton(title: "Done", prominent: true) { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
             switch tab {
@@ -49,7 +49,7 @@ struct StudioSettingsView: View {
         .padding([.horizontal, .top], 18)
         // Tall enough that the next card shows under the fold: there is no scroll bar to say that there is more.
         .frame(width: 620, height: 700, alignment: .top)
-        .background(HardwareSurface.panelMid)
+        .background(HardwareSurface.panel)
         .sheetAllowsQuitting()
         .preferredColorScheme(.dark)
     }
@@ -81,9 +81,10 @@ struct StudioSettingsView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.8))
                     .frame(width: 84, alignment: .leading)
+                // Half seconds, without the slider's `step`: that would draw 120 tick marks.
                 Slider(value: Binding(get: { settings.defaultStartOffsetSeconds },
-                                      set: { seconds in viewModel.updateSettings { $0.defaultStartOffsetSeconds = seconds } }),
-                       in: 0...60, step: 0.5)
+                                      set: { seconds in viewModel.updateSettings { $0.defaultStartOffsetSeconds = (seconds * 2).rounded() / 2 } }),
+                       in: 0...60)
                     .controlSize(.small)
                     .accessibilityLabel("Start songs this many seconds in")
                 Text(settings.defaultStartOffsetSeconds == 0

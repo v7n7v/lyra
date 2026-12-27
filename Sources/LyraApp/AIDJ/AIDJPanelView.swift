@@ -8,6 +8,7 @@ import LyraCore
 struct AIDJPanelView: View {
     @ObservedObject var viewModel: StudioViewModel
     @ObservedObject var session: AIDJSessionController
+    @ObservedObject var merge: AIDJMergeState
     /// The title row ("AI DJ") is left out when the setup panel already shows it above.
     var showsTitle = true
     /// Padding around the panel (0 when it sits inside another scrolling panel that pads it).
@@ -74,7 +75,7 @@ struct AIDJPanelView: View {
     private var ownSongsFirst: Bool { session.isQueueDriven && !session.isContinuing }
 
     private var feedbackRow: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: KeyLook.gap) {
             FlatTextButton(title: "Wilder", isOn: session.energyShift > 0) { session.send(.moreEnergy) }
                 .hint(ownSongsFirst ? "Stronger songs, once your own are over." : "Stronger songs next.")
             FlatTextButton(title: "Calmer", isOn: session.energyShift < 0) { session.send(.chill) }
@@ -84,12 +85,11 @@ struct AIDJPanelView: View {
                     .hint("The next song is one you would not expect.")
             }
             FlatTextButton(title: "Skip", symbol: "forward.fill") { session.send(.skip) }
-                .hint(ConsoleHints.skip)
+                .disabled(merge.isMixing)
+                .hint(ConsoleHints.skip(isMixing: merge.isMixing))
             FlatTextButton(title: "Love it", symbol: "heart") { session.send(.love) }
                 .hint("More songs like this one.")
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.045)))
         .disabled(!isPlaying)
     }
 
@@ -146,8 +146,8 @@ struct AIDJEnergyStrip: View {
                         .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
                     // "You are here".
                     let x = width * min(max(fraction, 0), 1)
-                    Rectangle().fill(StudioPalette.ledBlue).frame(width: 2, height: height).offset(x: x - 1)
-                    Circle().fill(StudioPalette.ledBlue).frame(width: 8, height: 8)
+                    Rectangle().fill(StudioPalette.blue).frame(width: 2, height: height).offset(x: x - 1)
+                    Circle().fill(StudioPalette.blue).frame(width: 8, height: 8)
                         .offset(x: x - 4, y: AIDJCurveShape.y(forEnergy: target, height: height) - 4)
                 }
             }

@@ -21,6 +21,7 @@ struct DeckTempoPanel: View {
         }
         .padding(16)
         .frame(width: 320)
+        .background(HardwareSurface.panel)
     }
 
     // MARK: Speed
@@ -28,15 +29,10 @@ struct DeckTempoPanel: View {
     private var speed: some View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Speed", value: ConsoleWords.tempo(rate: state.playbackRate), isChanged: abs(state.playbackRate - 1) > 0.0005)
-            ZStack(alignment: .bottom) {
-                SlotTickScale(orientation: .horizontal, majorEvery: 5, count: 11, sides: .start, endInset: 7)
-                    .frame(height: 30)
-                HardwarePitchSlider(value: state.playbackRate, accentColor: NSColor(viewModel.colorTheme.accent(for: deck))) { rate, isFinal in
-                    viewModel.setPlaybackRateLive(deck, rate: rate, isFinal: isFinal)
-                }
-                .frame(height: 18)
+            HardwareLinearFader(kind: .balance, value: Float(state.playbackRate), range: 0.85...1.15, defaultValue: 1) { rate, isFinal in
+                viewModel.setPlaybackRateLive(deck, rate: Double(rate), isFinal: isFinal)
             }
-            .frame(height: 30)
+            .frame(height: 24)
             .accessibilityLabel("Speed")
             .accessibilityValue(ConsoleWords.tempo(rate: state.playbackRate))
             key("Normal speed", symbol: "arrow.uturn.backward", enabled: abs(state.playbackRate - 1) > 0.0005) {
@@ -85,6 +81,7 @@ struct DeckTempoPanel: View {
             Text("Use this when the number is wrong. Match speed and the AI DJ go by it, and Lyra keeps it for this song. The song's speed stays the same.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.white.opacity(0.5))
+                .lineLimit(nil)   // the deck this opens from keeps its own texts to one line
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -113,7 +110,7 @@ struct DeckTempoPanel: View {
             Spacer(minLength: 8)
             Text(value)
                 .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                .ledLegend(StudioPalette.ledAmber, isOn: isChanged, offColor: .white)
+                .foregroundStyle(isChanged ? StudioPalette.amber : .white)
         }
     }
 
@@ -132,17 +129,10 @@ struct DeckTempoPanel: View {
 
     private func key(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+            KeyLine(title: title, symbol: symbol)
+                .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
         }
         .buttonStyle(FlatButtonStyle(isOn: false))
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.05)))
         .disabled(!enabled)
     }
 }

@@ -5,7 +5,7 @@ import LyraCore
 // run out. The rest (the way of mixing, the songs' speed, the energy) is folded under "More about mixing". The Options
 // button beside the AI DJ key opens it. While the AI DJ runs, a first tab shows what it is doing.
 //
-// Flat controls only; the one light is the status LED. Edits apply as you make them (they are stored settings), and the
+// Edits apply as you make them (they are stored settings), and the
 // button at the top starts or stops the AI DJ, like the key.
 
 struct AIDJSetupPanel: View {
@@ -56,7 +56,7 @@ struct AIDJSetupPanel: View {
                 ScrollView {
                     Group {
                         if tab == .live && session.isActive {
-                            AIDJPanelView(viewModel: viewModel, session: session, showsTitle: false, inset: 0)
+                            AIDJPanelView(viewModel: viewModel, session: session, merge: viewModel.aiDJMerge, showsTitle: false, inset: 0)
                         } else {
                             setupBody { unfolded in
                                 guard unfolded else { return }
@@ -85,7 +85,7 @@ struct AIDJSetupPanel: View {
             .padding(12)
         }
         .frame(width: Self.width)
-        .background(StudioPalette.obsidian)
+        .background(HardwareSurface.panel)
         .onChange(of: session.isActive) { _, active in if !active { tab = .setup } }
         .task { viewModel.checkAIDJConnection() }
     }
@@ -101,7 +101,7 @@ struct AIDJSetupPanel: View {
     private var header: some View {
         let display = display, light = viewModel.aiDJLight
         return HStack(alignment: .center, spacing: 10) {
-            AIDJStatusLED(color: AIDJKeyLook.color(light), lit: light != .off, size: 10)
+            StatusDot(color: AIDJKeyLook.color(light), isOn: light != .off, size: 9)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
                 Text("AI DJ")
@@ -128,14 +128,11 @@ struct AIDJSetupPanel: View {
                 viewModel.setAIDJ(on: true)
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isOn ? "stop.fill" : "play.fill").font(.system(size: 10.5, weight: .semibold))
-                Text(ConsoleWords.aiDJKey(isOn: isOn)).font(.system(size: 12.5, weight: .semibold))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
+            KeyLine(title: ConsoleWords.aiDJKey(isOn: isOn), symbol: isOn ? "stop.fill" : "play.fill")
+                .padding(.horizontal, 14)
+                .frame(height: 28)
         }
-        .buttonStyle(FlatButtonStyle(isOn: false, prominent: !isOn))
+        .buttonStyle(FlatButtonStyle(prominent: !isOn))
         .hint(ConsoleHints.aiDJ(isOn: isOn, picksSongs: viewModel.aiDJSetup.source == .pickForMe))
     }
 
@@ -156,14 +153,15 @@ struct AIDJSetupPanel: View {
     }
 }
 
-/// The light colours of an AI DJ key's tone, shared by the mixer key, the header key and the panel.
+/// The colours of the AI DJ's state: `color` for a dot or a line of text, `fill` for its key in the top bar.
 enum AIDJKeyLook {
     static func color(_ tone: AIDJKeyDisplay.Tone) -> Color {
         switch tone {
-        case .off: return StudioPalette.ledGreen
-        case .green: return StudioPalette.ledGreen
-        case .amber: return StudioPalette.ledAmber
-        case .red: return StudioPalette.ledRed
+        case .off, .green: return StudioPalette.green
+        case .amber: return StudioPalette.amber
+        case .red: return StudioPalette.red
         }
     }
+
+    static func fill(_ tone: AIDJKeyDisplay.Tone) -> Color { tone == .red ? KeyLook.red : color(tone) }
 }

@@ -30,7 +30,7 @@ extension StudioViewModel {
 // MARK: - Sources sidebar
 
 /// Songs (all, Up next, History, AI DJ picks), My music (files, sounds, crates, folders) and Streaming. The selected source
-/// has an LED dot, nothing else. Crates: new, rename, delete, drop songs on them.
+/// has a green dot. Crates: new, rename, delete, drop songs on them.
 @MainActor
 struct CrateSourcesSidebar: View {
     let viewModel: StudioViewModel
@@ -106,8 +106,9 @@ struct CrateSourcesSidebar: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 10.5, weight: .bold))
-                        .frame(width: 22, height: 20)
-                        .flatChrome()
+                        .frame(width: 24, height: 20)
+                        .contentShape(Rectangle())
+                        .keyPlate(radius: KeyLook.smallRadius)
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
@@ -251,7 +252,7 @@ struct CrateSourcesSidebar: View {
     }
 }
 
-/// One sidebar row: an LED dot on the selection, the title, the count.
+/// One sidebar row: a green dot on the chosen one, the title, the count.
 private struct SidebarRow: View {
     let row: CrateSidebarRow
     let isSelected: Bool
@@ -264,7 +265,7 @@ private struct SidebarRow: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(isSelected ? StudioPalette.ledGreen : Color.clear)
+                    .fill(isSelected ? StudioPalette.green : Color.clear)
                     .frame(width: 6, height: 6)
                 Text(row.title)
                     .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))

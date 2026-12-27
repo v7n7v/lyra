@@ -5,7 +5,7 @@ import LyraCore
 import LyraDSP
 
 // The song list's top row: where the songs come from, the one search field, the filters, how many songs there are, and
-// the size of the list. Flat controls only.
+// the size of the list.
 
 // MARK: - Search field
 
@@ -44,11 +44,9 @@ struct CrateSearchField: View {
                 .accessibilityLabel("Clear the search")
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(CrateStyle.fieldFill))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(focused ? Color.white.opacity(0.24) : Color.clear, lineWidth: 1))
+        .padding(.horizontal, ControlSize.large.keyPadding)
+        .frame(height: ControlSize.large.keyHeight)
+        .modifier(FieldBackground(isFocused: focused))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .onChange(of: focused) { _, now in CrateSearchFocus.isFocused = now }
@@ -138,6 +136,7 @@ struct SongListHeader: View {
                            symbol: isBig ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                 viewModel.setListBig(!isBig)
             }
+            .controlSize(.large)
             .hint(ConsoleHints.listSize(isBig: isBig))
             .tutorialAnchor(.crateCollapsedStrip)
         }
@@ -169,18 +168,17 @@ struct SongListHeader: View {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(CrateStyle.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(CrateStyle.secondaryText)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .frame(width: 176, height: 32)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(CrateStyle.fieldFill))
+            .padding(.horizontal, ControlSize.large.keyPadding)
+            .frame(width: 176, height: ControlSize.large.keyHeight)
             .contentShape(Rectangle())
+            .keyPlate()
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
@@ -200,21 +198,17 @@ struct SongListHeader: View {
         } label: {
             HStack(spacing: 6) {
                 if chip.kind == .fitsDeck { CrateFitLight(light: .fits) }
-                Text(chip.label)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
+                KeyLine(title: chip.label)
                 Image(systemName: "xmark")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(CrateStyle.tertiaryText)
+                    .foregroundStyle(.secondary)
             }
-            .foregroundStyle(CrateStyle.primaryText)
-            .padding(.horizontal, 11)
-            .frame(height: 28)
-            .background(Capsule().fill(CrateStyle.fieldFill))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+            .controlSize(.large)
+            .padding(.horizontal, ControlSize.large.keyPadding)
+            .frame(height: ControlSize.large.keyHeight)
             .fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FlatButtonStyle(isOn: true))
         .help("Remove the \(chip.label) filter")
         .accessibilityLabel("\(chip.label) filter, remove")
     }
@@ -263,15 +257,7 @@ struct SongListHeader: View {
             Button("Clear Filters") { shell.filters = TrackFilters() }
                 .disabled(shell.filters.isEmpty)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "plus").font(.system(size: 9.5, weight: .bold))
-                Text("Filter").font(.system(size: 12, weight: .medium))
-            }
-            .foregroundStyle(CrateStyle.secondaryText)
-            .padding(.horizontal, 11)
-            .frame(height: 28)
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 0.75, dash: [3, 3])))
-            .contentShape(Capsule())
+            FlatMenuLabel(title: "Filter", symbol: "line.3.horizontal.decrease").controlSize(.large)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
@@ -304,7 +290,7 @@ struct SongListHeader: View {
             }
             .disabled(results.rows.isEmpty)
         } label: {
-            FlatMenuLabel(title: "Add all")
+            FlatMenuLabel(title: "Add all").controlSize(.large)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

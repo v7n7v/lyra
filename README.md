@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A native macOS DJ app for your local music, with YouTube Music, Apple Music and Spotify built in.</b><br>
-  Two decks, a hardware-style mixer, 20 studio effects and buttery-smooth platters.
+  Two decks, a mixer you can read at a glance, 20 studio effects and buttery-smooth platters.
 </p>
 
 <p align="center">
@@ -61,7 +61,7 @@ It is built natively for macOS in Swift with a real-time audio engine and Core A
 - Built-in YouTube Music, Apple Music and Spotify pages with drag-to-deck
 
 <p align="center">
-  <img src="docs/images/lyra-deck-mixer.png" width="820" alt="Deck and mixer close-up: saved spots, effects and LED-lit hardware controls">
+  <img src="docs/images/lyra-deck-mixer.png" width="820" alt="Deck and mixer close-up: saved spots, effects and the mixer">
 </p>
 
 ## Learn Lyra

@@ -97,7 +97,7 @@ struct StageOverviewInput: Equatable {
     var unknownPlaceholder = false
 }
 
-/// Shared colours (sRGB). Light stays inside the LED lens and the lit legend: nothing here glows.
+/// Shared colours (sRGB).
 enum StageColors {
     static func cg(white: CGFloat, alpha: CGFloat) -> CGColor { NSColor(white: white, alpha: alpha).cgColor }
 

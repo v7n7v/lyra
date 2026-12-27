@@ -65,7 +65,7 @@ private struct TutorialTourOfferCard: View {
             HStack(spacing: 10) {
                 Image(systemName: "graduationcap.fill")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(StudioPalette.ledBlue)
+                    .foregroundStyle(StudioPalette.blue)
                 Text("New to DJing? Take the tour")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
@@ -82,7 +82,7 @@ private struct TutorialTourOfferCard: View {
         }
         .padding(18)
         .frame(width: 380, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(HardwareSurface.panelMid))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(HardwareSurface.panel))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
         // Esc = Not now (the console's Esc shortcut also routes here, so either one fires correctly).

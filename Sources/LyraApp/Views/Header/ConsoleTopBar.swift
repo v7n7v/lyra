@@ -5,8 +5,8 @@ import LyraDSP
 
 // The console's top bar: Lyra, one AI DJ key with its options, a line that says what is happening, what to do next or what
 // the control under the pointer does, the volume, Help and the More menu. Recording and casting show here only while they
-// run; they start from the More menu. LIGHT RULE: light stays inside the LED lens and the lit legend. Nothing here redraws
-// per frame: the meter is drawn by the render server, the rest changes when its text does.
+// run; they start from the More menu. Nothing here redraws per frame: the meter is drawn by the render server, the rest
+// changes when its text does.
 
 @MainActor
 struct ConsoleTopBar: View {
@@ -25,7 +25,7 @@ struct ConsoleTopBar: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Lyra")
 
-            HStack(spacing: 6) {
+            HStack(spacing: KeyLook.gap) {
                 AIDJKey(viewModel: viewModel, merge: viewModel.aiDJMerge)
                 AIDJOptionsButton(viewModel: viewModel)
             }
@@ -36,8 +36,9 @@ struct ConsoleTopBar: View {
                 RecordingKey(viewModel: viewModel, telemetry: viewModel.telemetry)
             }
             MasterVolume(viewModel: viewModel)
-            HStack(spacing: 2) {
+            HStack(spacing: KeyLook.gap) {
                 FlatTextButton(title: "Help", symbol: "questionmark.circle") { TutorialEntry.openPicker(viewModel) }
+                    .controlSize(.large)
                     .hint(ConsoleHints.help)
                     .tutorialAnchor(.learnButton)
                 MoreMenu(viewModel: viewModel, castManager: viewModel.castManager)
@@ -45,13 +46,14 @@ struct ConsoleTopBar: View {
         }
         .padding(.horizontal, 14)
         .frame(height: CGFloat(OneConsoleLayout.topBarHeight))
-        .hardwarePanel(tint: nil, cornerRadius: 16, glowIntensity: 0.08)
+        .consolePanel()
     }
 }
 
 // MARK: - The AI DJ key
 
-/// The one AI DJ button. It says what a press does: start the AI DJ (with the stored options) or stop it.
+/// The one AI DJ button. It says what a press does: start the AI DJ (with the stored options) or stop it. While it runs the
+/// key is green, amber when it waits for something, red when it gave up.
 @MainActor
 struct AIDJKey: View {
     @ObservedObject var viewModel: StudioViewModel
@@ -61,19 +63,11 @@ struct AIDJKey: View {
     var body: some View {
         let display = viewModel.aiDJKeyDisplay, light = viewModel.aiDJLight
         Button { viewModel.toggleAIDJ() } label: {
-            HStack(spacing: 9) {
-                HardwareLED(color: AIDJKeyLook.color(light), isOn: light != .off, width: 10, height: 10)
-                    .frame(width: 10, height: 10)
-                Text(ConsoleWords.aiDJKey(isOn: display.isOn))
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.95))
-                    .lineLimit(1)
-            }
-            .offset(y: -1.5)
-            .frame(width: 136, height: 38)
+            KeyLine(title: ConsoleWords.aiDJKey(isOn: display.isOn), symbol: display.isOn ? "stop.fill" : "play.fill", tint: KeyLook.green)
+                .controlSize(.large)
+                .frame(width: 124, height: ControlSize.large.keyHeight)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: nil, pose: display.isOn ? .latched : .rest, metrics: .small)
+        .buttonStyle(KeyButtonStyle(color: AIDJKeyLook.fill(light), isOn: display.isOn))
         .hint(ConsoleHints.aiDJ(isOn: display.isOn, picksSongs: viewModel.aiDJSetup.source == .pickForMe))
         .task { viewModel.checkAIDJConnection() }
         .accessibilityLabel(ConsoleWords.aiDJKey(isOn: display.isOn))
@@ -92,6 +86,7 @@ private struct AIDJOptionsButton: View {
 
     var body: some View {
         FlatTextButton(title: "Options", symbol: "slider.horizontal.3", isOn: isOpen) { isOpen.toggle() }
+            .controlSize(.large)
             .hint(ConsoleHints.aiDJOptions)
             .tutorialAnchor(.aiDJSetup)
             .accessibilityLabel("AI DJ options")
@@ -164,14 +159,16 @@ struct ConsoleStatusLine: View {
                 // Before the text: it must not move under the pointer when the text changes.
                 if viewModel.aiDJKeyDisplay.isOn {
                     FlatTextButton(title: "Skip", symbol: "forward.fill") { viewModel.skipAIDJ() }
-                        .hint(ConsoleHints.skip)
+                        .controlSize(.large)
+                        .disabled(merge.isMixing)
+                        .hint(ConsoleHints.skip(isMixing: merge.isMixing))
                         .tutorialAnchor(.aiDJSkip)
                 }
                 if let hint {
                     HStack(spacing: 7) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(StudioPalette.ledBlue)
+                            .foregroundStyle(StudioPalette.blue)
                         line(hint, white: 0.92)
                     }
                     .accessibilityHidden(true)   // a screen reader has it from the control itself
@@ -193,12 +190,12 @@ struct ConsoleStatusLine: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
-                    Button("Got it") { viewModel.dismissConsoleTip() }.keyboardShortcut(.defaultAction)
+                    FlatTextButton(title: "Got it", prominent: true) { viewModel.dismissConsoleTip() }.keyboardShortcut(.defaultAction)
                 }
             }
             .padding(16)
             .frame(width: 340)
-            .background(StudioPalette.obsidian)
+            .background(HardwareSurface.panel)
         }
     }
 
@@ -238,15 +235,8 @@ private struct AIDJDecisionView: View {
                     .truncationMode(.tail)
                     .help(song.artist.isEmpty ? song.title : "\(song.title), \(song.artist)")
                 countdown(song.countdownSeconds)
-                Button { session.approve(song.videoID) } label: {
-                    Label("Play it", systemImage: "checkmark")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
-                }
-                .buttonStyle(FlatButtonStyle(isOn: true, prominent: true))
-                .hint("This song plays next.")
-                .fixedSize()
+                FlatTextButton(title: "Play it", symbol: "checkmark", prominent: true) { session.approve(song.videoID) }
+                    .hint("This song plays next.")
                 FlatTextButton(title: "Show others") { session.requestSwap(song.videoID) }
                     .hint("Shows three other songs to choose from.")
                 FlatTextButton(title: "Not this one") { session.remove(song.videoID) }
@@ -259,19 +249,17 @@ private struct AIDJDecisionView: View {
                 countdown(seconds)
                 ForEach(options) { option in
                     Button { session.chooseSwap(option.id) } label: {
-                        Text(option.title)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 9)
-                            .frame(maxWidth: 150, minHeight: 26, maxHeight: 26)
+                        KeyLine(title: option.title)
+                            .padding(.horizontal, ControlSize.large.keyPadding)
+                            .frame(maxWidth: 160, minHeight: ControlSize.large.keyHeight, maxHeight: ControlSize.large.keyHeight)
                     }
-                    .buttonStyle(FlatButtonStyle(isOn: true))
+                    .buttonStyle(KeyButtonStyle())
                     .help(option.artist.isEmpty ? option.title : "\(option.title), \(option.artist)")
                 }
                 FlatIconButton(symbol: "xmark", help: "Keep the first song") { session.cancelSwap() }
             }
         }
+        .controlSize(.large)
     }
 
     @ViewBuilder
@@ -297,23 +285,21 @@ private struct MasterVolume: View {
         let volume = viewModel.masterParams.masterVolume
         let percent = Int(((dragVolume ?? volume) * 100).rounded())
         HStack(spacing: 10) {
-            LevelMeter(leftLevel: 0, rightLevel: 0, segmentCount: 8, accentColor: StudioPalette.ledGreen,
-                       isHorizontal: false, telemetry: viewModel.telemetry)
-                .frame(width: 20, height: 34)
+            LevelMeter(segmentCount: 8, telemetry: viewModel.telemetry)
+                .frame(width: 20, height: 32)
                 .accessibilityHidden(true)
             Text("Volume")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.72))
                 .fixedSize()
-            HardwareLinearFader(orientation: .horizontal, value: volume, range: 0...1.25, defaultValue: 0.9,
-                                enableCenterDetent: false) { value, isFinal in
+            HardwareLinearFader(kind: .level(NSColor(white: 0.72, alpha: 1)), value: volume, range: 0...1.25, defaultValue: 0.9) { value, isFinal in
                 dragVolume = isFinal ? nil : value
                 viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.masterVolume = value }
             }
             .frame(width: 124, height: 22)
             Text("\(percent)%")
                 .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(percent > 100 ? StudioPalette.ledAmber : Color.white.opacity(0.88))
+                .foregroundStyle(percent > 100 ? StudioPalette.amber : Color.white.opacity(0.88))
                 .frame(width: 40, alignment: .trailing)
         }
         .hint(ConsoleHints.volume)
@@ -333,18 +319,12 @@ private struct RecordingKey: View {
 
     var body: some View {
         Button { viewModel.toggleRecording() } label: {
-            HStack(spacing: 7) {
-                HardwareLED(color: StudioPalette.ledRed, isOn: true, width: 9, height: 9).frame(width: 9, height: 9)
-                Text("Stop \(DeckView.format(telemetry.recordingDuration))")
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(StudioPalette.ledRed)
-            }
-            .padding(.horizontal, 12)
-            .offset(y: -1.5)
-            .frame(height: 38)
+            KeyLine(title: "Stop \(DeckView.format(telemetry.recordingDuration))", symbol: "stop.fill")
+                .controlSize(.large)
+                .padding(.horizontal, ControlSize.large.keyPadding)
+                .frame(height: ControlSize.large.keyHeight)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: nil, pose: .latched, metrics: .small)
+        .buttonStyle(KeyButtonStyle(color: KeyLook.red, isOn: true))
         .fixedSize()
         .hint(ConsoleHints.recording)
         .accessibilityLabel("Stop recording")
@@ -353,7 +333,7 @@ private struct RecordingKey: View {
 
 // MARK: - The More menu
 
-/// Record, Cast, speakers and headphones, and Settings. Its name lights while the mix is cast.
+/// Record, Cast, speakers and headphones, and Settings. It is green while the mix is cast.
 @MainActor
 private struct MoreMenu: View {
     @ObservedObject var viewModel: StudioViewModel
@@ -371,8 +351,8 @@ private struct MoreMenu: View {
             Divider()
             Button("Settings…   ⌘,") { viewModel.openSettings() }
         } label: {
-            FlatMenuLabel(title: isCasting ? "Casting" : "More", symbol: isCasting ? "tv.and.hifispeaker.fill" : nil,
-                          tint: isCasting ? StudioPalette.ledGreen : nil)
+            FlatMenuLabel(title: isCasting ? "Casting" : "More", symbol: isCasting ? "tv.and.hifispeaker.fill" : nil, isOn: isCasting)
+                .controlSize(.large)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
@@ -384,9 +364,14 @@ private struct MoreMenu: View {
         .popover(isPresented: $showCast, arrowEdge: .bottom) { GoogleCastPopover(viewModel: viewModel) }
         #if DEBUG || LYRA_DEV_HOOKS
         .task {
-            guard ConsoleQAHooks.panel == "outputs" else { return }
+            guard let panel = ConsoleQAHooks.panel, panel == "outputs" || panel == "cast" else { return }
             try? await Task.sleep(for: .seconds(3))
-            showOutputs = true
+            if panel == "cast" {
+                ConsoleQAHooks.pretendToCast(viewModel.castManager)
+                showCast = true
+            } else {
+                showOutputs = true
+            }
         }
         #endif
         .tutorialAnchor(.headerMenu)

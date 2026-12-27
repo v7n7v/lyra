@@ -2,8 +2,7 @@ import SwiftUI
 import LyraCore
 
 /// The Learn Lyra coach card: what this step is about, "Show me", "Try it", and the way forward.
-/// Flat controls only (text, icons, soft fills); the dark fill matches the console panels. No blur, no glow.
-/// The only light is an LED: green when the learner's "Try it" goal is met.
+/// The dark fill matches the console's panels; a dot turns green when the learner's "Try it" goal is met.
 @MainActor
 struct TutorialCardView: View {
     @ObservedObject var session: TutorialSession
@@ -31,7 +30,7 @@ struct TutorialCardView: View {
         }
         .frame(width: Self.width, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(HardwareSurface.panelMid)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(HardwareSurface.panel)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
@@ -72,7 +71,7 @@ private struct TutorialStepCard: View {
                     stepCounts: tourLessons.map { $0.steps.count }, lessonIndex: tourIndex, stepIndex: stepIndex
                 ))
                 .progressViewStyle(.linear)
-                .tint(StudioPalette.ledBlue)
+                .tint(StudioPalette.blue)
                 .accessibilityLabel("Tour progress")
             }
 
@@ -127,14 +126,13 @@ private struct TutorialStepCard: View {
 
     private func goalRow(_ goal: TutorialGoal) -> some View {
         HStack(alignment: .top, spacing: 9) {
-            HardwareLED(color: StudioPalette.ledGreen, isOn: goalMet, width: 12, height: 3)
-                .frame(width: 12, height: 3)
-                .padding(.top, 6)
+            StatusDot(color: StudioPalette.green, isOn: goalMet)
+                .padding(.top, 5)
             VStack(alignment: .leading, spacing: 2) {
                 if goalMet {
                     Text("Nice!")
                         .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(StudioPalette.ledGreen)
+                        .foregroundStyle(StudioPalette.green)
                 } else {
                     Text("Try it: \(goal.instruction)")
                         .font(.system(size: 12.5, weight: .semibold))
@@ -157,7 +155,7 @@ private struct TutorialStepCard: View {
         HStack(spacing: 7) {
             Image(systemName: "waveform")
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(StudioPalette.ledBlue)
+                .foregroundStyle(StudioPalette.blue)
             Text(session.caption ?? "Watch the console…")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.85))
@@ -172,7 +170,7 @@ private struct TutorialStepCard: View {
     // MARK: Buttons
 
     private var buttons: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: KeyLook.gap) {
             TutorialCardButton(title: "Back", symbol: "chevron.left") { session.back() }
                 .disabled(!canGoBack)
 
@@ -217,8 +215,7 @@ private struct TutorialFinishedCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                HardwareLED(color: StudioPalette.ledGreen, isOn: true, width: 12, height: 3)
-                    .frame(width: 12, height: 3)
+                StatusDot(color: StudioPalette.green)
                 Text("Lesson done")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.55))
@@ -236,7 +233,7 @@ private struct TutorialFinishedCard: View {
                 .foregroundStyle(Color.white.opacity(0.74))
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 4) {
+            HStack(spacing: KeyLook.gap) {
                 TutorialCardButton(title: "Back to lessons", symbol: "list.bullet") { session.openPicker() }
                 Spacer(minLength: 4)
                 TutorialCardButton(title: "Done", symbol: nil, prominent: nextLesson == nil) { session.exit() }
@@ -253,7 +250,7 @@ private struct TutorialFinishedCard: View {
 
 // MARK: - Card button
 
-/// A flat text button for the card; `prominent` tints the label with the LED blue (the suggested move).
+/// A button of the card; `prominent` is the suggested move.
 @MainActor
 struct TutorialCardButton: View {
     let title: String
@@ -262,20 +259,6 @@ struct TutorialCardButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: 12, weight: prominent ? .semibold : .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-        }
-        .buttonStyle(FlatButtonStyle(prominent: prominent))
-        .accessibilityLabel(title)
+        FlatTextButton(title: title, symbol: symbol, prominent: prominent, action: action)
     }
 }

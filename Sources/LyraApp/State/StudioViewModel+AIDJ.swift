@@ -40,7 +40,7 @@ extension AIDJDecisionLog: @retroactive AIDJSessionLogging {}
 
 private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
 
-/// Whether the AI provider answers. Drives the AI DJ keycap's LED and the start card's connection line.
+/// Whether the AI provider answers. Drives the color of the AI DJ's key and the options' connection line.
 enum AIDJConnectionStatus: Equatable {
     /// No key saved (and the provider needs one): the AI DJ runs on the ranking alone.
     case notConfigured

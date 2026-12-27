@@ -2,11 +2,10 @@ import SwiftUI
 import AppKit
 import LyraCore
 
-// The keys on a song's row: A and B play it on that deck, + adds it to Up next. They are on every row (+ is a quiet sign
-// until the pointer is on its row) and the table's heading names them. Only the row under the pointer, or the selected
-// one, has real buttons (one SwiftUI host for the whole table, which moves to it); the others show a picture of the same
-// keys at the same place, so nothing jumps and scrolling costs nothing. The deck a song is on lights its key.
-// LIGHT RULE: the LED lens and the lit legend are the only light; no halo, no wash on the key face.
+// The keys on a song's row: A and B play it on that deck, + adds it to Up next. They are on every row, and the table's heading
+// names them. Only the row under the pointer, or the selected one, has real buttons (one SwiftUI host for the whole table,
+// which moves to it); the others show a picture of the same keys at the same place, so nothing jumps and scrolling costs
+// nothing. The key of the deck a song is on is filled with that deck's colour.
 
 enum SongKeycapKind: Sendable {
     case loadA, loadB, queue
@@ -15,47 +14,33 @@ enum SongKeycapKind: Sendable {
 /// The keys. `onTap` is called with the key that was pressed.
 struct SongRowKeycaps: View {
     let theme: StudioColorTheme
-    /// The deck this song is on: its key is lit.
+    /// The deck this song is on: its key is filled.
     var loadedOn: DeckID?
-    /// The picture on the other rows: + is only a sign there, not a key.
-    var isPicture = false
     let onTap: @MainActor (SongKeycapKind) -> Void
 
     var body: some View {
         HStack(spacing: SongKeycapHost.gap) {
-            key("A", color: theme.deckA, isLit: loadedOn == .a, help: "Play on Deck A (1)", kind: .loadA)
-            key("B", color: theme.deckB, isLit: loadedOn == .b, help: "Play on Deck B (2)", kind: .loadB)
-            if isPicture {
-                Text("+")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.5))
-                    .offset(y: -1.5)
-                    .frame(width: SongKeycapHost.keyWidth, height: SongKeycapHost.keyHeight)
-            } else {
-                key("+", color: nil, isLit: false, help: "Add to Up next (Return)", kind: .queue)
-            }
+            key("A", color: theme.deckA, isOn: loadedOn == .a, help: "Play on Deck A (1)", kind: .loadA)
+            key("B", color: theme.deckB, isOn: loadedOn == .b, help: "Play on Deck B (2)", kind: .loadB)
+            key("+", color: nil, isOn: false, help: "Add to Up next (Return)", kind: .queue)
         }
         .padding(SongKeycapHost.padding)
         .fixedSize()
     }
 
-    private func key(_ legend: String, color: Color?, isLit: Bool, help: String, kind: SongKeycapKind) -> some View {
+    private func key(_ legend: String, color: Color?, isOn: Bool, help: String, kind: SongKeycapKind) -> some View {
         Button { onTap(kind) } label: {
             Text(legend)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(color ?? Color.white.opacity(0.85))
-                .offset(y: -1.5)
+                .font(.system(size: 12, weight: .bold))
                 .frame(width: SongKeycapHost.keyWidth, height: SongKeycapHost.keyHeight)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: isLit ? color : nil, pose: isLit ? .latched : .rest, metrics: .small)
+        .buttonStyle(KeyButtonStyle(fill: color == nil ? .soft : .tinted, color: color, isOn: isOn, radius: KeyLook.smallRadius))
         .help(help)
         .accessibilityLabel(help)
     }
 }
 
-/// The picture of the A and B keys for the rows without the pointer, drawn once per theme, lit deck and screen scale.
+/// The picture of the keys for the rows without the pointer, drawn once per theme, deck and screen scale.
 @MainActor
 enum SongKeycapPicture {
     private struct Key: Hashable {
@@ -68,7 +53,7 @@ enum SongKeycapPicture {
     static func image(theme: StudioColorTheme, loadedOn: DeckID?, scale: CGFloat) -> NSImage? {
         let key = Key(theme: theme, loadedOn: loadedOn, scale: scale)
         if let ready = pictures[key] { return ready }
-        let renderer = ImageRenderer(content: SongRowKeycaps(theme: theme, loadedOn: loadedOn, isPicture: true, onTap: { _ in })
+        let renderer = ImageRenderer(content: SongRowKeycaps(theme: theme, loadedOn: loadedOn, onTap: { _ in })
             .environment(\.colorScheme, .dark))
         renderer.scale = scale
         let image = renderer.nsImage
@@ -81,8 +66,8 @@ enum SongKeycapPicture {
 @MainActor
 final class SongKeycapHost: NSHostingView<SongRowKeycaps> {
     static let keyWidth: CGFloat = 30
-    static let keyHeight: CGFloat = 24
-    static let gap: CGFloat = 6
+    static let keyHeight: CGFloat = 22
+    static let gap: CGFloat = 4
     static let padding: CGFloat = 2
     /// Three keys, two gaps and the padding.
     static let width: CGFloat = keyWidth * 3 + gap * 2 + padding * 2
@@ -107,7 +92,6 @@ final class SongKeycapHost: NSHostingView<SongRowKeycaps> {
         // The host keeps the size it is given; SwiftUI never resizes it (no layout feedback inside a table row).
         sizingOptions = []
         setFrameSize(NSSize(width: Self.width, height: Self.height))
-        // The keycap wall is drawn inside the key frame; nothing may draw outside the row.
         clipsToBounds = true
     }
 

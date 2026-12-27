@@ -188,7 +188,7 @@ extension StudioViewModel {
         for slot in soundPads.holds.releaseAll() { engine.releaseSound(slot: slot) }
     }
 
-    /// For the pad LEDs: true while the pad's sound plays (cheap; read it on the UI's usual refresh).
+    /// For the pads: true while the pad's sound plays (cheap; read it on the UI's usual refresh).
     func isPadPlaying(_ deck: DeckID, index: Int) -> Bool {
         guard let slot = SoundPadMapping.slot(deck: deck, index: index) else { return false }
         return engine.isSoundSlotPlaying(slot)

@@ -170,8 +170,7 @@ struct CratePaneWebView: NSViewRepresentable {
 
 /// One slim row per pane: [Library | Search] … [Sign in] [‹] [›] [+ Add all to Up next] [Page ▾].
 /// "Page" goes to the site's parts, loads the page again, shows two pages side by side and holds the account. Which site it
-/// is is chosen in the song list's own menu; only the second of two pages has a menu for it here. Flat controls (see
-/// FlatControls.swift).
+/// is is chosen in the song list's own menu; only the second of two pages has a menu for it here.
 struct CratePaneHeader: View {
     @ObservedObject var viewModel: StudioViewModel
     let slot: CratePaneSlot
@@ -194,7 +193,7 @@ struct CratePaneHeader: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: KeyLook.gap) {
             if let onSite { siteMenu(onSite) }
             pageTabs
             // Every service gets the field: the crate CSS hides the sites' own left columns, and on Apple Music that
@@ -206,25 +205,20 @@ struct CratePaneHeader: View {
                     .font(.system(size: 12))
                     .padding(.horizontal, 8)
                     .frame(minWidth: 80, maxWidth: 260)
-                    .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                    .frame(height: ControlSize.regular.keyHeight)
+                    .modifier(FieldBackground())
                     .onSubmit { submitSearch() }
                     .onChange(of: slot) { _, _ in searchText = "" }
-                    .padding(.leading, 4)
             }
             Spacer(minLength: 4)
             if !signedIn {
-                Button { CratePaneBridge.beginSignIn(slot, viewModel) } label: {
-                    Text("Sign in")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                }
-                .buttonStyle(FlatButtonStyle(prominent: true))
-                .hint(ConsoleHints.pageSignIn(slot.service.displayName))
+                FlatTextButton(title: "Sign in", prominent: true) { CratePaneBridge.beginSignIn(slot, viewModel) }
+                    .hint(ConsoleHints.pageSignIn(slot.service.displayName))
             }
-            FlatIconButton(symbol: "chevron.left", help: "Back") { CratePaneBridge.goBack(slot, viewModel) }
-            FlatIconButton(symbol: "chevron.right", help: "Forward") { CratePaneBridge.goForward(slot, viewModel) }
+            HStack(spacing: 2) {
+                FlatIconButton(symbol: "chevron.left", help: "Back") { CratePaneBridge.goBack(slot, viewModel) }
+                FlatIconButton(symbol: "chevron.right", help: "Forward") { CratePaneBridge.goForward(slot, viewModel) }
+            }
             Group {
                 if compact {
                     FlatIconButton(symbol: "plus", help: "Add all to Up next") { CratePaneBridge.queuePlaylist(slot, viewModel) }
@@ -254,22 +248,7 @@ struct CratePaneHeader: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: slot.service.symbolName)
-                    .font(.system(size: 11, weight: .semibold))
-                if !compact {
-                    Text(slot.service.displayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .opacity(0.6)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .flatChrome()
+            FlatMenuLabel(title: compact ? "" : slot.service.displayName, symbol: slot.service.symbolName)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

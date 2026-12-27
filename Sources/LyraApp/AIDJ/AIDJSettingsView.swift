@@ -73,18 +73,11 @@ struct AIDJSettingsView: View {
                         Button(kind.displayName) { selectKind(kind) }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(provider.kind.displayName).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                    .flatChrome()
+                    FlatMenuLabel(title: provider.kind.displayName)
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
+                .buttonStyle(.plain)
                 .fixedSize()
                 Spacer(minLength: 0)
             }
@@ -111,21 +104,16 @@ struct AIDJSettingsView: View {
                             Button(id) { modelDraft = id; commitDrafts() }
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "list.bullet").font(.system(size: 10.5, weight: .semibold))
-                            Text("\(models.count) models").font(.system(size: 11.5, weight: .medium))
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .flatChrome()
+                        FlatMenuLabel(title: "\(models.count) models")
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
                     .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
                     .fixedSize()
                 }
             }
             if let modelsNote {
-                note(modelsNote, tint: StudioPalette.ledAmber)
+                note(modelsNote, tint: StudioPalette.amber)
             }
 
             if !provider.kind.baseURLIsPrimary {
@@ -145,8 +133,8 @@ struct AIDJSettingsView: View {
                     .disabled(test == .running)
                 switch test {
                 case .idle, .running: EmptyView()
-                case .ok(let model): note("Connected. Model: \(model)", tint: StudioPalette.ledGreen)
-                case .failed(let message): note(message, tint: StudioPalette.ledRed)
+                case .ok(let model): note("Connected. Model: \(model)", tint: StudioPalette.green)
+                case .failed(let message): note(message, tint: StudioPalette.red)
                 }
                 Spacer(minLength: 0)
             }
@@ -171,7 +159,7 @@ struct AIDJSettingsView: View {
                 }
             }
             if let problem = baseURLProblem {
-                note(problem, tint: StudioPalette.ledAmber).padding(.leading, 78)
+                note(problem, tint: StudioPalette.amber).padding(.leading, 78)
             }
         }
     }
@@ -192,7 +180,7 @@ struct AIDJSettingsView: View {
                       placeholder: provider.kind.requiresKey ? "Paste your \(provider.kind.displayName) key" : "Key (optional for this server)",
                       onChange: {
                           test = .idle
-                          // A saved (or removed) key is checked right away, so the AI DJ keycap shows it.
+                          // A saved (or removed) key is checked right away, so the AI DJ key shows it.
                           viewModel.checkAIDJConnection(force: true)
                       })
                 .id(provider.kind)
@@ -412,7 +400,7 @@ private struct SecretRow: View {
                 if saved {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle").font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(StudioPalette.ledGreen)
+                            .foregroundStyle(StudioPalette.green)
                         Text("Key saved in Keychain").font(.system(size: 12))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -435,7 +423,7 @@ private struct SecretRow: View {
                     .disabled(!saved && draft.isEmpty)
             }
             if let message {
-                Text(message).font(.system(size: 11)).foregroundStyle(StudioPalette.ledAmber)
+                Text(message).font(.system(size: 11)).foregroundStyle(StudioPalette.amber)
             }
         }
         .onAppear { saved = store.hasSecret(for: account) }
@@ -471,11 +459,8 @@ private struct SecretRow: View {
 // MARK: - Field look
 
 private extension View {
-    /// A plain text field on a soft fill, matching the flat controls.
+    /// A plain text field in the app's own field.
     func flatField() -> some View {
-        self
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+        padding(.horizontal, 8).frame(height: ControlSize.regular.keyHeight).modifier(FieldBackground())
     }
 }

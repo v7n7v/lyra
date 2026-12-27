@@ -7,7 +7,7 @@ import Foundation
 public enum ConsoleWords {
     // MARK: Buttons
 
-    /// The key says what a press does, so nobody has to know whether a lit key means on.
+    /// The key says what a press does, so nobody has to know what its color means.
     public static func aiDJKey(isOn: Bool) -> String { isOn ? "Stop AI DJ" : "Start AI DJ" }
     public static func playKey(isPlaying: Bool) -> String { isPlaying ? "Pause" : "Play" }
     /// SYNC on DJ gear.
@@ -425,7 +425,7 @@ public enum ConsoleWords {
         }
     }
 
-    /// The light beside "Stop AI DJ": green while it works, with or without an AI service (the shared status turns amber
+    /// The color of "Stop AI DJ": green while it works, with or without an AI service (the shared status turns amber
     /// without one, which reads like a fault), amber while it waits or has trouble, red when it gave up.
     public static func aiDJLight(phase: AutopilotPhase, session: AIDJPhase) -> AIDJKeyDisplay.Tone {
         switch session {

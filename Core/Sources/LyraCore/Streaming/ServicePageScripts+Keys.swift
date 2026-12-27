@@ -15,20 +15,19 @@ extension ServicePageScripts {
     /// literal: no backticks and no "${".)
     static let keysCSS = """
         .lyra-keys {
-          display: inline-flex; align-items: center; gap: 5px; flex: none; z-index: 50;
-          opacity: 0.7; transition: opacity 0.14s ease;
+          display: inline-flex; align-items: center; gap: 4px; flex: none; z-index: 50;
+          opacity: 0.85; transition: opacity 0.14s ease;
         }
         .lyra-keyed:hover > .lyra-keys, .lyra-keys:focus-within { opacity: 1; }
         .lyra-key {
-          min-width: 30px; padding: 6px 8px; border-radius: 8px; box-sizing: border-box;
-          font: 600 12px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; text-align: center;
-          color: rgba(255, 255, 255, 0.95); cursor: pointer;
-          border: 1px solid rgba(255, 255, 255, 0.24); background: rgb(34, 36, 44);
-          transition: transform 0.12s ease;
+          min-width: 30px; padding: 5px 8px; border: 0; border-radius: 5px; box-sizing: border-box;
+          font: 700 12px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; text-align: center;
+          color: rgba(255, 255, 255, 0.92); background: rgb(46, 49, 57); cursor: pointer;
         }
-        .lyra-key:hover { transform: scale(1.06); }
-        .lyra-key-a { border-color: rgba(122, 184, 250, 0.6); background: rgb(44, 62, 84); }
-        .lyra-key-b { border-color: rgba(235, 184, 122, 0.6); background: rgb(78, 62, 42); }
+        .lyra-key-a { color: rgb(150, 200, 255); background: rgb(38, 52, 70); }
+        .lyra-key-b { color: rgb(243, 200, 146); background: rgb(66, 54, 40); }
+        .lyra-key:hover { filter: brightness(1.35); }
+        .lyra-key:active { filter: brightness(0.85); }
         """
 
     /// Keys that lie over a small tile: on a plate of their own, only while the pointer is on the tile.
@@ -36,7 +35,7 @@ extension ServicePageScripts {
         """
         \(tile) > .lyra-keys {
           position: absolute; \(place)
-          padding: 3px; border-radius: 11px; background: rgba(16, 18, 24, 0.92);
+          padding: 3px; border-radius: 8px; background: rgba(16, 18, 24, 0.92);
           opacity: 0; pointer-events: none;
         }
         \(tile):hover > .lyra-keys, \(tile) > .lyra-keys:focus-within { opacity: 1; pointer-events: auto; }

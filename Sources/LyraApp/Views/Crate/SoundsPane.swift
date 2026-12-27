@@ -4,10 +4,10 @@ import Combine
 import UniformTypeIdentifiers
 import LyraCore
 
-// The song list's Sounds page (the sound pads' library). Flat, like the rest of the list: one toolbar row (set,
-// search, Import, ⋯), the eight pad slots, and a flat list of sounds grouped by category. A sound is previewed with
+// The song list's Sounds page (the sound pads' library): one toolbar row (set,
+// search, Import, Options), the eight pad slots, and a list of sounds grouped by category. A sound is previewed with
 // its row's play button, assigned with the row's "Assign" menu, or dragged onto a slot here or onto a deck pad that
-// shows sounds. LIGHT RULE: a small category dot is the only colour; nothing glows or animates.
+// shows sounds. A small dot has the category's colour; nothing animates.
 
 /// What the set-name prompt is for.
 private enum SetNamePrompt {
@@ -105,17 +105,7 @@ struct SoundsPane: View {
                 Button("Delete set") { confirmDelete = true }
                     .disabled(bank.isBuiltIn)
             } label: {
-                HStack(spacing: 5) {
-                    CrateStyle.caption("Set")
-                    Text(bank.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .flatChrome()
+                FlatMenuLabel(title: "Set: \(bank.name)")
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -132,13 +122,8 @@ struct SoundsPane: View {
             FlatTextButton(title: "Import", symbol: "square.and.arrow.down",
                            help: "Add your own sounds (WAV, AIFF, MP3 or M4A)") { importSounds() }
 
-            Button { showOptions.toggle() } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12, weight: .bold))
-                    .frame(width: 26, height: 24)
-            }
-            .buttonStyle(FlatButtonStyle(isOn: showOptions))
-            .help("How loud the sounds are, and whether they wait for the beat")
+            FlatTextButton(title: "Options", symbol: "slider.horizontal.3", isOn: showOptions,
+                           help: "How loud the sounds are, and whether they wait for the beat") { showOptions.toggle() }
             .accessibilityLabel("Sounds options")
             .popover(isPresented: $showOptions, arrowEdge: .bottom) {
                 SoundsOptionsPanel(viewModel: viewModel)
@@ -236,7 +221,6 @@ private struct SoundSlotCell: View {
     let viewModel: StudioViewModel
     let onChange: () -> Void
     @State private var targeted = false
-    @State private var hovering = false
 
     var body: some View {
         let deck = SoundPadSlotMap.target(forSlot: slot)?.deck ?? .a
@@ -256,7 +240,7 @@ private struct SoundSlotCell: View {
                 .frame(height: 14)
                 Text(sound.map { SoundPadText.legend(forName: $0.name) } ?? SoundPadText.emptyLegend)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(sound == nil ? CrateStyle.tertiaryText : CrateStyle.primaryText)
+                    .opacity(sound == nil ? 0.45 : 1)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .frame(height: 16, alignment: .leading)
@@ -264,18 +248,8 @@ private struct SoundSlotCell: View {
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 48)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(targeted ? Color.white.opacity(0.16) : (hovering ? CrateStyle.rowSelected : CrateStyle.cardFill))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(targeted ? Color.white.opacity(0.55) : CrateStyle.cardStroke, lineWidth: targeted ? 1.25 : 0.75)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(FlatButtonStyle(isOn: targeted))
         .onDrop(of: [.plainText], isTargeted: $targeted) { providers in
             SoundDrop.handle(providers, onSound: { id in
                 viewModel.assignSound(id, toSlot: slot)
@@ -344,15 +318,7 @@ private struct SoundListRow: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text("Assign")
-                    .font(.system(size: 11.5, weight: .medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .flatChrome()
+            FlatMenuLabel(title: "Assign").controlSize(.small)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -433,5 +399,6 @@ private struct SoundsOptionsPanel: View {
         }
         .padding(14)
         .frame(width: 260)
+        .background(HardwareSurface.panel)
     }
 }

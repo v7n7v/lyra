@@ -14,7 +14,7 @@ public struct MixerCenterView: View {
 
     private static let knobSize: CGFloat = 38
     private static let padding: CGFloat = 14
-    private static let rowHeight: CGFloat = 46
+    private static let rowHeight = KeyLook.deckKeyHeight
     /// The height of a deck's song row.
     private static let volumeHeight: CGFloat = 76
 
@@ -47,7 +47,8 @@ public struct MixerCenterView: View {
             }
         }
         .padding(Self.padding)
-        .hardwarePanel(tint: nil, cornerRadius: 18)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .consolePanel()
     }
 
     // MARK: - How loud a deck is
@@ -56,8 +57,7 @@ public struct MixerCenterView: View {
         let p = viewModel.deckState(deck).params
         return VStack(spacing: 10) {
             HStack(spacing: 7) {
-                HardwareLED(color: theme.accent(for: deck), isOn: viewModel.deckState(deck).isPlaying && viewModel.isDeckOnAir(deck), width: 7, height: 7)
-                    .frame(width: 7, height: 7)
+                StatusDot(color: theme.accent(for: deck), isOn: viewModel.deckState(deck).isPlaying && viewModel.isDeckOnAir(deck))
                 deckName(deck, "volume")
                 Spacer(minLength: 0)
                 if hasHeadphoneOutput { headphoneKey(deck, isOn: p.cueEnabled) }
@@ -66,11 +66,10 @@ public struct MixerCenterView: View {
 
             TransitionVisualReader(model: viewModel.transitionVisual) { visual in
                 HardwareLinearFader(
-                    orientation: .horizontal,
+                    kind: .level(NSColor(theme.accent(for: deck))),
                     value: visual?.fader(deck) ?? p.channelFader,
                     range: 0...1,
                     defaultValue: 0.85,
-                    enableCenterDetent: false,
                     glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
                 ) { value, isFinal in
                     viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.channelFader = value }
@@ -107,12 +106,9 @@ public struct MixerCenterView: View {
         Button { viewModel.updateDeckParams(deck) { $0.cueEnabled.toggle() } } label: {
             Image(systemName: "headphones")
                 .font(.system(size: 11, weight: .bold))
-                .ledLegend(StudioPalette.ledAmber, isOn: isOn, offColor: Color.white.opacity(0.8))
-                .offset(y: -1.5)
                 .frame(width: 34, height: 22)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: nil, pose: isOn ? .latched : .rest, metrics: .small)
+        .buttonStyle(KeyButtonStyle(color: KeyLook.amber, isOn: isOn, radius: KeyLook.smallRadius))
         .hint(ConsoleHints.headphones(deck))
         .accessibilityLabel("Headphones, deck \(deck.rawValue)")
         .accessibilityValue(isOn ? "on" : "off")
@@ -123,7 +119,7 @@ public struct MixerCenterView: View {
 
     private var toneKey: some View {
         DrawerKey(title: ConsoleWords.bassAndTreble, isOpen: console.isToneOpen,
-                  note: ConsoleWords.toneChanged(on: viewModel.decksWithChangedTone), noteColor: StudioPalette.ledAmber,
+                  note: ConsoleWords.toneChanged(on: viewModel.decksWithChangedTone), noteColor: StudioPalette.amber,
                   hint: ConsoleHints.toneDrawer(isOpen: console.isToneOpen)) {
             viewModel.setToneDrawer(open: !console.isToneOpen)
         }
@@ -136,6 +132,7 @@ public struct MixerCenterView: View {
                 Spacer(minLength: 0)
                 if viewModel.decksWithChangedTone.contains(deck) {
                     FlatTextButton(title: "Reset") { viewModel.resetTone(deck) }
+                        .controlSize(.small)
                         .hint(ConsoleHints.toneReset(deck))
                 }
             }
@@ -143,11 +140,11 @@ public struct MixerCenterView: View {
 
             HStack(alignment: .top, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    toneControl(deck, .bass, value: \.eqLow, cut: \.killLow, color: StudioPalette.ledGreen)
+                    toneControl(deck, .bass, value: \.eqLow, cut: \.killLow, color: StudioPalette.green)
                     Spacer(minLength: 0)
-                    toneControl(deck, .mid, value: \.eqMid, cut: \.killMid, color: StudioPalette.ledBlue)
+                    toneControl(deck, .mid, value: \.eqMid, cut: \.killMid, color: StudioPalette.blue)
                     Spacer(minLength: 0)
-                    toneControl(deck, .treble, value: \.eqHigh, cut: \.killHigh, color: StudioPalette.ledAmber)
+                    toneControl(deck, .treble, value: \.eqHigh, cut: \.killHigh, color: StudioPalette.amber)
                 }
                 .tutorialAnchor(.mixerEQ(deck))
                 Spacer(minLength: 0)
@@ -155,7 +152,7 @@ public struct MixerCenterView: View {
                     title: ConsoleHints.toneName(.filter),
                     value: binding(deck, \.filter),
                     range: -1...1, defaultValue: 0, isBipolar: true,
-                    accentColor: StudioPalette.ledGreen, size: Self.knobSize,
+                    accentColor: StudioPalette.green, size: Self.knobSize,
                     valueFormatter: ConsoleWords.filter,
                     onLiveValueChange: { value, isFinal in
                         viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.filter = value }
@@ -188,13 +185,10 @@ public struct MixerCenterView: View {
             .hint(ConsoleHints.tone(tone), tooltip: false)
             Button { viewModel.updateDeckParams(deck) { $0[keyPath: cut].toggle() } } label: {
                 Text("Cut")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .ledLegend(StudioPalette.ledRed, isOn: isCut, offColor: Color.white.opacity(0.8))
-                    .offset(y: -1.5)
-                    .frame(width: 42, height: 24)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 42, height: 22)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .hardwareKeycap(led: nil, pose: isCut ? .latched : .rest, metrics: .small)
+            .buttonStyle(KeyButtonStyle(color: KeyLook.red, isOn: isCut, radius: KeyLook.smallRadius))
             .hint(ConsoleHints.cut(tone, isCut: isCut))
             .accessibilityLabel("Cut the \(name.lowercased()), deck \(deck.rawValue)")
             .accessibilityValue(isCut ? "on" : "off")
@@ -213,18 +207,16 @@ public struct MixerCenterView: View {
             letter(.a)
             TransitionVisualReader(model: viewModel.transitionVisual) { visual in
                 HardwareLinearFader(
-                    orientation: .horizontal,
+                    kind: .crossfader(NSColor(theme.deckA), NSColor(theme.deckB)),
                     value: visual?.crossfader ?? viewModel.masterParams.crossfader,
                     range: -1...1,
                     defaultValue: 0,
-                    enableCenterDetent: true,
                     glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
                 ) { position, isFinal in
                     viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = position }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight)
-            .background { SlotTickScale(orientation: .horizontal, majorEvery: 5, count: 11) }
             .crossfaderCurveMenu(current: viewModel.userCrossfaderCurve) { viewModel.setUserCrossfaderCurve($0) }
             letter(.b)
         }
@@ -247,32 +239,21 @@ public struct MixerCenterView: View {
     }
 
     private var mixNowKey: some View {
-        let isMixing = viewModel.isAutoTransitioning
-        return Button { viewModel.pressMixNow() } label: {
-            TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+        TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+            // The AI DJ's mix lights the key too.
+            let isMixing = viewModel.isAutoTransitioning || visual != nil
+            Button { viewModel.pressMixNow() } label: {
                 MixWaitReader(autopilot: viewModel.autopilot) { seconds in
                     let words = ConsoleWords.mixKey(visual.map { .mixing(percent: Int(($0.progress * 100).rounded())) }
                                                     ?? (isMixing ? .waiting(seconds: seconds) : .ready(into: mixTarget)))
-                    VStack(spacing: 1) {
-                        Text(words.name)
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .ledLegend(StudioPalette.ledGreen, isOn: isMixing, offColor: Color.white.opacity(0.92))
-                        if let detail = words.detail {
-                            Text(detail)
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(Color.white.opacity(0.6))
-                        }
-                    }
-                    .lineLimit(1)
+                    KeyLines(title: words.name, detail: words.detail)
                 }
+                .frame(width: 104, height: Self.rowHeight)
             }
-            .offset(y: -3)
-            .frame(width: 104, height: Self.rowHeight)
+            .buttonStyle(KeyButtonStyle(color: KeyLook.green, isOn: isMixing))
+            .disabled(!viewModel.mixNowAvailable && !isMixing)
+            .hint(ConsoleHints.mixNow(isReady: viewModel.mixNowAvailable, isAIDJOn: viewModel.isAIDJOn, isMixing: isMixing))
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: StudioPalette.ledGreen, pose: isMixing ? .latched : .rest)
-        .disabled(!viewModel.mixNowAvailable && !isMixing)
-        .hint(ConsoleHints.mixNow(isReady: viewModel.mixNowAvailable, isAIDJOn: viewModel.isAIDJOn, isMixing: isMixing))
         .tutorialAnchor(.mixNow)
     }
 }

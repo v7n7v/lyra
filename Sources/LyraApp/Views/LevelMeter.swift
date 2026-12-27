@@ -7,7 +7,6 @@ public struct LevelMeter: View {
     public let leftLevel: Float
     public let rightLevel: Float
     public var segmentCount: Int = 18
-    public var accentColor: Color = StudioPalette.amber
     public var isHorizontal: Bool = false
     public var telemetry: TelemetryStore? = nil
 
@@ -15,14 +14,12 @@ public struct LevelMeter: View {
         leftLevel: Float = 0,
         rightLevel: Float = 0,
         segmentCount: Int = 18,
-        accentColor: Color = StudioPalette.amber,
         isHorizontal: Bool = false,
         telemetry: TelemetryStore? = nil
     ) {
         self.leftLevel = leftLevel
         self.rightLevel = rightLevel
         self.segmentCount = max(segmentCount, 1)
-        self.accentColor = accentColor
         self.isHorizontal = isHorizontal
         self.telemetry = telemetry
     }
@@ -70,7 +67,7 @@ private struct HardwareVUMeterRepresentable: NSViewRepresentable {
     }
 }
 
-/// Layer-based LED ladder meter. Segments are pre-built `CALayer`s; each frame
+/// A ladder of small segments. They are pre-built `CALayer`s; each frame
 /// only toggles the colours of segments whose lit state changed, so steady
 /// playback costs a handful of property writes instead of a full CPU redraw.
 @MainActor
@@ -96,19 +93,19 @@ final class HardwareVUMeterNSView: NSView {
     private static let idleFrameRate = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
 
     private let troughLayer = CALayer()
-    /// The panel's light catching the lower-right lip of the recess the meter sits in.
-    private let troughLipLayer = CALayer()
-    private let troughShadeLayer = CAGradientLayer()
     private var segments: [[CALayer]] = [[], []]
     private var layoutKey = ""
 
-    private struct LEDColor { let lit: CGColor; let off: CGColor }
-    private let green = LEDColor(lit: NSColor(srgbRed: 0.20, green: 1.0, blue: 0.55, alpha: 1).cgColor,
-                                 off: NSColor(srgbRed: 0.08, green: 0.30, blue: 0.18, alpha: 0.55).cgColor)
-    private let amber = LEDColor(lit: NSColor(srgbRed: 1.0, green: 0.70, blue: 0.20, alpha: 1).cgColor,
-                                 off: NSColor(srgbRed: 0.32, green: 0.20, blue: 0.06, alpha: 0.55).cgColor)
-    private let red = LEDColor(lit: NSColor(srgbRed: 1.0, green: 0.26, blue: 0.30, alpha: 1).cgColor,
-                               off: NSColor(srgbRed: 0.34, green: 0.07, blue: 0.09, alpha: 0.55).cgColor)
+    private struct SegmentColor {
+        let lit, off: CGColor
+        init(_ color: Color) {
+            lit = NSColor(color).cgColor
+            off = NSColor(color).withAlphaComponent(0.13).cgColor
+        }
+    }
+    private let green = SegmentColor(StudioPalette.green)
+    private let amber = SegmentColor(StudioPalette.amber)
+    private let red = SegmentColor(StudioPalette.red)
     private let peakColor = NSColor(white: 1.0, alpha: 0.92).cgColor
 
     override var isFlipped: Bool { true }
@@ -128,15 +125,8 @@ final class HardwareVUMeterNSView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         guard let root = layer else { return }
-        troughLayer.backgroundColor = NSColor(srgbRed: 0.02, green: 0.022, blue: 0.028, alpha: 0.92).cgColor
-        troughLayer.borderColor = NSColor.black.withAlphaComponent(0.85).cgColor
-        troughLayer.borderWidth = 0.75
-        troughLipLayer.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        root.addSublayer(troughLipLayer)
-        troughShadeLayer.colors = [NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
-        troughShadeLayer.locations = [0, 0.35]
+        troughLayer.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
         root.addSublayer(troughLayer)
-        root.addSublayer(troughShadeLayer)
     }
 
     override func viewDidMoveToWindow() {
@@ -191,21 +181,13 @@ final class HardwareVUMeterNSView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let corner = min(6.0, min(w, h) * 0.35)
         troughLayer.frame = bounds
-        troughLayer.cornerRadius = corner
-        troughLipLayer.frame = bounds.offsetBy(dx: 0.5, dy: 0.5)
-        troughLipLayer.cornerRadius = corner
-        troughShadeLayer.frame = bounds
-        troughShadeLayer.cornerRadius = corner
-        troughShadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
-        troughShadeLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        troughLayer.cornerRadius = min(4, min(w, h) * 0.35)
 
         for ch in 0..<2 {
             segments[ch].forEach { $0.removeFromSuperlayer() }
             segments[ch] = (0..<segmentCount).map { idx in
                 let seg = CALayer()
-                // Light stays inside the segment: no shadow layer of any kind (no bloom, no halo).
                 seg.actions = ["backgroundColor": NSNull(), "frame": NSNull(),
                                "position": NSNull(), "bounds": NSNull()]
                 seg.frame = segmentRect(channel: ch, index: idx, w: w, h: h)
@@ -243,7 +225,7 @@ final class HardwareVUMeterNSView: NSView {
         }
     }
 
-    private func palette(forIndex idx: Int) -> LEDColor {
+    private func palette(forIndex idx: Int) -> SegmentColor {
         let frac = Double(idx) / Double(segmentCount)
         return frac < 0.68 ? green : (frac < 0.88 ? amber : red)
     }
@@ -311,7 +293,7 @@ final class HardwareVUMeterNSView: NSView {
         let seg = segments[ch][idx]
         let colors = palette(forIndex: idx)
         if active {
-            seg.backgroundColor = colors.lit   // lit segments stay crisp: no light into the neighbouring pixels
+            seg.backgroundColor = colors.lit
         } else if peak {
             seg.backgroundColor = peakColor
         } else {
