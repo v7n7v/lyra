@@ -470,10 +470,10 @@ extension StudioViewModel: AutopilotDeckHost {
         )
         let generation = deckLoadGeneration[deck] ?? 0
 
-        // Wait (up to 15 s: a cold agent first has to load YouTube Music) until the agent
-        // reports this video with a known duration.
-        let deadline = CACurrentMediaTime() + 15
-        while CACurrentMediaTime() < deadline {
+        // Wait until the agent reports this video with a known duration: a cold agent first has to load YouTube Music,
+        // and without Premium the song stands behind an advert, which the deck lets run out in silence.
+        let began = CACurrentMediaTime()
+        while CACurrentMediaTime() - began < WaitingAdvert.patienceSeconds(isOnSong: agentReportedVideoID[deck] == videoID) {
             guard deckLoadGeneration[deck] == generation else { return false }
             if agentReportedVideoID[deck] == videoID, telemetry.playhead(for: deck).duration > 0 { return true }
             try? await Task.sleep(for: .milliseconds(100))

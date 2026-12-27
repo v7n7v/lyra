@@ -84,9 +84,11 @@ extension StudioViewModel {
     func preScanTick() {
         let now = CACurrentMediaTime()
         // The AI DJ loads upcoming streams early while the pre-scan is on, so the scan has time to finish. A song that
-        // is read ahead without a deck needs no such start.
-        let readsAhead = autopilot.nextItem.map { $0.source.service == .youtubeMusic && streamScan.covers($0.trackID) } ?? false
-        let wantedPreroll: Double? = settings.scanUpcomingStreams && !readsAhead ? Self.preScanStreamPrerollSeconds : nil
+        // is read ahead without a deck only needs time for the site's advert.
+        let isYouTube = autopilot.nextItem?.source.service == .youtubeMusic
+        let readsAhead = isYouTube && (autopilot.nextItem.map { streamScan.covers($0.trackID) } ?? false)
+        let wantedPreroll: Double? = settings.scanUpcomingStreams && !readsAhead ? Self.preScanStreamPrerollSeconds
+            : isYouTube ? WaitingAdvert.leadSeconds : nil
         if autopilot.streamScanPrerollSeconds != wantedPreroll { autopilot.streamScanPrerollSeconds = wantedPreroll }
         for deck in DeckID.allCases {
             noteLoadGeneration(deck, now: now)

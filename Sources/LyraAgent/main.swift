@@ -58,6 +58,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private var youtubeExpectedVideoID: String?
     private var youtubeLastTime: Double = 0
     private var youtubeLastDuration: Double = 0
+    /// YouTube without Premium: the advert before a song that waits on this deck.
+    private var advert = WaitingAdvert()
     /// Bumped by every load / sign-in so late async work (seek, self-test, metadata) can tell it is stale.
     private var loadToken = 0
     /// A non-YouTube navigation is under way: run `pendingAfterLoadScript` and the post-load steps at didFinish.
@@ -432,7 +434,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             artworkURL: artworkEl ? (artworkEl.src || null) : null,
             videoID: videoID,
             // YouTube marks its player while an ad plays; the media element's time is then the ad's, not the song's.
-            ad: !!(mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting')))
+            ad: !!(mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting'))),
+            adDue: \(WaitingAdvertScripts.isDue)
           };
         })()
         """
@@ -480,13 +483,22 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 var reportedTime = isAd ? self.youtubeLastTime : currentTime
                 // A pre-roll ad (before the song's own length is known) reports no length rather than the ad's: a 30 s
                 // ad must not pass for a 30 s song (the pre-scan's start check, the AI DJ's end rule).
-                let reportedDuration = isAd ? max(0, self.youtubeLastDuration) : duration
+                var reportedDuration = isAd ? max(0, self.youtubeLastDuration) : duration
                 // The rate Lyra asked for, not the ad's, so the app does not keep re-sending it during the ad.
                 let reportedRate = isAd ? (self.desiredPlaybackRate ?? playbackRate) : playbackRate
 
                 // Cue-on-load guard: keep track silent & paused at pendingStartSeconds
                 // until an explicit .play command arrives.
-                if !self.pendingAutoPlay && Date() < self.cuePauseGuardUntil {
+                let isWaiting = !self.pendingAutoPlay && Date() < self.cuePauseGuardUntil
+                // A page that takes its time must not start by itself once the guard's few seconds are over.
+                if isWaiting, duration <= 0 || !paused { self.guardCue() }
+                if isWaiting, self.waitsForAdvert(isAd: isAd, isAdDue: (info["adDue"] as? Bool) ?? false,
+                                                  isPaused: paused, time: currentTime) {
+                    // The song has no length for the app until it stands ready.
+                    reportedPaused = true
+                    reportedTime = self.pendingStartSeconds
+                    reportedDuration = 0
+                } else if isWaiting {
                     let target = self.pendingStartSeconds > 0 && duration > 0
                         ? min(self.pendingStartSeconds, max(0, duration - 1.0))
                         : self.pendingStartSeconds
@@ -525,6 +537,37 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 ))
             }
         }
+    }
+
+    private func guardCue() {
+        cuePauseGuardUntil = max(cuePauseGuardUntil, Date().addingTimeInterval(4.5))
+    }
+
+    /// Lets the advert before a waiting song run out in silence (`WaitingAdvert`). True until the song stands ready.
+    private func waitsForAdvert(isAd: Bool, isAdDue: Bool, isPaused: Bool, time: Double) -> Bool {
+        switch advert.look(isAd: isAd, isAdDue: isAdDue, isPaused: isPaused, time: time, start: pendingStartSeconds,
+                           now: ProcessInfo.processInfo.systemUptime) {
+        case .none:
+            return false
+        case .play:
+            evaluate(WaitingAdvertScripts.play)
+        case .wait:
+            break
+        case .hold:
+            evaluate(WaitingAdvertScripts.hold(at: pendingStartSeconds))
+        case .release:
+            evaluate(WaitingAdvertScripts.release)
+            hasAppliedInitialSeek = true
+        }
+        guardCue()
+        return true
+    }
+
+    /// The deck starts, or gets another song: an advert that still runs is heard, as on the site.
+    private func endAdvert() {
+        guard advert.isRunning else { return }
+        advert.end()
+        evaluate(WaitingAdvertScripts.release)
     }
 
     /// Position, duration, rate, volume and paused state of the active media element (any non-YouTube service).
@@ -680,6 +723,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             youtubeExpectedVideoID = Self.isValidVideoID(videoID) ? videoID : nil
             youtubeLastTime = 0
             youtubeLastDuration = 0
+            advert = WaitingAdvert()
 
             let target: URL?
             if Self.isValidVideoID(videoID) {
@@ -757,6 +801,12 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
         case .seek(let seconds):
             guard seconds.isFinite else { return }
+            if currentService == .youtubeMusic, advert.isRunning {
+                // Not into the advert: the song goes there once it is on.
+                pendingStartSeconds = max(0, seconds)
+                scheduleImmediateStatePoll()
+                return
+            }
             hasAppliedInitialSeek = true
             if currentService == .youtubeMusic {
                 evaluate(youTube.seekScript(seconds: seconds))
@@ -848,6 +898,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
         switchService(service)
         desiredPlaybackRate = nil
+        advert = WaitingAdvert()
         pendingAutoPlay = autoPlay
         pendingStartSeconds = start
         hasAppliedInitialSeek = start <= 0
@@ -1142,6 +1193,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     }
 
     private func performPlay() {
+        endAdvert()
         pendingAutoPlay = true
         cuePauseGuardUntil = .distantPast
         if currentService == .youtubeMusic {
@@ -1157,6 +1209,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         evaluate("""
         (() => {
           const mp = document.getElementById('movie_player');
+          // An advert is left alone (`waitsForAdvert`).
+          if (mp && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting'))) return;
           if (mp && typeof mp.pauseVideo === 'function') { mp.pauseVideo(); }
           document.querySelectorAll('video, audio').forEach(el => {
             try { el.pause(); } catch (_) {}
