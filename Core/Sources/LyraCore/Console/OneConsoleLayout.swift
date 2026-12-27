@@ -240,6 +240,15 @@ public enum ConsoleWords {
         return (percent > 0 ? "+" : "\u{2212}") + String(format: "%.1f%%", abs(percent))
     }
 
+    /// What a move does, for its key in the "Pads and effects" drawer.
+    public static func move(_ move: MixerMove) -> String {
+        switch move {
+        case .drop: return "Takes the bass away, builds up, then slams it back"
+        case .echo: return "Lets the sound float away on its own echo, then brings the song back"
+        case .brake: return "Slows the song down until it stops"
+        }
+    }
+
     /// A gain in whole decibels: "0 dB", "+3 dB", "−6 dB".
     public static func gain(decibels: Float) -> String {
         guard decibels.isFinite else { return "0 dB" }

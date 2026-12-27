@@ -39,6 +39,10 @@ struct TutorialSettingsSnapshot {
     /// The lanes' zoom (nil = the default from Settings) and the crate's search text.
     var zoom: WaveformZoom?
     var searchText: String
+    /// The drawers that were open, whether the bigger list was open, and what the list showed.
+    var openDrawers: Set<DeckID>
+    var listWasBig: Bool
+    var source: CrateSource
 }
 
 /// Everything the performer remembers between calls. One instance per view model (a single stored property).
@@ -61,6 +65,9 @@ final class TutorialRuntime {
     /// source (which may be Pick for me).
     var autopilotWasQueueRun = false
     var autopilotTouchedByTutorial = false
+    /// A demo picked another source for the song list, and the songs demos added to Up next.
+    var sourceTouchedByTutorial = false
+    var queuedByTutorial: Set<UUID> = []
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
     /// A lesson typed into the crate's search field, or zoomed the lanes: put back when the lesson ends.
@@ -251,17 +258,22 @@ extension StudioViewModel {
                 MainActor.assumeIsolated { self?.reportTutorial(.waveformZoomed) }
             }
             .store(in: &runtime.cancellables)
-        // The bigger list folds the decks into one line and hides the mixer: a step that points at a deck or mixer control
-        // brings them back first, so the spotlight has something to land on.
+        // What a step points at must be on screen: the bigger list hides the decks and the mixer, a closed drawer hides its
+        // pads and keys, and Up next can be folded away.
         tutorial.$spotlight
             .removeDuplicates()
             .sink { [weak self] anchor in
-                MainActor.assumeIsolated {
-                    guard let self, let anchor, anchor.needsDecksVisible else { return }
-                    self.setListBig(false)
-                }
+                MainActor.assumeIsolated { if let anchor { self?.showForTutorial(anchor) } }
             }
             .store(in: &runtime.cancellables)
+    }
+
+    private func showForTutorial(_ anchor: TutorialAnchor) {
+        if anchor.needsDecksVisible { setListBig(false) }
+        if let deck = anchor.drawerDeck, !console.openDrawers.contains(deck) {
+            setDeckDrawer(deck, open: true, remember: false)
+        }
+        if anchor.isInUpNext, crateShell.upNextFolded { crateShell.upNextFolded = false }
     }
 
     /// Opens the bigger list for a lesson and waits for it to lay out.
@@ -297,7 +309,10 @@ extension StudioViewModel {
             continueWhenQueueEnds: autopilotSettings.continueWhenQueueEnds,
             curve: userCrossfaderCurve,
             zoom: waveformStage.zoom,
-            searchText: crateShell.searchText
+            searchText: crateShell.searchText,
+            openDrawers: console.openDrawers,
+            listWasBig: isListBig,
+            source: crateShell.source
         )
     }
 
@@ -336,6 +351,17 @@ extension StudioViewModel {
             crateShell.searchText = snapshot.searchText
         }
         tutorialXYPadDecks = []
+        for deck in DeckID.allCases where console.openDrawers.contains(deck) != snapshot.openDrawers.contains(deck) {
+            setDeckDrawer(deck, open: snapshot.openDrawers.contains(deck), remember: false)
+        }
+        if isListBig != snapshot.listWasBig { setListBig(snapshot.listWasBig) }
+        if crateShell.source != snapshot.source, runtime.sourceTouchedByTutorial { selectCrateSource(snapshot.source) }
+        runtime.sourceTouchedByTutorial = false
+        // The songs a demo lined up go again; what the learner added stays.
+        if !runtime.queuedByTutorial.isEmpty {
+            queue.remove(ids: runtime.queuedByTutorial)
+            runtime.queuedByTutorial = []
+        }
         if let backup = runtime.queueBackup {
             runtime.queueBackup = nil
             queue.clear()
@@ -602,6 +628,7 @@ extension StudioViewModel: TutorialActionPerformer {
             }
         case .selectCrateTab(let tab):
             // The tab names are the old ones; each is a source of the one list now.
+            runtime.sourceTouchedByTutorial = true
             switch tab {
             case .streaming: selectCrateSource(.streaming(crateShell.source.streamingService ?? .youtubeMusic))
             case .localFiles: selectCrateSource(.library)
@@ -710,7 +737,9 @@ extension StudioViewModel: TutorialActionPerformer {
         // A lesson's setup queues quietly: "Already in the queue" on the status line would read as a
         // comment on what the learner did.
         let status = statusMessage
+        let before = Set(queue.items.map(\.id))
         QueueIntake.add(items, to: self)
+        tutorialRuntime.queuedByTutorial.formUnion(queue.items.map(\.id).filter { !before.contains($0) })
         statusMessage = status
     }
 

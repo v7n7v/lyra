@@ -10,9 +10,9 @@ import LyraCore
 // the written guide (docs/tutorial/README.md) and a video from them. No screen capture: the window renders
 // itself (cacheDisplay), like the LYRA_SNAPSHOT_DIR hook.
 //
-//   LYRA_TUTORIAL_SHOWCASE=tour|<lessonID>
-//        ~4 s after launch: play the whole tour (startTour), or one lesson step by step (a lesson ID: start, Show me,
-//        Next ... through every step).
+//   LYRA_TUTORIAL_SHOWCASE=tour|all|<lessonID>
+//        ~4 s after launch: play the tour, every lesson one after another, or one lesson step by step (a lesson ID:
+//        start, Show me, Next ... through every step).
 //        Needs LYRA_QA_FRESH=0 too: that is what keeps settings.json from being saved (and skips the tour offer).
 //        Without it the hook refuses to run.
 //   LYRA_TUTORIAL_SNAPSHOT_DIR=<dir>
@@ -21,7 +21,7 @@ import LyraCore
 //   LYRA_TUTORIAL_QUIT_WHEN_DONE=1
 //        quit when the tour reaches "finished" (or the lesson's last step is done).
 //   LYRA_TUTORIAL_EXPORT_MARKDOWN=<path>
-//        write TutorialMarkdown.render(TutorialCatalog.lessons) to <path> and quit. No other hook is needed.
+//        write the guide (TutorialMarkdown.renderOneConsole) to <path> and quit. No other hook is needed.
 //   LYRA_TUTORIAL_TIMEOUT=<seconds>
 //        safety net for unattended runs (default 1800): quit if the tour has not finished by then.
 //
@@ -67,7 +67,7 @@ enum TutorialShowcase {
     static func exportMarkdown(to path: String) {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1))
-            let text = TutorialMarkdown.render(TutorialCatalog.lessons)
+            let text = TutorialMarkdown.renderOneConsole(TutorialCatalog.oneConsole)
             let url = URL(fileURLWithPath: path)
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -216,14 +216,14 @@ enum TutorialShowcase {
             await stageSamples()
             try? await Task.sleep(for: .seconds(1.5))      // loads and analysis settle before the first picture
             let lowered = target.lowercased()
-            if lowered == "tour" {
-                tourLastLessonID = session.lessons(for: .advanced).last?.id
-                guard tourLastLessonID != nil else { TutorialShowcase.log("no lessons"); finish(); return }
-                session.startTour(for: .advanced)
+            if lowered == "tour" || lowered == "all" {
+                let lessons = lowered == "all" ? session.lessons : TutorialCatalog.oneConsoleTour
+                tourLastLessonID = lessons.last?.id
+                session.startTour(of: lessons)
                 return
             }
             guard let lesson = session.lessons.first(where: { $0.id == target }) else {
-                TutorialShowcase.log("unknown lesson \"\(target)\" (or \"tour\")")
+                TutorialShowcase.log("unknown lesson \"\(target)\" (or \"tour\", \"all\")")
                 finish()
                 return
             }

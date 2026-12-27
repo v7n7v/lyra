@@ -33,6 +33,15 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.tempo(rate: .nan), "0.0%")
     }
 
+    /// Each move belongs to its deck's drawer: nothing to aim, so the tooltip only says what it does.
+    func testAMoveSaysWhatItDoesAndNothingAboutAiming() {
+        for move in MixerMove.allCases {
+            let text = ConsoleWords.move(move)
+            XCTAssertFalse(text.contains("aim") || text.contains("Deck"), text)
+            XCTAssertLessThan(text.count, 80)
+        }
+    }
+
     func testGainReadsInWholeDecibels() {
         XCTAssertEqual(ConsoleWords.gain(decibels: 0.3), "0 dB")
         XCTAssertEqual(ConsoleWords.gain(decibels: 3), "+3 dB")

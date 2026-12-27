@@ -40,7 +40,7 @@ struct TutorialTourOfferHost: View {
                     .ignoresSafeArea()
                     .transition(.opacity)
                 TutorialTourOfferCard(
-                    minutes: viewModel.tutorial.lessons(for: .advanced).reduce(0) { $0 + $1.minutes },
+                    minutes: TutorialEntry.tourMinutes,
                     onStart: {
                         offer.decline()   // marks it offered, then starts
                         TutorialEntry.startTour(viewModel)
@@ -70,7 +70,7 @@ private struct TutorialTourOfferCard: View {
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
             }
-            Text("Lyra plays every feature for you on the real console, with sample songs. About \(TutorialFlow.minutesLabel(minutes)); stop any time with Esc. You can find it later in the \u{22EF} menu.")
+            Text("Lyra shows you the basics on the real console, with sample songs. It takes about \(minutes) minutes, and Esc stops it any time. You find it later in the \u{22EF} menu, under Learn Lyra.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Color.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)

@@ -237,7 +237,7 @@ public final class StudioViewModel: ObservableObject {
     /// What the on-screen crossfader and channel faders show while a transition runs (see +TransitionVisual).
     public let transitionVisual = TransitionVisualModel()
     /// Learn Lyra: lessons, "Show me" demos and progress. The view model performs its actions.
-    public let tutorial = TutorialSession()
+    public let tutorial = TutorialSession(lessons: TutorialCatalog.oneConsole)
     /// Reads Learn Lyra cards and captions with the recorded voice chosen in settings (the session holds it weakly).
     private(set) lazy var tutorialNarrator = TutorialVoiceNarrator(voice: { [weak self] in
         self?.settings.tutorialVoice ?? .off
@@ -1828,8 +1828,8 @@ public final class StudioViewModel: ObservableObject {
 
         activeStuntLabel = "DROP • DECK \(deck.rawValue)"
         statusMessage = startDelay > 0
-            ? "Bass Drop on Deck \(deck.rawValue) starts on the next beat..."
-            : "Bass Drop building on Deck \(deck.rawValue)..."
+            ? "Drop on Deck \(deck.rawValue) starts on the next beat"
+            : "Drop on Deck \(deck.rawValue)"
 
         stuntRestoreAction = { [weak self] in
             self?.updateDeckParamsLive(deck, isFinal: true) { params in
@@ -1874,7 +1874,7 @@ public final class StudioViewModel: ObservableObject {
             }
             self.stuntRestoreAction = nil
             self.activeStuntLabel = "DROP • DECK \(deck.rawValue)"
-            self.statusMessage = "Bass Drop landed on Deck \(deck.rawValue)"
+            self.statusMessage = "Drop done on Deck \(deck.rawValue)"
 
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
@@ -1895,8 +1895,8 @@ public final class StudioViewModel: ObservableObject {
 
         activeStuntLabel = "ECHO • DECK \(deck.rawValue)"
         statusMessage = startDelay > 0
-            ? "Echo Freeze on Deck \(deck.rawValue) starts on the next beat..."
-            : "Echo Freeze floating on Deck \(deck.rawValue)..."
+            ? "Echo on Deck \(deck.rawValue) starts on the next beat"
+            : "Echo on Deck \(deck.rawValue)"
 
         stuntRestoreAction = { [weak self] in
             self?.updateDeckParamsLive(deck, isFinal: true) { params in
@@ -1990,8 +1990,8 @@ public final class StudioViewModel: ObservableObject {
 
         activeStuntLabel = "BRAKE • DECK \(deck.rawValue)"
         statusMessage = startDelay > 0
-            ? "Vinyl Brake on Deck \(deck.rawValue) starts on the next beat..."
-            : "Vinyl Brake on Deck \(deck.rawValue)..."
+            ? "Brake on Deck \(deck.rawValue) starts on the next beat"
+            : "Brake on Deck \(deck.rawValue)"
 
         stuntTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -2038,7 +2038,7 @@ public final class StudioViewModel: ObservableObject {
             self.stuntRestoreAction = nil
             self.activeStuntLabel = nil
             self.stuntTask = nil
-            self.statusMessage = "Vinyl Brake complete on Deck \(deck.rawValue)"
+            self.statusMessage = "Brake done on Deck \(deck.rawValue)"
         }
     }
 

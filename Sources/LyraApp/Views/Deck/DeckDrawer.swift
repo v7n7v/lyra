@@ -164,7 +164,7 @@ struct DeckDrawer: View {
         }
         .buttonStyle(Hardware3DButtonStyle())
         .hardwareKeycap(led: color, pose: lit ? .latched : .rest)
-        .help(move.help(target: deck))
+        .help(ConsoleWords.move(move))
         .accessibilityLabel(move.label(target: deck))
     }
 

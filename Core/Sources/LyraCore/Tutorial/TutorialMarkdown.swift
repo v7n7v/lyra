@@ -9,6 +9,21 @@ public enum TutorialMarkdown {
         "images/\(lessonID)--\(stepID).jpg"
     }
 
+    /// The guide of the one console: the lessons in order, without console sections.
+    public static func renderOneConsole(_ lessons: [TutorialLesson]) -> String {
+        var out: [String] = []
+        out.append("# Learn Lyra")
+        out.append("")
+        out.append("Learn Lyra is a hands-on tutorial that is built into the app. Every card says what a control does, shows you on the real console with free sample songs, and lets you try it yourself. This guide is the same tutorial, written down with a picture for each card.")
+        out.append("")
+        out.append("**How to open it:** choose Learn Lyra in the ⋯ menu at the top right, or in the Help menu. Pick a lesson, or choose Watch the tour: Lyra then plays the first three lessons by itself. Press Esc to leave at any time.")
+        out.append("")
+        out.append("A card has up to three parts: the explanation, Show me (Lyra does it for you, with captions) and Try it (you do it, and the card notices).")
+        for lesson in lessons { out.append(contentsOf: render(lesson)) }
+        out.append(contentsOf: credits())
+        return out.joined(separator: "\n")
+    }
+
     public static func render(_ lessons: [TutorialLesson]) -> String {
         var out: [String] = []
         out.append("# Learn Lyra")
@@ -36,17 +51,19 @@ public enum TutorialMarkdown {
             }
         }
 
-        out.append("")
-        out.append("# Credits")
-        out.append("")
-        out.append("The sample songs are public domain (CC0) and free to use. Thank you to the artist.")
-        out.append("")
+        out.append(contentsOf: credits())
+        return out.joined(separator: "\n")
+    }
+
+    private static func credits() -> [String] {
+        var out = ["", "# Credits", "",
+                   "The sample songs are public domain (CC0) and free to use. Thank you to the artist.", ""]
         for sample in TutorialSampleLibrary.samples {
             let bpm = sample.bpm == sample.bpm.rounded() ? String(Int(sample.bpm)) : String(sample.bpm)
             out.append("- **\(sample.title)** by \(sample.artist), \(bpm) BPM, \(sample.license). [Source](\(sample.sourceURL))")
         }
         out.append("")
-        return out.joined(separator: "\n")
+        return out
     }
 
     private static func render(_ lesson: TutorialLesson) -> [String] {

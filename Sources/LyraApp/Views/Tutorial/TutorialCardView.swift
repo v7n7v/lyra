@@ -57,8 +57,8 @@ private struct TutorialStepCard: View {
 
     private var isLastStep: Bool { stepIndex == lesson.steps.count - 1 }
 
-    /// The lessons a tour plays, in order (the console's lessons).
-    private var tourLessons: [TutorialLesson] { session.lessons(for: session.console) }
+    /// The lessons the running tour plays, in order.
+    private var tourLessons: [TutorialLesson] { session.tourLessons }
     private var tourIndex: Int { tourLessons.firstIndex { $0.id == lesson.id } ?? 0 }
     private var isLastOfTour: Bool { isLastStep && tourIndex == tourLessons.count - 1 }
     private var canGoBack: Bool { stepIndex > 0 || (tour && tourIndex > 0) }

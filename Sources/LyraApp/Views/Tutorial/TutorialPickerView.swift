@@ -13,12 +13,15 @@ enum TutorialEntry {
         tutorial.openPicker()
     }
 
-    /// Plays the whole tour.
+    /// Plays the tour: the first lessons, hands-free.
     static func startTour(_ viewModel: StudioViewModel) {
         let tutorial = viewModel.tutorial
         if tutorial.state != .idle { tutorial.stopDemo() }
-        tutorial.startTour(for: .advanced)
+        tutorial.startTour(of: TutorialCatalog.oneConsoleTour)
     }
+
+    /// How long the tour takes.
+    static var tourMinutes: Int { TutorialCatalog.oneConsoleTour.reduce(0) { $0 + $1.minutes } }
 }
 
 extension View {
@@ -49,7 +52,7 @@ private struct TutorialPickerPresenter: View {
                 // already started is never exited by the sheet going away.
                 set: { if !$0 && session.state == .picker { session.exit() } }
             )) {
-                TutorialPickerView(viewModel: viewModel)
+                TutorialPickerView(viewModel: viewModel).sheetAllowsQuitting()
             }
     }
 }
@@ -66,8 +69,7 @@ struct TutorialPickerView: View {
         _session = ObservedObject(wrappedValue: viewModel.tutorial)
     }
 
-    private var lessons: [TutorialLesson] { session.lessons(for: .advanced) }
-    private var tourMinutes: Int { lessons.reduce(0) { $0 + $1.minutes } }
+    private var tourMinutes: Int { TutorialEntry.tourMinutes }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,9 +80,9 @@ struct TutorialPickerView: View {
                     tourRow
                     voiceRow
 
-                    section(title: "LESSONS") {
-                        ForEach(lessons) { lesson in
-                            LessonRow(lesson: lesson, done: session.completedLessons.contains(lesson.id), trailingNote: nil) {
+                    section(title: "Lessons") {
+                        ForEach(session.lessons) { lesson in
+                            LessonRow(lesson: lesson, done: session.completedLessons.contains(lesson.id)) {
                                 session.start(lessonID: lesson.id)
                             }
                         }
@@ -150,14 +152,14 @@ struct TutorialPickerView: View {
         .padding(.horizontal, 12)
     }
 
-    /// A line the catalog already contains, so every voice has a recording of it.
+    /// The first card, which every voice has a recording of.
     static var voicePreviewLine: String {
-        TutorialCatalog.lessons.first?.steps.first.map(TutorialNarration.stepText) ?? ""
+        TutorialCatalog.oneConsole.first?.steps.first.map(TutorialNarration.stepText) ?? ""
     }
 
     private var tourRow: some View {
         Button {
-            session.startTour(for: .advanced)
+            session.startTour(of: TutorialCatalog.oneConsoleTour)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "play.rectangle.fill")
@@ -165,10 +167,10 @@ struct TutorialPickerView: View {
                     .foregroundStyle(StudioPalette.ledBlue)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Watch the full tour")
+                    Text("Watch the tour")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("Lyra plays every demo for you, hands-free. About \(tourMinutes) minutes.")
+                    Text("Lyra shows you the first three lessons by itself. You only watch.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.white.opacity(0.62))
                 }
@@ -183,15 +185,14 @@ struct TutorialPickerView: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioPalette.ledBlue.opacity(0.55), lineWidth: 1))
         }
         .buttonStyle(FlatButtonStyle())
-        .accessibilityLabel("Watch the full tour, about \(tourMinutes) minutes")
+        .accessibilityLabel("Watch the tour, about \(tourMinutes) minutes")
     }
 
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 9.5, weight: .bold))
-                .tracking(1.0)
-                .foregroundStyle(Color.white.opacity(0.45))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.6))
                 .padding(.leading, 12)
             content()
         }
@@ -199,14 +200,14 @@ struct TutorialPickerView: View {
 
     private var footer: some View {
         HStack {
-            Text("\(session.completedLessons.count) of \(session.lessons.count) lessons done")
+            Text("\(session.finishedLessonCount) of \(session.lessons.count) lessons done")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.5))
             Spacer()
             FlatTextButton(title: "Reset progress", symbol: "arrow.counterclockwise", help: "Forget which lessons you have finished") {
                 session.resetProgress()
             }
-            .disabled(session.completedLessons.isEmpty)
+            .disabled(session.finishedLessonCount == 0)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
@@ -219,7 +220,6 @@ struct TutorialPickerView: View {
 private struct LessonRow: View {
     let lesson: TutorialLesson
     let done: Bool
-    let trailingNote: String?
     let action: () -> Void
 
     var body: some View {
@@ -241,23 +241,16 @@ private struct LessonRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(TutorialFlow.minutesLabel(lesson.minutes))
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.45))
-                        if done {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(StudioPalette.ledGreen)
-                                .accessibilityLabel("Completed")
-                        }
+                HStack(spacing: 6) {
+                    if done {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(StudioPalette.ledGreen)
+                            .accessibilityLabel("Completed")
                     }
-                    if let trailingNote {
-                        Text(trailingNote)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(StudioPalette.ledBlue)
-                    }
+                    Text(TutorialFlow.minutesLabel(lesson.minutes))
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.5))
                 }
             }
             .padding(.horizontal, 12)
