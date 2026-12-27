@@ -246,6 +246,9 @@ public final class ScanAudioAssembler: @unchecked Sendable {
         var result = TrackAnalyzer.analyze(interleaved: stereo, frameCount: mono.count, sampleRate: songRate * Double(factor),
                                            bandwidth: songRate / 2)
         result.durationSeconds = duration
+        if let grid = result.grid {
+            result.grid = BeatSecondOpinion.confirmed(grid, in: mono, sampleRate: songRate * Double(factor))
+        }
         if var loudness = result.loudness, monoPower > 0, stereoPower > 0 {
             loudness.integratedLUFS += 10 * log10(stereoPower / monoPower)
             loudness.peakDBFS = 20 * log10(Double(max(peak, 1e-6)))

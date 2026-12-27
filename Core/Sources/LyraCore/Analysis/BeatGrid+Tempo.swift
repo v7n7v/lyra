@@ -176,3 +176,17 @@ extension TrackAnalysis {
         return out
     }
 }
+
+// MARK: - The tempo at one place
+
+extension BeatGrid {
+    /// The tempo over the 32 beats around `seconds`. A band that speeds up and slows down is seldom at its average there,
+    /// and it is this tempo that a mix has to match.
+    public func bpm(around seconds: Double) -> Double {
+        guard let beats = beatTimes, beats.count >= 2 else { return bpm }
+        let last = beats.count - 1, wide = min(32, last)
+        let first = min(last - wide, max(0, Int(beatIndex(at: seconds).rounded()) - wide / 2))
+        let span = beats[first + wide] - beats[first]
+        return span > 0 ? Double(wide) * 60 / span : bpm
+    }
+}
