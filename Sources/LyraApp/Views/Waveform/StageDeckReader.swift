@@ -51,7 +51,9 @@ struct StageDeckReader {
         let state = viewModel.deckState(deck)
         let user = MixWindowPlanner.userWindows(range: state.songRange, duration: duration(deck), bpm: songBPM(deck),
                                                 fallbackBeats: viewModel.settings.autopilot.preferredLengthBeats)
-        return MixWindowPlanner.merged(plan: stage.planWindows[deck], user: user)
+        // What is going to happen comes first: also when the AI DJ can't start or leave the song where you wanted it to.
+        let plan = stage.planWindows[deck]
+        return ([plan].compactMap { $0 } + user.filter { $0.role != plan?.role }).sorted { $0.startSeconds < $1.startSeconds }
     }
 
     func lane(_ deck: DeckID, zoom: WaveformZoom, reference: Double?) -> StageLaneInput {
@@ -71,6 +73,7 @@ struct StageDeckReader {
         input.mixWindows = mixWindows(deck)
         input.showBarNumbers = settings.showBarNumbers
         input.isPlaying = state.isPlaying
+        input.isMixOn = viewModel.deckA.isPlaying && viewModel.deckB.isPlaying
         input.isLocal = state.isLocalMode
         input.rate = state.playbackRate
         input.zoom = zoom

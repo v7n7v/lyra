@@ -114,6 +114,8 @@ public final class AutopilotController: ObservableObject {
     /// A load that has not returned after this long is abandoned and the item skipped (R10).
     /// (Longer than the host's own 25 s wait for a deck whose helper has to switch streaming service.)
     public var loadTimeoutSeconds: Double = 30
+    /// The same for a song from a streaming site. A host that lets the adverts before it run out needs longer.
+    public var streamLoadTimeoutSeconds: Double = 30
     /// Phase-lock trim limits: wider while the incoming deck is inaudible (review decision).
     public var inaudibleLockTrim: Double = 0.03
     public var audibleLockTrim: Double = 0.006
@@ -796,8 +798,9 @@ public final class AutopilotController: ObservableObject {
 
     /// R10: a load that never returns must not freeze the set. Orphan it, skip the item, move on.
     private func abandonStuckLoad(now: Double) {
-        guard loadToken != nil, now - loadStartedAt > loadTimeoutSeconds else { return }
         let item = loadingItem
+        guard loadToken != nil,
+              now - loadStartedAt > (item?.source.isLocal == false ? streamLoadTimeoutSeconds : loadTimeoutSeconds) else { return }
         loadToken = nil
         loadingItem = nil
         loading = false
@@ -1004,12 +1007,13 @@ public final class AutopilotController: ObservableObject {
 
         // Inputs for the planner.
         let incLoadedHere = loaded?.itemID == next.id && loaded?.deck == idle
-        let incAnalysis = currentAnalysis(for: next, on: incLoadedHere ? idle : nil, host: host)
+        let incAnalysis = Self.entering(currentAnalysis(for: next, on: incLoadedHere ? idle : nil, host: host),
+                                        at: incLoadedHere ? host.chosenStart(idle) : nil)
         let bothLocal = item.source.isLocal && next.source.isLocal
         // Without knowledge of one side near the end, plan a grid-less fallback (tempo kept for FX timing).
         let strip = emergencyWindow && !(analysisKnown(item) && analysisKnown(next))
         let planOut = strip ? Self.gridless(outAnalysis) : outAnalysis
-        let planInc: TrackAnalysis? = strip ? nil : incAnalysis
+        let planInc: TrackAnalysis? = strip ? Self.mixPointsOnly(incAnalysis) : incAnalysis
         let key = makeKey(out: item, inc: next, outA: planOut, incA: planInc,
                           rate: rate, outDuration: outDuration, bothLocal: bothLocal, strip: strip, skip: skipRequested)
 
@@ -1120,13 +1124,15 @@ public final class AutopilotController: ObservableObject {
     /// Close to the mix, rebuilding the plan for that would retime it, and a skip retimed inside its lead
     /// jumps to the next phrase, again and again. Keep the plan when only the analysis numbers changed
     /// (same tracks, settings and mode, analysis neither appearing nor disappearing) and the mix is near.
-    /// Beat alignment at arm time comes from the live beat, so the frozen plan stays accurate.
+    /// Beat alignment at arm time comes from the live beat, so the frozen plan stays accurate. A mix place the user moved
+    /// is no jitter: it counts at once.
     private func keepPlanDespiteAnalysisJitter(newKey: PlanKey, deck: DeckID, positionSeconds: Double,
                                                rate: Double, sampleRate: Double) -> Bool {
         guard let p = prep, p.outgoing == deck else { return false }
         var old = p.key
         guard old.out.present == newKey.out.present, old.out.source == newKey.out.source,
-              old.inc.present == newKey.inc.present, old.inc.source == newKey.inc.source else { return false }
+              old.inc.present == newKey.inc.present, old.inc.source == newKey.inc.source,
+              old.out.mixOut10ms == newKey.out.mixOut10ms, old.inc.mixIn10ms == newKey.inc.mixIn10ms else { return false }
         old.out = newKey.out
         old.inc = newKey.inc
         guard old == newKey else { return false }
@@ -1508,6 +1514,19 @@ public final class AutopilotController: ObservableObject {
         return result
     }
 
+    /// Where the user wants the mix to leave the one song and to start the other; nil where Lyra chooses.
+    nonisolated private static func mixPlaces(_ outgoing: TrackAnalysis?, _ incoming: TrackAnalysis?) -> [Double?] {
+        [outgoing?.songRange?.mixOutSeconds, incoming?.songRange?.mixInSeconds]
+    }
+
+    /// What is known about the waiting song, entered where the user put it, if they did.
+    nonisolated static func entering(_ a: TrackAnalysis?, at seconds: Double?) -> TrackAnalysis? {
+        guard let seconds else { return a }
+        var result = a ?? TrackAnalysis(source: .manual, durationSeconds: 0)
+        result.songRange = SongRange(mixInSeconds: seconds, mixOutSeconds: a?.songRange?.mixOutSeconds)
+        return result
+    }
+
     /// An incoming track's knowledge reduced to the user's mix points, for the grid-less re-plans (retime
     /// fallback, streaming spinback): nothing else is trusted, but a mix-in the user set still applies.
     /// nil when the user set none.
@@ -1747,6 +1766,13 @@ public final class AutopilotController: ObservableObject {
                 return
             }
             if a.settingsKey != settingsKey() {
+                cancelArmed(a, host: host)
+                return
+            }
+            // Also about where the mix is to be.
+            let incoming = Self.entering(currentAnalysis(for: a.incomingItem, on: a.incoming, host: host), at: host.chosenStart(a.incoming))
+            let places = Self.mixPlaces(currentAnalysis(for: a.outgoingItem, on: a.outgoing, host: host), incoming)
+            if places != Self.mixPlaces(a.outgoingAnalysis, a.incomingAnalysis), !host.isPlaying(a.incoming) {
                 cancelArmed(a, host: host)
                 return
             }

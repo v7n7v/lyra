@@ -39,7 +39,10 @@ public enum ConsoleHints {
         let other: DeckID = deck == .a ? .b : .a
         return "Plays this song at Deck \(other.rawValue)'s speed, so the beats fit together. DJs call it SYNC."
     }
-    public static let songStrip = "The whole song. Click anywhere to jump there."
+    /// - Parameter isWaiting: the other deck plays, and this song waits for its mix.
+    public static func songStrip(isWaiting: Bool = false) -> String {
+        "The whole song. " + (isWaiting ? "Click where the next mix should start it." : "Click anywhere to jump there.")
+    }
     public static let platter = "Drag it to move through the song, like a record."
     public static let opening = "Without YouTube Premium a song may open with an advert. A deck that waits lets it pass in silence."
     /// - Parameter name: "A minor".

@@ -5,7 +5,7 @@ import XCTest
 final class ConsoleHintsTests: XCTestCase {
     private var all: [String] {
         var texts = [ConsoleHints.aiDJOptions, ConsoleHints.skip, ConsoleHints.volume, ConsoleHints.help, ConsoleHints.recording,
-                     ConsoleHints.lanes, ConsoleHints.songStrip, ConsoleHints.platter, ConsoleHints.opening, ConsoleHints.songTempo, ConsoleHints.savedSpots,
+                     ConsoleHints.lanes, ConsoleHints.songStrip(), ConsoleHints.songStrip(isWaiting: true), ConsoleHints.platter, ConsoleHints.opening, ConsoleHints.songTempo, ConsoleHints.savedSpots,
                      ConsoleHints.sounds(keys: "Z X C V"), ConsoleHints.effectMenu, ConsoleHints.speed, ConsoleHints.loudness,
                      ConsoleHints.crossfader, ConsoleHints.sources, ConsoleHints.search, ConsoleHints.filter, ConsoleHints.addAll,
                      ConsoleHints.rowAdd, ConsoleHints.upNextMenu, ConsoleHints.upNextHide, ConsoleHints.upNextShow, ConsoleHints.addedByAIDJ,

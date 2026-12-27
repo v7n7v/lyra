@@ -35,7 +35,7 @@ It is built natively for macOS in Swift with a real-time audio engine and Core A
 **Songs**
 - One search over your own files and YouTube Music. Every song has an **A** and a **B** key: press one and it plays on that deck, or waits there while the other deck plays
 - **Up next**, your own playlists, history, and Lyra's hint which songs fit the one that is playing
-- **Start AI DJ** mixes the songs in Up next for you and goes on with similar ones; **Mix now** does a single mix, and a second press stops it
+- **Start AI DJ** mixes the songs in Up next for you and goes on with similar ones; **Mix now** does a single mix, and a second press stops it. Both start a waiting song where you put it, on the beat
 
 **Decks**
 - Two decks, each playing a **local file** or a track from **YouTube Music**, **Apple Music** or **Spotify** (either deck, any service)

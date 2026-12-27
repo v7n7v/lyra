@@ -33,6 +33,7 @@ extension StudioViewModel {
     func configureAutopilot() {
         let controller = autopilot
         controller.host = self
+        controller.streamLoadTimeoutSeconds = WaitingAdvert.patienceSeconds(isOnSong: true) + 5   // a load ends by itself before that
         controller.analysis = silenceTrimProvider
         // The output device was reset (e.g. a monitor waking): the engine restarted itself, and anything
         // the autopilot scheduled on the paused engine clock has to be planned again.
@@ -550,7 +551,10 @@ extension StudioViewModel: AutopilotDeckHost {
             if !(scanOwnsDeck && playing) { server(for: deck)?.send(playing ? .play : .pause) }
             if !playing { persistLearnedWaveformIfNeeded(for: deck) }
         }
-        if playing { updateCastMetadataIfActive(for: deck) }
+        if playing {
+            waitingPlaces[deck] = nil
+            updateCastMetadataIfActive(for: deck)
+        }
     }
 
     // `seek(_:to:)` is the existing transport method; it already satisfies the host requirement.
@@ -690,6 +694,7 @@ extension StudioViewModel: AutopilotDeckHost {
         var published = masterParams
         published.crossfader = final.crossfader
         masterParams = published
+        waitingPlaces.removeAll()
         endTransitionVisual()
         reportTutorial(.transitionFinished)
     }

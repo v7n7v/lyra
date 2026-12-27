@@ -256,6 +256,8 @@ public final class StudioViewModel: ObservableObject {
     var mixNowPressedAt: CFAbsoluteTime = 0
     var autopilotHostItems: [DeckID: QueueItem] = [:]
     var deckLoadGeneration: [DeckID: Int] = [.a: 0, .b: 0]
+    /// Where the user put a song that waits, for the song of that `deckLoadGeneration` (`moveSong`, `chosenStart`).
+    var waitingPlaces: [DeckID: (generation: Int, place: WaitingPlace)] = [:]
     /// Last agent playhead report per YouTube deck, to extrapolate between reports.
     var agentPlayheadStamp: [DeckID: (time: Double, rate: Double, at: CFTimeInterval)] = [:]
     /// Video ID the agent most recently reported per deck (load completion check).
@@ -1028,6 +1030,7 @@ public final class StudioViewModel: ObservableObject {
                 persistLearnedWaveformIfNeeded(for: deck)
             }
         }
+        noteWaitingPlace(deck, at: position(deck).current)
         reportTutorial(deckState(deck).isPlaying ? .played : .paused, deck: deck)
     }
 
@@ -1119,8 +1122,7 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func cueReturn(_ deck: DeckID) {
-        let position = deckState(deck).hotCues[0]?.positionSeconds ?? 0
-        seek(deck, to: position)
+        moveSong(deck, to: deckState(deck).hotCues[0]?.positionSeconds ?? 0)
     }
 
     public func triggerHotCue(_ deck: DeckID, slot: Int) {
@@ -1132,6 +1134,7 @@ public final class StudioViewModel: ObservableObject {
             scanOwnsDeck = preScanInterrupt(deck, .cue)
         }
         if let cue = state.hotCues[slot] {
+            waitingPlaces[deck] = nil   // it plays from here on
             seek(deck, to: cue.positionSeconds)
             if state.isLocalMode {
                 engine.localPlayer(for: deck).isPlaying = true

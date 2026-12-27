@@ -4,8 +4,11 @@ import LyraCore
 
 /// Points at and presses the real controls in an unattended test (compiled out of release builds):
 ///
-///   LYRA_QA_POINTER="move 62,392; click 62,392; wait 2; drag 583,318 640,318; double 300,600; key k cmd; type temple"
+///   LYRA_QA_POINTER="move 62,392; click 62,392; wait 2; drag 583,318 640,318; double 300,600; key k cmd; type temple;
+///                    dragmix 120 2"
 ///
+/// `dragmix` takes the start of the mix area on a waveform, wherever it is by then, so many points along and holds it there
+/// for so many seconds before it lets go.
 /// The events go straight to Lyra's own window. The pointer on the screen stays where it is, and no other app sees any of
 /// it. Points count from the window's top left, as in the pictures of LYRA_SNAPSHOT_DIR. After each step the log says
 /// what the top line explains; after a press also what the console looks like now.
@@ -63,15 +66,14 @@ enum ConsoleQAPointer {
             try? await Task.sleep(for: .milliseconds(450))
         case "drag":
             guard points.count == 2 else { return }
-            send(.leftMouseDown, points[0], window)
-            for step in 1...12 {
-                let share = CGFloat(step) / 12
-                let at = CGPoint(x: points[0].x + (points[1].x - points[0].x) * share, y: points[0].y + (points[1].y - points[0].y) * share)
-                try? await Task.sleep(for: .milliseconds(16))
-                send(.leftMouseDragged, at, window)
+            await drag(points[0], points[1], window)
+        case "dragmix":
+            let numbers = step.dropFirst().compactMap(Double.init)
+            guard let edge = lanes(in: window.contentView).lazy.compactMap(\.mixEdgeForTests).first, let distance = numbers.first else {
+                return log("no mix area in view")
             }
-            send(.leftMouseUp, points[1], window)
-            try? await Task.sleep(for: .milliseconds(200))
+            let start = CGPoint(x: edge.x, y: (window.contentView?.bounds.height ?? window.frame.height) - edge.y)
+            await drag(start, CGPoint(x: start.x + distance, y: start.y), window, hold: numbers.dropFirst().first ?? 0)
         case "key":
             let flags: NSEvent.ModifierFlags = step.dropFirst(2).reduce(into: []) { flags, name in
                 switch name {
@@ -91,6 +93,23 @@ enum ConsoleQAPointer {
         default:
             log("unknown step")
         }
+    }
+
+    private static func drag(_ from: CGPoint, _ to: CGPoint, _ window: NSWindow, hold: Double = 0) async {
+        send(.leftMouseDown, from, window)
+        for step in 1...12 {
+            let share = CGFloat(step) / 12
+            try? await Task.sleep(for: .milliseconds(16))
+            send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share), window)
+        }
+        if hold > 0 { try? await Task.sleep(for: .seconds(hold)) }
+        send(.leftMouseUp, to, window)
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+
+    private static func lanes(in view: NSView?) -> [StageLaneNSView] {
+        guard let view else { return [] }
+        return (view as? StageLaneNSView).map { [$0] } ?? view.subviews.flatMap { lanes(in: $0) }
     }
 
     private static func point(_ text: String) -> CGPoint? {

@@ -209,6 +209,8 @@ final class StageLaneNSView: NSView {
     enum DragMode {
         case lane(startX: CGFloat, grabbedTime: Double, lastSend: CFTimeInterval, lastTarget: Double, moved: Bool)
         case edge(role: LaneMixWindow.Role, seconds: Double)
+        /// The edge of a mix that is on.
+        case fixedEdge
     }
     var drag: DragMode?
 
@@ -305,6 +307,12 @@ final class StageLaneNSView: NSView {
         if old.mixWindows != new.mixWindows {
             mixOverride.removeAll()
             rebuildMixWindows()
+        }
+        if case .edge(let role, _)? = drag, let entry = mixEntries[role], isFixed(entry) {
+            // The mix began while you were moving it.
+            drag = .fixedEdge
+            mixOverride.removeAll()
+            showDragReadout(ConsoleWords.mixIsOn, atX: hoverLine.frame.minX)
         }
         if old.loop != new.loop { rebuildLoop() }
         playheadTriangle.fillColor = StageColors.cg(new.tint)
@@ -662,7 +670,9 @@ final class StageLaneNSView: NSView {
             let length = max(0, entry.window.endSeconds - entry.window.startSeconds)
             let left = laneX(start, time: time)
             let right = laneX(start + length, time: time)
-            guard right > 0, left < width else { entry.tag.hide(); continue }
+            var isDragged = false   // the readout at the pointer says where it goes
+            if case .edge(entry.role, _)? = drag { isDragged = true }
+            guard right > 0, left < width, !isDragged else { entry.tag.hide(); continue }
             if refreshText || entry.tag.layer.isHidden || mixOverride[entry.role] != nil {
                 var shown = entry.window
                 shown.startSeconds = start
@@ -727,7 +737,7 @@ final class StageLaneNSView: NSView {
             hoverLine.frame = CGRect(x: snap(Double(x)), y: 0, width: 1 / backingScale, height: bounds.height)
             hoverTag.set(text, scale: backingScale, accent: StageColors.cg(input.tint, alpha: 0.9))
             let tagWidth = hoverTag.size.width
-            let left = x + 10 + tagWidth > bounds.width - 4 ? x - 10 - tagWidth : x + 10
+            let left = x + 10 + tagWidth > bounds.width - 4 ? min(x - 10, bounds.width - 4) - tagWidth : x + 10
             hoverTag.place(x: max(4, left), y: max(4, bounds.height - StageTag.height - 18))
             hoverTag.show()
         }
@@ -747,8 +757,8 @@ final class StageLaneNSView: NSView {
     }
 
     private func updateCursor(at point: CGPoint) {
-        if mixEdge(atX: point.x) != nil {
-            NSCursor.resizeLeftRight.set()
+        if let entry = mixEdge(atX: point.x) {
+            (isFixed(entry) ? NSCursor.operationNotAllowed : .resizeLeftRight).set()
         } else if input.showsMarkings {
             (drag == nil ? NSCursor.openHand : NSCursor.closedHand).set()
         } else {
@@ -785,7 +795,10 @@ final class StageLaneNSView: NSView {
             return
         }
         guard input.showsMarkings else { return }
-        if let entry = mixEdge(atX: point.x) {
+        if let entry = mixEdge(atX: point.x), isFixed(entry) {
+            drag = .fixedEdge
+            showDragReadout(ConsoleWords.mixIsOn, atX: point.x)
+        } else if let entry = mixEdge(atX: point.x) {
             drag = .edge(role: entry.role, seconds: startSeconds(of: entry))
             NSCursor.resizeLeftRight.set()
         } else {
@@ -830,7 +843,9 @@ final class StageLaneNSView: NSView {
                                                        free: event.modifierFlags.contains(.option))
             drag = .edge(role: role, seconds: snapped)
             previewEdge(role, seconds: snapped)
-            showDragReadout((role == .outgoing ? "MIX OUT " : "MIX IN ") + WaveformStageMath.clock(snapped), atX: point.x)
+            showDragReadout(ConsoleWords.ownMixPlace(role, at: snapped), atX: point.x)
+        case .fixedEdge?:
+            showDragReadout(ConsoleWords.mixIsOn, atX: point.x)
         case nil:
             break
         }
@@ -859,7 +874,7 @@ final class StageLaneNSView: NSView {
             } else {
                 clearEdgePreview()
             }
-        case nil:
+        case .fixedEdge?, nil:
             break
         }
         updateCursor(at: convert(event.locationInWindow, from: nil))
@@ -983,6 +998,18 @@ final class StageLaneNSView: NSView {
         }
         return best?.entry
     }
+
+    /// The planned mix is on: its place is settled. (A place you chose for later mixes can always be moved.)
+    private func isFixed(_ entry: MixEntry) -> Bool { entry.window.source == .plan && input.isMixOn }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// Where a test grabs the start of the mix area, in the window's coordinates; nil when it is out of view.
+    var mixEdgeForTests: NSPoint? {
+        let visible = bounds.insetBy(dx: 8, dy: 0)
+        return mixEntries.values.map { NSPoint(x: laneX(startSeconds(of: $0)), y: bounds.midY) }
+            .first { visible.contains($0) }.map { convert($0, to: nil) }
+    }
+    #endif
 
     func previewEdge(_ role: LaneMixWindow.Role, seconds: Double) {
         mixOverride[role] = seconds

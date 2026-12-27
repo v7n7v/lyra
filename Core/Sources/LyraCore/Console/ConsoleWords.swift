@@ -271,12 +271,18 @@ public enum ConsoleWords {
             return "The mix starts in \(WaveformStageMath.clock((window.startSeconds - position) / rate)) \u{00B7} \(length)"
         case (.plan, .incoming):
             return "Deck \(deck.rawValue) comes in here"
-        case (.userPoint, .outgoing):
-            return "Mixes leave here \u{00B7} \(WaveformStageMath.clock(window.startSeconds))"
-        case (.userPoint, .incoming):
-            return "Mixes start here \u{00B7} \(WaveformStageMath.clock(window.startSeconds))"
+        case (.userPoint, let role):
+            return ownMixPlace(role, at: window.startSeconds)
         }
     }
+
+    /// The label on a place you chose yourself, also while you drag it: "Mixes leave here · 2:41".
+    public static func ownMixPlace(_ role: LaneMixWindow.Role, at seconds: Double) -> String {
+        "Mixes \(role == .outgoing ? "leave" : "start") here \u{00B7} \(WaveformStageMath.clock(seconds))"
+    }
+
+    /// The label at the pointer when you drag the start of a mix that is already on.
+    public static let mixIsOn = "Too late to move this mix"
 
     /// The label on a part of a song where the bass drops out.
     public static func breakdownTag(_ breakdown: WaveformBreakdown) -> String {
@@ -310,6 +316,14 @@ public enum ConsoleWords {
             text += isStart ? ". They were to leave it earlier, so that is cleared" : ". They were to start it later, so that is cleared"
         }
         return text
+    }
+
+    /// The top line after you moved a song that waits for its mix. nil: too little of it is left there.
+    public static func waitingPlaceSet(_ deck: DeckID, at time: String?) -> String {
+        guard let time else {
+            return "Deck \(deck.rawValue): that is too close to the end. The next mix starts this song at its beginning"
+        }
+        return "Deck \(deck.rawValue): the next mix starts this song at \(time)"
     }
 
     /// The Mix now key's second line: where the blend goes.

@@ -507,7 +507,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                         self.songPageFailed()
                         return
                     }
-                    self.sendError("adapter:\(StreamingService.youtubeMusic.rawValue):\(code)")
+                    self.songDoesNotComeOn(code)
                 }
 
                 // Backstop for YouTube's autoplay: the page moved on to another song by itself right after the
@@ -1050,7 +1050,14 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         // It went on to a page the helper doesn't open: the site wants something first.
         isSongPageMissing = true
         songPageWaitsForUser = true
-        sendError("adapter:\(currentService.rawValue):\(SongRefusal.elsewhere)")
+        songDoesNotComeOn(SongRefusal.elsewhere)
+    }
+
+    /// Tells the app why. The deck offers Play again, so a song that comes on after all waits for it.
+    private func songDoesNotComeOn(_ code: String) {
+        pendingAutoPlay = false
+        guardCue()
+        sendError("adapter:\(currentService.rawValue):\(code)")
     }
 
     /// The song's page did not open, or its player never came: the app is told once, and it is tried again until it opens or
@@ -1059,7 +1066,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         guard let songPage else { return }
         isSongPageMissing = true
         failedOpenings += 1
-        if failedOpenings == 1 { sendError("adapter:\(currentService.rawValue):\(SongRefusal.unreachable)") }
+        if failedOpenings == 1 { songDoesNotComeOn(SongRefusal.unreachable) }
         let token = loadToken, wait = min(20, 3 * failedOpenings)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(wait))

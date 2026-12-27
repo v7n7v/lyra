@@ -165,7 +165,7 @@ public struct DeckView: View {
                 let state = viewModel.deckState(deck)
                 let position = (live.currentTime > 0 || live.duration > 0) ? live.currentTime : state.currentTime
                 let length = live.duration > 0 ? live.duration : state.duration
-                viewModel.seek(deck, to: min(length > 0 ? length : .greatestFiniteMagnitude, max(0, position + delta)))
+                viewModel.moveSong(deck, to: min(length > 0 ? length : .greatestFiniteMagnitude, position + delta))
             }
         )
         .frame(width: Self.platterSize, height: Self.platterSize)
@@ -261,11 +261,11 @@ public struct DeckView: View {
             .tutorialAnchor(.deckSync(deck))
 
             StageOverviewCard(input: reader.overview(deck), telemetry: viewModel.telemetry) { [weak viewModel] seconds in
-                viewModel?.seek(deck, to: seconds)
+                viewModel?.moveSong(deck, to: seconds)
             }
             .frame(maxWidth: .infinity)
             .contextMenu { mixPointItems }
-            .hint(hasSong ? ConsoleHints.songStrip : "", tooltip: false)
+            .hint(hasSong ? ConsoleHints.songStrip(isWaiting: viewModel.isNextInMix(deck)) : "", tooltip: false)
             .tutorialAnchor(.deckMixPoints(deck))
         }
         .frame(height: Self.keyHeight)
@@ -288,11 +288,10 @@ public struct DeckView: View {
     /// Where the AI DJ and Mix now come in and go out.
     @ViewBuilder
     private var mixPointItems: some View {
-        let range = state.songRange
         Button(ConsoleWords.MixPlace.start.menuTitle) { viewModel.setMixPointHere(deck, .mixIn) }.disabled(!hasSong)
         Button(ConsoleWords.MixPlace.leave.menuTitle) { viewModel.setMixPointHere(deck, .mixOut) }.disabled(!hasSong)
-        Button(ConsoleWords.MixPlace.automatic.menuTitle) { viewModel.clearMixPoints(deck) }.disabled(range?.isEmpty ?? true)
-        if let range, !range.isEmpty {
+        Button(ConsoleWords.MixPlace.automatic.menuTitle) { viewModel.clearMixPoints(deck) }.disabled(!viewModel.hasOwnMixPlace(deck))
+        if let range = state.songRange, !range.isEmpty {
             Divider()
             if let start = range.mixInSeconds { Text("Mixes start it at \(StudioViewModel.formatMixPoint(start))") }
             if let leave = range.mixOutSeconds { Text("Mixes leave it at \(StudioViewModel.formatMixPoint(leave))") }

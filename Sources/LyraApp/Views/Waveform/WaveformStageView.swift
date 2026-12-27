@@ -63,7 +63,7 @@ struct WaveformLanes: View {
         let vm = viewModel
         let settings = viewModel.settings.waveform
         var actions = StageLaneActions()
-        actions.seek = { [weak vm] seconds in vm?.seek(deck, to: seconds) }
+        actions.seek = { [weak vm] seconds in vm?.moveSong(deck, to: seconds) }
         actions.setMixPoint = { [weak vm] role, seconds in
             vm?.setMixPoint(deck, role == .outgoing ? .mixOut : .mixIn, at: seconds)
         }
@@ -77,7 +77,7 @@ struct WaveformLanes: View {
         actions.style = settings.style
         actions.showBarNumbers = settings.showBarNumbers
         actions.showMixWindow = settings.showMixWindow
-        actions.hasMixPoints = !(viewModel.deckState(deck).songRange?.isEmpty ?? true)
+        actions.hasMixPoints = viewModel.hasOwnMixPlace(deck)
         return actions
     }
 }

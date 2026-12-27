@@ -175,11 +175,14 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.mixTag(for: leave, deck: .a, position: 0, rate: 1), "Mixes leave here · 2:41")
         let start = LaneMixWindow(role: .incoming, source: .userPoint, startSeconds: 12, endSeconds: 27)
         XCTAssertEqual(ConsoleWords.mixTag(for: start, deck: .a, position: 0, rate: 1), "Mixes start here · 0:12")
+        XCTAssertEqual(ConsoleWords.ownMixPlace(.outgoing, at: 161), "Mixes leave here · 2:41", "the same words while you drag it")
         XCTAssertEqual(ConsoleWords.mixPlaceSet(.a, isStart: true, at: "0:12", clearedOther: false),
                        "Deck A: mixes start this song at 0:12")
         XCTAssertEqual(ConsoleWords.mixPlaceSet(.b, isStart: false, at: "2:41", clearedOther: true),
                        "Deck B: mixes leave this song at 2:41. They were to start it later, so that is cleared")
         XCTAssertEqual(Set(ConsoleWords.MixPlace.allCases.map(\.menuTitle)).count, 3)
+        XCTAssertEqual(ConsoleWords.waitingPlaceSet(.b, at: "0:45"), "Deck B: the next mix starts this song at 0:45")
+        XCTAssertTrue(ConsoleWords.waitingPlaceSet(.b, at: nil).contains("at its beginning"))
     }
 
     func testAPartWithoutBassSaysHowLong() {
