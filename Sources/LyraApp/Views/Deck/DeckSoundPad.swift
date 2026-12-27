@@ -29,36 +29,6 @@ enum SoundCategoryStyle {
     static let emptyLED = Color(white: 0.55)
 }
 
-// MARK: - The Cues | Sounds switch in the deck's header
-
-/// Two mini keycaps ("Cues", "Sounds"); the selected one lights its LED and legend. 26 pt tall, inside the 30 pt header.
-@MainActor
-struct DeckPadModeSwitch: View {
-    let deck: DeckID
-    let viewModel: StudioViewModel
-    /// Bumped by the deck after a change, so the switch redraws even where the model does not publish.
-    @Binding var refresh: Int
-
-    var body: some View {
-        let _ = refresh
-        HardwareSegmented(
-            selection: Binding(
-                get: { viewModel.padMode(deck) },
-                set: { newMode in
-                    viewModel.setPadMode(deck, newMode)
-                    refresh &+= 1
-                }),
-            options: [(value: PadMode.cues, label: "Cues"), (value: PadMode.sounds, label: "Sounds")],
-            ledColor: StudioPalette.ledBlue,
-            height: 24
-        )
-        .fixedSize(horizontal: true, vertical: false)
-        .help("What the four pads do: hot cues, or sounds (horns, sirens, risers…). In Sounds mode the keys \(deck == .a ? "Z X C V" : "M , . /") fire them.")
-        .accessibilityLabel("Pad mode")
-        .accessibilityValue(viewModel.padMode(deck) == .sounds ? "Sounds" : "Cues")
-    }
-}
-
 // MARK: - One sound pad
 
 /// A deck pad in Sounds mode. The playing state is polled ~15 Hz by a task that writes state only when it changes,
@@ -69,6 +39,7 @@ struct DeckSoundPad: View {
     let index: Int
     let sound: SoundItem?
     let viewModel: StudioViewModel
+    var height: CGFloat = 48
     /// Opens the crate's Sounds pane (an empty pad was clicked).
     let onOpenSounds: () -> Void
 
@@ -91,7 +62,7 @@ struct DeckSoundPad: View {
     var body: some View {
         let keyHint = SoundPadKeyboardMap.keyLabel(deck: deck, index: index) ?? ""
         label
-            .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .hardwareKeycap(led: color, pose: pose, metrics: .legacy(cornerRadius: 12))
             .overlay {
                 if isDropTargeted {
@@ -149,7 +120,7 @@ struct DeckSoundPad: View {
 
     @ViewBuilder
     private var label: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             if let sound {
                 Text(SoundPadText.legend(forName: sound.name))
                     .font(.system(size: 13, weight: .heavy, design: .rounded))

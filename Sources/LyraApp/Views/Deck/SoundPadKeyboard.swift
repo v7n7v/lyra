@@ -79,14 +79,12 @@ final class SoundPadKeyboard {
     }
 
     /// The pad's own conditions: the deck is in Sounds mode, the console's own window is the key window and shows no
-    /// choice or running lesson (a lesson owns the keyboard: `SoundPadKeyboardMap.tutorialBlocksPads`), and no text
+    /// running lesson (a lesson owns the keyboard: `SoundPadKeyboardMap.tutorialBlocksPads`), and no text
     /// field or web page has focus.
     private static func mayFire(viewModel: StudioViewModel, deck: DeckID, window: NSWindow?,
                                 consoleWindow: NSWindow?) -> Bool {
         guard viewModel.padMode(deck) == .sounds,
-              !viewModel.needsInterfaceModeChoice,
               !SoundPadKeyboardMap.tutorialBlocksPads(viewModel.tutorial.state),
-              viewModel.settings.interfaceMode == .advanced,
               let window, let consoleWindow, window === consoleWindow,
               window.isKeyWindow, window === NSApp.keyWindow,
               window.attachedSheet == nil,

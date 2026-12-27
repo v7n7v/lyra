@@ -4,21 +4,17 @@ import Combine
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). The open crate's header row (crate plan §3 "Search"): the one search field (⌘K), the
-// filter chips, the result line and the crate's height buttons. Flat controls only.
+// The song list's top row: where the songs come from, the one search field, the filters, how many songs there are, and
+// the size of the list. Flat controls only.
 
 // MARK: - Search field
 
-/// The one search field. `focusRequest` is the shell's "put the cursor here" flag (⌘K, ⌘F): the field takes the focus
-/// and clears it. `onFocus` fires when the field gains focus by a click (the collapsed strip opens Browse).
+/// The one search field. `focusRequest` is the "put the cursor here" flag (⌘K, ⌘F): the field takes the focus and
+/// clears it.
 struct CrateSearchField: View {
     @Binding var text: String
     @Binding var focusRequest: Bool
-    var prompt = "Search everything"
-    var onFocus: (() -> Void)? = nil
-    /// False for the collapsed strip once the crate is open: it must not take (and clear) the focus request meant for
-    /// the open crate's field.
-    var isActive = true
+    var prompt: String
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -30,7 +26,7 @@ struct CrateSearchField: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($focused)
-                .accessibilityLabel("Search everything")
+                .accessibilityLabel(prompt)
             if text.isEmpty {
                 Text("⌘K")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
@@ -53,70 +49,76 @@ struct CrateSearchField: View {
             .strokeBorder(focused ? Color.white.opacity(0.24) : Color.clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
-        .onChange(of: focused) { _, now in
-            if now { onFocus?() }
-            if isActive { CrateSearchFocus.isFocused = now }
-        }
-        .onDisappear { if isActive, focused { CrateSearchFocus.isFocused = false } }
+        .onChange(of: focused) { _, now in CrateSearchFocus.isFocused = now }
+        .onDisappear { if focused { CrateSearchFocus.isFocused = false } }
         .onChange(of: focusRequest) { _, wanted in takeFocus(wanted) }
         .onAppear { takeFocus(focusRequest) }
     }
 
     private func takeFocus(_ wanted: Bool) {
-        guard wanted, isActive else { return }
+        guard wanted else { return }
         focused = true
         focusRequest = false
     }
 }
 
-/// Whether the open crate's search field has the keyboard (Esc clears a non-empty search instead of collapsing the crate).
+/// Whether the search field has the keyboard (Esc clears a search before it brings the decks back).
 @MainActor
 enum CrateSearchFocus {
     static var isFocused = false
-    /// A crate name field in the sidebar (rename / new crate) is open: Esc cancels it instead of collapsing the crate.
+    /// A crate name field in the sidebar (rename / new crate) is open: Esc cancels that first.
     static var isNaming = false
     static let cancelNamingRequests = PassthroughSubject<Void, Never>()
 }
 
 // MARK: - Header
 
-/// Search field, filter chips, "+ Filter", the result line, the results menu, and the height buttons.
 @MainActor
-struct CrateSearchHeader: View {
+struct SongListHeader: View {
     let viewModel: StudioViewModel
     @ObservedObject var shell: CrateShellModel
     @ObservedObject var results: CrateResultsModel
     @ObservedObject var crates: CrateStore
-    let layout: CrateShellLayout
+    /// The bigger list: the sources are a sidebar there, and the actions for all songs shown have their menu.
+    let isBig: Bool
     /// Bumped when the decks change, so "Fits deck A / B" names the deck that is playing now.
     @State private var fitTick = 0
+    /// The enabled services, kept current from the settings (the row does not observe the whole view model).
+    @State private var services: [StreamingService]
 
-    init(viewModel: StudioViewModel, layout: CrateShellLayout) {
+    init(viewModel: StudioViewModel, isBig: Bool) {
         self.viewModel = viewModel
         self.shell = viewModel.crateShell
         self.results = viewModel.crateShell.results
         self.crates = viewModel.trackLibrary.crates
-        self.layout = layout
+        self.isBig = isBig
+        self._services = State(initialValue: viewModel.settings.enabledServices)
+    }
+
+    private var sections: [CrateSidebarSection] {
+        ConsoleWords.sources(CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders,
+                                                          counts: results.counts, enabledServices: services,
+                                                          includesSounds: true))
     }
 
     var body: some View {
         let _ = fitTick
+        let sections = sections
+        let title = ConsoleWords.sourceTitle(shell.source, in: sections)
         HStack(spacing: 8) {
-            CrateSearchField(text: $shell.searchText, focusRequest: $shell.searchFocusRequested)
-                .frame(minWidth: 220, idealWidth: 420, maxWidth: 460)
+            if !isBig { sourceMenu(sections, title: title) }
+
+            CrateSearchField(text: $shell.searchText, focusRequest: $shell.searchFocusRequested,
+                             prompt: ConsoleWords.searchPrompt(shell.source, title: title))
+                .frame(minWidth: 240, idealWidth: 420, maxWidth: 460)
                 .tutorialAnchor(.crateSearch)
                 .onChange(of: shell.searchText) { _, text in
-                    // One field searches everything: typing while a streaming site is open searches the songs instead.
-                    if !text.isEmpty, shell.source.streamingService != nil || shell.source == .sounds {
-                        viewModel.selectCrateSource(.searchEverything)
-                    }
+                    // One field searches everything: typing while a site or the sounds are open searches the songs.
+                    if !text.isEmpty, !shell.source.showsSongTable { viewModel.selectCrateSource(.searchEverything) }
                 }
 
-            // The Sounds pane has its own search and no song filters.
-            if shell.source != .sounds {
-                ForEach(CrateFilterRules.chips(for: shell.filters)) { chip in
-                    filterChip(chip)
-                }
+            if shell.source.showsSongTable {
+                ForEach(CrateFilterRules.chips(for: shell.filters)) { chip in filterChip(chip) }
                 filterMenu
             }
 
@@ -124,18 +126,72 @@ struct CrateSearchHeader: View {
 
             if shell.source.showsSongTable {
                 Text(results.resultLine)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(CrateStyle.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(-1)
-                resultsMenu
+                if isBig { resultsMenu(title: title) }
             }
 
-            heightButtons
+            FlatTextButton(title: isBig ? "Show decks" : "Bigger list",
+                           symbol: isBig ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                           help: isBig ? "Bring the decks and the mixer back (Esc)"
+                                       : "More room for songs: the decks fold into one line (⌘L)") {
+                viewModel.setListBig(!isBig)
+            }
+            .tutorialAnchor(.crateCollapsedStrip)
         }
         .frame(height: 34)
         .onReceive(viewModel.crateFitInputs) { _ in fitTick &+= 1 }
+        .onReceive(viewModel.crateShell.enabledServicesChanges(for: viewModel)) { services = $0 }
+    }
+
+    // MARK: Sources
+
+    /// Where the songs come from, as one menu that names what is shown now.
+    private func sourceMenu(_ sections: [CrateSidebarSection], title: String) -> some View {
+        Menu {
+            ForEach(sections) { section in
+                Section(section.title) {
+                    ForEach(section.rows) { row in
+                        Button { viewModel.selectCrateSource(row.source) } label: {
+                            if shell.source == row.source {
+                                Label(LiteCrateSources.menuTitle(for: row), systemImage: "checkmark")
+                            } else {
+                                Text(LiteCrateSources.menuTitle(for: row))
+                            }
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
+        } label: {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(CrateStyle.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(CrateStyle.secondaryText)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: 176, height: 32)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(CrateStyle.fieldFill))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("What the list shows: all your songs, one crate or folder, or a streaming site")
+        .accessibilityLabel("Songs from")
+        .accessibilityValue(title)
+        .tutorialAnchor(.crateSources)
     }
 
     // MARK: Chips
@@ -229,11 +285,11 @@ struct CrateSearchHeader: View {
 
     // MARK: Results menu
 
-    private var resultsMenu: some View {
+    private func resultsMenu(title: String) -> some View {
         Menu {
             Button("Queue All \(results.rows.count) Shown") {
                 QueueIntake.add(results.rows.map { CrateTrackDrag(record: $0.result.record).queueItem }.filter { CrateStore.isValid($0.source) },
-                                from: sourceName, to: viewModel)
+                                from: title, to: viewModel)
             }
             .disabled(results.rows.isEmpty)
             Menu("Add All Shown to Crate") {
@@ -244,7 +300,7 @@ struct CrateSearchHeader: View {
                 }
                 if !crates.crates.isEmpty { Divider() }
                 Button("New Crate…") {
-                    viewModel.createCrate(named: sourceName == "Search" ? "New crate" : sourceName,
+                    viewModel.createCrate(named: shell.searchText.isEmpty ? "New crate" : String(shell.searchText.prefix(40)),
                                           adding: results.rows.map { CrateTrackDrag(record: $0.result.record) })
                 }
             }
@@ -261,51 +317,5 @@ struct CrateSearchHeader: View {
         .fixedSize()
         .help("Queue or save the songs shown")
         .accessibilityLabel("Actions for the songs shown")
-    }
-
-    private var sourceName: String {
-        switch shell.source {
-        case .searchEverything: return shell.searchText.isEmpty ? "Search" : String(shell.searchText.prefix(40))
-        case .upNext: return "Up next"
-        case .history: return "History"
-        case .aiDJPicks: return "AI DJ picks"
-        case .library: return "Library"
-        case .crate(let id): return crates.crate(withID: id)?.name ?? "Crate"
-        case .folder(let path): return CrateSidebarBuilder.folderTitle(path)
-        case .streaming(let service): return service.displayName
-        case .sounds: return "Sounds"
-        }
-    }
-
-    // MARK: Height
-
-    /// Expand (Docked -> Browse -> Full) or Shrink (Full -> Browse), then Hide list. Esc still collapses the crate.
-    private var heightButtons: some View {
-        HStack(spacing: 6) {
-            switch layout.presentation {
-            case .docked, .strip:
-                CrateLabeledButton(
-                    title: "Expand", symbol: "arrow.up.left.and.arrow.down.right",
-                    help: "Expand the list: the decks fold into one line and the songs fill the window") {
-                    viewModel.setCrateHeight(.browse)
-                }
-            case .browse:
-                CrateLabeledButton(
-                    title: "Expand", symbol: "arrow.up.left.and.arrow.down.right",
-                    help: "Full crate: the waveforms shrink to overviews (Esc goes back to the decks)") {
-                    viewModel.setCrateHeight(.full)
-                }
-            case .full:
-                CrateLabeledButton(
-                    title: "Shrink", symbol: "arrow.down.right.and.arrow.up.left",
-                    help: layout.isForcedFull
-                        ? "The window is short, so the crate uses Full: the waveforms shrink to overviews"
-                        : "Back to Browse: the waveforms stay on top (Esc goes back to the decks)") {
-                    viewModel.setCrateHeight(.browse)
-                }
-                .disabled(layout.isForcedFull)
-            }
-            CrateListToggleButton(isListShown: true) { viewModel.hideCrateList() }
-        }
     }
 }

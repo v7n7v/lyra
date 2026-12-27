@@ -71,7 +71,7 @@ struct AIDJSetupPanel: View {
 
             AIDJConnectionLine(viewModel: viewModel) {
                 dismiss()
-                viewModel.showSettings = true
+                viewModel.openSettings(.aiDJ)
             }
             .padding(12)
         }
@@ -88,7 +88,7 @@ struct AIDJSetupPanel: View {
 
     // MARK: Header
 
-    private var display: AIDJKeyDisplay { viewModel.mixerAIDJKeyDisplay }
+    private var display: AIDJKeyDisplay { viewModel.aiDJKeyDisplay }
 
     private var header: some View {
         let display = display

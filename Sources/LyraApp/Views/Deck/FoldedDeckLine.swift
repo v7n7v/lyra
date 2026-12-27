@@ -9,7 +9,7 @@ import LyraDSP
 //
 // The fold animates with render-time transforms only (scale and opacity inside `visualEffect`, no relayout per
 // frame): `.transition(.deckFoldLine)` on the bar and `.transition(.deckFoldDecks)` on the full decks; U5 wraps the
-// state change in `withAnimation(.deckFold)`. Touches report through `noteDeckTouched` so the moves row follows.
+// state change in `withAnimation(.deckFold)`.
 // LIGHT RULE: the keys are keycaps (light only in the LED lens and the lit legend); nothing glows.
 
 // MARK: - The bar
@@ -92,7 +92,6 @@ struct FoldedDeckLine: View {
         let playing = state.isPlaying
         return Button {
             viewModel.togglePlayPause(deck)
-            viewModel.noteDeckTouched(deck, kind: .transport)
         } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 12, weight: .bold))
@@ -176,7 +175,6 @@ struct FoldedDeckLine: View {
     private var syncKey: some View {
         Button {
             viewModel.syncTempo(deck)
-            viewModel.noteDeckTouched(deck, kind: .tempo)
         } label: {
             Text("SYNC")
                 .font(.system(size: 10, weight: .black, design: .rounded))

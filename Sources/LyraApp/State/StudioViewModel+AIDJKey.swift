@@ -1,0 +1,23 @@
+import Foundation
+import LyraCore
+import LyraDSP
+
+extension StudioViewModel {
+    // MARK: The AI DJ key
+
+    /// What the AI DJ key shows: its status, explained by the stored setup while the AI DJ is off. Views that show it observe `aiDJMerge` (the status store) next to the view model.
+    var aiDJKeyDisplay: AIDJKeyDisplay {
+        let status: AIDJKeyStatus
+        if let preview = autopilotReadoutPreview {
+            // The development preview (LYRA_AUTOPILOT_PREVIEW) fills the key like a running AI DJ.
+            status = AIDJKeyStatus.make(isOn: preview.enabled, phase: preview.phase, providerAnswers: true,
+                                        session: .playing, genre: nil, planSummary: preview.summary)
+        } else if aiDJMerge.keyStatus.isOn == isAIDJOn {
+            status = aiDJMerge.keyStatus
+        } else {
+            // The 2 Hz refresh has not caught up with an on / off made by another route (the menu, ⇧⌘A): ask directly.
+            status = aiDJKeyStatus
+        }
+        return AIDJKeyDisplay.make(status: status, setup: aiDJSetup, mixNowReady: mixNowAvailable)
+    }
+}

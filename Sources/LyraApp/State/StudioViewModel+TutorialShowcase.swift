@@ -10,11 +10,11 @@ import LyraCore
 // the written guide (docs/tutorial/README.md) and a video from them. No screen capture: the window renders
 // itself (cacheDisplay), like the LYRA_SNAPSHOT_DIR hook.
 //
-//   LYRA_TUTORIAL_SHOWCASE=lite|advanced|<lessonID>
-//        ~4 s after launch: show that console, then play the whole tour for it (lite | advanced: startTour),
-//        or one lesson step by step (a lesson ID: start, Show me, Next ... through every step).
-//        Needs LYRA_QA_INTERFACE_MODE=lite|advanced too: that is what keeps settings.json from being saved
-//        (and skips the first-launch choice). Without it the hook refuses to run.
+//   LYRA_TUTORIAL_SHOWCASE=tour|<lessonID>
+//        ~4 s after launch: play the whole tour (startTour), or one lesson step by step (a lesson ID: start, Show me,
+//        Next ... through every step).
+//        Needs LYRA_QA_FRESH=0 too: that is what keeps settings.json from being saved (and skips the tour offer).
+//        Without it the hook refuses to run.
 //   LYRA_TUTORIAL_SNAPSHOT_DIR=<dir>
 //        writes <lessonID>--<stepID>.png of the main window when each step's demo has finished (or about
 //        2.5 s after a step without a demo opens).
@@ -39,8 +39,8 @@ extension StudioViewModel {
         }
         guard let target = env["LYRA_TUTORIAL_SHOWCASE"], !target.isEmpty else { return }
         let quit = env["LYRA_TUTORIAL_QUIT_WHEN_DONE"] == "1"
-        guard env["LYRA_QA_INTERFACE_MODE"] != nil else {
-            TutorialShowcase.log("refusing to run: also set LYRA_QA_INTERFACE_MODE=lite|advanced so settings.json is not saved")
+        guard env["LYRA_QA_FRESH"] != nil else {
+            TutorialShowcase.log("refusing to run: also set LYRA_QA_FRESH=0 so settings.json is not saved")
             if quit { TutorialShowcase.terminate() }
             return
         }
@@ -216,28 +216,17 @@ enum TutorialShowcase {
             await stageSamples()
             try? await Task.sleep(for: .seconds(1.5))      // loads and analysis settle before the first picture
             let lowered = target.lowercased()
-            if lowered == "lite" || lowered == "advanced" {
-                let mode: InterfaceMode = lowered == "lite" ? .lite : .advanced
-                showConsole(mode)
-                session.console = mode
-                tourLastLessonID = session.lessons(for: mode).last?.id
-                guard tourLastLessonID != nil else { TutorialShowcase.log("no lessons for \(lowered)"); finish(); return }
-                try? await Task.sleep(for: .seconds(1))      // the console swap settles
-                session.startTour(for: mode)
+            if lowered == "tour" {
+                tourLastLessonID = session.lessons(for: .advanced).last?.id
+                guard tourLastLessonID != nil else { TutorialShowcase.log("no lessons"); finish(); return }
+                session.startTour(for: .advanced)
                 return
             }
             guard let lesson = session.lessons.first(where: { $0.id == target }) else {
-                TutorialShowcase.log("unknown lesson or console \"\(target)\"")
+                TutorialShowcase.log("unknown lesson \"\(target)\" (or \"tour\")")
                 finish()
                 return
             }
-            switch lesson.console {
-            case .lite: showConsole(.lite)
-            case .advanced: showConsole(.advanced)
-            case .both: break
-            }
-            session.console = viewModel.settings.interfaceMode
-            try? await Task.sleep(for: .seconds(1))
             await drive(lesson)
         }
 
@@ -274,12 +263,6 @@ enum TutorialShowcase {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             return condition()
-        }
-
-        private func showConsole(_ mode: InterfaceMode) {
-            // Direct assignment on purpose: it never saves settings.json (see LYRA_QA_INTERFACE_MODE).
-            viewModel.settings.interfaceMode = mode
-            viewModel.settings.interfaceModeChosen = true
         }
 
         // MARK: Watching the session
@@ -359,8 +342,8 @@ enum TutorialShowcase {
             do {
                 try png.write(to: url, options: .atomic)
                 written.insert(key)
-                TutorialShowcase.log("wrote \(url.lastPathComponent) (crate: \(viewModel.isLibraryExpanded ? "open" : "closed"), "
-                    + "\(viewModel.selectedLibraryTab), full: \(viewModel.showFullLibrarySheet), room: \(viewModel.crateHasRoom))")
+                TutorialShowcase.log("wrote \(url.lastPathComponent) (bigger list: \(viewModel.isListBig), "
+                    + "\(viewModel.crateShell.source.storageID))")
             } catch {
                 TutorialShowcase.log("could not write \(url.lastPathComponent): \(error.localizedDescription)")
             }

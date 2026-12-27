@@ -76,6 +76,15 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// Whether each deck's four pads are hot cues or sound pads.
     public var padModeA: PadMode
     public var padModeB: PadMode
+    // The Mac's one console. Older files decode to the defaults.
+    /// A song loaded from the list waits for Play, even when nothing is playing (`SongRowKeyRules`). Off by default: the
+    /// first song starts with one click. `autoPlayOnLoad` still means every song starts as it loads.
+    public var songsWaitForPlay: Bool
+    /// The decks whose "Pads and effects" drawer is open.
+    public var openDeckDrawers: [DeckID]
+    /// The tip about where things moved in the one console was shown, or there is nothing to tell: settings built fresh
+    /// (a new install) start true. A file from before the one console decodes to false.
+    public var consoleTipShown: Bool
 
     public var totalAutoMixSeconds: Double {
         autoMixFadeInSeconds + autoMixCenterHoldSeconds + autoMixFadeOutSeconds
@@ -108,7 +117,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         soundsVolume: Float = 0.8,
         soundsQuantize: Bool = false,
         padModeA: PadMode = .cues,
-        padModeB: PadMode = .cues
+        padModeB: PadMode = .cues,
+        songsWaitForPlay: Bool = false,
+        openDeckDrawers: [DeckID] = [],
+        consoleTipShown: Bool = true
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
         self.autoPlayOnLoad = autoPlayOnLoad
@@ -138,6 +150,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.soundsQuantize = soundsQuantize
         self.padModeA = padModeA
         self.padModeB = padModeB
+        self.songsWaitForPlay = songsWaitForPlay
+        self.openDeckDrawers = DeckID.allCases.filter(openDeckDrawers.contains)
+        self.consoleTipShown = consoleTipShown
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,6 +191,9 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let padQuantize = (try? c.decodeIfPresent(Bool.self, forKey: .soundsQuantize)) ?? nil
         let padModeAName = (try? c.decodeIfPresent(String.self, forKey: .padModeA)) ?? nil
         let padModeBName = (try? c.decodeIfPresent(String.self, forKey: .padModeB)) ?? nil
+        let songsWait = (try? c.decodeIfPresent(Bool.self, forKey: .songsWaitForPlay)) ?? nil
+        let drawerNames = (try? c.decodeIfPresent([String].self, forKey: .openDeckDrawers)) ?? nil
+        let consoleTip = (try? c.decodeIfPresent(Bool.self, forKey: .consoleTipShown)) ?? nil
 
         self.init(
             defaultStartOffsetSeconds: startOffset,
@@ -204,7 +222,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             soundsVolume: padVolume ?? 0.8,
             soundsQuantize: padQuantize ?? false,
             padModeA: padModeAName.flatMap(PadMode.init(rawValue:)) ?? .cues,
-            padModeB: padModeBName.flatMap(PadMode.init(rawValue:)) ?? .cues
+            padModeB: padModeBName.flatMap(PadMode.init(rawValue:)) ?? .cues,
+            songsWaitForPlay: songsWait ?? false,
+            openDeckDrawers: (drawerNames ?? []).compactMap(DeckID.init(rawValue:)),
+            consoleTipShown: consoleTip ?? false
         )
         // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so
         // every way of decoding a settings file gives the migrated value.

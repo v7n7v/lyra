@@ -3,7 +3,8 @@ import AppKit
 import UniformTypeIdentifiers
 import LyraCore
 
-// B1: Settings > AI DJ. Flat controls only (text, icons, soft fills): no glass, no glow.
+// Settings, the AI DJ tab: the connection (whose AI, which model, the key), what happens during a set and, folded away,
+// the rest. What the AI DJ plays and how it mixes is in its own setup (the sliders on the AI DJ key).
 // Keys go straight to the Keychain and are never shown again; only "Key saved in Keychain" is.
 
 @MainActor
@@ -20,6 +21,7 @@ struct AIDJSettingsView: View {
     @State private var baseURLDraft = ""
     @State private var modelDraft = ""
     @State private var showAdvanced = false
+    @State private var showMore = false
     @State private var test: TestState = .idle
     @State private var models: [String] = []
     @State private var modelsNote: String?
@@ -38,11 +40,18 @@ struct AIDJSettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 providerSection
                 keySection
-                budgetSection
                 setSection
-                dataKeysSection
-                privacySection
-                logSection
+                DisclosureGroup(isExpanded: $showMore) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        budgetSection
+                        dataKeysSection
+                        logSection
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("More: token cap, song popularity, set history").font(.system(size: 13, weight: .medium))
+                }
+                .padding(.horizontal, 4)
             }
             .padding(.trailing, 4)
         }
@@ -56,9 +65,9 @@ struct AIDJSettingsView: View {
     // MARK: Provider
 
     private var providerSection: some View {
-        section("AI provider", "Any key works. Pick where your key is from, then the model you want the AI DJ to think with.") {
+        SettingsSection("Connection", "The AI DJ mixes your own list without any AI. To pick songs for you it needs a key from an AI service.") {
             HStack(spacing: 10) {
-                label("Provider")
+                label("Service")
                 Menu {
                     ForEach(AIProviderKind.allCases) { kind in
                         Button(kind.displayName) { selectKind(kind) }
@@ -178,7 +187,7 @@ struct AIDJSettingsView: View {
     // MARK: Keys
 
     private var keySection: some View {
-        section("Key", keyNote) {
+        SettingsSection("Key", keyNote) {
             SecretRow(store: viewModel.aiSecrets, account: .aiProvider(provider.kind),
                       placeholder: provider.kind.requiresKey ? "Paste your \(provider.kind.displayName) key" : "Key (optional for this server)",
                       onChange: {
@@ -187,9 +196,7 @@ struct AIDJSettingsView: View {
                           viewModel.checkAIDJConnection(force: true)
                       })
                 .id(provider.kind)
-            Text("After an update, macOS may ask once to let Lyra use the key: choose Always Allow.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            SettingsCaption("Only song titles, artists, genres and play counts go to this service. Never audio, files, your library or a sign-in.")
         }
     }
 
@@ -202,8 +209,8 @@ struct AIDJSettingsView: View {
     }
 
     private var dataKeysSection: some View {
-        section("Song popularity (optional)",
-                "Real play counts make the picks better. Both are free, and Lyra works without them.") {
+        SettingsSection("Song popularity (optional)",
+                        "Real play counts make the picks better. Both keys are free, and Lyra works without them.") {
             VStack(alignment: .leading, spacing: 10) {
                 labeledSecret("YouTube Data API key", account: .youtubeDataAPI, placeholder: "Paste a YouTube Data API key",
                               help: "https://console.cloud.google.com/apis/library/youtube.googleapis.com")
@@ -229,7 +236,7 @@ struct AIDJSettingsView: View {
     // MARK: Budget and set behaviour
 
     private var budgetSection: some View {
-        section("Token cap per set", "A set stops asking the AI after this many tokens (input plus output) and carries on with Lyra's own ranking. Music never stops.") {
+        SettingsSection("Token cap per set", "After this many tokens a set stops asking the AI and goes on with Lyra's own ranking. The music never stops.") {
             FlatTabGroup {
                 ForEach(Self.capPresets, id: \.value) { preset in
                     FlatTab(title: preset.label, isOn: ai.sessionTokenCap == preset.value) {
@@ -245,45 +252,25 @@ struct AIDJSettingsView: View {
     ]
 
     private var setSection: some View {
-        section("During a set", nil) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("When co-pilot gets no answer").font(.system(size: 12, weight: .medium))
-                FlatTabGroup {
-                    FlatTab(title: "Play the AI's pick", isOn: ai.coPilotTimeout == .playAIPick) {
-                        viewModel.updateSettings { $0.aiDJ.coPilotTimeout = .playAIPick }
-                    }
-                    FlatTab(title: "Play my queue", isOn: ai.coPilotTimeout == .playMyQueue) {
-                        viewModel.updateSettings { $0.aiDJ.coPilotTimeout = .playMyQueue }
-                    }
-                }
+        SettingsSection("During a set") {
+            SettingsChoice(options: [AIDJSettings.CoPilotTimeout.playAIPick, .playMyQueue], selection: ai.coPilotTimeout,
+                           name: { $0 == .playAIPick ? "Play the AI's pick" : "Play my own list" },
+                           caption: "When you approve each song and do not answer in time.") { choice in
+                viewModel.updateSettings { $0.aiDJ.coPilotTimeout = choice }
             }
-            Toggle(isOn: Binding(
-                get: { ai.keyLockDuringSets },
-                set: { on in viewModel.updateSettings { $0.aiDJ.keyLockDuringSets = on } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Key lock during AI DJ sets").font(.system(size: 12, weight: .medium))
-                    Text("Songs keep their pitch when Lyra changes their tempo to match.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
+            SettingsToggle(title: "Keep the pitch when the speed changes",
+                           isOn: Binding(get: { ai.keyLockDuringSets },
+                                         set: { on in viewModel.updateSettings { $0.aiDJ.keyLockDuringSets = on } }))
+            SettingsToggle(title: "Skip silence", detail: "Leaves out a silent start or end of a song when it picks where to mix.",
+                           isOn: Binding(get: { viewModel.settings.autopilot.skipSilence },
+                                         set: { on in viewModel.updateAutopilotSettings { $0.skipSilence = on } }))
         }
     }
 
-    // MARK: Privacy and log
-
-    private var privacySection: some View {
-        section("What is sent", nil) {
-            Text("Only song titles, artists, genres and play counts go to the AI provider you chose. Never audio, files, your library, or any sign-in.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
+    // MARK: History
 
     private var logSection: some View {
-        section("Set history", "Each AI DJ set is logged on this Mac (songs, scores and choices, no audio and no keys). The newest 50 are kept.") {
+        SettingsSection("Set history", "The songs and choices of your last 50 sets, kept on this Mac. No audio, no keys.") {
             HStack(spacing: 8) {
                 FlatTextButton(title: "Open sessions folder", symbol: "folder") { openSessionsFolder() }
                 FlatTextButton(title: "Export last session as CSV…", symbol: "square.and.arrow.up") { exportLastSession() }
@@ -386,24 +373,6 @@ struct AIDJSettingsView: View {
     }
 
     // MARK: Pieces
-
-    private func section<Content: View>(_ title: String, _ subtitle: String?, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            content()
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.045)))
-    }
 
     private func label(_ text: String) -> some View {
         Text(text)

@@ -453,7 +453,10 @@ extension StudioViewModel {
         learner.markPersisted()
     }
 
-    /// "SCANNING 43%" on the decks that hold the song (`preScanProgress`).
+    /// The whole song was read ahead before (or just now): its waveform is complete.
+    func isStreamRead(_ trackID: String) -> Bool { streamScan.index.record(for: trackID)?.isComplete == true }
+
+    /// How far the song is read, for the decks that hold it (`preScanProgress`, "Reading ahead 43%" in the lane).
     private func publishStreamScanProgress() {
         for deck in DeckID.allCases where preScan.sessions[deck] == nil {
             var percent: Int?

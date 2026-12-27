@@ -135,19 +135,16 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isRecording: Bool = false
     @Published public var recordingDuration: Double = 0
     @Published public var lastRecordingURL: URL?
-    @Published public var isLibraryExpanded: Bool = true
+    /// The bigger song list: the decks fold into one line and the songs fill the window.
+    @Published public var isListBig: Bool = false
+    /// The service whose site the sign-in and the lessons last used (the song list follows a change).
     @Published public var selectedLibraryTab: LibraryTab = .youtubeMusic
-    @Published public var isCompactMode: Bool = false
     /// True while a one-shot "Mix now" (Autopilot off) is planning or running its transition.
     @Published public var isAutoTransitioning: Bool = false
     @Published public var history: [MixHistoryEntry] = []
     @Published public var localLibraryFiles: [URL] = []
     @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
     @Published public var colorTheme: StudioColorTheme = .prismNeon
-    @Published public var showFullLibrarySheet: Bool = false
-    /// False while the console's crate drawer is open but too short to show a list ("Make the window
-    /// taller..."). Reported by LibraryDrawerView; the tutorial opens the full crate instead then.
-    @Published public var crateHasRoom: Bool = true
     /// Decks whose "FX | XY Pad" switch a lesson has flipped to the pad (DeckView follows it; emptied when
     /// the lesson ends, which puts the rack back).
     @Published public var tutorialXYPadDecks: Set<DeckID> = []
@@ -168,6 +165,8 @@ public final class StudioViewModel: ObservableObject {
     /// Sound pads bookkeeping (catalog, loads in flight, held pads); see StudioViewModel+SoundPads.swift.
     let soundPads = SoundPadRuntime()
     @Published public var showSettings: Bool = false
+    /// The tab Settings opens on (`openSettings`).
+    var settingsTab = SettingsTab.general
 
     public let telemetry = TelemetryStore()
     public let midiController = CoreMIDIController()
@@ -206,10 +205,10 @@ public final class StudioViewModel: ObservableObject {
     public let preScan = PreScanCoordinator()
     /// The silent player that reads YouTube Music songs ahead (StudioViewModel+StreamScan.swift).
     let streamScan = StreamScanModel()
-    /// The pre-scan's progress per deck in whole percent (the status chip's "SCANNING 43%"); nil when none runs.
+    /// How far the silent read-ahead is with each deck's song, in whole percent ("Reading ahead 43%"); nil when none runs.
     @Published public internal(set) var preScanProgress: [DeckID: Int] = [:]
-    /// U1: the moves row's target deck.
-    public let movesTarget = MovesTargetModel()
+    /// What is open on the console (StudioViewModel+Console.swift).
+    public let console = ConsoleModel()
     /// U2: the header's transient status message.
     public let headerStatus = HeaderStatusModel()
     /// U4: lane zoom and hover readout.
@@ -289,13 +288,14 @@ public final class StudioViewModel: ObservableObject {
 
     public init() {
         self.settings = settingsStore.load()
+        console.openDrawers = Set(settings.openDeckDrawers)
         #if DEBUG || LYRA_DEV_HOOKS
-        // LYRA_QA_INTERFACE_MODE=lite|advanced|fresh shows that console (fresh = the first-launch choice)
-        // for layout QA, in memory only: settings are never saved during such a run.
-        if let qa = ProcessInfo.processInfo.environment["LYRA_QA_INTERFACE_MODE"] {
+        // LYRA_QA_FRESH=1 starts like a new install, LYRA_QA_FRESH=0 like one that has seen everything, in memory only:
+        // settings are never saved during such a run.
+        if let qa = ProcessInfo.processInfo.environment["LYRA_QA_FRESH"] {
             settingsPersistenceDisabled = true
-            settings.interfaceMode = qa == "lite" ? .lite : .advanced
-            settings.interfaceModeChosen = qa != "fresh"
+            settings = StudioSettings()
+            settings.interfaceModeChosen = qa == "0"
         }
         #endif
         tutorial.performer = self
@@ -493,9 +493,8 @@ public final class StudioViewModel: ObservableObject {
                 }
             }
         }
-        //   LYRA_DEMO=1   stage a screenshot scene: collapsed library, hot cues, lit FX
+        //   LYRA_DEMO=1   stage a screenshot scene: hot cues, a lit effect
         if env["LYRA_DEMO"] != nil {
-            isLibraryExpanded = false
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 guard let self else { return }
@@ -512,13 +511,13 @@ public final class StudioViewModel: ObservableObject {
                 self.updateMasterParams { $0.crossfader = -0.2 }
             }
         }
-        //   LYRA_QA_LIBRARY=<service rawValue>   open the Library drawer on that crate (layout QA)
+        //   LYRA_QA_LIBRARY=<service rawValue>|big   open that service's site, or only the bigger list (layout QA)
         if let qaTab = env["LYRA_QA_LIBRARY"] {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(7))
                 guard let self else { return }
-                if let service = StreamingService(rawValue: qaTab) { self.selectedLibraryTab = .streaming(service) }
-                self.isLibraryExpanded = true
+                if let service = StreamingService(rawValue: qaTab) { self.selectCrateSource(.streaming(service)) }
+                self.isListBig = true
             }
         }
         //   LYRA_QA_MIX_NOW=1   after the autoloads play: pause deck B, crossfader on A, then press Mix now
@@ -1188,7 +1187,7 @@ public final class StudioViewModel: ObservableObject {
         basePlaybackRate[deck] = 1.0
         deckAdapterStatus[deck] = nil
 
-        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let shouldAutoPlay = autoPlay ?? startsWhenLoaded(on: deck)
         let startOffset = max(0, startAt ?? settings.defaultStartOffsetSeconds)
         let url = (service.trackURL(id: trackID) ?? service.homeURL).absoluteString
         let displayTitle = title.isEmpty ? "\(service.displayName) Track" : title
@@ -1262,7 +1261,7 @@ public final class StudioViewModel: ObservableObject {
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = 1.0
 
-        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
+        let shouldAutoPlay = autoPlay ?? startsWhenLoaded(on: deck)
         let startOffset = max(0, startAt ?? settings.defaultStartOffsetSeconds)
         let url = "https://music.youtube.com/watch?v=\(videoID)"
         let track = TrackMetadata(
@@ -1446,13 +1445,15 @@ public final class StudioViewModel: ObservableObject {
     /// published when it is done (`finishLocalLoad`). Until then the deck shows the file as its track with no
     /// duration, stopped (like a stream that is still loading); a newer load on the deck supersedes this one.
     public func loadLocalFile(deck: DeckID, url: URL, autoPlay: Bool? = nil, startAt: Double? = nil) {
+        // Decided now: the deck's old song stops with the reset, and the decode takes a moment.
+        let startsPlaying = autoPlay ?? startsWhenLoaded(on: deck)
         resetDeckForLocalLoad(deck)
         showPendingLocalLoad(deck, url: url)
         let generation = deckLoadGeneration[deck] ?? 0
         Task { @MainActor [weak self] in
             guard let self else { return }
             let outcome = await self.decodeAndPublishLocal(deck: deck, url: url, generation: generation,
-                                                           autoPlay: autoPlay, startAt: startAt)
+                                                           autoPlay: startsPlaying, startAt: startAt)
             guard case .failed(let error) = outcome else { return }
             self.clearPendingLocalLoad(deck, url: url)
             self.statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
@@ -1470,7 +1471,7 @@ public final class StudioViewModel: ObservableObject {
     /// then, unless a newer load on `deck` started meanwhile (`deckLoadGeneration` moved past `generation`),
     /// installs it on the engine and publishes the deck. A stale decode is dropped without touching the engine.
     func decodeAndPublishLocal(deck: DeckID, url: URL, generation: Int,
-                               autoPlay: Bool?, startAt: Double?) async -> LocalLoadOutcome {
+                               autoPlay: Bool, startAt: Double?) async -> LocalLoadOutcome {
         // Crate core (E2): ends the load `resetDeckForLocalLoad` began, on every outcome (+CrateCore).
         defer { crateCoreDeckLoadDidFinish(deck) }
         let engine = self.engine
@@ -1557,14 +1558,13 @@ public final class StudioViewModel: ObservableObject {
 
     /// Publishes a successfully decoded local track on `deck`. Main actor; the decode itself
     /// (`engine.loadLocalTrack`) may have happened off the main thread.
-    func finishLocalLoad(deck: DeckID, url: URL, overview: LocalTrackOverview, autoPlay: Bool?, startAt: Double?) {
+    func finishLocalLoad(deck: DeckID, url: URL, overview: LocalTrackOverview, autoPlay shouldAutoPlay: Bool, startAt: Double?) {
         let startOffset: Double
         if let startAt {
             startOffset = min(max(0, startAt), max(0, overview.duration))
         } else {
             startOffset = min(max(0, settings.defaultStartOffsetSeconds), max(0, overview.duration - 1.0))
         }
-        let shouldAutoPlay = autoPlay ?? settings.autoPlayOnLoad
         let player = engine.localPlayer(for: deck)
         player.seek(to: startOffset)
         player.isPlaying = shouldAutoPlay
@@ -1696,8 +1696,7 @@ public final class StudioViewModel: ObservableObject {
     public func addService(_ service: StreamingService) {
         guard !settings.enabledServices.contains(service) else { return }
         updateSettings { $0.enabledServices.append(service) }
-        selectedLibraryTab = .streaming(service)
-        isLibraryExpanded = true
+        selectCrateSource(.streaming(service))
     }
 
     /// Removes a service's Library tab (not YouTube Music) and releases its web view.
@@ -2318,8 +2317,6 @@ public final class StudioViewModel: ObservableObject {
     // MARK: MIDI mapping
 
     private func handleMIDIControl(_ target: MIDIControlTarget, value: Float) {
-        // Lite hides EQ, filter, FX and the headphone section: a controller must not change what can't be seen.
-        if let action = target.consoleAction, !isActionAllowed(action) { return }
         let clamped = min(1, max(0, value))
         switch target {
         case .crossfader:
@@ -2366,7 +2363,6 @@ public final class StudioViewModel: ObservableObject {
     }
 
     private func handleMIDITrigger(_ target: MIDIControlTarget) {
-        if let action = target.consoleAction, !isActionAllowed(action) { return }
         switch target {
         case .deckAPlay: togglePlayPause(.a)
         case .deckBPlay: togglePlayPause(.b)

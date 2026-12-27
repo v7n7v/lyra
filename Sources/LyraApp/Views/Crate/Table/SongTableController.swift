@@ -168,7 +168,9 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func rebuildKeycaps() {
-        keycapHost.rootView = SongRowKeycaps(theme: theme, onTap: { [weak self] kind in self?.keycapTapped(kind) })
+        let song = keycapRow.flatMap { rows.indices.contains($0) ? rows[$0] : nil }
+        keycapHost.rootView = SongRowKeycaps(theme: theme, loadedOn: song?.loadedOn,
+                                             onTap: { [weak self] kind in self?.keycapTapped(kind) })
     }
 
     // MARK: Updates from SwiftUI
@@ -423,6 +425,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func attachKeycaps(to view: SongRowView) {
         keycapHost.removeFromSuperview()
+        rebuildKeycaps()   // this row's song may be on a deck
         view.addSubview(keycapHost)
         positionKeycaps()
     }
@@ -431,7 +434,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         guard keycapHost.superview != nil,
               let index = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == SongTableColumn.track.rawValue }) else { return }
         let columnRect = table.rect(ofColumn: index)
-        keycapHost.setFrameOrigin(NSPoint(x: columnRect.maxX - 10 - SongKeycapHost.width,
+        keycapHost.setFrameOrigin(NSPoint(x: columnRect.maxX - SongTrackCellView.keycapInset - SongKeycapHost.width,
                                           y: (SongTableMetrics.rowHeight - SongKeycapHost.height) / 2))
     }
 
@@ -472,7 +475,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         case .inert:
             break
         case .collapse:
-            if previewingID != nil { stopPreview() } else { viewModel.collapseCrate() }
+            if previewingID != nil { stopPreview() } else { viewModel.setListBig(false) }
         case .load(let deck):
             // A deck holds one song: the first selected row.
             if let first = drags.first { load(first, on: deck) }

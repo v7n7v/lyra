@@ -29,8 +29,6 @@ private struct TutorialOverlayModifier: ViewModifier {
                     TutorialOverlayView(session: viewModel.tutorial, size: proxy.size, frames: frames, viewModel: viewModel)
                 }
             }
-            .onAppear { viewModel.tutorial.console = viewModel.interfaceMode }
-            .onChange(of: viewModel.interfaceMode) { _, mode in viewModel.tutorial.console = mode }
     }
 }
 

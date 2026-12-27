@@ -5,202 +5,32 @@ import UniformTypeIdentifiers
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). The crate shell pieces (crate plan §3): the collapsed strip, the sources sidebar and
-// (in UpNextColumn.swift) the Up next column with the AI DJ card.
-// FROZEN: `CrateCollapsedStrip(viewModel:)`, `CrateSourcesSidebar(viewModel:)`, `UpNextColumn(viewModel:)`.
-
-// MARK: - Collapsed strip
-
-/// One 40 pt line: "Show list", search (⌘K), Up next with the next song's name, BPM, key and fit light, the AI DJ
-/// countdown, the counts, and a quiet line while files are being analysed. "Show list" (or Up next, the search field,
-/// ⌘K) shows the docked crate when it fits under the decks (`canDock`), else opens Browse.
-@MainActor
-struct CrateCollapsedStrip: View {
-    let viewModel: StudioViewModel
-    /// The collapsed Advanced console has room for the docked crate (Lite never docks: its list opens Browse).
-    var canDock = false
-    @ObservedObject private var shell: CrateShellModel
-    @ObservedObject private var queue: QueueModel
-    @ObservedObject private var aiDJ: AIDJMergeState
-    @ObservedObject private var library: TrackLibraryModel
-    /// Bumped (calmly) when the fit inputs change, so the next song's lights stay current.
-    @State private var fitTick = 0
-    @State private var libraryCount = 0
-
-    init(viewModel: StudioViewModel, canDock: Bool = false) {
-        self.viewModel = viewModel
-        self.canDock = canDock
-        self.shell = viewModel.crateShell
-        self.queue = viewModel.queue
-        self.aiDJ = viewModel.aiDJMerge
-        self.library = viewModel.trackLibrary
-        self._libraryCount = State(initialValue: viewModel.localLibraryFiles.count)
-    }
-
-    var body: some View {
-        let _ = fitTick
-        let next = nextRow()
-        HStack(spacing: 12) {
-            CrateListToggleButton(isListShown: false, docks: canDock) { open(nil) }
-
-            CrateSearchField(text: $shell.searchText, focusRequest: $shell.searchFocusRequested,
-                             onFocus: { viewModel.openCrateSearch() },
-                             isActive: false)
-                .frame(width: 250)
-                .tutorialAnchor(.crateSearch)
-
-            Button { open(.upNext) } label: {
-                HStack(spacing: 8) {
-                    CrateStyle.caption("Up next")
-                    if let next {
-                        CrateFitLight(light: next.fitLight)
-                        Text(CrateStripText.next(next) ?? "")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(CrateStyle.primaryText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    } else {
-                        Text("Nothing queued")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(CrateStyle.tertiaryText)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Open Up next")
-            .layoutPriority(-1)
-
-            Spacer(minLength: 8)
-
-            aiDJReadout
-                .layoutPriority(1)
-
-            if let line = CrateStripText.importLine(library.importProgress) {
-                Text(line)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(CrateStyle.tertiaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 230, alignment: .trailing)
-                    .layoutPriority(-2)
-                    .accessibilityLabel(line)
-            }
-
-            Text(CrateStripText.counts(songs: libraryCount, queued: queue.upcoming.count))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(CrateStyle.tertiaryText)
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .padding(.horizontal, 12)
-        .frame(height: CGFloat(CrateBrowseRules.collapsedHeight))
-        .background(CratePanelBackground(cornerRadius: 14))
-        .tutorialAnchor(.crate)
-        .tutorialAnchor(.crateCollapsedStrip)
-        .onReceive(viewModel.crateFitInputs) { _ in fitTick &+= 1 }
-        .onReceive(viewModel.crateShell.libraryCountChanges(for: viewModel)) { libraryCount = $0 }
-        .onReceive(viewModel.crateQueueChanges) { _ in fitTick &+= 1 }
-    }
-
-    private func open(_ source: CrateSource?) {
-        withCrateRegionSwap { viewModel.showCrateList(source, canDock: canDock) }
-    }
-
-    private func nextRow() -> UpNextRow? {
-        UpNextBuilder.rows(
-            items: queue.items, playedIDs: Set(queue.playedIDs), autoAddedIDs: queue.autoAddedIDs,
-            deckTrackIDs: viewModel.crateDeckTrackIDs(), reference: viewModel.mixFitReference(for: nil), limit: 1,
-            record: { viewModel.trackLibrary.index.record(id: $0) }).first
-    }
-
-    @ViewBuilder
-    private var aiDJReadout: some View {
-        let card = viewModel.crateAICard(next: nil)
-        if card.isOn {
-            HStack(spacing: 7) {
-                CrateAILight(light: card.light)
-                Text(card.countdown.map { "AI DJ · \($0)" } ?? "AI DJ")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(CrateStyle.primaryText)
-                    .lineLimit(1)
-                    .monospacedDigit()
-            }
-            .fixedSize()
-            .help(card.detail)
-        }
-    }
-}
-
-// MARK: - Crate header buttons
-
-/// A flat crate control with an icon and a short, always-visible label on a soft fill (the crate's height controls:
-/// Show list / Hide list, Expand / Shrink). Flat, like the rest of the crate: no keycap.
-struct CrateLabeledButton: View {
-    let title: String
-    let symbol: String
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .bold))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .foregroundStyle(CrateStyle.primaryText)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
-        }
-        .buttonStyle(FlatButtonStyle())
-        .fixedSize()
-        .help(help)
-        .accessibilityLabel(title)
-        .accessibilityHint(help)
-    }
-}
-
-/// The list's show / hide control. The strip's "Show list" (chevron up, on its left) and the open crate's "Hide list"
-/// (chevron down, on the header's right) are the same button, mirrored.
-struct CrateListToggleButton: View {
-    /// The list is on screen (the docked or open crate): the button hides it.
-    let isListShown: Bool
-    /// Strip only: "Show list" docks the crate under the decks (else it opens Browse).
-    var docks = true
-    let action: () -> Void
-
-    var body: some View {
-        CrateLabeledButton(
-            title: isListShown ? "Hide list" : "Show list",
-            symbol: isListShown ? "chevron.down" : "chevron.up",
-            help: isListShown
-                ? "Hide the list and show only the decks (Show list brings it back)"
-                : (docks ? "Show the list under the decks (⌘K to search)"
-                         : "Open the list: the decks fold into one line (⌘K to search)"),
-            action: action)
-    }
-}
+// Where the songs come from: the sidebar of the bigger list. (Under the decks the same sources are a menu in the list's
+// top row, `SongListHeader`.)
 
 extension StudioViewModel {
-    /// The track ID loaded on each deck (what "ON A / ON B" and the deck edges compare).
+    /// The track ID loaded on each deck (what lights a row's A or B key).
     func crateDeckTrackIDs() -> [DeckID: String] {
         var ids: [DeckID: String] = [:]
         for deck in DeckID.allCases { if let id = deckState(deck).track?.id { ids[deck] = id } }
         return ids
     }
+
+    /// Asks for audio files or folders and adds them to the list.
+    func chooseMusicToAdd() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
+        if panel.runModal() == .OK { addLocalFiles(panel.urls) }
+    }
 }
 
 // MARK: - Sources sidebar
 
-/// Find (Search everything, Up next, History, AI DJ picks), My music (Library, crates, folders), Streaming. The
-/// selected source has an LED dot, nothing else. Crates: new, rename, delete, drop songs on them.
+/// Songs (all, Up next, History, AI DJ picks), My music (files, sounds, crates, folders) and Streaming. The selected source
+/// has an LED dot, nothing else. Crates: new, rename, delete, drop songs on them.
 @MainActor
 struct CrateSourcesSidebar: View {
     let viewModel: StudioViewModel
@@ -225,8 +55,9 @@ struct CrateSourcesSidebar: View {
     }
 
     private var sections: [CrateSidebarSection] {
-        CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders, counts: results.counts,
-                                     enabledServices: services, includesSounds: true)
+        ConsoleWords.sources(CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders,
+                                                          counts: results.counts, enabledServices: services,
+                                                          includesSounds: true))
     }
 
     var body: some View {
@@ -274,7 +105,7 @@ struct CrateSourcesSidebar: View {
             Spacer()
             if section.kind == .myMusic {
                 Menu {
-                    Button("Add Files or a Folder…") { addFiles() }
+                    Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
                     Button("New Crate…") { beginCreating() }
                 } label: {
                     Image(systemName: "plus")
@@ -366,7 +197,7 @@ struct CrateSourcesSidebar: View {
             Divider()
             Button("Delete Crate…", role: .destructive) { crateToDelete = crates.crate(withID: id) }
         case .library:
-            Button("Add Files or a Folder…") { addFiles() }
+            Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
         default:
             EmptyView()
         }
@@ -413,15 +244,6 @@ struct CrateSourcesSidebar: View {
                                                       durationSeconds: $0.durationSeconds, artworkURL: $0.artworkURL).queueItem }
             .filter { CrateStore.isValid($0.source) }
         QueueIntake.add(items, from: crate.name, to: viewModel)
-    }
-
-    private func addFiles() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
-        if panel.runModal() == .OK { viewModel.addLocalFiles(panel.urls) }
     }
 
     /// Dropping a song on a crate row adds it to that crate.

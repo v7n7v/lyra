@@ -4,24 +4,24 @@ import UniformTypeIdentifiers
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). The crate's centre column (crate plan §3 "Songs (centre), a table"): the song table
-// (U6's `SongTableView`) for every source that lists songs, the streaming site for a streaming source, the crate's
-// header with its arrange list, and the quiet empty states.
+// The middle of the song list: the song table for every source that lists songs, the streaming site for a streaming
+// source, the sounds, a crate's own header with its arrange list, and what an empty list says.
 
 @MainActor
 struct CrateCentreColumn: View {
     let viewModel: StudioViewModel
     @ObservedObject var shell: CrateShellModel
     @ObservedObject var results: CrateResultsModel
-    let layout: CrateShellLayout
-    let windowWidth: Double
+    /// The bigger list also shows each song's small waveform and its energy, where they fit.
+    let isBig: Bool
+    let songsWidth: Double
 
-    init(viewModel: StudioViewModel, layout: CrateShellLayout, windowWidth: Double) {
+    init(viewModel: StudioViewModel, isBig: Bool, songsWidth: Double) {
         self.viewModel = viewModel
         self.shell = viewModel.crateShell
         self.results = viewModel.crateShell.results
-        self.layout = layout
-        self.windowWidth = windowWidth
+        self.isBig = isBig
+        self.songsWidth = songsWidth
     }
 
     var body: some View {
@@ -59,10 +59,10 @@ struct CrateCentreColumn: View {
     }
 
     private var table: some View {
-        let columns = CrateShellLayout.tableColumns(centreWidth: layout.centreWidth(windowWidth: windowWidth))
+        let columns = CrateShellLayout.tableColumns(centreWidth: songsWidth)
         return ZStack {
             SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding,
-                          showsWaveform: columns.waveform, showsEnergy: columns.energy)
+                          showsWaveform: isBig && columns.waveform, showsEnergy: isBig && columns.energy)
                 .tutorialAnchor(.crateSongTable)
                 .tutorialAnchor(.localFiles)
                 .tutorialAnchor(.historyList)
@@ -122,10 +122,12 @@ private struct CrateEmptyState: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
             if content.offersAdd {
-                FlatTextButton(title: "Add Music", symbol: "plus", help: "Add audio files or a folder") { addFiles() }
-                    .padding(.top, 4)
+                FlatTextButton(title: "Add music", symbol: "plus", isOn: true, help: "Add audio files or a folder") {
+                    viewModel.chooseMusicToAdd()
+                }
+                .padding(.top, 4)
             } else if !shell.filters.isEmpty {
-                FlatTextButton(title: "Clear Filters", help: "Show songs again") { shell.filters = TrackFilters() }
+                FlatTextButton(title: "Clear filters", help: "Show every song again") { shell.filters = TrackFilters() }
                     .padding(.top, 4)
             }
         }
@@ -141,27 +143,18 @@ private struct CrateEmptyState: View {
         switch shell.source {
         case .library, .searchEverything, .folder:
             return ("music.note.list", "No songs yet",
-                    "Add audio files or a folder, or drop them here (MP3, WAV, FLAC, M4A, AIFF, AAC).", true)
+                    "Type a song's name above to find it on YouTube Music, or drop your own audio files here.", true)
         case .history:
-            return ("clock.arrow.circlepath", "Nothing played yet", "Songs you play on Deck A or B show up here.", false)
+            return ("clock.arrow.circlepath", "Nothing played yet", "Songs you play show up here.", false)
         case .upNext:
-            return ("list.number", "Nothing queued", "Press Return on a song, or drag it onto Up next.", false)
+            return ("list.number", "Nothing queued", "Press + on a song, or drag it onto Up next.", false)
         case .aiDJPicks:
             return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to the queue are listed here.", false)
         case .crate:
-            return ("tray", "This crate is empty", "Drag songs onto it in the sidebar, or use Add to Crate on a song.", false)
+            return ("tray", "This crate is empty", "Right-click a song and choose Add to Crate, or drag songs onto the crate.", false)
         case .streaming, .sounds:
             return ("music.note", "", "", false)
         }
-    }
-
-    private func addFiles() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
-        if panel.runModal() == .OK { viewModel.addLocalFiles(panel.urls) }
     }
 }
 

@@ -12,7 +12,7 @@ import Foundation
 ///
 /// Everything it returns is untrusted: `SearchPageSnapshot.decode` validates IDs, caps lengths and
 /// parses durations on the Swift side. Row structure follows the page script that already reads
-/// playlists in LibraryDrawerView (`.title-column`, `.secondary-flex-columns`, "N plays" parts).
+/// playlists in SharedYTMusicWebStore (`.title-column`, `.secondary-flex-columns`, "N plays" parts).
 enum YouTubeMusicSearchScript {
     static let source = #"""
     (() => {

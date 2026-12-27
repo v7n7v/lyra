@@ -2,15 +2,12 @@ import Foundation
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U3 (wave 2). The view-model side of the decluttered deck (plan §4 Decks): the BPM
-// long-press tempo-fix menu and the one effect key.
-// FROZEN: `setTempoFix(_:on:)`, `tempoFixChoice(for:)`.
+// The view-model side of the deck card: half or double tempo, how the song's key fits, and the one effect key.
 
 extension StudioViewModel {
     /// The BPM long-press menu choice (÷2 / normal / ×2), forwarding to today's tempo correction.
     public func setTempoFix(_ choice: DeckTempoFixChoice, on deck: DeckID) {
         setTempoMultiplier(deck, choice.multiplier)
-        noteDeckTouched(deck, kind: .tempo)
     }
 
     /// The choice the menu shows as selected.
@@ -42,7 +39,6 @@ extension StudioViewModel {
         } else {
             updateDeckParams(deck) { $0.fxMode = mode }
         }
-        noteDeckTouched(deck, kind: .effect)
     }
 
     /// Presses one of the four slots: selects its effect; pressing the current effect again switches FX on.
@@ -55,18 +51,15 @@ extension StudioViewModel {
         } else if !deckState(deck).params.fxEnabled {
             updateDeckParams(deck) { $0.fxEnabled = true }
         }
-        noteDeckTouched(deck, kind: .effect)
     }
 
     /// The beat length of the deck's effect.
     public func setDeckBeatFraction(_ deck: DeckID, _ fraction: Double) {
         updateDeckParams(deck) { $0.fxBeatFraction = fraction }
-        noteDeckTouched(deck, kind: .effect)
     }
 
     /// The effect key's main area: effect on / off.
     public func toggleDeckEffect(_ deck: DeckID) {
         updateDeckParams(deck) { $0.fxEnabled.toggle() }
-        noteDeckTouched(deck, kind: .effect)
     }
 }

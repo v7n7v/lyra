@@ -2,12 +2,10 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-// Overhaul U3 (plan C4). The deck's one effect key ("Echo Out · ½ beat · tap to switch on" with a chevron) and the
-// effect menu it opens: beat length, the four slots, the 20 effects and the XY pad. They replace the four slot keys,
-// the ½ ¾ 1 keys, the "20 FX" grid and the FX / XY Pad tabs. The key's main area switches the effect on and off (the
-// separate FX ON key is gone), its chevron zone opens the menu. The key is a hardware keycap (it is on the deck); the
-// menu is a plain list in flat controls. LIGHT RULE: no glow anywhere; the only light is the key's LED lens and the
-// backlit name.
+// The deck's one effect key ("Echo Out · ½ beat", with a chevron) and the effect menu it opens: how much of the effect
+// you hear, its beat length, the four slots, the 20 effects and the XY pad. The key's main area switches the effect on
+// and off, its chevron zone opens the menu. The key is a hardware keycap (it is on the deck); the menu is a plain list in
+// flat controls. LIGHT RULE: no glow anywhere; the only light is the key's LED lens and the backlit name.
 
 // MARK: - The key
 
@@ -18,7 +16,7 @@ struct DeckEffectKey: View {
     let deck: DeckID
     @ObservedObject var viewModel: StudioViewModel
     @Binding var isMenuOpen: Bool
-    var isCompact: Bool
+    var height: CGFloat = 48
     /// Which tab the menu opens on (the lessons open the XY pad directly).
     @Binding var menuTab: DeckEffectMenu.Tab
 
@@ -34,19 +32,20 @@ struct DeckEffectKey: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { viewModel.toggleDeckEffect(deck) } label: {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(text.title)
-                        .font(.system(size: isCompact ? 14 : 15, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
                         .ledLegend(StudioPalette.ledBlue, isOn: isOn, offColor: Color.white.opacity(0.95))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Text(text.detail)
-                        .font(.system(size: isCompact ? 10 : 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.58))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                .padding(.horizontal, 14)
+                .padding(.leading, 12)
+                .padding(.trailing, 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -75,7 +74,7 @@ struct DeckEffectKey: View {
             .accessibilityHint("Beat length, your 4 slots, all 20 effects and the XY pad")
         }
         .offset(y: -3)
-        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .hardwareKeycap(led: StudioPalette.ledBlue, pose: isOn ? .latched : .rest)
         .popover(isPresented: $isMenuOpen, arrowEdge: .top) {
             DeckEffectMenu(deck: deck, viewModel: viewModel, tab: $menuTab, onDismiss: { isMenuOpen = false })
@@ -163,7 +162,19 @@ struct DeckEffectMenu: View {
                         .help("Effect length: \(DeckBeatFraction.label(for: option))")
                     }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 12)
+                sectionLabel("AMOUNT")
+                HardwareLinearFader(orientation: .horizontal, value: params.fxWet, range: 0...1, defaultValue: 0.35, enableCenterDetent: false) { amount, isFinal in
+                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.fxWet = amount }
+                }
+                .frame(width: 120, height: 22)
+                .help("How much of the effect you hear")
+                .accessibilityLabel("Effect amount")
+                .accessibilityValue("\(Int((params.fxWet * 100).rounded())) percent")
+                Text("\(Int((params.fxWet * 100).rounded()))%")
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.8))
+                    .frame(width: 36, alignment: .trailing)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -283,7 +294,7 @@ struct DeckEffectMenu: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 Spacer(minLength: 0)
-                Text("Filter ◂ ▸ · Wet ▴ ▾")
+                Text("Filter ◂ ▸ · Amount ▴ ▾")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.white.opacity(0.45))
             }
@@ -311,7 +322,6 @@ struct DeckEffectMenu: View {
                         p.fxWet = newWet
                         p.fxEnabled = enabled
                     }
-                    if isFinal { viewModel.noteDeckTouched(deck, kind: .effect) }
                 }
             )
             .frame(height: 250)

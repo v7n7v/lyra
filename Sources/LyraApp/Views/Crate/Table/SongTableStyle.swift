@@ -31,7 +31,7 @@ enum SongTableMetrics {
     /// In display order.
     static let columns: [ColumnSpec] = [
         ColumnSpec(column: .position, title: "#", width: 38, minWidth: 30, maxWidth: 54, alignment: .center, flexible: false),
-        ColumnSpec(column: .track, title: "TRACK", width: 260, minWidth: 190, maxWidth: 2000, alignment: .left, flexible: true),
+        ColumnSpec(column: .track, title: "SONG", width: 340, minWidth: 300, maxWidth: 2000, alignment: .left, flexible: true),
         ColumnSpec(column: .waveform, title: "WAVEFORM", width: 136, minWidth: 96, maxWidth: 260, alignment: .left, flexible: false),
         ColumnSpec(column: .bpm, title: "BPM", width: 72, minWidth: 62, maxWidth: 110, alignment: .right, flexible: false),
         ColumnSpec(column: .key, title: "KEY", width: 58, minWidth: 50, maxWidth: 90, alignment: .left, flexible: false),
@@ -92,8 +92,6 @@ enum SongTableText {
     static let time: [NSAttributedString.Key: Any] = attributes(size: 11.5, weight: .regular, color: SongTablePalette.secondary,
                                                                digits: true, alignment: .right)
     static let source: [NSAttributedString.Key: Any] = attributes(size: 10, weight: .semibold, color: SongTablePalette.tertiary, kern: 0.5)
-    static let tag: [NSAttributedString.Key: Any] = attributes(size: 9.5, weight: .bold, color: SongTablePalette.primary,
-                                                              alignment: .center, kern: 0.4)
 
     static func delta(color: NSColor) -> [NSAttributedString.Key: Any] {
         attributes(size: 10.5, weight: .semibold, color: color, digits: true, alignment: .right)

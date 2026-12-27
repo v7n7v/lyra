@@ -3,11 +3,11 @@ import Combine
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). Runs the one search for the open crate (crate plan §3 "Search"): the local index
+// Runs the one search for the song list: the local index
 // (`searchTracks(_:in:)`), YouTube Music appended as it arrives (`searchStreamingTracks`, debounced, stale calls
 // cancelled), the rows for the song table, the sidebar counts and the genre list for the filter menu.
 //
-// It only runs while the crate is open (`attach` / `detach`), refreshes after a short quiet (never per keystroke or per
+// It runs while the list is on screen (`attach` / `detach`), refreshes after a short quiet (never per keystroke or per
 // index write), and never touches a deck: the fit lights read `mixFitReference(for:)`.
 
 @MainActor
@@ -91,7 +91,7 @@ final class CrateResultsModel: ObservableObject {
         // A source that no longer exists (a deleted crate, a removed service) falls back to Search everything.
         let resolved = CrateSidebarBuilder.resolved(shell.source, crates: library.crates.crates, folders: folders,
                                                    enabledServices: enabled,
-                                                   includesSounds: viewModel.settings.interfaceMode == .advanced)
+                                                   includesSounds: true)
         if resolved != shell.source { shell.select(resolved) }
         let source = resolved
 

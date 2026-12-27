@@ -172,12 +172,20 @@ struct CrateStreamingSource: View {
             else { continue }
             handled = true
             provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
-                guard let text = LibraryDrawerView.extractString(from: item) else { return }
+                guard let text = Self.text(of: item) else { return }
                 Task { @MainActor in
                     _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
                 }
             }
         }
         return handled
+    }
+
+    /// The link or text a drop carries.
+    nonisolated private static func text(of item: NSSecureCoding?) -> String? {
+        if let url = item as? URL { return url.absoluteString }
+        if let text = item as? String { return text }
+        if let data = item as? Data { return String(data: data, encoding: .utf8) }
+        return nil
     }
 }

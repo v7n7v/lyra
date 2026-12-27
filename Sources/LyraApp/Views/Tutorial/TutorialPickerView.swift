@@ -3,29 +3,26 @@ import LyraCore
 
 // Learn Lyra: the lesson list (a sheet) and the shared entry points (Learn button, Help menu).
 
-/// The ways into the tutorial, shared by the top-bar Learn buttons, the Help menu and the first-launch offer.
+/// The ways into the tutorial: the ⋯ menu, the Help menu and the first-launch offer.
 @MainActor
 enum TutorialEntry {
-    /// Opens the lesson list for the console on screen.
+    /// Opens the lesson list.
     static func openPicker(_ viewModel: StudioViewModel) {
         let tutorial = viewModel.tutorial
-        tutorial.console = viewModel.interfaceMode
         if tutorial.state != .idle { tutorial.stopDemo() }
         tutorial.openPicker()
     }
 
-    /// Plays the whole tour for the console on screen.
+    /// Plays the whole tour.
     static func startTour(_ viewModel: StudioViewModel) {
         let tutorial = viewModel.tutorial
-        tutorial.console = viewModel.interfaceMode
         if tutorial.state != .idle { tutorial.stopDemo() }
-        tutorial.startTour(for: viewModel.interfaceMode)
+        tutorial.startTour(for: .advanced)
     }
 }
 
 extension View {
-    /// Presents the Learn Lyra lesson list whenever the session is in `.picker`. Attached once, at the
-    /// window level, so switching consoles from the picker doesn't tear the sheet down mid-start.
+    /// Presents the Learn Lyra lesson list whenever the session is in `.picker`. Attached once, at the window level.
     func tutorialPicker(viewModel: StudioViewModel) -> some View {
         background(TutorialPickerPresenter(viewModel: viewModel))
     }
@@ -69,14 +66,8 @@ struct TutorialPickerView: View {
         _session = ObservedObject(wrappedValue: viewModel.tutorial)
     }
 
-    private var current: InterfaceMode { viewModel.interfaceMode }
-    private var other: InterfaceMode { current == .lite ? .advanced : .lite }
-    private var currentLessons: [TutorialLesson] { session.lessons(for: current) }
-    /// Lessons only the other console has (shared "both" lessons are already in the first list).
-    private var otherLessons: [TutorialLesson] {
-        session.lessons(for: other).filter { $0.console != .both }
-    }
-    private var tourMinutes: Int { currentLessons.reduce(0) { $0 + $1.minutes } }
+    private var lessons: [TutorialLesson] { session.lessons(for: .advanced) }
+    private var tourMinutes: Int { lessons.reduce(0) { $0 + $1.minutes } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,28 +78,10 @@ struct TutorialPickerView: View {
                     tourRow
                     voiceRow
 
-                    section(title: current == .lite ? "LITE CONSOLE" : "ADVANCED CONSOLE") {
-                        ForEach(currentLessons) { lesson in
+                    section(title: "LESSONS") {
+                        ForEach(lessons) { lesson in
                             LessonRow(lesson: lesson, done: session.completedLessons.contains(lesson.id), trailingNote: nil) {
-                                session.console = current
                                 session.start(lessonID: lesson.id)
-                            }
-                        }
-                    }
-
-                    if !otherLessons.isEmpty {
-                        section(title: other == .lite ? "LITE CONSOLE" : "ADVANCED CONSOLE") {
-                            ForEach(otherLessons) { lesson in
-                                LessonRow(
-                                    lesson: lesson,
-                                    done: session.completedLessons.contains(lesson.id),
-                                    trailingNote: "Switch to \(other == .lite ? "Lite" : "Advanced") and start"
-                                ) {
-                                    // Switching never touches playback; then the lesson starts on its own console.
-                                    viewModel.setInterfaceMode(other)
-                                    session.console = other
-                                    session.start(lessonID: lesson.id)
-                                }
                             }
                         }
                     }
@@ -121,8 +94,6 @@ struct TutorialPickerView: View {
         .frame(width: 560, height: 640)
         .background(HardwareSurface.panelMid)
         .preferredColorScheme(.dark)
-        .onAppear { session.console = current }
-        .onChange(of: current) { _, mode in session.console = mode }
     }
 
     private var header: some View {
@@ -186,8 +157,7 @@ struct TutorialPickerView: View {
 
     private var tourRow: some View {
         Button {
-            session.console = current
-            session.startTour(for: current)
+            session.startTour(for: .advanced)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "play.rectangle.fill")
