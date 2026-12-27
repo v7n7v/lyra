@@ -55,10 +55,9 @@ final class OneConsoleLessonsTests: XCTestCase {
         XCTAssertLessThanOrEqual(lessons.reduce(0) { $0 + $1.steps.count }, 45, "the console got simpler; so do its lessons")
     }
 
-    func testIDsAreSafeInFileNames() throws {
-        let valid = try NSRegularExpression(pattern: "^[a-z0-9]+(-[a-z0-9]+)*$")
+    func testIDsAreSafeInFileNames() {
         for id in lessons.map(\.id) + lessons.flatMap({ $0.steps.map(\.id) }) {
-            XCTAssertNotNil(valid.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)), id)
+            XCTAssertNotNil(id.wholeMatch(of: #/[a-z0-9]+(-[a-z0-9]+)*/#), id)
         }
     }
 
