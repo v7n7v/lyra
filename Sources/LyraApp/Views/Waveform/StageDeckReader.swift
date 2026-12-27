@@ -73,7 +73,7 @@ struct StageDeckReader {
         input.mixWindows = mixWindows(deck)
         input.showBarNumbers = settings.showBarNumbers
         input.isPlaying = state.isPlaying
-        input.isMixOn = viewModel.deckA.isPlaying && viewModel.deckB.isPlaying
+        input.isMixOn = (viewModel.deckA.isPlaying && viewModel.deckB.isPlaying) || viewModel.autopilot.mixNowPhase != nil
         input.isLocal = state.isLocalMode
         input.rate = state.playbackRate
         input.zoom = zoom

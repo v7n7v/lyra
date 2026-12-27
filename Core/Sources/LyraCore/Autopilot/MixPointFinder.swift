@@ -15,6 +15,13 @@ public enum MixPoint: Sendable, Equatable {
         if case .beatMatched = self { return true }
         return false
     }
+
+    /// Where the incoming song is first heard, in its own seconds.
+    public var incomingSeconds: Double {
+        switch self {
+        case .beatMatched(_, _, _, let seconds), .nonBeatmatched(_, let seconds): return seconds
+        }
+    }
 }
 
 public enum MixPointFinder {

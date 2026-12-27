@@ -41,6 +41,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG || LYRA_DEV_HOOKS
     private var snapshotTimer: Timer?
+    private var unseenTimer: Timer?
+
+    func applicationWillFinishLaunching(_ notification: Notification) { stayOutOfSightIfRequested() }
+
+    /// LYRA_QA_UNSEEN=1 keeps a test run out of the way of whoever works at this Mac: no Dock icon, and windows that can't
+    /// be seen or clicked. Pictures of them and made-up events work as usual.
+    private func stayOutOfSightIfRequested() {
+        guard ProcessInfo.processInfo.environment["LYRA_QA_UNSEEN"] == "1" else { return }
+        NSApp.setActivationPolicy(.accessory)
+        let timer = Timer(timeInterval: 0.02, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                for window in NSApp.windows where window.alphaValue > 0.01 {
+                    window.alphaValue = 0.005
+                    window.ignoresMouseEvents = true
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        unseenTimer = timer
+    }
 
     /// Debug-only hook: LYRA_SNAPSHOT_DIR=<dir> writes a PNG of the main window every 2 s, and one of each sheet or
     /// popover over it (self-rendered, so no Screen Recording permission needed).

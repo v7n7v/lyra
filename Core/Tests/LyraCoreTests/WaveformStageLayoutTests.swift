@@ -307,6 +307,20 @@ final class WaveformStageLayoutTests: XCTestCase {
         XCTAssertEqual(windows[.b]?.startSeconds ?? 0, 8 - 3.75, accuracy: 1e-9)
     }
 
+    func testTheComingSongsWindowStartsWhereItIsFirstHeard() {
+        // The song waits at 8 s, two silent bars (3.75 s at 128 BPM) before the place where it comes in.
+        let waiting = MixWindowPlanner.planWindows(phase: .armed(secondsToStart: 5), summary: "32-beat EQ blend", outgoing: .a,
+                                                   decks: decks, fallbackBeats: 16, entry: (seconds: 11.75, beat: 0))
+        XCTAssertEqual(waiting[.b]?.startSeconds ?? 0, 11.75, accuracy: 1e-9)
+        XCTAssertEqual(waiting[.b]?.endSeconds ?? 0, 26.75, accuracy: 1e-9)
+        XCTAssertEqual(waiting[.a]?.startSeconds ?? 0, 105, accuracy: 1e-9, "the song that leaves is not concerned")
+        // It drops in on beat 24 of 32: its part of the mix is the last 8 beats, also while the mix runs.
+        let dropping = MixWindowPlanner.planWindows(phase: .transitioning(beat: 26, lengthBeats: 32), summary: nil, outgoing: .a,
+                                                    decks: decks, fallbackBeats: 16, entry: (seconds: 11.75, beat: 24))
+        XCTAssertEqual(dropping[.b]?.startSeconds ?? 0, 11.75, accuracy: 1e-9)
+        XCTAssertEqual(dropping[.b]?.endSeconds ?? 0, 15.5, accuracy: 1e-9)
+    }
+
     func testNothingPlannedMeansNoWindow() {
         for phase: AutopilotPhase in [.off, .waitingForTracks, .playing(secondsToMix: nil), .preparing(nextTitle: "x"), .recovering(reason: "r")] {
             XCTAssertTrue(MixWindowPlanner.planWindows(phase: phase, summary: nil, outgoing: .a, decks: decks, fallbackBeats: 16).isEmpty)

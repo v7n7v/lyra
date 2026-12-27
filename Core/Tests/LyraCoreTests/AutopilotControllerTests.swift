@@ -777,6 +777,9 @@ final class AutopilotControllerTests: XCTestCase {
         let runUp = 64 - (start - 0.31) / beat
         XCTAssertEqual(runUp, runUp.rounded(), accuracy: 0.01, "it starts on the beat")
         XCTAssertTrue((-0.01...8.01).contains(runUp), "there, or a silent run-up of two bars before it: \(runUp)")
+        XCTAssertEqual(try XCTUnwrap(rig.controller.plannedEntry).seconds, 0.31 + 64 * beat, accuracy: 0.01, "it is heard there")
+        rig.controller.stop()
+        XCTAssertNil(rig.controller.plannedEntry)
     }
 
     /// The output device was reset (a monitor waking) and the engine clock paused: an armed transition is

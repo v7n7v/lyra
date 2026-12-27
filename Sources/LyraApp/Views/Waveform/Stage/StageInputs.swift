@@ -28,7 +28,7 @@ struct StageLaneInput: Equatable {
     var style: WaveformStyle = .rgb
     /// The Simple style's colour and the playhead triangle: the deck colour.
     var tint: WaveformRGB = .deckA
-    /// Both decks play: a planned mix can't be moved any more.
+    /// Both decks play, or Mix now is about to begin: a planned mix can't be moved any more.
     var isMixOn = false
     /// Seconds of song time across the lane.
     var visibleSongSeconds: Double = 16

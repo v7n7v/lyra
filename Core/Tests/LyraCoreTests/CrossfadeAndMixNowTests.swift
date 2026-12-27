@@ -505,6 +505,40 @@ final class MixNowControllerTests: XCTestCase {
         }
     }
 
+    func testASongMovedDuringTheCountdownOfMixNowComesInAtItsNewPlace() async throws {
+        let rig = Rig(settings: settings())
+        _ = setUp(rig)
+        XCTAssertTrue(start(rig).started)
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        XCTAssertTrue(rig.host.incomingStartPositions.isEmpty, "the song still waits")
+        let beat = 60.0 / 126
+        let place = 0.31 + 96 * beat
+        rig.host.decks[.b]?.position = place
+        rig.host.chosenStarts[.b] = place
+        let started = await rig.run(timeout: 60) { !rig.host.incomingStartPositions.isEmpty }
+        XCTAssertTrue(started)
+        let position = try XCTUnwrap(rig.host.incomingStartPositions.first?.position)
+        XCTAssertTrue((-0.01...8.01).contains((place - position) / beat), "\(position), not \(place)")
+        XCTAssertEqual(try XCTUnwrap(rig.controller.plannedEntry).seconds, place, accuracy: 0.01)
+    }
+
+    func testMixNowInTheLastSecondsStillStartsTheSongWhereTheUserPutIt() async throws {
+        for place in [nil, 42.0] {
+            let rig = Rig(settings: settings())
+            _ = setUp(rig, position: 196.5)   // 3.5 s are left of a 200 s song
+            if let place {
+                rig.host.decks[.b]?.position = place
+                rig.host.chosenStarts[.b] = place
+            }
+            XCTAssertTrue(start(rig).started)
+            let started = await rig.run(timeout: 20) { !rig.host.incomingStartPositions.isEmpty }
+            XCTAssertTrue(started)
+            XCTAssertEqual(rig.host.armRecords.last?.recipe.kind, .quickCut)
+            XCTAssertEqual(try XCTUnwrap(rig.host.incomingStartPositions.first?.position), place ?? 0, accuracy: 0.05)
+        }
+    }
+
     func testMixNowHonorsTheSelectedStyle() async throws {
         for (style, expected) in [(TransitionStyle.crossfade, TransitionKind.crossfade), (.cut, .quickCut), (.classic, .eqBlend)] {
             let rig = Rig(settings: settings(style))

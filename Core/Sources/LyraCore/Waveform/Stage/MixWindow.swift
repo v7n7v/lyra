@@ -79,8 +79,11 @@ public enum MixWindowPlanner {
     /// The windows of the planned transition (empty when nothing is planned yet). `outgoing` is the deck that is
     /// leaving. Positions are song seconds; the countdown in `phase` is real seconds, so it is scaled by each deck's
     /// own rate.
+    /// `entry` is where the coming song is first heard (`AutopilotController.plannedEntry`). With it that song's window
+    /// starts exactly there; without it, where the deck stands, which may be a few silent beats earlier.
     public static func planWindows(phase: AutopilotPhase, summary: String?, outgoing: DeckID,
-                                   decks: [DeckID: MixDeckSnapshot], fallbackBeats: Double) -> [DeckID: LaneMixWindow] {
+                                   decks: [DeckID: MixDeckSnapshot], fallbackBeats: Double,
+                                   entry: (seconds: Double, beat: Double)? = nil) -> [DeckID: LaneMixWindow] {
         let incoming: DeckID = outgoing == .a ? .b : .a
         guard let out = decks[outgoing], let inc = decks[incoming] else { return [:] }
         var beats = lengthBeats(fromSummary: summary) ?? fallbackBeats
@@ -110,9 +113,10 @@ public enum MixWindowPlanner {
                                              endSeconds: clamp(outStart + beats * spb, duration: out.duration), lengthBars: bars)
         }
         if let spb = inc.secondsPerBeat {
-            inStart = max(0, inStart)
+            inStart = max(0, entry?.seconds ?? inStart)
+            let heard = max(0, beats - max(0, entry?.beat ?? 0))
             result[incoming] = LaneMixWindow(role: .incoming, source: .plan, startSeconds: inStart,
-                                             endSeconds: clamp(inStart + beats * spb, duration: inc.duration), lengthBars: bars)
+                                             endSeconds: clamp(inStart + heard * spb, duration: inc.duration), lengthBars: bars)
         }
         return result
     }

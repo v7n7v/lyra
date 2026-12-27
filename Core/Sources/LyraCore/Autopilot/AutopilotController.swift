@@ -70,6 +70,13 @@ public final class AutopilotController: ObservableObject {
     /// Progress of a running one-shot Mix now (`mixLoadedNow`); nil when none runs. `phase` stays `.off`.
     @Published public private(set) var mixNowPhase: AutopilotPhase?
 
+    /// Where the coming song is first heard in the planned or running mix: its own seconds there, and the beats of the
+    /// mix that have gone by then. The song often starts a few silent beats earlier, so it may wait before this place.
+    /// nil without a plan.
+    public var plannedEntry: (seconds: Double, beat: Double)? {
+        (active?.plan ?? prep?.plan).map { ($0.mixPoint.incomingSeconds, $0.layout.audibleEntryBeat) }
+    }
+
     public weak var host: AutopilotDeckHost?
     public weak var analysis: AutopilotAnalysisProviding?
     public let queue: QueueModel
@@ -1629,10 +1636,11 @@ public final class AutopilotController: ObservableObject {
                                       reason: "fallback: too little of the outgoing track left", features: plan.choice.features)
         let act = activationBeat(of: recipe)
         let start = earliestTrackSeconds - act * secondsPerBeat
+        let entry = max(0, plan.mixPoint.incomingSeconds)   // the user's own place; else the song's beginning (no grids here)
         return TransitionPlan(choice: choice, layout: layout,
-                              mixPoint: .nonBeatmatched(outgoingSeconds: start, incomingSeconds: 0), recipe: recipe,
+                              mixPoint: .nonBeatmatched(outgoingSeconds: start, incomingSeconds: entry), recipe: recipe,
                               outgoingStartBeat: nil, outgoingStartSeconds: start, outgoingEntrySeconds: start,
-                              incomingStartSeconds: 0,
+                              incomingStartSeconds: entry,
                               issues: RecipeValidator.validate(recipe, outgoingBPM: nil, incomingBPM: nil),
                               warnings: plan.warnings + ["Cut on the one: the outgoing track is about to end"])
     }
