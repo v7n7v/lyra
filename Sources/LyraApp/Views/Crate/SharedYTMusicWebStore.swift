@@ -717,7 +717,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
             }
             if closedAuthWindow {
                 SharedYTMusicWebStore.shared.reloadAuthenticatedPanes()
-                viewModel?.statusMessage = "Synced YouTube Music login to decks"
+                viewModel?.statusMessage = "Both decks use your YouTube Music sign-in now"
             } else {
                 syncCookies()
             }
@@ -738,7 +738,7 @@ public final class SharedYTMusicWebStore: ObservableObject {
                     signInWebView = nil
                 }
                 SharedYTMusicWebStore.shared.reloadAuthenticatedPanes()
-                viewModel?.statusMessage = "Signed in to YouTube Music & synced to decks"
+                viewModel?.statusMessage = "Signed in to YouTube Music. Both decks can play it"
             }
         }
 

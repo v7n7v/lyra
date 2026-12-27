@@ -104,10 +104,9 @@ private struct TutorialStepCard: View {
     private var header: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
-                Text((tour ? TutorialFlow.tourLabel(lessonIndex: tourIndex, lessonCount: tourLessons.count) : lesson.title).uppercased())
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.9)
-                    .foregroundStyle(Color.white.opacity(0.5))
+                Text(tour ? TutorialFlow.tourLabel(lessonIndex: tourIndex, lessonCount: tourLessons.count) : lesson.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(1)
                 Text(tour ? "\(lesson.title) · \(TutorialFlow.stepLabel(stepIndex: stepIndex, stepCount: lesson.steps.count))"
                           : TutorialFlow.stepLabel(stepIndex: stepIndex, stepCount: lesson.steps.count))
@@ -210,7 +209,7 @@ private struct TutorialFinishedCard: View {
 
     private var lesson: TutorialLesson? { session.lessons.first { $0.id == lessonID } }
     private var nextLesson: TutorialLesson? {
-        let ids = session.lessons(for: session.console).map(\.id)
+        let ids = session.lessons.map(\.id)
         guard let id = TutorialFlow.nextLessonID(after: lessonID, in: ids) else { return nil }
         return session.lessons.first { $0.id == id }
     }
@@ -220,10 +219,9 @@ private struct TutorialFinishedCard: View {
             HStack(spacing: 8) {
                 HardwareLED(color: StudioPalette.ledGreen, isOn: true, width: 12, height: 3)
                     .frame(width: 12, height: 3)
-                Text("LESSON COMPLETE")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.9)
-                    .foregroundStyle(Color.white.opacity(0.5))
+                Text("Lesson done")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.55))
                 Spacer(minLength: 4)
                 FlatIconButton(symbol: "xmark", help: "Close (Esc)") { session.exit() }
             }

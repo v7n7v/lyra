@@ -189,9 +189,9 @@ public struct GoogleCastPopover: View {
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("SKIP THE DELAY")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(StudioPalette.ledBlue.opacity(0.9))
+                Text("Skips the delay")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)

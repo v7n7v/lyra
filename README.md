@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/lyra-console.png" alt="Lyra: two decks, mixer and scrolling waveforms">
+  <img src="docs/images/lyra-console.png" alt="Lyra: two waveforms, two decks with the mixer between them, and the songs below">
 </p>
 
 ---
@@ -26,43 +26,49 @@
 
 Lyra is a DJ console that lives entirely on your Mac. Drop in your own MP3, WAV, AIFF or M4A files, or pull tracks straight from **YouTube Music**, **Apple Music** or **Spotify** with your own subscription: everything plays through the same mixer, EQ and effects. No Lyra account, no cloud: just open it and mix.
 
+Everything is on one screen: your songs, two decks and the mixer. The buttons say what they do in plain words, and pointing at anything shows a one-line explanation at the top. The deeper tools (effects, sounds, tone knobs) wait in drawers until you want them.
+
 It is built natively for macOS in Swift with a real-time audio engine and Core Animation rendering, so platters spin at a steady 33⅓ rpm and waveforms glide without stutter.
 
 ## Features
 
+**Songs**
+- One search over your own files and YouTube Music. Every song has an **A** and a **B** key: press one and it plays on that deck, or waits there while the other deck plays
+- **Up next**, your own playlists, history, and Lyra's hint which songs fit the one that is playing
+- **Start AI DJ** picks songs and mixes them for you; **Mix now** does a single mix
+
 **Decks**
 - Two decks, each playing a **local file** or a track from **YouTube Music**, **Apple Music** or **Spotify** (either deck, any service)
-- Spinning platters you can grab to scrub and nudge: clean black vinyl by default, album art optional
-- Tempo fader (±15%), pitch-bend nudges, **TAP** tempo, one-click **SYNC**, automatic BPM detection for local files
-- 4 hot cues per deck, remembered per track, plus a cue-return button
-- Scrolling three-band (low / mid / high) waveforms and a full-track overview you can click to seek
+- Scrolling three-band (low / mid / high) waveforms, and a small one of the whole song you can click to jump. Songs from YouTube Music are read ahead, so their waveform, beat and key are complete before you need them
+- **Match speed** (DJs call it sync), automatic BPM and key detection, speed ±15%
+- Spinning platters you can grab to move through the song: clean black vinyl by default, album art optional
 
 **Mixer**
-- Trim, filter and 3-band EQ with kill switches on every channel
-- Channel faders, crossfader with Blend / Power / Cut curves, LED level meters
-- Master volume and **headphone cue** on a separate audio device
-- **Smart Auto-Mix**: a three-phase crossfade with bass swap and an echo-out tail
+- Crossfader, a volume fader for each deck with LED level meters, master volume
+- Bass, mid, treble and filter for each deck, each tone with a Cut key
+- **Headphones**: hear the next song before everybody else does, on a separate audio device
 
-**Effects and performance**
-- 20 studio effects in four groups (echo, tape and dub delay, reverbs, beat gate, beat repeat, flanger, phaser, chorus, bit crusher, tube drive, risers and more) with beat-synced timing
-- XY touch pad for filter and effect sweeps
-- One-tap moves: **Bass Drop**, **Echo Freeze**, **Vinyl Brake**
+**Effects and sounds** (a drawer in each deck)
+- 4 saved spots per song (DJs call them cue points), remembered for next time
+- 4 sound pads: horns, sirens, risers, or your own files
+- 20 effects that follow the beat: echoes, reverbs, beat gate, flanger, bit crusher, risers and more, plus a touch pad for sweeps
+- One-press moves: **Drop**, **Echo** and **Brake**
 
 **Studio**
 - Record your mix to WAV (`~/Music/Lyra Recordings`); recording is off while an Apple Music or Spotify track is on a deck
 - Cast the live mix to Chromecast and Google Home speakers on your network
 - MIDI controller support with MIDI Learn
-- Mix history and built-in YouTube Music, Apple Music and Spotify browsers (split Library / Search panes) with drag-to-deck
+- Built-in YouTube Music, Apple Music and Spotify pages with drag-to-deck
 
 <p align="center">
-  <img src="docs/images/lyra-deck-mixer.png" width="820" alt="Deck and mixer close-up: hot cues, effects and LED-lit hardware controls">
+  <img src="docs/images/lyra-deck-mixer.png" width="820" alt="Deck and mixer close-up: saved spots, effects and LED-lit hardware controls">
 </p>
 
 ## Learn Lyra
 
-New to DJing? Lyra teaches itself. Press **Learn** in the top bar (or **Help ▸ Learn Lyra**) and pick a lesson. Every step explains a control, lights it up on the real console, and offers two things: **Show me**, where Lyra performs the feature itself with real audio from bundled sample songs, and **Try it**, where you do it and Lyra notices. **Watch the tour** plays every demo in order, hands-free, in either console.
+New to DJing? Lyra teaches itself. Press **Help** at the top right and pick a lesson. Every card explains a control, lights it up on the real console, and offers two things: **Show me**, where Lyra does it itself with bundled sample songs, and **Try it**, where you do it and Lyra notices. **Watch the tour** plays the first three lessons by itself.
 
-The [step-by-step guide with pictures](docs/tutorial/README.md) is generated from the same tour. The sample songs are CC0 by Tricks & Traps ([credits](Assets/Samples/CREDITS.md)).
+The [step-by-step guide with pictures](docs/tutorial/README.md) is made from the same lessons. The sample songs are CC0 by Tricks & Traps ([credits](Assets/Samples/CREDITS.md)).
 
 ## Download and install
 
@@ -83,7 +89,7 @@ shasum -a 256 -c Lyra-1.2.1-macOS.zip.sha256
 
 ### Windows (preview)
 
-Lyra also runs on **Windows 10 (version 2004 or newer) and Windows 11, 64-bit**, built from the same shared engine as the Mac app. It plays your own music files and YouTube Music; Apple Music and Spotify are Mac only for now.
+Lyra also runs on **Windows 10 (version 2004 or newer) and Windows 11, 64-bit**, built from the same shared engine as the Mac app. It plays your own music files and YouTube Music; Apple Music and Spotify are Mac only for now. Its screen still has the earlier layout with a simple and an advanced console, so some names in this README differ there; its lessons are inside the app.
 
 1. Download `Lyra-<version>-windows-x64.zip` from the [latest release](https://github.com/v7n7v/lyra/releases/latest) and unzip the whole **Lyra** folder (don't run it from inside the zip).
 2. Double-click **Lyra.exe**. No installer and no administrator password are needed.
@@ -95,27 +101,32 @@ YouTube Music needs the Microsoft Edge WebView2 Runtime, which is already part o
 
 | Permission | Why |
 |---|---|
-| **System Audio Recording** | Streaming tracks play inside two small helper players that belong to Lyra. Lyra captures *only those helpers'* audio so it can run them through the mixer. It never records your microphone or other apps. |
+| **System Audio Recording** | Streaming songs play inside small helper players that belong to Lyra. Lyra captures *only those helpers'* audio so it can run them through the mixer and draw their waveforms. It never records your microphone or other apps. |
 | **Local Network** | Only used to find and cast to Chromecast / Google Home speakers. |
 
 ## Using YouTube Music
 
-Click **YouTube Music** in the top bar and sign in once (optional; it unlocks your library and playlists). Then drag a song onto a deck, use **→ 1 / → 2**, or paste a YouTube link. Your sign-in stays in macOS WebKit storage on your Mac, and Lyra never sees or stores your password.
+Type a song's name in the search box, or paste a YouTube link, and press **A** on the song. That's all: no sign-in needed. To see your own library and playlists, choose **YouTube Music** in the menu beside the search and sign in once. Your sign-in stays in macOS WebKit storage on your Mac, and Lyra never sees or stores your password.
+
+- **Reading ahead.** To have a whole waveform, beat and key ready before a song plays, Lyra plays it once by itself, silently and faster, in a hidden player. This uses more data, and the song can show up an extra time in your listening history. You can turn it off: **More ▸ Settings ▸ Read songs ahead**.
+- **Without YouTube Premium** a song may open with an advert, as on the website. Lyra never skips one. When the song is only waiting on a deck, the advert plays out silently, so the song is ready when you press Play.
 
 > Lyra is an independent project and is not affiliated with, endorsed by or sponsored by YouTube or Google. YouTube and YouTube Music are trademarks of Google LLC. Use it for personal mixing, and respect YouTube's Terms of Service and the rights of artists.
 
 ## Using Apple Music and Spotify
 
-Click **+** next to the Library tabs and add **Apple Music** or **Spotify**, then sign in once in that tab with your own subscription (email sign-in is the most reliable). Both decks pick up the sign-in. Hover a song and click **A**, **B** or **+Queue**, or drag it onto a deck; **Queue Playlist** queues a whole playlist or album. Each tab opens with a Library pane and a Search pane side by side.
+Choose **Apple Music** or **Spotify** in the menu beside the search, then sign in once on that page with your own subscription (email sign-in is the most reliable). Both decks pick up the sign-in. Hover a song and click **A**, **B** or **+Queue**, or drag it onto a deck; **Queue Playlist** adds a whole playlist or album to Up next.
 
 - Playback is live only: Lyra never records, caches or saves Apple Music or Spotify audio, and the mix recorder stays off while one of their tracks is on a deck.
-- Apple Music and Spotify allow one stream per account at a time, so Autopilot never overlaps two tracks from the same one of these services: it cuts or echoes out instead. Transitions between different services (or to YouTube and local files) blend as usual.
+- Apple Music and Spotify allow one stream per account at a time, so the AI DJ never overlaps two songs from the same one of these services: it cuts or echoes out instead. Transitions between different services (or to YouTube and local files) blend as usual.
 
 > Lyra is not affiliated with, endorsed by or sponsored by Apple or Spotify. Apple Music is a trademark of Apple Inc.; Spotify is a trademark of Spotify AB. Use them for personal mixing and follow their terms of service.
 
 ## AI DJ
 
-The AI DJ is optional. To use it, open **Studio Settings ▸ AI DJ**, pick a provider (OpenRouter, OpenAI, Google Gemini, Groq, DeepSeek, Anthropic, a custom OpenAI-compatible address, or Ollama / LM Studio on your Mac) and save your own key. Then press the **AI DJ** keycap in the top bar.
+Press **Start AI DJ** at the top, and Lyra mixes the songs in Up next, then goes on with similar ones. **Options** beside it asks what to play, how long a mix should last, and what to do when your songs run out.
+
+It works without an AI service. If you want an AI to choose the songs and the mixes too, open **More ▸ Settings ▸ AI DJ**, pick a provider (OpenRouter, OpenAI, Google Gemini, Groq, DeepSeek, Anthropic, a custom OpenAI-compatible address, or Ollama / LM Studio on your Mac) and save your own key.
 
 - Only song titles, artists, genres, play counts and similar song facts go to the provider. Never audio, files or sign-ins.
 - The AI DJ finds songs by searching YouTube Music with your sign-in, so its searches can appear in your YouTube search history.
@@ -126,12 +137,16 @@ The AI DJ is optional. To use it, open **Studio Settings ▸ AI DJ**, pick a pro
 
 | Keys | Action |
 |---|---|
-| `Space` / `Shift Space` | Play / pause deck A / deck B |
-| `[` / `]` | Nudge the crossfader left / right |
-| `⌘⇧M` | Smart Auto-Mix |
+| `Space` / `Shift Space` | Play / pause Deck A / Deck B |
+| `[` / `]` | Move the crossfader to A / to B |
+| `⌘K` or `⌘F` | Search songs |
+| `1` / `2` / `Return` in the song list | Put the song on Deck A / on Deck B / in Up next |
+| `⌘L` | Bigger song list / decks back |
+| `⌘⇧M` | Mix now |
+| `⌘⇧A` | Start / stop the AI DJ |
+| `⌘⇧→` | Skip to the next song (AI DJ) |
 | `⌘R` | Start / stop recording |
-| `⌘L` | Show / hide the library |
-| `⌘,` | Studio Settings |
+| `⌘,` | Settings |
 
 ## Privacy & security
 
@@ -162,8 +177,8 @@ Run all the tests with `./Scripts/test_all.sh` (the shared `Core` package, the M
 |---|---|
 | `LyraApp` | SwiftUI and AppKit interface, view model, MIDI |
 | `LyraDSP` | The Mac side of the audio engine: AVAudioEngine output, AVFoundation file decoding, Core Audio process taps and devices, Cast streaming |
-| `LyraAgent` | The helper app: one hidden WebKit player per deck |
-| `Core/`: `LyraCore` | Shared models, AI DJ, Autopilot, crate, settings and cue storage, IPC |
+| `LyraAgent` | The helper app: one hidden WebKit player per deck, and the silent one that reads YouTube Music songs ahead |
+| `Core/`: `LyraCore` | Shared models, AI DJ and its mixing engine, song lists, settings and cue storage, IPC |
 | `Core/`: `LyraDSPCore` | The real-time engine: mixer, EQ / filter / FX, local player, recorder, analysis, transitions |
 | `Core/`: `LyraStyle`, `LyraStreamingAdapters` | The console's colours and control recipes as plain numbers; the helper's adapter per streaming service |
 

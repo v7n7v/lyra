@@ -7,9 +7,9 @@ struct AIDJNotesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AIDJSectionTitle("DJ notes")
+            AIDJSectionTitle("Why it plays this")
             if notes.isEmpty {
-                Text("Notes about each pick appear here.")
+                Text("The reasons for each song and each mix appear here.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.white.opacity(0.45))
             } else {
@@ -27,8 +27,8 @@ struct AIDJNotesView: View {
     static func label(for kind: AIDJNote.Kind) -> String {
         switch kind {
         case .song: return "Why this song"
-        case .transition: return "Why this transition"
-        case .fallback: return "AI unavailable"
+        case .transition: return "Why this mix"
+        case .fallback: return "Without the AI"
         case .info: return "Note"
         }
     }

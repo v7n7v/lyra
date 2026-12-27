@@ -26,11 +26,11 @@ extension StudioViewModel {
         let outcome = DeckControlMath.applying(edit, to: state.songRange, duration: knownDuration(deck))
         guard let applied = outcome.appliedSeconds else { return }
         store(outcome.range, for: deck)
-        var message = "Deck \(deck.rawValue) \(kind.title) set at \(Self.formatMixPoint(applied))"
+        var message = "Deck \(deck.rawValue): a mix \(kind == .mixIn ? "comes in" : "goes out") at \(Self.formatMixPoint(applied))"
         if outcome.clearedOther {
             message += kind == .mixIn
-                ? " (the mix-out was before it, so it was cleared)"
-                : " (the mix-in was after it, so it was cleared)"
+                ? ". The place where it goes out was earlier, so that one is cleared"
+                : ". The place where it comes in was later, so that one is cleared"
         }
         statusMessage = message
         reportTutorial(.mixPointSet, deck: deck)
@@ -45,7 +45,7 @@ extension StudioViewModel {
     public func clearMixPoints(_ deck: DeckID) {
         guard deckState(deck).songRange != nil else { return }
         store(nil, for: deck)
-        statusMessage = "Deck \(deck.rawValue) mix points cleared"
+        statusMessage = "Deck \(deck.rawValue): Lyra chooses where to mix again"
     }
 
     /// Persists the range and updates every deck holding this track (the same track can sit on both).

@@ -37,6 +37,7 @@ struct WaveformLanes: View {
         }
         .frame(height: metrics.totalHeight)
         .tutorialAnchor(.waveformLanes)
+        .hint(ConsoleHints.lanes, tooltip: false)
         .tutorialAnchor(.waveformMixWindow)
         .tutorialAnchor(.waveformStage)
         .task { viewModel.startWaveformStageObservers() }

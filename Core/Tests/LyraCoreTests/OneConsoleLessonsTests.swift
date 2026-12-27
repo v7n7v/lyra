@@ -103,7 +103,7 @@ final class OneConsoleLessonsTests: XCTestCase {
 
     func testNoCardUsesAWordThatIsGone() {
         let gone = ["Autopilot", "Lite", "Advanced", "crate shell", "Routing", "routing", "Hot cue", "hot cue", "Trim", "WET",
-                    "Set List", "Library", "stunt", "Agent", "FX"]
+                    "Set List", "Library", "stunt", "Agent", "FX", "SYNC", "XY", "Gain", "crate", "Crate", "⋯", "Learn Lyra", "sliders"]
         for (name, step) in allSteps() {
             for text in texts(step) {
                 for word in gone { XCTAssertFalse(text.contains(word), "\(name): '\(text)' says \(word)") }
@@ -112,6 +112,14 @@ final class OneConsoleLessonsTests: XCTestCase {
         for lesson in lessons {
             for word in gone { XCTAssertFalse((lesson.title + lesson.summary).contains(word), lesson.id) }
         }
+    }
+
+    /// A card names a button the way the button names itself.
+    func testCardsNameTheButtonsOnTheScreen() {
+        let names = [ConsoleWords.aiDJKey(isOn: false), ConsoleWords.matchSpeed, ConsoleWords.mixNow, ConsoleWords.effectsAndSounds,
+                     ConsoleWords.bassAndTreble]
+        let cards = allSteps().flatMap { texts($0.step) }.joined(separator: "\n")
+        for name in names { XCTAssertTrue(cards.contains(name), "no card says \(name)") }
     }
 
     /// Esc leaves a running lesson, so no card may tell the learner to press it for something else.
@@ -265,6 +273,8 @@ final class OneConsoleLessonsTests: XCTestCase {
         }
         XCTAssertEqual(TutorialAnchor.performanceBar.drawerDeck, .a)
         XCTAssertEqual(TutorialAnchor.xyPad.drawerDeck, .a)
+        XCTAssertTrue(TutorialAnchor.mixerEQ(.b).isInToneDrawer)
+        XCTAssertFalse(TutorialAnchor.channelFader(.b).isInToneDrawer)
         XCTAssertTrue(TutorialAnchor.smartOrder.isInUpNext)
         XCTAssertFalse(TutorialAnchor.crateSongTable.isInUpNext)
     }

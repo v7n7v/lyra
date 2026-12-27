@@ -176,7 +176,7 @@ struct TutorialPickerView: View {
                 }
                 Spacer(minLength: 8)
                 Text(TutorialFlow.minutesLabel(tourMinutes))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.5))
             }
             .padding(.horizontal, 12)

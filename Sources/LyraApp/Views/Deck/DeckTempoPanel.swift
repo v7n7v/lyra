@@ -82,7 +82,7 @@ struct DeckTempoPanel: View {
                 key("Undo changes", symbol: "arrow.uturn.backward", enabled: isYours) { viewModel.resetBPMToAnalysed(deck) }
             }
             key("Tap on each beat", symbol: "hand.tap", enabled: hasTrack) { viewModel.tapBPM(deck) }
-            Text("Use this when the number is wrong. SYNC and the AI DJ go by it, and Lyra keeps it for this song. The song's speed stays the same.")
+            Text("Use this when the number is wrong. Match speed and the AI DJ go by it, and Lyra keeps it for this song. The song's speed stays the same.")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.white.opacity(0.5))
                 .fixedSize(horizontal: false, vertical: true)

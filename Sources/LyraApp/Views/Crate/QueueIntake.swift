@@ -17,7 +17,7 @@ enum QueueIntake {
     /// Appends items that are not already upcoming. `source` is an optional playlist / album name.
     static func add(_ items: [QueueItem], from source: String = "", to viewModel: StudioViewModel) {
         guard !items.isEmpty else {
-            viewModel.statusMessage = "No playable tracks found on this page. Open a playlist or album first."
+            viewModel.statusMessage = "No songs found on this page. Open a playlist or an album first"
             return
         }
         let queue = viewModel.queue

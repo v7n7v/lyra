@@ -6,7 +6,8 @@ import Foundation
 // Windows keeps `CrateShellLayout`.
 //
 // The one thing the user chooses is the size of the list: under the decks, or the bigger list, which folds the decks into
-// one line. Opening a deck's "Pads and effects" drawer makes the deck row taller; the list gives the room, then the lanes.
+// one line. Opening a drawer (a deck's "Effects and sounds", the mixer's "Bass and treble") makes the deck row taller; the
+// list gives the room, then the lanes.
 
 public struct OneConsoleLayout: Sendable, Equatable {
     /// The bigger list: the decks fold into one line and the list fills the rest.
@@ -155,105 +156,5 @@ public enum SongRowKeyRules {
                                     alwaysStarts: Bool = false) -> Bool {
         if waitsForPlay { return false }
         return alwaysStarts || targetIsPlaying || !otherIsPlaying
-    }
-}
-
-/// The console's short status lines, in plain words.
-public enum ConsoleWords {
-    /// What a waveform lane says beside the song's title while the waveform is not finished. nil: nothing to say.
-    /// - Parameters:
-    ///   - readingPercent: how far the silent read-ahead is with this song, nil when it is not reading it.
-    ///   - isRead: the whole song is known.
-    ///   - isHeard: the song is playing and its waveform is drawn from what is heard.
-    public static func lane(hasSong: Bool, isLocal: Bool, hasWaveform: Bool, readingPercent: Int?, isRead: Bool,
-                            isHeard: Bool) -> String? {
-        guard hasSong else { return nil }
-        if isLocal { return hasWaveform ? nil : "Reading the song" }
-        if let readingPercent { return "Reading ahead \(min(100, max(0, readingPercent)))%" }
-        if isRead { return nil }
-        if isHeard { return "Drawing as it plays" }
-        return hasWaveform ? nil : "Not read yet"
-    }
-
-    /// The song list's sources with plain names: what the shared list calls "Search everything" is simply all songs here,
-    /// and "Library" is the files on this Mac.
-    public static func sources(_ sections: [CrateSidebarSection]) -> [CrateSidebarSection] {
-        sections.map { section in
-            var section = section
-            if section.kind == .find { section.title = "Songs" }
-            section.rows = section.rows.map { row in
-                var row = row
-                switch row.source {
-                case .searchEverything: row.title = "All songs"
-                case .library: row.title = "Files on this Mac"
-                default: break
-                }
-                return row
-            }
-            return section
-        }
-    }
-
-    /// The name of `source` among `sections` (all songs when it is gone: a deleted crate, a removed service).
-    public static func sourceTitle(_ source: CrateSource, in sections: [CrateSidebarSection]) -> String {
-        for section in sections {
-            if let row = section.rows.first(where: { $0.source == source }) { return row.title }
-        }
-        return "All songs"
-    }
-
-    /// How many songs the list shows, and what the search on YouTube Music is doing: "38 songs",
-    /// "3 songs · searching YouTube Music…".
-    public static func songCount(_ count: Int, streaming: StreamingSearchStatus, asksStreaming: Bool) -> String {
-        let songs = CrateFilterChips.resultCountText(count, isSearching: false)
-        guard asksStreaming else { return songs }
-        switch streaming {
-        case .searching: return songs + " \u{00B7} searching YouTube Music\u{2026}"
-        case .unavailable: return songs + " \u{00B7} YouTube Music did not answer"
-        case .idle, .ready: return songs
-        }
-    }
-
-    /// Where a song comes from, in one word.
-    public static func origin(_ source: QueueSource) -> String {
-        switch source {
-        case .local: return "File"
-        case .youtube, .stream(.youtubeMusic, _): return "YouTube"
-        case .stream(.appleMusic, _): return "Apple"
-        case .stream(let service, _): return service.displayName
-        }
-    }
-
-    /// The search field's prompt: what a search looks through.
-    public static func searchPrompt(_ source: CrateSource, title: String) -> String {
-        switch source {
-        case .searchEverything, .streaming, .sounds: return "Search your music and YouTube Music"
-        default: return "Search \(title)"
-        }
-    }
-
-    /// The deck's speed as a change in percent: "+2.3%", "0.0%", "−4.0%".
-    public static func tempo(rate: Double) -> String {
-        guard rate.isFinite, rate > 0 else { return "0.0%" }
-        let percent = ((rate - 1) * 1000).rounded() / 10
-        if percent == 0 { return "0.0%" }
-        return (percent > 0 ? "+" : "\u{2212}") + String(format: "%.1f%%", abs(percent))
-    }
-
-    /// What a move does, for its key in the "Pads and effects" drawer.
-    public static func move(_ move: MixerMove) -> String {
-        switch move {
-        case .drop: return "Takes the bass away, builds up, then slams it back"
-        case .echo: return "Lets the sound float away on its own echo, then brings the song back"
-        case .brake: return "Slows the song down until it stops"
-        }
-    }
-
-    /// A gain in whole decibels: "0 dB", "+3 dB", "−6 dB".
-    public static func gain(decibels: Float) -> String {
-        guard decibels.isFinite else { return "0 dB" }
-        let whole = Int(decibels.rounded())
-        if whole == 0 { return "0 dB" }
-        return (whole > 0 ? "+" : "\u{2212}") + "\(abs(whole)) dB"
     }
 }

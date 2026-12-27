@@ -3,8 +3,8 @@ import AppKit
 import LyraCore
 import LyraDSP
 
-/// One deck: the song (its picture on the platter, title, key, time and tempo), Play, SYNC and the whole song as a strip.
-/// What belongs to performing (cue points, sounds, moves, effects, tempo, gain) waits in a drawer.
+/// One deck: the song (its picture on the platter, title, key, time and tempo), Play, Match speed and the whole song as a
+/// strip. What belongs to performing (saved spots, sounds, moves, effects, speed, loudness) waits in a drawer.
 @MainActor
 public struct DeckView: View {
     public let deck: DeckID
@@ -18,6 +18,7 @@ public struct DeckView: View {
     @State private var effectMenuTab: DeckEffectMenu.Tab = .effects
 
     private static let platterSize: CGFloat = 76
+    private static let keyHeight: CGFloat = 46
     private static let cornerRadius: CGFloat = 18
 
     public init(deck: DeckID, viewModel: StudioViewModel) {
@@ -39,10 +40,12 @@ public struct DeckView: View {
             songRow
             transportRow
             VStack(spacing: 8) {
-                DeckDrawerKey(deck: deck, isOpen: isDrawerOpen,
-                              activeEffect: state.params.fxEnabled ? state.params.fxMode.rawValue : nil) {
+                DrawerKey(title: ConsoleWords.effectsAndSounds, isOpen: isDrawerOpen,
+                          note: state.params.fxEnabled ? "\(state.params.fxMode.rawValue) on" : nil,
+                          hint: ConsoleHints.drawer(isOpen: isDrawerOpen)) {
                     viewModel.setDeckDrawer(deck, open: !isDrawerOpen)
                 }
+                .accessibilityLabel("\(ConsoleWords.effectsAndSounds), deck \(deck.rawValue)")
                 .tutorialAnchorIf(!isDrawerOpen, .deckFX(deck))
                 if isDrawerOpen {
                     DeckDrawer(deck: deck, viewModel: viewModel, isEffectMenuOpen: $isEffectMenuOpen, effectMenuTab: $effectMenuTab)
@@ -63,6 +66,13 @@ public struct DeckView: View {
             let loaded = await DeckArtwork.load(for: track)
             if !Task.isCancelled { artwork = loaded }
         }
+        #if DEBUG || LYRA_DEV_HOOKS
+        .task {
+            guard deck == .a, ConsoleQAHooks.opensEffectMenu else { return }
+            try? await Task.sleep(for: .seconds(3))
+            isEffectMenuOpen = true
+        }
+        #endif
         // The XY pad lesson asks for the pad, which is in the effect menu, which is in the drawer.
         .onChange(of: viewModel.tutorialXYPadDecks.contains(deck)) { _, showPad in
             effectMenuTab = showPad ? .xyPad : .effects
@@ -158,7 +168,7 @@ public struct DeckView: View {
         .frame(width: Self.platterSize, height: Self.platterSize)
         .tutorialAnchor(.deckPlatter(deck))
         .contextMenu { mixPointItems }
-        .help("Drag to move through the song")
+        .hint(hasSong ? ConsoleHints.platter : "")
         .accessibilityLabel("Platter, deck \(deck.rawValue)")
         .overlay(alignment: .topLeading) { deckLetter }
     }
@@ -185,7 +195,7 @@ public struct DeckView: View {
             let verdict = viewModel.deckKeyVerdict(deck)
             HStack(spacing: 5) {
                 HarmonicKeyLED(verdict: verdict)
-                Text(DeckKeyFitWord.badgeText(camelot: key.camelot, verdict: verdict))
+                Text(ConsoleWords.songKey(key.camelot, verdict: verdict))
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.white.opacity(isSure ? 0.9 : 0.6))
             }
@@ -193,8 +203,7 @@ public struct DeckView: View {
             .frame(height: 22)
             .hardwarePill(tint: nil, interactive: false)
             .fixedSize()
-            .help(verdict.map { "\($0.text) (key \(key.camelot), \(key.displayName))" }
-                  ?? "The song's key: \(key.camelot) (\(key.displayName))" + (isSure ? "" : ", not certain"))
+            .hint(ConsoleHints.songKey(verdict))
         }
     }
 
@@ -219,44 +228,32 @@ public struct DeckView: View {
         .help("The AI DJ plays this song next")
     }
 
-    // MARK: - Play, SYNC and the song strip
+    // MARK: - Play, Match speed and the song strip
 
     private var transportRow: some View {
         HStack(spacing: 10) {
             Button { viewModel.togglePlayPause(deck) } label: {
-                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 19, weight: .bold))
-                    .ledLegend(StudioPalette.ledGreen, isOn: state.isPlaying, offColor: Color.white.opacity(0.92))
-                    .offset(y: -3)
-                    .frame(width: 64, height: 44)
+                keyFace(ConsoleWords.playKey(isPlaying: state.isPlaying), symbol: state.isPlaying ? "pause.fill" : "play.fill",
+                        light: StudioPalette.ledGreen, isOn: state.isPlaying)
+                    .frame(width: 68, height: Self.keyHeight)
             }
             .buttonStyle(Hardware3DButtonStyle())
             .hardwareKeycap(led: StudioPalette.ledGreen, pose: state.isPlaying ? .latched : .rest)
             .disabled(!hasSong)
-            .help(state.isPlaying ? "Pause" : "Play")
-            .accessibilityLabel((state.isPlaying ? "Pause" : "Play") + " deck \(deck.rawValue)")
+            .hint(ConsoleHints.play(deck, isPlaying: state.isPlaying, hasSong: hasSong))
+            .accessibilityLabel(ConsoleWords.playKey(isPlaying: state.isPlaying) + " deck \(deck.rawValue)")
             .tutorialAnchor(.deckPlay(deck))
 
             Button { viewModel.syncTempo(deck) } label: {
-                Text("SYNC")
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .offset(y: -3)
-                    .frame(width: 60, height: 44)
+                keyFace(ConsoleWords.matchSpeed, symbol: "speedometer", light: StudioPalette.ledBlue, isOn: false)
+                    .frame(width: 88, height: Self.keyHeight)
             }
             .buttonStyle(Hardware3DButtonStyle())
-            .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest)
+            .hardwareKeycap(led: nil, pose: .rest)
             .disabled(!hasSong)
-            .contextMenu {
-                Picker("SYNC matches", selection: Binding(get: { viewModel.settings.syncMode }, set: { viewModel.setSyncMode($0) })) {
-                    Text("Tempo only").tag(SyncMode.tempo)
-                    Text("Tempo and beat").tag(SyncMode.tempoAndBeat)
-                    Text("Automatic (beat for files, tempo for streams)").tag(SyncMode.auto)
-                }
-                .pickerStyle(.inline)
-            }
-            .help("Match this song's tempo to the other deck (now: \(StudioViewModel.syncModeSummary(viewModel.settings.syncMode))). Right-click to change what it matches.")
-            .accessibilityLabel("SYNC deck \(deck.rawValue)")
+            .contextMenu { MatchSpeedMenu(viewModel: viewModel) }
+            .hint(ConsoleHints.matchSpeed(deck))
+            .accessibilityLabel(ConsoleWords.matchSpeed + ", deck \(deck.rawValue)")
             .tutorialAnchor(.deckSync(deck))
 
             StageOverviewCard(input: reader.overview(deck), telemetry: viewModel.telemetry) { [weak viewModel] seconds in
@@ -264,21 +261,36 @@ public struct DeckView: View {
             }
             .frame(maxWidth: .infinity)
             .contextMenu { mixPointItems }
+            .hint(hasSong ? ConsoleHints.songStrip : "", tooltip: false)
             .tutorialAnchor(.deckMixPoints(deck))
         }
-        .frame(height: 44)
+        .frame(height: Self.keyHeight)
+    }
+
+    /// A key's face: a picture and the word for it.
+    private func keyFace(_ title: String, symbol: String, light: Color, isOn: Bool) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .bold))
+                .frame(height: 16)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+        }
+        .ledLegend(light, isOn: isOn, offColor: Color.white.opacity(0.92))
+        .offset(y: -3)
     }
 
     /// Where the AI DJ and Mix now come in and go out.
     @ViewBuilder
     private var mixPointItems: some View {
         let range = state.songRange
-        Button("Set mix-in here") { viewModel.setMixPointHere(deck, .mixIn) }.disabled(!hasSong)
-        Button("Set mix-out here") { viewModel.setMixPointHere(deck, .mixOut) }.disabled(!hasSong)
+        Button("Start Mixing In Here") { viewModel.setMixPointHere(deck, .mixIn) }.disabled(!hasSong)
+        Button("Start Mixing Out Here") { viewModel.setMixPointHere(deck, .mixOut) }.disabled(!hasSong)
         Divider()
-        if let mixIn = range?.mixInSeconds { Text("Mix-in at \(StudioViewModel.formatMixPoint(mixIn))") }
-        if let mixOut = range?.mixOutSeconds { Text("Mix-out at \(StudioViewModel.formatMixPoint(mixOut))") }
-        Button("Clear mix points", role: .destructive) { viewModel.clearMixPoints(deck) }.disabled(range?.isEmpty ?? true)
+        if let mixIn = range?.mixInSeconds { Text("Mixes in at \(StudioViewModel.formatMixPoint(mixIn))") }
+        if let mixOut = range?.mixOutSeconds { Text("Mixes out at \(StudioViewModel.formatMixPoint(mixOut))") }
+        Button("Clear Mix Points", role: .destructive) { viewModel.clearMixPoints(deck) }.disabled(range?.isEmpty ?? true)
     }
 
     // MARK: - The card

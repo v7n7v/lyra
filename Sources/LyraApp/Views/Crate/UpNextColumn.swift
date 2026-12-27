@@ -107,24 +107,21 @@ struct UpNextColumn: View {
                 .monospacedDigit()
                 .padding(.leading, 4)
             Spacer(minLength: 6)
-            moreMenu
-            FlatIconButton(symbol: "chevron.right.2", help: "Fold Up next away") {
-                withoutCrateAnimation { shell.upNextFolded = true }
-            }
+            editMenu
+            FlatTextButton(title: "Hide") { withoutCrateAnimation { shell.upNextFolded = true } }
+                .hint(ConsoleHints.upNextHide)
         }
         .frame(height: 26)
     }
 
-    private var moreMenu: some View {
+    private var editMenu: some View {
         Menu {
             Button("Put in a Good Order") { runSmartOrder() }
                 .disabled(isOrdering || queue.upcoming.count < 2)
-            Picker("Energy", selection: Binding(
+            Picker("Energy of That Order", selection: Binding(
                 get: { viewModel.autopilot.settings.arc },
                 set: { arc in viewModel.updateAutopilotSettings { $0.arc = arc } })) {
-                Text("Steady").tag(EnergyArc.steady)
-                Text("Build up").tag(EnergyArc.build)
-                Text("Peak, then cool down").tag(EnergyArc.peakThenCool)
+                ForEach(AIDJSetupPanelModel.arcs, id: \.self) { Text(ConsoleWords.energy($0)).tag($0) }
             }
             Divider()
             if !queue.playedIDs.isEmpty {
@@ -135,17 +132,14 @@ struct UpNextColumn: View {
             }
             .disabled(queue.items.isEmpty)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .bold))
-                .frame(width: 26, height: 24)
-                .flatChrome()
+            FlatMenuLabel(title: "Edit")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Put the songs in a good order by tempo, key and energy, remove played songs, or clear the list")
-        .accessibilityLabel("Up next actions")
+        .hint(ConsoleHints.upNextMenu)
+        .accessibilityLabel("Edit Up next")
         .tutorialAnchor(.smartOrder)
     }
 
@@ -272,7 +266,7 @@ private struct WhenItEndsRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .onReceive(viewModel.crateSettingsChanges) { _ in settingsTick &+= 1 }
-        .help(WhenItEndsLine.help(behavior))
+        .hint(ConsoleHints.whenSongsRunOut(keepsGoing: behavior == .keepGoing))
         .accessibilityLabel("When Up next ends")
         .accessibilityValue(behavior == .keepGoing ? "Keep going" : "Stop")
         .tutorialAnchor(.crateWhenQueueEnds)
@@ -324,18 +318,18 @@ private struct UpNextRowView: View {
             Spacer(minLength: 4)
 
             if let deck = row.onDeck {
-                CrateTagLabel(text: "ON \(deck.rawValue)", tint: deckColor)
+                CrateTagLabel(text: "On Deck \(deck.rawValue)", tint: deckColor)
             } else if row.isPinned {
-                CrateTagLabel(text: "PINNED")
+                CrateTagLabel(text: "Pinned")
             } else if row.isAutoAdded {
-                CrateTagLabel(text: "AI")
-                    .help("Added by the AI DJ")
+                CrateTagLabel(text: "AI DJ")
+                    .hint(ConsoleHints.addedByAIDJ)
             }
 
             if hovering || row.isPinned {
-                FlatIconButton(symbol: row.isPinned ? "pin.fill" : "pin",
-                               help: row.isPinned ? "Unpin this song" : "Pin: this song keeps its place when the list is put in order",
+                FlatIconButton(symbol: row.isPinned ? "pin.fill" : "pin", help: row.isPinned ? "Unpin" : "Pin",
                                isOn: row.isPinned, action: onPin)
+                    .hint(ConsoleHints.pin(isPinned: row.isPinned))
             }
         }
         .padding(.horizontal, 8)
@@ -373,14 +367,16 @@ private struct UpNextRowView: View {
 
 // MARK: - Rail
 
-/// Up next folded into a thin rail: how many songs wait, and the way back.
+/// Up next folded into a thin rail: how many songs wait. A click anywhere on it brings the list back; where there is no
+/// room for it, in the bigger list.
 @MainActor
 struct UpNextRail: View {
     let viewModel: StudioViewModel
     @ObservedObject private var queue: QueueModel
     @ObservedObject private var shell: CrateShellModel
-    /// There is no room for the column: the way back is not offered.
+    /// There is no room for the column here.
     let isForced: Bool
+    @State private var hovering = false
 
     init(viewModel: StudioViewModel, isForced: Bool) {
         self.viewModel = viewModel
@@ -390,28 +386,36 @@ struct UpNextRail: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            if !isForced {
-                FlatIconButton(symbol: "chevron.left.2", help: "Show Up next") {
-                    withoutCrateAnimation { shell.upNextFolded = false }
-                }
+        Button {
+            withoutCrateAnimation { shell.upNextFolded = false }
+            if isForced { viewModel.setListBig(true) }
+        } label: {
+            VStack(spacing: 10) {
+                Image(systemName: "chevron.left.2")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(CrateStyle.secondaryText)
+                    .frame(height: 24)
+                Text("\(queue.upcoming.count)")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CrateStyle.primaryText)
+                    .monospacedDigit()
+                Text("Up next")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(CrateStyle.secondaryText)
+                    .fixedSize()
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 16, height: 56)
+                Spacer(minLength: 0)
             }
-            Text("\(queue.upcoming.count)")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(CrateStyle.primaryText)
-                .monospacedDigit()
-            Text("Up next")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(CrateStyle.secondaryText)
-                .fixedSize()
-                .rotationEffect(.degrees(-90))
-                .frame(width: 16, height: 56)
-            Spacer(minLength: 0)
+            .padding(.top, 2)
+            .frame(width: CGFloat(CrateBrowseRules.upNextRailWidth))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? CrateStyle.rowSelected : .clear))
+            .contentShape(Rectangle())
         }
-        .padding(.top, 2)
-        .frame(width: CGFloat(CrateBrowseRules.upNextRailWidth))
-        .contentShape(Rectangle())
-        .help("\(queue.upcoming.count) songs up next. Drop a song here to add it.")
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .hint(ConsoleHints.upNextShow)
+        .accessibilityLabel("Show Up next, \(queue.upcoming.count) songs")
         .tutorialAnchor(.crateUpNext)
         .tutorialAnchor(.queueList)
         .onDrop(of: CrateDragItem.types, isTargeted: nil) { providers in

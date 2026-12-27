@@ -14,7 +14,10 @@ Lyra is a local desktop app. It has no server, no Lyra accounts and no telemetry
 **Process layout.** `Lyra.app` launches two helper apps (`LyraAgentA`, `LyraAgentB`), one per
 deck. Each helper hosts a WebKit player for the streaming service its deck is playing:
 YouTube Music, Apple Music or Spotify. Lyra captures only those helpers' audio through
-Core Audio process taps.
+Core Audio process taps. A third helper (`LyraAgentScan`) reads YouTube Music songs ahead: it
+plays them once, silently, in a hidden page, listens to that page through a tap of its own, and
+sends the app the finished waveform, beat and key. It never sends or stores audio. It runs only
+while there is a song to read, and **Settings ▸ Read songs ahead** turns it off.
 
 **App ↔ helper IPC.** This channel carries streaming session cookies and web storage, so:
 - sockets live in `$TMPDIR/lyra-ipc` (the per-user private temp folder, mode `0700`), never in `/tmp`
@@ -24,6 +27,9 @@ Core Audio process taps.
   (YouTube Music: `youtube.com`, `google.com`; Apple Music: `apple.com`; Spotify: `spotify.com`)
   and `localStorage` for that service's player origin (`music.youtube.com`, `music.apple.com`
   or `open.spotify.com`). Nothing else crosses IPC. Cookie and storage values are never logged.
+- the read-ahead helper has no socket: it talks to the app over its own standard input and output.
+  It starts signed out. Only when YouTube Music does not play for a signed-out page, and you are
+  signed in, does it get the YouTube Music cookies; it keeps them in memory.
 
 **Helpers.**
 - Main-frame navigation is limited to the current service's `https` allow-list. Single sign-on
@@ -39,7 +45,7 @@ text length, artwork URLs (`https` only, no credentials, at most 2048 characters
 links (`https` on the service's allow-list). A dropped `lyra://load` link goes through the same checks.
 
 **AI DJ.** The AI DJ is optional. Nothing goes to an AI provider until you choose one in
-Studio Settings ▸ AI DJ and save a key (or pick a local server). Once one is set up, Lyra
+Settings ▸ AI DJ and save a key (or pick a local server). Once one is set up, Lyra
 checks the connection when it starts and when you change the settings.
 - Requests go over `https` to the provider you configure: OpenRouter, OpenAI, Google Gemini,
   Groq, DeepSeek, Anthropic, or a custom OpenAI-compatible address. Plain `http` is accepted

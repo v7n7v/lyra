@@ -161,7 +161,7 @@ private struct ConsoleCommands: Commands {
             Button("Move the Crossfader to A") { viewModel.nudgeCrossfader(delta: -0.08) }
             Button("Move the Crossfader to B") { viewModel.nudgeCrossfader(delta: 0.08) }
             Divider()
-            Button(viewModel.aiDJKeyDisplay.isOn ? "Turn AI DJ Off" : "Turn AI DJ On") { viewModel.toggleAIDJ() }
+            Button(ConsoleWords.aiDJKey(isOn: viewModel.aiDJKeyDisplay.isOn)) { viewModel.toggleAIDJ() }
                 .keyboardShortcut(ConsoleKeyTable.autopilot.keyEquivalent, modifiers: [.command, .shift])
             Button("Skip to the Next Song") { viewModel.skipAIDJ() }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
@@ -174,7 +174,7 @@ private struct ConsoleCommands: Commands {
     @ViewBuilder
     private func deckItems(_ deck: DeckID) -> some View {
         Button("Play / Pause") { viewModel.togglePlayPause(deck) }
-        Button("Back to the Cue Point") { viewModel.cueReturn(deck) }
+        Button("Back to Spot 1") { viewModel.cueReturn(deck) }
         Button("Tap the Beat") { viewModel.tapBPM(deck) }
         Divider()
         Button("Drop") { viewModel.triggerBassDrop(deck) }

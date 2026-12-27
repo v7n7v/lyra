@@ -58,6 +58,7 @@ struct StageDeckReader {
         let state = viewModel.deckState(deck)
         var input = StageLaneInput()
         input.deck = deck
+        input.hasSong = hasSong(deck)
         input.waveform = WaveformDataBox(data: state.waveform)
         input.style = settings.style
         input.tint = StageColors.rgb(theme.accent(for: deck))

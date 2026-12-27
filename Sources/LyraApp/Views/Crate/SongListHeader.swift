@@ -66,7 +66,7 @@ struct CrateSearchField: View {
 @MainActor
 enum CrateSearchFocus {
     static var isFocused = false
-    /// A crate name field in the sidebar (rename / new crate) is open: Esc cancels that first.
+    /// A playlist's name field in the sidebar is open: Esc cancels that first.
     static var isNaming = false
     static let cancelNamingRequests = PassthroughSubject<Void, Never>()
 }
@@ -111,6 +111,7 @@ struct SongListHeader: View {
             CrateSearchField(text: $shell.searchText, focusRequest: $shell.searchFocusRequested,
                              prompt: ConsoleWords.searchPrompt(shell.source, title: title))
                 .frame(minWidth: 240, idealWidth: 420, maxWidth: 460)
+                .hint(ConsoleHints.search)
                 .tutorialAnchor(.crateSearch)
                 .onChange(of: shell.searchText) { _, text in
                     // One field searches everything: typing while a site or the sounds are open searches the songs.
@@ -135,11 +136,10 @@ struct SongListHeader: View {
             }
 
             FlatTextButton(title: isBig ? "Show decks" : "Bigger list",
-                           symbol: isBig ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                           help: isBig ? "Bring the decks and the mixer back (Esc)"
-                                       : "More room for songs: the decks fold into one line (⌘L)") {
+                           symbol: isBig ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                 viewModel.setListBig(!isBig)
             }
+            .hint(ConsoleHints.listSize(isBig: isBig))
             .tutorialAnchor(.crateCollapsedStrip)
         }
         .frame(height: 34)
@@ -188,7 +188,7 @@ struct SongListHeader: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("What the list shows: all your songs, one crate or folder, or a streaming site")
+        .hint(ConsoleHints.sources)
         .accessibilityLabel("Songs from")
         .accessibilityValue(title)
         .tutorialAnchor(.crateSources)
@@ -252,7 +252,7 @@ struct SongListHeader: View {
                         set: { shell.filters.energyRange = $0 ? band.range : nil }))
                 }
             }
-            Menu("Source") {
+            Menu("From") {
                 ForEach(TrackOrigin.allCases, id: \.self) { origin in
                     Toggle(CrateFilterRules.sourceName(origin), isOn: Binding(
                         get: { shell.filters.origins.contains(origin) },
@@ -279,7 +279,7 @@ struct SongListHeader: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Filter by fit, tempo, genre, energy or source")
+        .hint(ConsoleHints.filter)
         .accessibilityLabel("Add a filter")
     }
 
@@ -292,30 +292,27 @@ struct SongListHeader: View {
                                 from: title, to: viewModel)
             }
             .disabled(results.rows.isEmpty)
-            Menu("Add All to a Crate") {
+            Menu("Add All to a Playlist") {
                 ForEach(crates.crates) { crate in
                     Button(crate.name) {
                         viewModel.addToCrate(results.rows.map { CrateTrackDrag(record: $0.result.record) }, crate: crate.id)
                     }
                 }
                 if !crates.crates.isEmpty { Divider() }
-                Button("New Crate…") {
-                    viewModel.createCrate(named: shell.searchText.isEmpty ? "New crate" : String(shell.searchText.prefix(40)),
+                Button("New Playlist…") {
+                    viewModel.createCrate(named: shell.searchText.isEmpty ? "New playlist" : String(shell.searchText.prefix(40)),
                                           adding: results.rows.map { CrateTrackDrag(record: $0.result.record) })
                 }
             }
             .disabled(results.rows.isEmpty)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .bold))
-                .frame(width: 26, height: 24)
-                .flatChrome()
+            FlatMenuLabel(title: "Add all")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Add the songs shown to Up next or to a crate")
-        .accessibilityLabel("Actions for the songs shown")
+        .hint(ConsoleHints.addAll)
+        .accessibilityLabel("Add all the songs shown")
     }
 }

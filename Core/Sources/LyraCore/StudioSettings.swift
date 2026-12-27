@@ -80,8 +80,10 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// A song loaded from the list waits for Play, even when nothing is playing (`SongRowKeyRules`). Off by default: the
     /// first song starts with one click. `autoPlayOnLoad` still means every song starts as it loads.
     public var songsWaitForPlay: Bool
-    /// The decks whose "Pads and effects" drawer is open.
+    /// The decks whose "Effects and sounds" drawer is open.
     public var openDeckDrawers: [DeckID]
+    /// The mixer's "Bass and treble" drawer is open.
+    public var isToneDrawerOpen: Bool
     /// The tip about where things moved in the one console was shown, or there is nothing to tell: settings built fresh
     /// (a new install) start true. A file from before the one console decodes to false.
     public var consoleTipShown: Bool
@@ -120,6 +122,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         padModeB: PadMode = .cues,
         songsWaitForPlay: Bool = false,
         openDeckDrawers: [DeckID] = [],
+        isToneDrawerOpen: Bool = false,
         consoleTipShown: Bool = true
     ) {
         self.defaultStartOffsetSeconds = min(max(defaultStartOffsetSeconds, 0), 60)
@@ -152,6 +155,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         self.padModeB = padModeB
         self.songsWaitForPlay = songsWaitForPlay
         self.openDeckDrawers = DeckID.allCases.filter(openDeckDrawers.contains)
+        self.isToneDrawerOpen = isToneDrawerOpen
         self.consoleTipShown = consoleTipShown
     }
 
@@ -193,6 +197,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
         let padModeBName = (try? c.decodeIfPresent(String.self, forKey: .padModeB)) ?? nil
         let songsWait = (try? c.decodeIfPresent(Bool.self, forKey: .songsWaitForPlay)) ?? nil
         let drawerNames = (try? c.decodeIfPresent([String].self, forKey: .openDeckDrawers)) ?? nil
+        let toneOpen = (try? c.decodeIfPresent(Bool.self, forKey: .isToneDrawerOpen)) ?? nil
         let consoleTip = (try? c.decodeIfPresent(Bool.self, forKey: .consoleTipShown)) ?? nil
 
         self.init(
@@ -225,6 +230,7 @@ public struct StudioSettings: Codable, Sendable, Equatable {
             padModeB: padModeBName.flatMap(PadMode.init(rawValue:)) ?? .cues,
             songsWaitForPlay: songsWait ?? false,
             openDeckDrawers: (drawerNames ?? []).compactMap(DeckID.init(rawValue:)),
+            isToneDrawerOpen: toneOpen ?? false,
             consoleTipShown: consoleTip ?? false
         )
         // Older files (before the AI DJ merge) carry no setup version: bring them to the current storage here, so

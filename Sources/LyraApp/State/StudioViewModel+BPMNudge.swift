@@ -8,7 +8,7 @@ import LyraCore
 
 extension DeckUIState {
     /// The detected tempo with the x2 / /2 correction applied, ignoring a tap and an override. What
-    /// "Reset to analysed" returns to.
+    /// "Reset" returns to.
     /// 0 when nothing has been detected yet.
     public var analysedBPM: Double {
         (rawBPM ?? 0) * tempoMultiplier
@@ -51,9 +51,9 @@ extension StudioViewModel {
             refreshDeckAnalysis(other)
         }
         if let value {
-            statusMessage = "Deck \(deck.rawValue) tempo set to \(String(format: "%.2f", value)) BPM"
+            statusMessage = "Deck \(deck.rawValue): Lyra counts \(String(format: "%.2f", value)) BPM for this song now"
         } else {
-            statusMessage = "Deck \(deck.rawValue) tempo back to the analysed value"
+            statusMessage = "Deck \(deck.rawValue): back to the speed Lyra measured"
         }
         reportTutorial(.bpmNudged, deck: deck)
     }

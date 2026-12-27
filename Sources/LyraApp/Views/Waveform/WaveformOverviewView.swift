@@ -112,7 +112,7 @@ final class SmoothScrubberNSView: NSView {
         overviewLayer.contentsGravity = .resize
         playedLayer.backgroundColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 0.22).cgColor
         playedLayer.anchorPoint = .zero
-        playheadLayer.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
+        playheadLayer.backgroundColor = NSColor.white.cgColor
         playheadLayer.anchorPoint = CGPoint(x: 0, y: 0)
         placeholderLine.backgroundColor = NSColor(white: 1, alpha: CGFloat(WaveformTileRasterizer.placeholderOpacity)).cgColor
         placeholderLine.isHidden = true
@@ -207,10 +207,8 @@ final class SmoothScrubberNSView: NSView {
         CATransaction.setDisableActions(true)
         if hasWaveform {
             playedLayer.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(1 - playedDimming)).cgColor
-            playheadLayer.backgroundColor = NSColor.white.cgColor
         } else {
             playedLayer.backgroundColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1.0, alpha: 0.22).cgColor
-            playheadLayer.backgroundColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.28, alpha: 1.0).cgColor
         }
         CATransaction.commit()
     }
@@ -349,6 +347,7 @@ final class SmoothScrubberNSView: NSView {
         CATransaction.setDisableActions(true)
         playedLayer.frame = CGRect(x: 0, y: 0, width: playedW, height: h)
         playheadLayer.position = CGPoint(x: max(0, min(w - 2, playedW)), y: 0)
+        playheadLayer.isHidden = dur <= 0
         CATransaction.commit()
     }
 }

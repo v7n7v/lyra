@@ -1,8 +1,8 @@
 import SwiftUI
 import LyraCore
 
-/// The live AI DJ panel: status, the energy curve, feedback, the co-pilot card, DJ notes, tokens and Stop. It is the
-/// "Live" tab of the AI DJ setup panel (the live strip's "Panel" button opens it there).
+/// What the AI DJ is doing: its status, the set's energy, your wishes for the next songs, the songs it proposes and why it
+/// chose what it chose. It is the "Now" tab of the AI DJ's options.
 /// Flat controls only. The curve is a static path with a "you are here" marker; the session updates the marker at
 /// most once a second, so nothing redraws per frame.
 struct AIDJPanelView: View {
@@ -49,13 +49,13 @@ struct AIDJPanelView: View {
                     Text("AI DJ").font(.system(size: 15, weight: .semibold))
                 }
                 if session.isQueueDriven {
-                    FlatTag(text: session.isContinuing ? "CONTINUING" : "MY QUEUE")
+                    FlatTag(text: session.isContinuing ? "Goes on by itself" : "Plays Up next")
                     if let genre = session.continuationGenre.genre {
-                        FlatTag(text: genre.displayName.uppercased())
+                        FlatTag(text: genre.displayName)
                     }
                 } else if let request = session.request {
-                    FlatTag(text: request.genre.displayName.uppercased())
-                    FlatTag(text: request.mode == .coPilot ? "CO-PILOT" : "HANDS-FREE")
+                    FlatTag(text: request.genre.displayName)
+                    FlatTag(text: ConsoleWords.aiDJMode(request.mode))
                 }
                 Spacer()
             }
@@ -75,23 +75,18 @@ struct AIDJPanelView: View {
 
     private var feedbackRow: some View {
         HStack(spacing: 2) {
-            FlatTextButton(title: "More energy", isOn: session.energyShift > 0, help: "Aim for higher energy over the next songs") {
-                session.send(.moreEnergy)
-            }
-            FlatTextButton(title: "Chill", isOn: session.energyShift < 0, help: "Ease the energy down over the next songs") {
-                session.send(.chill)
-            }
+            FlatTextButton(title: "Wilder", isOn: session.energyShift > 0) { session.send(.moreEnergy) }
+                .hint("Stronger songs next.")
+            FlatTextButton(title: "Calmer", isOn: session.energyShift < 0) { session.send(.chill) }
+                .hint("Quieter songs next.")
             if !session.isQueueDriven {
-                FlatTextButton(title: "Surprise me", isOn: session.surpriseArmed, help: "The next pick comes from outside the usual top choices") {
-                    session.send(.surpriseMe)
-                }
+                FlatTextButton(title: "Surprise me", isOn: session.surpriseArmed) { session.send(.surpriseMe) }
+                    .hint("The next song is one you would not expect.")
             }
-            FlatTextButton(title: "Skip", symbol: "forward.fill", help: "Move on to the next song now") {
-                session.send(.skip)
-            }
-            FlatTextButton(title: "Love", symbol: "heart", help: "More songs like this one") {
-                session.send(.love)
-            }
+            FlatTextButton(title: "Skip", symbol: "forward.fill") { session.send(.skip) }
+                .hint(ConsoleHints.skip)
+            FlatTextButton(title: "Love it", symbol: "heart") { session.send(.love) }
+                .hint("More songs like this one.")
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.045)))
@@ -102,10 +97,9 @@ struct AIDJPanelView: View {
         HStack {
             if let budget = session.budget { AIDJTokenLine(budget: budget) }
             Spacer()
-            FlatTextButton(title: session.isQueueDriven ? "Turn off" : "Stop", symbol: "stop.fill",
-                           help: session.isQueueDriven ? "Turn the AI DJ off. The songs on the decks keep playing."
-                                                       : "End this set. The AI DJ goes on with your own list.") {
-                session.stop()
+            if !session.isQueueDriven {
+                FlatTextButton(title: "Back to my songs", symbol: "arrow.uturn.backward") { session.stop() }
+                    .hint("Ends this set. The AI DJ goes on with the songs in Up next.")
             }
         }
     }
@@ -117,12 +111,14 @@ private struct AIDJTokenLine: View {
 
     var body: some View {
         let used = budget.used.total
-        Text(budget.cap == 0
-             ? "AI tokens used: \(used.formatted())"
-             : "AI tokens used: \(used.formatted()) of \(budget.cap.formatted())")
-            .font(.system(size: 11))
-            .foregroundStyle(Color.white.opacity(budget.canSpend ? 0.5 : 0.85))
-            .help("Only song titles, artists and play counts go to your AI service")
+        if used > 0 {
+            Text(budget.cap == 0
+                 ? "AI tokens used: \(used.formatted())"
+                 : "AI tokens used: \(used.formatted()) of \(budget.cap.formatted())")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(budget.canSpend ? 0.5 : 0.85))
+                .help("Only song titles, artists and play counts go to your AI service")
+        }
     }
 }
 
@@ -135,10 +131,10 @@ struct AIDJEnergyStrip: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                AIDJSectionTitle("Energy")
+                AIDJSectionTitle("Energy of this set")
                 Spacer()
-                Text("Target now \(String(format: "%.1f", target))")
-                    .font(.system(size: 10.5, design: .monospaced))
+                Text("Now \(Int(target.rounded())) of 10")
+                    .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.5))
             }
             GeometryReader { proxy in

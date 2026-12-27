@@ -65,7 +65,7 @@ enum SongTablePalette {
     static let amberText = NSColor(StudioPalette.amber)
 
     /// How much a played row is dimmed.
-    static let playedAlpha: CGFloat = 0.40
+    static let playedAlpha: CGFloat = 0.62
 
     static func deckColor(_ deck: DeckID, theme: StudioColorTheme) -> NSColor {
         NSColor(theme.accent(for: deck))

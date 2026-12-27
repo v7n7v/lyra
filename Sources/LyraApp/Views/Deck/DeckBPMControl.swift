@@ -48,7 +48,7 @@ struct DeckBPMControl: View {
             }
             .popover(isPresented: $showPanel, arrowEdge: .bottom) { DeckTempoPanel(deck: deck, viewModel: viewModel) }
             .popover(isPresented: $showHalfOrDouble, arrowEdge: .bottom) { halfOrDoubleMenu }
-            .help("The song's tempo. Click to change its speed or correct the number; hold for half or double.")
+            .hint(hasTrack ? ConsoleHints.songTempo : "")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Tempo")
             .accessibilityValue(state.displayBPM > 0 ? String(format: "%.1f BPM", state.displayBPM) : "unknown")
@@ -73,6 +73,13 @@ struct DeckBPMControl: View {
             Text("BPM")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.55))
+            if hasTrack {
+                // The number is a button: it opens the tempo panel.
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .offset(y: -1)
+            }
         }
         .lineLimit(1)
         .fixedSize()

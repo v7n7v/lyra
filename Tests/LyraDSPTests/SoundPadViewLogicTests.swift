@@ -329,7 +329,7 @@ final class SoundPadViewLogicTests: XCTestCase {
         XCTAssertTrue(pad.contains("ledLegend("))
         let key = try source("Sources/LyraApp/Views/Deck/DeckEffectKey.swift")
         XCTAssertTrue(key.contains("hardwareKeycap("))
-        XCTAssertTrue(key.contains("Effect on/off") && key.contains("Effect menu"))
+        XCTAssertTrue(key.contains("Effect, deck") && key.contains("Effect menu"), "one part switches it, the arrow has the others")
         let deck = try source("Sources/LyraApp/Views/DeckView.swift")
         XCTAssertFalse(deck.contains("FX ON") || deck.contains("FX OFF"), "the FX ON key is merged into the effect key")
         for path in ["Sources/LyraApp/Views/Crate/SoundsPane.swift", "Sources/LyraApp/Views/Deck/DeckSoundPad.swift",

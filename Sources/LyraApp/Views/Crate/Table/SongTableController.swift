@@ -150,6 +150,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onKey = { [weak self] key, shift, command in self?.handleKey(key, shift: shift, hasCommandModifier: command) ?? false }
         table.onConsoleKey = { [weak self] key in self?.handleConsoleKey(key) }
         table.onHover = { [weak self] row in self?.setHover(row) }
+        table.onPointer = { [weak self] point in self?.explainKey(at: point) }
         table.onContextClick = { [weak self] row in self?.contextClick(row) }
 
         scrollView.documentView = table
@@ -426,6 +427,20 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                                           y: (SongTableMetrics.rowHeight - SongKeycapHost.height) / 2))
     }
 
+    /// The top line says what the row key under the pointer does (the keys move from row to row, so they can't tell).
+    private func explainKey(at point: NSPoint?) {
+        let id = "song row key"
+        guard let point, let viewModel, let row = keycapHost.superview, let kind = keycapHost.kind(at: keycapHost.convert(point, from: table)),
+              row.window != nil else { return ConsoleHintModel.shared.leave(id) }
+        let text: String
+        switch kind {
+        case .loadA: text = ConsoleHints.rowKey(.a, startsAtOnce: viewModel.wouldStart(on: .a))
+        case .loadB: text = ConsoleHints.rowKey(.b, startsAtOnce: viewModel.wouldStart(on: .b))
+        case .queue: text = ConsoleHints.rowAdd
+        }
+        ConsoleHintModel.shared.enter(id, text)
+    }
+
     private func keycapTapped(_ kind: SongKeycapKind) {
         guard let row = keycapRow, rows.indices.contains(row) else { return }
         table.window?.makeFirstResponder(table)
@@ -523,7 +538,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 menu.addItem(.separator())
                 continue
             }
-            let item = NSMenuItem(title: SongTableMenuModel.title(for: entry, count: menuDrags.count),
+            let item = NSMenuItem(title: ConsoleWords.songMenu(entry, count: menuDrags.count),
                                   action: entry == .addToCrate ? nil : #selector(menuChosen(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = SongMenuPayload(entry: entry)
@@ -542,7 +557,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             submenu.addItem(item)
         }
         if !submenu.items.isEmpty { submenu.addItem(.separator()) }
-        let new = NSMenuItem(title: "New Crate…", action: #selector(newCrateChosen(_:)), keyEquivalent: "")
+        let new = NSMenuItem(title: "New Playlist…", action: #selector(newCrateChosen(_:)), keyEquivalent: "")
         new.target = self
         submenu.addItem(new)
         return submenu
@@ -576,12 +591,12 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     @objc private func newCrateChosen(_ item: NSMenuItem) {
         guard !menuDrags.isEmpty else { return }
         let alert = NSAlert()
-        alert.messageText = "New Crate"
-        alert.informativeText = menuDrags.count == 1 ? "Name the crate. The song goes into it." : "Name the crate. The \(menuDrags.count) songs go into it."
+        alert.messageText = "New Playlist"
+        alert.informativeText = menuDrags.count == 1 ? "Give it a name. The song goes into it." : "Give it a name. The \(menuDrags.count) songs go into it."
         alert.addButton(withTitle: "Create")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.placeholderString = "Crate name"
+        field.placeholderString = "Playlist name"
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }

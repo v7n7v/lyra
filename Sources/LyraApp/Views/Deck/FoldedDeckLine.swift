@@ -2,14 +2,8 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U3 (wave 2). The folded deck line the crate shows while browsing (crate plan §3 Browse,
-// owner decision 2026-11-28): per deck play, name, time, BPM and key, SYNC; a mini crossfader between the two.
-// FROZEN: `FoldedDeckLine(deck:viewModel:)`, `FoldedDecksBar(viewModel:)`, `FoldedDecksBar.height`.
-// U5 places `FoldedDecksBar` under the waveforms in Browse.
-//
-// The fold animates with render-time transforms only (scale and opacity inside `visualEffect`, no relayout per
-// frame): `.transition(.deckFoldLine)` on the bar and `.transition(.deckFoldDecks)` on the full decks; U5 wraps the
-// state change in `withAnimation(.deckFold)`.
+// The decks folded into one line over the bigger list: per deck Play, the song, its time, BPM and key, and Match speed;
+// between the two a small crossfader.
 // LIGHT RULE: the keys are keycaps (light only in the LED lens and the lit legend); nothing glows.
 
 // MARK: - The bar
@@ -32,7 +26,6 @@ struct FoldedDecksBar: View {
         .frame(maxWidth: .infinity)
         .hardwarePanel(tint: nil, cornerRadius: 14)
         .tutorialAnchor(.foldedDecks)
-        .transition(.deckFoldLine)
     }
 }
 
@@ -47,8 +40,8 @@ struct FoldedDeckLine: View {
 
     private enum Piece: Hashable { case play, title, time, tempo, sync }
 
-    /// Deck A reads left to right (play, name, time, BPM and key, SYNC); deck B is the mirror image, so both SYNC
-    /// keys sit next to the crossfader between them.
+    /// Deck A reads left to right (play, name, time, BPM and key, Match speed); deck B is the mirror image, so both decks
+    /// meet at the crossfader.
     private var pieces: [Piece] {
         let order: [Piece] = [.play, .title, .time, .tempo, .sync]
         return deck == .a ? order : order.reversed()
@@ -93,18 +86,21 @@ struct FoldedDeckLine: View {
         return Button {
             viewModel.togglePlayPause(deck)
         } label: {
-            Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: 12, weight: .bold))
-                .ledLegend(StudioPalette.ledGreen, isOn: playing, offColor: Color.white.opacity(0.92))
-                .offset(y: -1.5)
-                .frame(width: 36, height: 28)
+            HStack(spacing: 5) {
+                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 10, weight: .bold))
+                Text(ConsoleWords.playKey(isPlaying: playing)).font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            }
+            .ledLegend(StudioPalette.ledGreen, isOn: playing, offColor: Color.white.opacity(0.92))
+            .lineLimit(1)
+            .offset(y: -1.5)
+            .frame(width: 68, height: 28)
         }
         .buttonStyle(Hardware3DButtonStyle())
         .hardwareKeycap(led: StudioPalette.ledGreen, pose: playing ? .latched : .rest, metrics: .small)
         .disabled(state.track == nil)
         .opacity(state.track == nil ? 0.5 : 1)
-        .help(playing ? "Pause deck \(deck.rawValue)" : "Play deck \(deck.rawValue)")
-        .accessibilityLabel(playing ? "Pause" : "Play")
+        .hint(ConsoleHints.play(deck, isPlaying: playing, hasSong: state.track != nil))
+        .accessibilityLabel(ConsoleWords.playKey(isPlaying: playing) + " deck \(deck.rawValue)")
     }
 
     private var titleBlock: some View {
@@ -128,9 +124,8 @@ struct FoldedDeckLine: View {
     private var deckTag: some View {
         HStack(spacing: 5) {
             Circle().fill(accent).frame(width: 6, height: 6)
-            Text("DECK \(deck.rawValue)")
-                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                .tracking(0.5)
+            Text("Deck \(deck.rawValue)")
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.92))
                 .fixedSize()
         }
@@ -176,28 +171,19 @@ struct FoldedDeckLine: View {
         Button {
             viewModel.syncTempo(deck)
         } label: {
-            Text("SYNC")
-                .font(.system(size: 10, weight: .black, design: .rounded))
+            Text(ConsoleWords.matchSpeed)
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.9))
+                .lineLimit(1)
                 .offset(y: -1.5)
-                .frame(width: 46, height: 28)
+                .frame(width: 92, height: 28)
         }
         .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest, metrics: .small)
+        .hardwareKeycap(led: nil, pose: .rest, metrics: .small)
         .disabled(state.track == nil)
         .opacity(state.track == nil ? 0.5 : 1)
-        .contextMenu {
-            Picker("Sync mode", selection: Binding(
-                get: { viewModel.settings.syncMode },
-                set: { viewModel.setSyncMode($0) }
-            )) {
-                Text("Tempo only").tag(SyncMode.tempo)
-                Text("Tempo + beat").tag(SyncMode.tempoAndBeat)
-                Text("Auto (beat for files, tempo for streams)").tag(SyncMode.auto)
-            }
-            .pickerStyle(.inline)
-        }
-        .help("Match deck \(deck.rawValue)'s tempo to the other deck. Mode: \(StudioViewModel.syncModeSummary(viewModel.settings.syncMode)). Right-click to change the mode.")
+        .contextMenu { MatchSpeedMenu(viewModel: viewModel) }
+        .hint(ConsoleHints.matchSpeed(deck))
     }
 
     // MARK: Text
@@ -273,60 +259,23 @@ private struct FoldedMiniCrossfader: View {
             }
         }
         .frame(width: 112, height: 28)
-        .help("Crossfader (double-click centers)")
+        .hint(ConsoleHints.crossfader)
         .accessibilityLabel("Crossfader")
         .tutorialAnchor(.crossfader)
     }
 }
 
-// MARK: - The fold (render-time transforms)
+// MARK: - What Match speed matches
 
-/// Folded-line state for a 0…1 fold progress (0 = full decks, 1 = folded line).
-private struct DeckFoldLineEffect: ViewModifier {
-    var progress: Double
+/// The right-click menu of both Match speed keys.
+@MainActor
+struct MatchSpeedMenu: View {
+    @ObservedObject var viewModel: StudioViewModel
 
-    func body(content: Content) -> some View {
-        let frame = DeckFoldMath.frame(progress: progress)
-        content.visualEffect { view, _ in
-            view
-                .scaleEffect(x: 1, y: frame.lineScaleY, anchor: .top)
-                .opacity(frame.lineOpacity)
+    var body: some View {
+        Picker("What it matches", selection: Binding(get: { viewModel.settings.syncMode }, set: { viewModel.setSyncMode($0) })) {
+            ForEach([SyncMode.auto, .tempoAndBeat, .tempo], id: \.self) { Text(StudioViewModel.syncModeName($0)).tag($0) }
         }
+        .pickerStyle(.inline)
     }
-}
-
-/// Full-decks state for the same progress.
-private struct DeckFoldDecksEffect: ViewModifier {
-    var progress: Double
-
-    func body(content: Content) -> some View {
-        let frame = DeckFoldMath.frame(progress: progress)
-        content.visualEffect { view, _ in
-            view
-                .scaleEffect(x: 1, y: frame.deckScaleY, anchor: .top)
-                .opacity(frame.deckOpacity)
-        }
-    }
-}
-
-extension AnyTransition {
-    /// The folded bar growing in from its top edge (and flattening out on the way back).
-    static var deckFoldLine: AnyTransition {
-        .modifier(active: DeckFoldLineEffect(progress: 0), identity: DeckFoldLineEffect(progress: 1))
-    }
-
-    /// The full decks flattening toward their top edge while they fade.
-    static var deckFoldDecks: AnyTransition {
-        .modifier(active: DeckFoldDecksEffect(progress: 1), identity: DeckFoldDecksEffect(progress: 0))
-    }
-}
-
-extension Animation {
-    /// The fold's timing: `withAnimation(.deckFold) { … }` around the browse state change.
-    static var deckFold: Animation { .easeInOut(duration: DeckFoldMath.duration) }
-}
-
-extension View {
-    /// Drives the decks' fold from a 0…1 progress (for a parent that animates the value itself).
-    func deckFold(progress: Double) -> some View { modifier(DeckFoldDecksEffect(progress: progress)) }
 }

@@ -4,10 +4,10 @@ import Combine
 import UniformTypeIdentifiers
 import LyraCore
 
-// The crate's Sounds pane (the sound pads' library). Flat, like the rest of the crate: one toolbar row (bank,
+// The song list's Sounds page (the sound pads' library). Flat, like the rest of the list: one toolbar row (set,
 // search, Import, ⋯), the eight pad slots, and a flat list of sounds grouped by category. A sound is previewed with
 // its row's play button, assigned with the row's "Assign" menu, or dragged onto a slot here or onto a deck pad that
-// is in Sounds mode. LIGHT RULE: a small category dot is the only colour; nothing glows or animates.
+// shows sounds. LIGHT RULE: a small category dot is the only colour; nothing glows or animates.
 
 /// What the set-name prompt is for.
 private enum SetNamePrompt {
@@ -106,7 +106,7 @@ struct SoundsPane: View {
                     .disabled(bank.isBuiltIn)
             } label: {
                 HStack(spacing: 5) {
-                    CrateStyle.caption("Bank")
+                    CrateStyle.caption("Set")
                     Text(bank.name)
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
@@ -121,8 +121,8 @@ struct SoundsPane: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("The bank of eight pad assignments that the decks' Sounds pads play")
-            .accessibilityLabel("Sound bank: \(bank.name)")
+            .help("Eight sounds, one for each pad. Pick another set, or make your own.")
+            .accessibilityLabel("Sound set: \(bank.name)")
 
             FlatSearchField(prompt: "Search sounds", text: $searchText)
                 .frame(minWidth: 140, idealWidth: 240, maxWidth: 280)
@@ -138,7 +138,7 @@ struct SoundsPane: View {
                     .frame(width: 26, height: 24)
             }
             .buttonStyle(FlatButtonStyle(isOn: showOptions))
-            .help("Sounds volume and Fire on the beat")
+            .help("How loud the sounds are, and whether they wait for the beat")
             .accessibilityLabel("Sounds options")
             .popover(isPresented: $showOptions, arrowEdge: .bottom) {
                 SoundsOptionsPanel(viewModel: viewModel)
@@ -151,7 +151,7 @@ struct SoundsPane: View {
 
     private func padGrid(bank: SoundPadBank, byID: [String: SoundItem]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            CrateStyle.caption("Pads · drag a sound onto a pad")
+            CrateStyle.caption("Drag a sound onto a pad")
             let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: SoundPadSlotMap.padsPerDeck)
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(0..<SoundPadSlotMap.slotCount, id: \.self) { slot in
@@ -319,9 +319,8 @@ private struct SoundListRow: View {
             }
             Spacer(minLength: 8)
             Text(SoundPadText.duration(item.durationSeconds))
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11.5).monospacedDigit())
                 .foregroundStyle(CrateStyle.tertiaryText)
-                .monospacedDigit()
             assignMenu
         }
         .padding(.horizontal, 4)
@@ -330,7 +329,7 @@ private struct SoundListRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onDrag { NSItemProvider(object: SoundDragPayload.text(forSoundID: item.id) as NSString) }
-        .help("Drag onto a pad here or on a deck that is in Sounds mode")
+        .help("Drag it onto a pad here, or onto a deck's pad while the pads show sounds")
     }
 
     private var assignMenu: some View {
@@ -379,7 +378,7 @@ private struct SoundListRow: View {
 
 // MARK: - The ⋯ panel
 
-/// Sounds volume and "Fire on the beat": the two settings of the sound pads. A small flat popover (a menu cannot
+/// Sounds volume and "Play on the beat": the two settings of the sound pads. A small flat popover (a menu cannot
 /// hold a slider).
 @MainActor
 private struct SoundsOptionsPanel: View {
@@ -403,9 +402,8 @@ private struct SoundsOptionsPanel: View {
                         .font(.system(size: 12, weight: .semibold))
                     Spacer()
                     Text("\(Int((volume * 100).rounded()))%")
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(CrateStyle.secondaryText)
-                        .monospacedDigit()
                 }
                 Slider(value: $volume, in: 0...1, onEditingChanged: { editing in
                     isDragging = editing
@@ -417,18 +415,18 @@ private struct SoundsOptionsPanel: View {
                     .accessibilityLabel("Sounds volume")
             }
             Toggle(isOn: $quantize) {
-                Text("Fire on the beat")
+                Text("Play on the beat")
                     .font(.system(size: 12, weight: .semibold))
             }
             .toggleStyle(.switch)
             .controlSize(.small)
             .onChange(of: quantize) { _, on in viewModel.setSoundsQuantize(on) }
-            Text("A pad press waits for the next beat of the playing deck.")
+            Text("A sound waits for the next beat of the playing deck.")
                 .font(.system(size: 10.5))
                 .foregroundStyle(CrateStyle.tertiaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Divider().overlay(CrateStyle.divider)
-            Text("Keys (a deck in Sounds mode, no text field focused): Z X C V play Deck A's pads, M , . / Deck B's.")
+            Text("On the keyboard, Z X C V play Deck A's pads and M , . / Deck B's, while the pads are open and show sounds.")
                 .font(.system(size: 10.5))
                 .foregroundStyle(CrateStyle.tertiaryText)
                 .fixedSize(horizontal: false, vertical: true)

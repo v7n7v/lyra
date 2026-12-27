@@ -41,6 +41,7 @@ struct TutorialSettingsSnapshot {
     var searchText: String
     /// The drawers that were open, whether the bigger list was open, and what the list showed.
     var openDrawers: Set<DeckID>
+    var toneWasOpen: Bool
     var listWasBig: Bool
     var source: CrateSource
 }
@@ -273,6 +274,7 @@ extension StudioViewModel {
         if let deck = anchor.drawerDeck, !console.openDrawers.contains(deck) {
             setDeckDrawer(deck, open: true, remember: false)
         }
+        if anchor.isInToneDrawer, !console.isToneOpen { setToneDrawer(open: true, remember: false) }
         if anchor.isInUpNext, crateShell.upNextFolded { crateShell.upNextFolded = false }
     }
 
@@ -311,6 +313,7 @@ extension StudioViewModel {
             zoom: waveformStage.zoom,
             searchText: crateShell.searchText,
             openDrawers: console.openDrawers,
+            toneWasOpen: console.isToneOpen,
             listWasBig: isListBig,
             source: crateShell.source
         )
@@ -354,6 +357,7 @@ extension StudioViewModel {
         for deck in DeckID.allCases where console.openDrawers.contains(deck) != snapshot.openDrawers.contains(deck) {
             setDeckDrawer(deck, open: snapshot.openDrawers.contains(deck), remember: false)
         }
+        if console.isToneOpen != snapshot.toneWasOpen { setToneDrawer(open: snapshot.toneWasOpen, remember: false) }
         if isListBig != snapshot.listWasBig { setListBig(snapshot.listWasBig) }
         if crateShell.source != snapshot.source, runtime.sourceTouchedByTutorial { selectCrateSource(snapshot.source) }
         runtime.sourceTouchedByTutorial = false

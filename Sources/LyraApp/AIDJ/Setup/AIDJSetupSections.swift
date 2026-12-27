@@ -1,12 +1,12 @@
 import SwiftUI
 import LyraCore
 
-// Overhaul U1: the sections of the AI DJ setup panel (plan §3 Controls): What to play, Mixing, When the queue ends.
-// Flat controls only (this is a settings surface, not the instrument): text on soft fills, the selected choice with
-// a brighter fill, no keycaps, no glow. Every edit goes through `viewModel.updateAIDJSetup`, which stores it in the
-// same settings the old Autopilot controls used, so nothing stored is lost.
+// The parts of the AI DJ's options. Flat controls only (this is a settings surface, not the instrument): text on soft
+// fills, the selected choice with a brighter fill, no keycaps, no glow. Every edit goes through
+// `viewModel.updateAIDJSetup`, which stores it.
 //
-// The choices, names and captions come from `AIDJSetupPanelModel` (LyraCore, tested); these views only draw them.
+// The choices come from `AIDJSetupPanelModel`, their names and explanations from `ConsoleWords` (both LyraCore, tested);
+// these views only draw them.
 
 // MARK: - Building blocks
 
@@ -36,9 +36,7 @@ struct AIDJSetupChoice<Value: Hashable>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if let label {
-                Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                AIDJSetupLabel(label)
             }
             FlatTabGroup {
                 ForEach(options, id: \.self) { option in
@@ -52,6 +50,18 @@ struct AIDJSetupChoice<Value: Hashable>: View {
     }
 }
 
+/// What a choice is about, above it.
+struct AIDJSetupLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.75))
+    }
+}
+
 /// The small explanation line under a choice.
 struct AIDJSetupCaption: View {
     let text: String
@@ -59,8 +69,8 @@ struct AIDJSetupCaption: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(Color.white.opacity(0.5))
+            .font(.system(size: 12))
+            .foregroundStyle(Color.white.opacity(0.58))
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -114,10 +124,10 @@ struct AIDJWhatToPlaySection: View {
 
     var body: some View {
         let setup = setup
-        AIDJSetupSection(title: "What to play") {
+        AIDJSetupSection(title: "What should it play?") {
             AIDJSetupChoice(label: nil, options: AIDJSetupPanelModel.sources, selection: setup.source,
-                            name: AIDJSetupPanelModel.sourceTitle,
-                            caption: AIDJSetupPanelModel.sourceCaption(setup.source)) { kind in
+                            name: ConsoleWords.aiDJSource,
+                            caption: ConsoleWords.aiDJSourceCaption(setup.source)) { kind in
                 viewModel.updateAIDJSetup { $0.source = kind }
             }
             if setup.source == .pickForMe {
@@ -139,9 +149,7 @@ struct AIDJWhatToPlaySection: View {
     private func pickForMe(_ request: AIDJSessionRequest) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Genre")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                AIDJSetupLabel("Kind of music")
                 let all = AIDJGenre.allCases
                 VStack(alignment: .leading, spacing: 4) {
                     FlatTabGroup {
@@ -158,10 +166,8 @@ struct AIDJWhatToPlaySection: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("Vibe")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
-                TextField("e.g. wedding after-party, high energy", text: $vibeDraft)
+                AIDJSetupLabel("In your own words")
+                TextField("For example: a wedding party, lots of energy", text: $vibeDraft)
                     .focused($vibeFocused)
                     .onSubmit(commitVibe)
                     .onChange(of: vibeDraft) { _, new in
@@ -172,17 +178,15 @@ struct AIDJWhatToPlaySection: View {
                     .modifier(AIDJSetupFieldLook())
             }
 
-            AIDJSetupChoice(label: "Length", options: AIDJSetupPanelModel.lengthOptions.map(\.minutes),
+            AIDJSetupChoice(label: "How long", options: AIDJSetupPanelModel.lengthOptions.map(\.minutes),
                             selection: request.lengthMinutes,
                             name: { AIDJSetupPanelModel.lengthLabel(minutes: $0) }, caption: nil) { minutes in
                 updateRequest { $0.lengthMinutes = minutes }
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("Era")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
-                AIDJBiasSlider(left: "Classic", right: "Modern", stored: request.eraBias) { v in
+                AIDJSetupLabel("Old or new")
+                AIDJBiasSlider(left: "Classics", right: "New songs", stored: request.eraBias) { v in
                     updateRequest { $0.eraBias = v }
                 }
                 if AIDJSetupPanelModel.showsStyleBias(for: request.genre) {
@@ -192,9 +196,9 @@ struct AIDJWhatToPlaySection: View {
                 }
             }
 
-            AIDJSetupChoice(label: "Mode", options: AIDJSetupPanelModel.modes, selection: request.mode,
-                            name: AIDJSetupPanelModel.modeTitle,
-                            caption: AIDJSetupPanelModel.modeCaption(request.mode)) { mode in
+            AIDJSetupChoice(label: "Who decides", options: AIDJSetupPanelModel.modes, selection: request.mode,
+                            name: ConsoleWords.aiDJMode,
+                            caption: ConsoleWords.aiDJModeCaption(request.mode)) { mode in
                 updateRequest { $0.mode = mode }
             }
 
@@ -262,83 +266,90 @@ extension Notification.Name {
 
 // MARK: - Mixing
 
-struct AIDJMixingSection: View {
+struct AIDJMixLengthSection: View {
     @ObservedObject var viewModel: StudioViewModel
 
     var body: some View {
-        let mixing = viewModel.aiDJSetup.mixing
-        AIDJSetupSection(title: "Mixing") {
-            AIDJSetupChoice(label: "Style", options: AIDJSetupPanelModel.styles, selection: mixing.style,
-                            name: AIDJSetupPanelModel.styleName,
-                            caption: AIDJSetupPanelModel.styleCaption(mixing.style)) { style in
-                viewModel.updateAIDJSetup { $0.mixing.style = style }
-            }
-
-            AIDJSetupChoice(label: "Blend length", options: AIDJMixingSetup.blendChoices,
-                            selection: AIDJMixingSetup.nearestBlendChoice(to: mixing.blendBeats),
-                            name: { AIDJSetupPanelModel.blendLabel(beats: $0) },
-                            caption: AIDJSetupPanelModel.blendCaption) { beats in
+        AIDJSetupSection(title: "How long should a mix last?") {
+            AIDJSetupChoice(label: nil, options: AIDJMixingSetup.blendChoices,
+                            selection: AIDJMixingSetup.nearestBlendChoice(to: viewModel.aiDJSetup.mixing.blendBeats),
+                            name: { ConsoleWords.mixLength(beats: $0) },
+                            caption: ConsoleWords.mixLengthCaption) { beats in
                 viewModel.updateAIDJSetup { $0.mixing.blendBeats = beats }
             }
-            .tutorialAnchor(.transitionBars)
-
-            AIDJSetupChoice(label: "Tempo handling", options: AIDJSetupPanelModel.tempoModes, selection: mixing.tempoMode,
-                            name: AIDJSetupPanelModel.tempoName,
-                            caption: AIDJSetupPanelModel.tempoCaption(mixing.tempoMode)) { mode in
-                viewModel.updateAIDJSetup { $0.mixing.tempoMode = mode }
-            }
-            .tutorialAnchor(.tempoMode)
-
-            AIDJSetupChoice(label: "Energy across the set", options: AIDJSetupPanelModel.arcs, selection: mixing.arc,
-                            name: AIDJSetupPanelModel.arcName,
-                            caption: AIDJSetupPanelModel.arcCaption(mixing.arc)) { arc in
-                viewModel.updateAIDJSetup { $0.mixing.arc = arc }
-            }
         }
+        .tutorialAnchor(.transitionBars)
     }
 }
 
-// MARK: - When the queue ends
+/// What most people never need: the way of mixing, the songs' speed, the energy from song to song.
+struct AIDJMoreMixingSection: View {
+    @ObservedObject var viewModel: StudioViewModel
+    @State private var isOpen = false
+
+    var body: some View {
+        let mixing = viewModel.aiDJSetup.mixing
+        DisclosureGroup(isExpanded: $isOpen) {
+            VStack(alignment: .leading, spacing: 14) {
+                AIDJSetupChoice(label: "Way of mixing", options: AIDJSetupPanelModel.styles, selection: mixing.style,
+                                name: ConsoleWords.mixStyle, caption: ConsoleWords.mixStyleCaption(mixing.style)) { style in
+                    viewModel.updateAIDJSetup { $0.mixing.style = style }
+                }
+                AIDJSetupChoice(label: "Speed of the next song", options: AIDJSetupPanelModel.tempoModes, selection: mixing.tempoMode,
+                                name: ConsoleWords.songSpeed, caption: ConsoleWords.songSpeedCaption(mixing.tempoMode)) { mode in
+                    viewModel.updateAIDJSetup { $0.mixing.tempoMode = mode }
+                }
+                .tutorialAnchor(.tempoMode)
+                AIDJSetupChoice(label: "Energy from song to song", options: AIDJSetupPanelModel.arcs, selection: mixing.arc,
+                                name: ConsoleWords.energy, caption: ConsoleWords.energyCaption(mixing.arc)) { arc in
+                    viewModel.updateAIDJSetup { $0.mixing.arc = arc }
+                }
+            }
+            .padding(.top, 12)
+        } label: {
+            AIDJSectionTitle("More about mixing")
+        }
+        #if DEBUG || LYRA_DEV_HOOKS
+        .onAppear { if ConsoleQAHooks.opensMoreMixing { isOpen = true } }
+        #endif
+    }
+}
+
+// MARK: - When your songs run out
 
 struct AIDJQueueEndSection: View {
     @ObservedObject var viewModel: StudioViewModel
     @ObservedObject var merge: AIDJMergeState
-    /// The running session, when the section sits in the setup panel (Settings has none): it adds "one click changes
-    /// the genre" while the AI DJ keeps going with songs like the last ones.
-    var session: AIDJSessionController?
+    @ObservedObject var session: AIDJSessionController
 
     var body: some View {
         let behavior = viewModel.aiDJSetup.whenQueueEnds
-        AIDJSetupSection(title: "When the queue ends") {
+        AIDJSetupSection(title: "What when your songs run out?") {
             AIDJSetupChoice(label: nil, options: AIDJSetupPanelModel.queueEnds, selection: behavior,
                             name: AIDJSetupPanelModel.queueEndName,
-                            caption: AIDJSetupPanelModel.queueEndCaption(behavior, genre: merge.lastGenreGuess.genre?.displayName)) { choice in
+                            caption: ConsoleWords.whenSongsRunOut(behavior, genre: merge.lastGenreGuess.genre?.displayName)) { choice in
                 viewModel.updateAIDJSetup { $0.whenQueueEnds = choice }
             }
-            if behavior == .keepGoing, let session {
-                AIDJContinuationGenrePicker(session: session)
-            }
+            if behavior == .keepGoing { AIDJContinuationGenrePicker(session: session) }
         }
     }
 }
 
-/// "Keeping it: Ethiopian": what the continuation inferred from the last songs, and one click to change it (the
-/// session drops what it queued and picks again in the new genre). Shown only while the AI DJ mixes the queue.
+/// "It goes on with: Ethiopian": the kind of music the AI DJ heard in the last songs, and one click to change it (it drops
+/// what it queued and picks again). Shown only while the AI DJ plays your songs.
 struct AIDJContinuationGenrePicker: View {
     @ObservedObject var session: AIDJSessionController
 
     private var currentName: String {
-        session.continuationGenre.genre?.displayName ?? "Reading the songs"
+        session.continuationGenre.genre?.displayName ?? "Similar songs"
     }
 
     var body: some View {
         if session.isActive && session.isQueueDriven {
             HStack(spacing: 8) {
-                Text("Keeping it")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                AIDJSetupLabel("After your songs it goes on with")
                 Menu {
-                    Button("Read the genre from the songs") { session.setContinuationGenre(nil) }
+                    Button("Similar songs") { session.setContinuationGenre(nil) }
                     Divider()
                     ForEach(AIDJGenre.allCases) { genre in
                         Button(genre.displayName) { session.setContinuationGenre(genre) }
@@ -357,7 +368,7 @@ struct AIDJContinuationGenrePicker: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("What the AI DJ goes on with when your songs run out. Changing it picks again at once.")
+                .help("Choose another kind of music and it picks again at once.")
                 Spacer(minLength: 0)
             }
         }

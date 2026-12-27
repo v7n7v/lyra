@@ -4,7 +4,7 @@ import CoreAudio
 import LyraCore
 import LyraDSP
 
-/// Speakers and headphones (⋯ menu): where the mix plays, the headphones for listening to the next song, whether the
+/// Speakers and headphones (More menu): where the mix plays, the headphones for listening to the next song, whether the
 /// streaming songs' sound reaches the mixer, and a MIDI controller's knobs.
 @MainActor
 struct SoundPanel: View {

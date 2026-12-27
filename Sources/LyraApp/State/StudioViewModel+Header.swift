@@ -9,6 +9,8 @@ import LyraDSP
 public final class HeaderStatusModel: ObservableObject {
     /// The message on screen now.
     @Published public internal(set) var message: String?
+    /// When it arrived.
+    private(set) var postedAt: Date = .distantPast
     /// The one-time "What moved" tip after an update, while it is open.
     @Published public internal(set) var updateTip: String?
 
@@ -24,6 +26,7 @@ public final class HeaderStatusModel: ObservableObject {
     func post(_ message: String) {
         guard let cleaned = HeaderStatusStrip.sanitized(message) else { return }
         let seconds = HeaderStatusStrip.messageDuration(for: cleaned)
+        postedAt = Date()
         self.message = cleaned
         expiryTask?.cancel()
         expiryTask = Task { @MainActor [weak self] in
@@ -78,9 +81,6 @@ extension StudioViewModel {
         }
     }
 
-    /// What someone who knows the old Lyra needs to find their way.
-    static let consoleTip = "Lyra has one console now, in place of Lite and Advanced. Your songs are always at the bottom: press A or B on a song to play it. Cue points, sounds, effects, tempo and gain are in each deck's \u{201C}Pads and effects\u{201D} drawer. Recording, casting and settings are in the \u{22EF} menu."
-
     /// Shows the tip once, to someone who used Lyra before the one console (never on a new install). It is marked as
     /// shown as it opens.
     func showConsoleTipIfDue() {
@@ -89,7 +89,7 @@ extension StudioViewModel {
             $0.consoleTipShown = true
             $0.mergeTipShown = true   // the older tip pointed at controls that have moved again
         }
-        headerStatus.updateTip = Self.consoleTip
+        headerStatus.updateTip = ConsoleWords.whatMoved
     }
 
     func dismissConsoleTip() { headerStatus.updateTip = nil }

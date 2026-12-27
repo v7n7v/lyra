@@ -67,7 +67,7 @@ struct CrateSourcesSidebar: View {
                     sectionHeader(section)
                     ForEach(section.rows) { row in
                         if case .crate(let id) = row.source, renaming == id {
-                            nameField(prompt: "Crate name") { commitRename(id) }
+                            nameField(prompt: "Playlist name") { commitRename(id) }
                         } else {
                             SidebarRow(row: row, isSelected: shell.source == row.source,
                                        dropTarget: dropHandler(for: row.source)) {
@@ -85,14 +85,14 @@ struct CrateSourcesSidebar: View {
         .tutorialAnchor(.crateSources)
         .onReceive(viewModel.crateShell.enabledServicesChanges(for: viewModel)) { services = $0 }
         .tutorialAnchor(.crateTabs)
-        .confirmationDialog("Delete this crate?", isPresented: Binding(
+        .confirmationDialog("Delete this playlist?", isPresented: Binding(
             get: { crateToDelete != nil }, set: { if !$0 { crateToDelete = nil } }), presenting: crateToDelete) { crate in
             Button("Delete \"\(crate.name)\"", role: .destructive) {
                 if shell.source == .crate(crate.id) { viewModel.selectCrateSource(.library) }
                 crates.delete(crate.id)
             }
         } message: { crate in
-            Text("The crate and its order go. The \(crate.tracks.count) song\(crate.tracks.count == 1 ? "" : "s") stay where they are.")
+            Text("Only the list goes. Its songs stay where they are.")
         }
     }
 
@@ -106,7 +106,7 @@ struct CrateSourcesSidebar: View {
             if section.kind == .myMusic {
                 Menu {
                     Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
-                    Button("New Crate…") { beginCreating() }
+                    Button("New Playlist…") { beginCreating() }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 10.5, weight: .bold))
@@ -117,8 +117,8 @@ struct CrateSourcesSidebar: View {
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help("Add music or make a crate")
-                .accessibilityLabel("Add music or make a crate")
+                .help("Add music or make a playlist")
+                .accessibilityLabel("Add music or make a playlist")
             }
         }
         .padding(.horizontal, 8)
@@ -130,12 +130,12 @@ struct CrateSourcesSidebar: View {
     private var newCrateRow: some View {
         Group {
             if creating {
-                nameField(prompt: "New crate") { commitCreate() }
+                nameField(prompt: "New playlist") { commitCreate() }
             } else {
                 Button { beginCreating() } label: {
                     HStack(spacing: 8) {
                         Spacer().frame(width: 6)
-                        Text("+ New crate")
+                        Text("+ New playlist")
                             .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(CrateStyle.tertiaryText)
                         Spacer()
@@ -145,11 +145,11 @@ struct CrateSourcesSidebar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Make a crate: your own list of songs")
+                .help("Make your own list of songs")
                 .onDrop(of: CrateDragItem.types, isTargeted: nil) { providers in
-                    // A song dropped on "+ New crate" makes the crate and puts it in.
+                    // A song dropped on "+ New playlist" makes one and goes into it.
                     CrateDragItem.read(providers) { drag in
-                        _ = viewModel.createCrate(named: "New crate", adding: [drag])
+                        _ = viewModel.createCrate(named: "New playlist", adding: [drag])
                     }
                 }
             }
@@ -195,7 +195,7 @@ struct CrateSourcesSidebar: View {
                 shell.arrangingCrate = shell.arrangingCrate == id ? nil : id
             }
             Divider()
-            Button("Delete Crate…", role: .destructive) { crateToDelete = crates.crate(withID: id) }
+            Button("Delete Playlist…", role: .destructive) { crateToDelete = crates.crate(withID: id) }
         case .library:
             Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
         default:
@@ -216,10 +216,10 @@ struct CrateSourcesSidebar: View {
         let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
         creating = false
         guard crates.canCreate else {
-            viewModel.statusMessage = "That is the most crates Lyra keeps"
+            viewModel.statusMessage = "Lyra can't keep more playlists. Delete one first"
             return
         }
-        let crate = crates.create(name: name.isEmpty ? "New crate" : name)
+        let crate = crates.create(name: name.isEmpty ? "New playlist" : name)
         draftName = ""
         viewModel.selectCrateSource(.crate(crate.id))
     }

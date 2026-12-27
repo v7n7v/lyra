@@ -144,9 +144,9 @@ private struct CrateEmptyState: View {
         case .upNext:
             return ("list.number", "Nothing up next", "Press + on a song, or drag it onto Up next.", false)
         case .aiDJPicks:
-            return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to Up next are listed here.", false)
+            return ("wand.and.stars", "The AI DJ has not picked any songs yet", "Songs it adds to Up next are listed here.", false)
         case .crate:
-            return ("tray", "This crate is empty", "Right-click a song and choose Add to Crate, or drag songs onto the crate.", false)
+            return ("music.note.list", "This playlist is empty", "Right-click a song and choose Add to a Playlist.", false)
         case .streaming, .sounds:
             return ("music.note", "", "", false)
         }
@@ -173,7 +173,7 @@ private struct CrateHeaderBar: View {
     var body: some View {
         let crate = crates.crate(withID: crateID)
         HStack(spacing: 10) {
-            Text(crate?.name ?? "Crate")
+            Text(crate?.name ?? "Playlist")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(CrateStyle.primaryText)
                 .lineLimit(1)
@@ -187,7 +187,7 @@ private struct CrateHeaderBar: View {
                 shell.arrangingCrate = shell.arrangingCrate == crateID ? nil : crateID
             }
             .disabled((crate?.tracks.count ?? 0) < 2)
-            FlatTextButton(title: "Add All to Up Next", symbol: "text.badge.plus", help: "Add every song in this crate to Up next") {
+            FlatTextButton(title: "Add All to Up Next", symbol: "text.badge.plus", help: "Add every song in this playlist to Up next") {
                 guard let crate else { return }
                 let items = crate.tracks.map {
                     CrateTrackDrag(source: $0.source, title: $0.title, artist: $0.artist, durationSeconds: $0.durationSeconds,
@@ -240,7 +240,7 @@ private struct CrateArrangeList: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    FlatIconButton(symbol: "minus.circle", help: "Take this song out of the crate") {
+                    FlatIconButton(symbol: "minus.circle", help: "Take this song out of the playlist") {
                         crates.remove([ref.id], from: crateID)
                     }
                 }

@@ -280,7 +280,7 @@ final class StageLaneNSView: NSView {
         var linesChanged = false
         if old.grid != new.grid || old.phrases != new.phrases || old.duration != new.duration
             || old.showBarNumbers != new.showBarNumbers
-            || old.showsMarkings != new.showsMarkings {
+            || old.showsMarkings != new.showsMarkings || old.hasSong != new.hasSong {
             linesChanged = true
         }
         if old.waveform != new.waveform || old.grid != new.grid { restartBreakdownDetection() }
@@ -385,8 +385,8 @@ final class StageLaneNSView: NSView {
             // While the old live lane stands in (its time axis differs) the markings wait; a stream not learned yet
             // shows them over the placeholder line.
             container.isHidden = !input.showsMarkings
-            playheadLine.isHidden = !input.showsMarkings
-            playheadTriangle.isHidden = !input.showsMarkings
+            playheadLine.isHidden = !input.showsPlayhead
+            playheadTriangle.isHidden = !input.showsPlayhead
             updatePinned(time: time)
         }
     }

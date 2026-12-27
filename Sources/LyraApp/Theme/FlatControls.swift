@@ -153,8 +153,43 @@ struct FlatTextButton: View {
             .frame(height: FlatControlStyle.controlHeight)
         }
         .buttonStyle(FlatButtonStyle(isOn: isOn))
-        .help(help ?? title)
+        .modifier(OptionalTooltip(text: help))
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// A tooltip only where there is one: a tooltip that repeats the title helps nobody, and it would hide the one that a
+/// `.hint` around the button gives it.
+private struct OptionalTooltip: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        if let text { content.help(text) } else { content }
+    }
+}
+
+/// The label of a flat `Menu`: a word and a small arrow, so it reads as "there is more here".
+struct FlatMenuLabel: View {
+    let title: String
+    var symbol: String? = nil
+    /// The title's own colour (something is running); nil: the usual one.
+    var tint: Color? = nil
+
+    var body: some View {
+        HStack(spacing: FlatControlStyle.tabSpacing) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: FlatControlStyle.tabSymbolSize, weight: .semibold))
+            }
+            Text(title)
+                .font(.system(size: FlatControlStyle.textButtonFontSize, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
+            Image(systemName: "chevron.down").font(.system(size: FlatControlStyle.menuArrowSize, weight: .bold))
+        }
+        .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.foreground))
+        .padding(.horizontal, FlatControlStyle.textButtonHorizontalPadding)
+        .frame(height: FlatControlStyle.controlHeight)
+        .flatChrome()
     }
 }
 

@@ -1,9 +1,7 @@
 import SwiftUI
 import LyraCore
 
-// The small pieces the AI DJ setup panel shares (status LED, connection line, section title). The top-bar key that
-// lived here is now the header's `HeaderAIDJKey` (U2, Views/Header/TopBarControls.swift), which opens the same setup
-// panel; the start card moved into the setup panel (AIDJSetupPanel, AIDJ/Setup/).
+// The small pieces the AI DJ setup panel shares (status LED, connection line, section title).
 
 /// A small round status LED (the console's HardwareLED lens): lit in its colour inside the lens only, or dark when off.
 struct AIDJStatusLED: View {
@@ -82,7 +80,7 @@ struct AIDJConnectionLine: View {
 
     static func detail(_ status: AIDJConnectionStatus) -> String? {
         switch status {
-        case .ready(_, let model): return model.isEmpty ? "The AI DJ will choose each transition." : "Model: \(model). The AI DJ will choose each transition."
+        case .ready(_, let model): return "The AI chooses the songs and the way of mixing." + (model.isEmpty ? "" : " Model: \(model).")
         case .checking: return nil
         case .failed(let message): return message + " The AI DJ still mixes, without the AI."
         case .notConfigured: return "The AI DJ works without one. With a key an AI also chooses the songs and the mixes."
@@ -96,9 +94,7 @@ struct AIDJSectionTitle: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
-            .textCase(.uppercase)
-            .tracking(0.6)
-            .foregroundStyle(Color.white.opacity(0.45))
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.9))
     }
 }

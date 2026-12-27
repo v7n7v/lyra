@@ -9,7 +9,7 @@ import LyraDSP
 @MainActor
 public struct MainConsoleView: View {
     @ObservedObject public var viewModel: StudioViewModel
-    /// The decks' and the mixer's own height, measured (an open "Pads and effects" drawer makes the row taller).
+    /// The decks' and the mixer's own height, measured (an open drawer makes the row taller).
     @State private var deckRowHeight: Double?
     /// The strip AppKit keeps for the window's buttons.
     @State private var titleBarHeight: CGFloat = 0

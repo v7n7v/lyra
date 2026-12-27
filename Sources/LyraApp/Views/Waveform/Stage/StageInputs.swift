@@ -22,6 +22,8 @@ struct WaveformDataBox: Equatable {
 /// Everything one lane draws, as plain data.
 struct StageLaneInput: Equatable {
     var deck: DeckID = .a
+    /// A song is on the deck. Without one the lane shows only its playhead.
+    var hasSong = true
     var waveform = WaveformDataBox()
     var style: WaveformStyle = .rgb
     /// The Simple style's colour and the playhead triangle: the deck colour.
@@ -51,8 +53,10 @@ struct StageLaneInput: Equatable {
         WaveformLanePresentation(hasWaveform: hasUsableWaveform, isStream: isStream, isLocal: isLocal,
                                  isPlaying: isPlaying, tapActive: tapActive)
     }
-    var showsLiveFallback: Bool { presentation.showsLiveFallback }
+    var showsLiveFallback: Bool { hasSong && presentation.showsLiveFallback }
     var showsMarkings: Bool { presentation.showsMarkings }
+    /// The old live lane draws its own playhead.
+    var showsPlayhead: Bool { !hasSong || showsMarkings }
 }
 
 /// Everything the lane view can ask the app to do. Closures only; the view holds no view model.

@@ -1,37 +1,28 @@
 import Foundation
 import LyraCore
 
-// M7: SYNC modes (Traktor's Tempo Sync vs Beat Sync). `syncTempo(_:)` matches the tempo, then calls
+// "Match speed" (SYNC) and its modes. `syncTempo(_:)` matches the tempo, then calls
 // `alignBeatsAfterTempoSync` which, depending on `settings.syncMode`, also moves the deck by the smallest
 // offset that lands its beats on the other deck's (the phase math is `DeckControlMath.beatPhaseOffsetSeconds`).
 
 extension StudioViewModel {
-    /// Remembers the SYNC mode (Settings, the SYNC key's context menu).
+    /// Remembers what "Match speed" matches (Settings, the key's right-click menu).
     public func setSyncMode(_ mode: SyncMode) {
         guard settings.syncMode != mode else { return }
         updateSettings { $0.syncMode = mode }
     }
 
-    /// Short name for tooltips and menus.
-    public static func syncModeName(_ mode: SyncMode) -> String {
+    /// What each mode matches, for the key's right-click menu.
+    static func syncModeName(_ mode: SyncMode) -> String {
         switch mode {
-        case .auto: return "Auto"
-        case .tempo: return "Tempo only"
-        case .tempoAndBeat: return "Tempo + beat"
+        case .auto: return "Speed and beat (streaming songs: speed only)"
+        case .tempo: return "Speed only"
+        case .tempoAndBeat: return "Always speed and beat"
         }
     }
 
-    /// One line for the SYNC key's help text.
-    public static func syncModeSummary(_ mode: SyncMode) -> String {
-        switch mode {
-        case .auto: return "Auto: tempo + beat for local files, tempo only when a deck is a stream"
-        case .tempo: return "Tempo only"
-        case .tempoAndBeat: return "Tempo + beat"
-        }
-    }
-
-    /// Runs after the tempo has been matched. Returns the text to append to the status line ("" when only the
-    /// tempo was asked for, ", beats aligned" or why only the tempo could be matched).
+    /// Runs after the tempo has been matched. Returns the end of the status line: that the beats line up too, that only
+    /// the speed could be matched, or nothing when only the speed was asked for.
     func alignBeatsAfterTempoSync(_ deck: DeckID) -> String {
         let other: DeckID = deck == .a ? .b : .a
         let ownGrid = deckAnalysis[deck]?.grid
@@ -43,7 +34,7 @@ extension StudioViewModel {
             ownIsPlaying: isPlaying(deck), otherIsPlaying: isPlaying(other)
         )
         guard plan.alignBeats, let ownGrid, let otherGrid else {
-            return plan.note.map { " (\($0))" } ?? ""
+            return plan.note == nil ? "" : Self.speedOnly
         }
 
         let ownNow = position(deck)
@@ -54,7 +45,7 @@ extension StudioViewModel {
             ownGrid: ownGrid, ownPosition: ownNow.current, ownRate: playbackRate(deck),
             otherGrid: otherGrid, otherPosition: otherNow.current, otherRate: playbackRate(other),
             lookahead: lookahead
-        ) else { return " (tempo only: no usable beat position)" }
+        ) else { return Self.speedOnly }
         let offset = aligned.offset
 
         // Seek to where the aligned beat is at the landing instant, not to where this deck is now.
@@ -63,10 +54,11 @@ extension StudioViewModel {
         if target < 0 { target += ownGrid.secondsPerBeat }
         let duration = ownNow.duration
         if duration > 0, target >= duration { target -= ownGrid.secondsPerBeat }
-        guard target >= 0 else { return " (tempo only: too close to the start of the track)" }
+        guard target >= 0 else { return Self.speedOnly }
 
-        if abs(offset) < 0.002 { return ", beats aligned" }
-        seek(deck, to: target)
-        return String(format: ", beats aligned (%+.0f ms)", offset * 1000)
+        if abs(offset) >= 0.002 { seek(deck, to: target) }
+        return ", and the beats line up"
     }
+
+    private static let speedOnly = " (speed only)"
 }

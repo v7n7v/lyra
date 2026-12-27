@@ -70,7 +70,7 @@ private struct TutorialTourOfferCard: View {
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
             }
-            Text("Lyra shows you the basics on the real console, with sample songs. It takes about \(minutes) minutes, and Esc stops it any time. You find it later in the \u{22EF} menu, under Learn Lyra.")
+            Text("Lyra shows you the basics on the real console, with sample songs. It takes about \(minutes) minutes, and Esc stops it any time. You can find it later under Help, at the top right.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Color.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)

@@ -29,7 +29,7 @@ extension TutorialCatalog {
 // MARK: - Where a control is on the one console
 
 extension TutorialAnchor {
-    /// The deck whose "Pads and effects" drawer holds this control; nil for a control that is not in a drawer.
+    /// The deck whose "Effects and sounds" drawer holds this control; nil for a control that is not in one.
     public var drawerDeck: DeckID? {
         switch self {
         case .deckHotCues(let deck), .deckFX(let deck), .deckEffectKey(let deck), .deckPitch(let deck), .mixerTrim(let deck):
@@ -38,6 +38,14 @@ extension TutorialAnchor {
             return .a   // Deck A's drawer stands for both
         default:
             return nil
+        }
+    }
+
+    /// Controls in the mixer's "Bass and treble" drawer.
+    public var isInToneDrawer: Bool {
+        switch self {
+        case .mixerEQ, .mixerFilter: return true
+        default: return false
         }
     }
 
@@ -136,7 +144,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.loaded, deck: .a, instruction: "Press A on any song in the list")),
             TutorialStep(
                 id: "ai-dj", title: "Or let Lyra DJ",
-                body: "Press AI DJ at the top and Lyra picks songs and mixes them for you. Press it again to turn it off; the songs on the decks keep playing.",
+                body: "Press Start AI DJ at the top and Lyra picks songs and mixes them for you. Press it again to stop; the songs on the decks keep playing.",
                 anchor: .aiDJHeaderKey,
                 demo: [
                     .spotlight(.aiDJHeaderKey),
@@ -147,13 +155,16 @@ extension TutorialCatalog {
                     .wait(seconds: 3),
                 ]),
             TutorialStep(
-                id: "learn-button", title: "Learn is always here",
-                body: "Open the ⋯ menu and choose Learn Lyra to pick a lesson, repeat one, or watch the whole tour. Press Esc to leave the tutorial at any moment.",
+                id: "learn-button", title: "Lyra explains itself",
+                body: "Point at any button and the line at the top says what it does. Help, at the top right, has every lesson. Press Esc to leave the tutorial at any moment.",
                 anchor: .learnButton,
                 demo: [
-                    .spotlight(.learnButton),
-                    .caption("The ⋯ menu opens Learn Lyra any time"),
+                    .spotlight(.headerStatusStrip),
+                    .caption("Point at a button, and this line explains it"),
                     .wait(seconds: 3),
+                    .spotlight(.learnButton),
+                    .caption("Help has every lesson"),
+                    .wait(seconds: 2),
                     .caption("Esc leaves the tutorial and keeps the music going"),
                     .wait(seconds: 2),
                 ]),
@@ -220,7 +231,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "sources", title: "Where songs come from",
-                body: "The menu beside the search picks which songs you see: all of them, Up next, History, the files on this Mac, a streaming site or a crate. A crate is a list you make yourself.",
+                body: "The menu beside the search picks which songs you see: all of them, Up next, History, the files on this Mac, a streaming site or a playlist of your own.",
                 anchor: .crateSources,
                 setup: samplesOnScreen,
                 demo: [
@@ -288,7 +299,7 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "watch", title: "Watch a real mix",
-                body: "The song on Deck A is nearly over. Press AI DJ at the top and Lyra mixes it into the next song, within about half a minute. Skip, beside the key, mixes sooner.",
+                body: "The song on Deck A is nearly over. Press Start AI DJ and Lyra mixes it into the next song, within about half a minute. Skip, beside the key, mixes sooner.",
                 anchor: .aiDJHeaderKey,
                 setup: nearlyOver,
                 demo: [
@@ -312,19 +323,19 @@ extension TutorialCatalog {
                     .caption("The AI DJ is off; the music keeps playing"),
                     .wait(seconds: 2),
                 ],
-                goal: TutorialGoal(.autopilotStarted, instruction: "Press AI DJ at the top")),
+                goal: TutorialGoal(.autopilotStarted, instruction: "Press Start AI DJ at the top")),
             TutorialStep(
                 id: "setup", title: "What it plays, how it mixes",
-                body: "The sliders on the AI DJ key open its setup. Choose what it plays, how long a mix lasts, and what happens when your songs run out.",
+                body: "Options, beside the key, asks three questions: what to play, how long a mix lasts, and what to do when your songs run out. The rest is under More about mixing.",
                 anchor: .aiDJHeaderKey,
                 demo: [
                     .spotlight(.aiDJHeaderKey),
-                    .caption("Click the sliders on the key"),
+                    .caption("Click Options, beside the key"),
                     .wait(seconds: 3),
-                    .caption("What to play, Mixing, and When the queue ends"),
+                    .caption("Three questions; you can leave them as they are"),
                     .wait(seconds: 4),
                 ],
-                goal: TutorialGoal(.barsChanged, instruction: "Open the setup and pick a blend length")),
+                goal: TutorialGoal(.barsChanged, instruction: "Open Options and pick how long a mix should last")),
             TutorialStep(
                 id: "mix-now", title: "Mix now",
                 body: "Mix now blends into the next song immediately. While it works, the button counts the mix, for example Mixing 40%.",
@@ -379,7 +390,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.queued, instruction: "Press the + key on a song to add it to Up next")),
             TutorialStep(
                 id: "good-order", title: "Put it in a good order",
-                body: "The ⋯ menu above Up next puts the songs in a good order by tempo, key and energy. The energy can stay steady, build up, or peak and then cool down.",
+                body: "Edit, above Up next, puts the songs in a good order by tempo, key and energy. The energy can stay steady, build up, or peak and then cool down.",
                 anchor: .smartOrder,
                 setup: [.setCrateOpen(true), .queueSamples([ascend, gloryDays, lostUtopia])],
                 demo: [
@@ -391,7 +402,7 @@ extension TutorialCatalog {
                     .caption("The songs now flow into each other"),
                     .wait(seconds: 4),
                 ],
-                goal: TutorialGoal(.smartOrdered, instruction: "Open the ⋯ menu and choose Put in a Good Order")),
+                goal: TutorialGoal(.smartOrdered, instruction: "Open Edit and choose Put in a Good Order")),
             TutorialStep(
                 id: "pin", title: "Keep a song in its place",
                 body: "Point at a song in Up next and press its pin. A pinned song stays where it is when the list is put in order.",
@@ -426,7 +437,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.played, deck: .a, instruction: "Press play on Deck A")),
             TutorialStep(
                 id: "jump", title: "Jump inside a song",
-                body: "The strip beside SYNC is the whole song. Click it to jump to that spot, or drag the platter to move bit by bit. The last 30 seconds are marked in magenta.",
+                body: "The small waveform on each deck is the whole song. Click it to jump to that spot, or drag the platter to move bit by bit. The last 30 seconds are marked in magenta.",
                 anchor: .waveformOverview(.a),
                 setup: oneSong(startingOver),
                 demo: [
@@ -440,8 +451,8 @@ extension TutorialCatalog {
                     .wait(seconds: 3),
                 ]),
             TutorialStep(
-                id: "sync", title: "Sync two songs",
-                body: "SYNC makes this deck match the other deck's speed, so the beats line up. Deck A is at 122 and Deck B at 128, so press SYNC on Deck A.",
+                id: "sync", title: "Match the speed",
+                body: "Match speed makes this deck as fast as the other one, so the beats line up. DJs call it sync. Deck A is at 122 and Deck B at 128, so press it on Deck A.",
                 anchor: .deckSync(.a),
                 setup: twoSongs(startingOver, flyingTemple),
                 demo: [
@@ -453,7 +464,7 @@ extension TutorialCatalog {
                     .caption("Deck A runs at 122 and Deck B at 128"),
                     .wait(seconds: 4),
                     .spotlight(.deckSync(.a)),
-                    .caption("Pressing SYNC on Deck A"),
+                    .caption("Pressing Match speed on Deck A"),
                     .sync(.a),
                     .wait(seconds: 3),
                     .spotlight(.deckBPM(.a)),
@@ -463,7 +474,7 @@ extension TutorialCatalog {
                     .pause(.b),
                     .loadSample(sampleID: startingOver, deck: .a, autoPlay: false),
                 ],
-                goal: TutorialGoal(.synced, deck: .a, instruction: "Press SYNC on Deck A")),
+                goal: TutorialGoal(.synced, deck: .a, instruction: "Press Match speed on Deck A")),
             TutorialStep(
                 id: "tempo", title: "The song's tempo",
                 body: "BPM means beats per minute: how fast a song is. Click the number to change the song's speed, correct the reading, or tap the beat yourself.",
@@ -479,12 +490,12 @@ extension TutorialCatalog {
                     .caption("Tap tempo: eight taps on the beat"),
                     .tapTempo(.a, taps: 8),
                     .wait(seconds: 2),
-                    .caption("Reset puts the reading back"),
+                    .caption("Undo changes puts the reading back"),
                     .resetBPM(.a),
                     .wait(seconds: 2),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.bpmNudged, deck: .a, instruction: "Click the BPM and nudge it")),
+                goal: TutorialGoal(.bpmNudged, deck: .a, instruction: "Click the BPM, then press +0.1 or −0.1")),
             TutorialStep(
                 id: "tempo-fix", title: "Fix a half or double reading",
                 body: "Sometimes Lyra reads a song at half or double its real speed. Hold the BPM number down and pick half or double time to fix it. Lyra remembers the fix for that song.",
@@ -509,7 +520,7 @@ extension TutorialCatalog {
 
     static let theMixer = TutorialLesson(
         id: "adv-mixer", title: "The mixer",
-        summary: "The crossfader, the volume faders, High, Mid and Low, and the filter.",
+        summary: "The crossfader, the volume faders, bass and treble, and the filter.",
         console: .advanced, minutes: 2, symbol: "slider.vertical.3",
         steps: [
             TutorialStep(
@@ -553,8 +564,8 @@ extension TutorialCatalog {
                 ],
                 goal: TutorialGoal(.channelFaderMoved, instruction: "Move a volume fader")),
             TutorialStep(
-                id: "eq", title: "High, Mid and Low",
-                body: "Each deck has three tone knobs: High, Mid and Low. Turn one down to take that part of the sound away, or click its name to cut it at once. The middle is flat.",
+                id: "eq", title: "Bass, mid and treble",
+                body: "The Bass and treble key opens three tone knobs for each deck. Turn one down to take that part of the sound away, or press Cut below it to do it at once.",
                 anchor: .mixerEQ(.a),
                 setup: oneSong(startingOver),
                 demo: [
@@ -603,7 +614,7 @@ extension TutorialCatalog {
                     .pause(.b),
                     .resetMixer,
                 ],
-                goal: TutorialGoal(.eqChanged, deck: .b, instruction: "Turn Deck B's Low knob down")),
+                goal: TutorialGoal(.eqChanged, deck: .b, instruction: "Turn Deck B's Bass knob down")),
             TutorialStep(
                 id: "filter", title: "The filter sweep",
                 body: "The filter hides part of the sound. Turn it left to hide the highs, so the song sounds muffled, or right to hide the bass. The middle is off.",
@@ -631,28 +642,28 @@ extension TutorialCatalog {
 
 extension TutorialCatalog {
     static let padsAndEffects = TutorialLesson(
-        id: "adv-effects", title: "Pads and effects",
-        summary: "The drawer in each deck: cue points, one-press moves, effects and sounds.",
+        id: "adv-effects", title: "Effects and sounds",
+        summary: "The drawer in each deck: saved spots, one-press moves, effects and sounds.",
         console: .advanced, minutes: 2, symbol: "sparkles",
         steps: [
             TutorialStep(
-                id: "drawer", title: "The Pads and effects drawer",
-                body: "The Pads and effects key in each deck opens a drawer with everything for playing with a song. Close it again and the console stays calm.",
+                id: "drawer", title: "The drawer in each deck",
+                body: "The Effects and sounds key in each deck opens a drawer with everything for playing with a song. Close it again and the console stays calm.",
                 anchor: .deckFX(.a),
                 demo: [
                     .spotlight(.deckHotCues(.a)),
-                    .caption("Four pads: cue points or sounds"),
+                    .caption("Four pads: saved spots or sounds"),
                     .wait(seconds: 3),
                     .spotlight(.performanceBar),
-                    .caption("Moves: one-press tricks"),
+                    .caption("Drop, Echo and Brake: one-press tricks"),
                     .wait(seconds: 3),
                     .spotlight(.deckFX(.a)),
-                    .caption("The effect, and beside it Tempo and Gain"),
+                    .caption("The effect, and beside it Speed and Loudness"),
                     .wait(seconds: 3),
                 ]),
             TutorialStep(
-                id: "cue-points", title: "Cue points",
-                body: "A cue point remembers a spot in a song. Press an empty Cue pad while the song plays to set it, then press the pad again to jump back there.",
+                id: "cue-points", title: "Saved spots",
+                body: "Press an empty Spot pad while the song plays and it remembers that place. Press it again to jump back there. DJs call this a cue point.",
                 anchor: .deckHotCues(.a),
                 setup: oneSong(flyingTemple) + [.clearHotCue(.a, slot: 0), .clearHotCue(.a, slot: 1)],
                 demo: [
@@ -664,14 +675,14 @@ extension TutorialCatalog {
                     .setHotCue(.a, slot: 0),
                     .wait(seconds: 3),
                     .seek(.a, seconds: 80),
-                    .caption("We are far past the cue now"),
+                    .caption("We are far past that spot now"),
                     .wait(seconds: 3),
                     .caption("Pressing pad 1 jumps right back"),
                     .triggerHotCue(.a, slot: 0),
                     .wait(seconds: 4),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.hotCueSet, deck: .a, instruction: "Press an empty Cue pad on Deck A")),
+                goal: TutorialGoal(.hotCueSet, deck: .a, instruction: "Press an empty Spot pad on Deck A")),
             TutorialStep(
                 id: "moves", title: "One-press moves",
                 body: "Moves are one-press tricks that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song.",
@@ -694,8 +705,8 @@ extension TutorialCatalog {
                 ],
                 goal: TutorialGoal(.stuntTriggered, instruction: "Press Drop, Echo or Brake")),
             TutorialStep(
-                id: "effect", title: "The effect key",
-                body: "Click the effect key to switch the deck's effect on or off; its light shows when it is on. Its arrow opens all 20 effects, their length, and how much of the effect you hear.",
+                id: "effect", title: "The Effect key",
+                body: "Click the Effect key to switch the deck's effect on or off; its light shows when it is on. Its arrow opens all 20 effects: click one to hear it, click it again to stop it.",
                 anchor: .deckFX(.a),
                 setup: oneSong(lostUtopia),
                 demo: [
@@ -709,16 +720,16 @@ extension TutorialCatalog {
                     .glideFXWet(.a, to: 0, seconds: 1),
                     .pause(.a),
                 ],
-                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Click the effect key on Deck A to switch its effect on")),
+                goal: TutorialGoal(.fxChanged, deck: .a, instruction: "Click the Effect key on Deck A")),
             TutorialStep(
-                id: "xy-pad", title: "The XY pad",
-                body: "Open the effect key's menu and pick XY Pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
+                id: "xy-pad", title: "The touch pad",
+                body: "Click the arrow on the Effect key and pick Touch pad. Drag left and right to sweep the filter, and up and down for more or less effect.",
                 anchor: .xyPad,
                 setup: oneSong(lostUtopia),
                 demo: [
                     .seek(.a, seconds: 40),
                     .play(.a),
-                    .caption("The effect key's menu has the XY Pad"),
+                    .caption("The arrow on the Effect key opens the touch pad"),
                     .showXYPad(.a, true),
                     .wait(seconds: 2),
                     .caption("Left and right sweep the filter"),
@@ -732,13 +743,12 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "sounds", title: "Horns, sirens and risers",
-                body: "Press Sounds and the four pads play sounds instead of cue points. The keys Z X C V play them for Deck A. Click an empty pad to choose its sound.",
+                body: "Press Sounds above the pads and they play sounds instead of saved spots. The keys Z X C V play them for Deck A. Click an empty pad to choose its sound.",
                 anchor: .deckHotCues(.a),
                 demo: [
-                    .spotlight(.performanceBar),
-                    .caption("Sounds is beside the moves"),
-                    .wait(seconds: 3),
                     .spotlight(.deckHotCues(.a)),
+                    .caption("Sounds is above these pads"),
+                    .wait(seconds: 3),
                     .caption("Press it, and these pads play sounds"),
                     .wait(seconds: 3),
                 ]),
@@ -779,7 +789,7 @@ extension TutorialCatalog {
                     .spotlight(.waveformLanes),
                     .caption("Deck A on top, Deck B below"),
                     .wait(seconds: 3),
-                    .caption("Pressing SYNC on Deck B"),
+                    .caption("Pressing Match speed on Deck B"),
                     .sync(.b),
                     .wait(seconds: 3),
                     .caption("Now the beats line up across both lanes"),
@@ -869,7 +879,7 @@ extension TutorialCatalog {
         steps: [
             TutorialStep(
                 id: "record", title: "Record your mix",
-                body: "Choose Record the mix in the ⋯ menu, or press ⌘R. A red key at the top shows that it records; click it to stop and save. Spotify and Apple Music songs cannot be recorded.",
+                body: "Choose Record the mix in the More menu, or press ⌘R. A red key at the top shows that it records; click it to stop and save. Spotify and Apple Music songs cannot be recorded.",
                 anchor: .recordButton,
                 demo: [
                     .spotlight(.recordButton),
@@ -878,7 +888,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "speakers", title: "Speakers and headphones",
-                body: "Speakers and headphones, in the ⋯ menu, picks where the mix plays. Give your headphones an output of their own there and you can listen ahead. Cast sends the mix to a speaker or TV.",
+                body: "Speakers and headphones, in the More menu, picks where the mix plays. Give your headphones an output of their own there and you can listen ahead. Cast sends the mix to a speaker or TV.",
                 anchor: .routingButton,
                 demo: [
                     .spotlight(.routingButton),

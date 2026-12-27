@@ -215,7 +215,7 @@ public struct PrismXYPadView: View {
                     HStack(spacing: 4) {
                         Image(systemName: isLockMode ? "lock.fill" : "hand.tap.fill")
                             .font(.system(size: 9, weight: .semibold))
-                        Text(isLockMode ? "LOCK" : "HOLD")
+                        Text(isLockMode ? "Stays" : "Springs back")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                     }
                     .foregroundStyle(.white)
@@ -236,13 +236,13 @@ public struct PrismXYPadView: View {
             Spacer()
 
             HStack {
-                Text("LPF")
+                Text("Cuts highs")
                     .foregroundStyle(Color.white.opacity(0.58))
                 Spacer()
-                Text("FX WET")
+                Text("Up: more effect")
                     .foregroundStyle(Color.white.opacity(0.46))
                 Spacer()
-                Text("HPF")
+                Text("Cuts bass")
                     .foregroundStyle(Color.white.opacity(0.58))
             }
             .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -253,17 +253,7 @@ public struct PrismXYPadView: View {
     }
 
     private var telemetryLabel: String {
-        let f = activeFilter
-        let filterText: String
-        if f < -0.03 {
-            filterText = String(format: "LPF %.0f%%", abs(f) * 100)
-        } else if f > 0.03 {
-            filterText = String(format: "HPF %.0f%%", f * 100)
-        } else {
-            filterText = "CENTER"
-        }
-        let wetText = String(format: "WET %.0f%%", activeWet * 100)
-        return fxEnabled || isDragging ? "\(filterText) · \(wetText)" : "\(filterText) · DRY"
+        ConsoleWords.xyPad(filter: activeFilter, wet: activeWet, isEffectOn: fxEnabled || isDragging)
     }
 
     // MARK: - Interaction

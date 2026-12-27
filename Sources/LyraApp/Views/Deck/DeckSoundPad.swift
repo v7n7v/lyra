@@ -60,7 +60,6 @@ struct DeckSoundPad: View {
     private var pose: KeycapPose { isDown ? .pressed : (isPlaying ? .latched : .rest) }
 
     var body: some View {
-        let keyHint = SoundPadKeyboardMap.keyLabel(deck: deck, index: index) ?? ""
         label
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .hardwareKeycap(led: color, pose: pose, metrics: .legacy(cornerRadius: 12))
@@ -96,9 +95,8 @@ struct DeckSoundPad: View {
             .accessibilityHint(sound == nil ? "Opens the Sounds list" : "Press to play")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { if sound != nil { viewModel.firePad(deck, index: index); viewModel.releasePad(deck, index: index) } else { onOpenSounds() } }
-            .help(sound.map { "\($0.name) (\($0.category.displayName)). Press to play\($0.holdable ? ", hold to keep it going" : "")" + (keyHint.isEmpty ? "" : " · key \(keyHint)")
-                    + ". Right-click to change or clear." }
-                  ?? "Empty pad \(slotLabel). Click to pick a sound in the Sounds list, or drag one here.")
+            .hint(ConsoleHints.soundPad(sound?.name, isHeld: sound?.holdable ?? false,
+                                        key: SoundPadKeyboardMap.keyLabel(deck: deck, index: index) ?? ""))
     }
 
     private func padPressed() {

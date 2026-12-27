@@ -13,7 +13,6 @@ public struct HardwareKnob: View {
     public var accentColor: Color = StudioPalette.deckA
     public var size: CGFloat = 46
     public var isKilled: Bool = false
-    public var onToggleKill: (() -> Void)? = nil
     public var isMIDILearning: Bool = false
     public var valueFormatter: ((Float) -> String)? = nil
     public var onLiveValueChange: ((Float, Bool) -> Void)? = nil
@@ -27,7 +26,6 @@ public struct HardwareKnob: View {
         accentColor: Color = StudioPalette.deckA,
         size: CGFloat = 46,
         isKilled: Bool = false,
-        onToggleKill: (() -> Void)? = nil,
         isMIDILearning: Bool = false,
         valueFormatter: ((Float) -> String)? = nil,
         onLiveValueChange: ((Float, Bool) -> Void)? = nil
@@ -40,7 +38,6 @@ public struct HardwareKnob: View {
         self.accentColor = accentColor
         self.size = size
         self.isKilled = isKilled
-        self.onToggleKill = onToggleKill
         self.isMIDILearning = isMIDILearning
         self.valueFormatter = valueFormatter
         self.onLiveValueChange = onLiveValueChange
@@ -71,7 +68,6 @@ public struct HardwareKnob: View {
                 }
             )
             .frame(width: size + 8, height: size + 8)
-            .help(formatted)
 
             label
         }
@@ -82,39 +78,11 @@ public struct HardwareKnob: View {
 
     private var label: some View {
         HStack(spacing: 4) {
-            if let onToggleKill {
-                Button(action: onToggleKill) {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(isKilled ? StudioPalette.ledRed : Color.white.opacity(0.18))
-                            .frame(width: 5, height: 5)
-                        Text(title)
-                            .font(.system(size: 9.5, weight: .bold))
-                            .tracking(0.4)
-                            .foregroundStyle(isKilled ? .white : Color.white.opacity(0.84))
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background {
-                        Capsule()
-                            .fill(isKilled ? StudioPalette.ledRed.opacity(0.32) : Color.black.opacity(0.42))
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(
-                                        isKilled ? StudioPalette.ledRed.opacity(0.90) : Color.white.opacity(0.14),
-                                        lineWidth: 0.75
-                                    )
-                            }
-                    }
-                }
-                .buttonStyle(.plain)
-                .help(isKilled ? "Restore \(title)" : "Kill \(title)")
-            } else {
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.4)
-                    .foregroundStyle(Color.white.opacity(0.84))
-            }
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.84))
+                .lineLimit(1)
+                .fixedSize()
             if isMIDILearning {
                 Text("MIDI")
                     .font(.system(size: 7.5, weight: .bold))

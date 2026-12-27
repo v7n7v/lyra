@@ -289,6 +289,7 @@ public final class StudioViewModel: ObservableObject {
     public init() {
         self.settings = settingsStore.load()
         console.openDrawers = Set(settings.openDeckDrawers)
+        console.isToneOpen = settings.isToneDrawerOpen
         #if DEBUG || LYRA_DEV_HOOKS
         // LYRA_QA_FRESH=1 starts like a new install, LYRA_QA_FRESH=0 like one that has seen everything, in memory only:
         // settings are never saved during such a run.
@@ -435,16 +436,18 @@ public final class StudioViewModel: ObservableObject {
             }
         }
         //   LYRA_QA_TAP_LOG=1                twice a second, for each playing stream deck: host time, the page's last
-        //                                    report and its age, frames mixed, and the tap reader's counters
+        //                                    report and its age, frames mixed, the tap reader's counters, and its level
         if env["LYRA_QA_TAP_LOG"] != nil {
             Task { @MainActor [weak self] in
                 while let self {
                     for deck in DeckID.allCases where self.isPlaying(deck) && !self.deckState(deck).isLocalMode {
                         guard let stamp = self.agentPlayheadStamp[deck] else { continue }
                         let tap = self.engine.tapStreamStats(for: deck), now = CACurrentMediaTime()
-                        let line = String(format: "[tap] %@ host %.4f page %.4f age %.4f frames %llu fill %ld ratio %.5f resyncs %ld underruns %ld dropped %ld\n",
+                        let meter = self.telemetry.meter(for: deck)
+                        let line = String(format: "[tap] %@ host %.4f page %.4f age %.4f frames %llu fill %ld ratio %.5f resyncs %ld underruns %ld dropped %ld level %.3f\n",
                                           deck.rawValue, now, stamp.time, now - stamp.at, self.engine.liveFrameCounter(for: deck),
-                                          tap.fillFrames, tap.ratio, tap.resyncCount, tap.underrunCount, tap.discardedFrames)
+                                          tap.fillFrames, tap.ratio, tap.resyncCount, tap.underrunCount, tap.discardedFrames,
+                                          max(meter.peakLeft, meter.peakRight))
                         FileHandle.standardError.write(Data(line.utf8))
                     }
                     try? await Task.sleep(for: .milliseconds(500))
@@ -1020,7 +1023,7 @@ public final class StudioViewModel: ObservableObject {
         let otherDeck: DeckID = deck == .a ? .b : .a
         guard deckState(otherDeck).displayBPM > 0, deckState(deck).displayBPM > 0 else {
             let unknown = deckState(otherDeck).displayBPM > 0 ? deck : otherDeck
-            statusMessage = "Deck \(unknown.rawValue)'s tempo isn't known yet: let it play a few seconds, or tap the beat"
+            statusMessage = "Lyra doesn't know Deck \(unknown.rawValue)'s speed yet. Let it play a few seconds, then try again"
             return
         }
         let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
@@ -1029,8 +1032,7 @@ public final class StudioViewModel: ObservableObject {
         activePitchBend[deck] = 0
         basePlaybackRate[deck] = newRate
         setPlaybackRate(deck, rate: newRate)
-        let synced = "Synced Deck \(deck.rawValue) to \(String(format: "%.1f", targetEffectiveBPM)) BPM"
-        statusMessage = synced + alignBeatsAfterTempoSync(deck)
+        statusMessage = ConsoleWords.matched(deck, bpm: targetEffectiveBPM) + alignBeatsAfterTempoSync(deck)
         reportTutorial(.synced, deck: deck)
     }
 
@@ -1136,13 +1138,6 @@ public final class StudioViewModel: ObservableObject {
         if !settingsPersistenceDisabled { settingsStore.save(settings) }
     }
 
-    public func setFXSlot(index: Int, mode: DeckFXMode) {
-        guard index >= 0, index < 4 else { return }
-        updateSettings { s in
-            s.favoriteFXSlots[index] = mode
-        }
-    }
-
     public func selectFXSlot(deck: DeckID, slotIndex: Int) {
         let slots = settings.favoriteFXSlots
         guard slotIndex >= 0, slotIndex < slots.count else { return }
@@ -1180,7 +1175,7 @@ public final class StudioViewModel: ObservableObject {
         // Protected streams are never recorded: close a running recording before this track's audio arrives.
         if isRecording, !service.allowsMixRecording {
             toggleRecording()
-            statusMessage = "Recording stopped: \(service.displayName) tracks are live playback only"
+            statusMessage = "Recording stopped: \(service.displayName) songs can't be recorded"
         }
         persistLearnedWaveformIfNeeded(for: deck)
         resetWaveformLearning(for: deck)
@@ -1240,7 +1235,7 @@ public final class StudioViewModel: ObservableObject {
         history = cueStore.recentHistory(limit: 100)
         statusMessage = shouldAutoPlay
             ? "Deck \(deck.rawValue): \(displayTitle)"
-            : "Ready on deck \(deck.rawValue): \(displayTitle)"
+            : "Waiting on Deck \(deck.rawValue): \(displayTitle)"
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
@@ -1312,7 +1307,7 @@ public final class StudioViewModel: ObservableObject {
         history = cueStore.recentHistory(limit: 100)
         statusMessage = shouldAutoPlay
             ? "Deck \(deck.rawValue): \(title)"
-            : "Ready on deck \(deck.rawValue): \(title)"
+            : "Waiting on Deck \(deck.rawValue): \(title)"
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
@@ -1600,7 +1595,7 @@ public final class StudioViewModel: ObservableObject {
         history = cueStore.recentHistory(limit: 100)
         statusMessage = shouldAutoPlay
             ? "Deck \(deck.rawValue): \(overview.title)"
-            : "Ready on deck \(deck.rawValue): \(overview.title)"
+            : "Waiting on Deck \(deck.rawValue): \(overview.title)"
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
@@ -1796,7 +1791,7 @@ public final class StudioViewModel: ObservableObject {
             }
         } else {
             if let service = recordingBlockingService {
-                statusMessage = "Recording is off while a \(service.displayName) track is on a deck (live playback only)"
+                statusMessage = "\(service.displayName) songs can't be recorded. Take them off the decks first"
                 return
             }
             do {
@@ -1978,7 +1973,7 @@ public final class StudioViewModel: ObservableObject {
             self.stuntRestoreAction = nil
             self.activeStuntLabel = nil
             self.stuntTask = nil
-            self.statusMessage = "Echo Freeze restored on Deck \(deck.rawValue)"
+            self.statusMessage = "Echo done on Deck \(deck.rawValue)"
         }
     }
 
@@ -2193,9 +2188,9 @@ public final class StudioViewModel: ObservableObject {
                 deckBTapPID = attached ? candidate.pid : nil
             }
             modifyDeck(deck) { $0.isTapActive = attached }
-            statusMessage = attached
-                ? "Deck \(deck.rawValue) is hearing the streaming player"
-                : "Deck \(deck.rawValue) can't hear the player yet — allow System Audio Recording in Privacy & Security"
+            if !attached {
+                statusMessage = "Lyra can't hear streaming songs yet. Allow it in More \u{25B8} Speakers and headphones\u{2026}"
+            }
         } else {
             if deck == .a { deckATapPID = nil } else { deckBTapPID = nil }
             modifyDeck(deck) { $0.isTapActive = false }

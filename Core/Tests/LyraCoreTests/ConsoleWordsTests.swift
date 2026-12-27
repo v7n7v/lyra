@@ -1,8 +1,51 @@
 import XCTest
 @testable import LyraCore
 
-/// The one console's plain status lines and the settings it keeps.
+/// The words on the one console's buttons, its short lines and the settings it keeps.
 final class ConsoleWordsTests: XCTestCase {
+    // MARK: Buttons
+
+    /// What a press does, never a state: "Stop AI DJ" while it runs.
+    func testAKeyThatTogglesSaysWhatThePressDoes() {
+        XCTAssertEqual(ConsoleWords.aiDJKey(isOn: false), "Start AI DJ")
+        XCTAssertEqual(ConsoleWords.aiDJKey(isOn: true), "Stop AI DJ")
+        XCTAssertEqual(ConsoleWords.playKey(isPlaying: false), "Play")
+        XCTAssertEqual(ConsoleWords.playKey(isPlaying: true), "Pause")
+    }
+
+    func testTheClosedMixerDrawerSaysWhatIsTurned() {
+        XCTAssertNil(ConsoleWords.toneChanged(on: []))
+        XCTAssertEqual(ConsoleWords.toneChanged(on: [.b]), "Changed on Deck B")
+        XCTAssertEqual(ConsoleWords.toneChanged(on: [.a, .b]), "Changed on both decks")
+    }
+
+    // MARK: The next step
+
+    private func next(_ a: (song: Bool, plays: Bool), _ b: (song: Bool, plays: Bool), title: String = "", isMixing: Bool = false) -> String? {
+        ConsoleWords.nextStep(a: .init(hasSong: a.song, isPlaying: a.plays, title: title),
+                              b: .init(hasSong: b.song, isPlaying: b.plays, title: title), isMixing: isMixing)
+    }
+
+    func testTheTopLineNamesTheOneNextStep() {
+        let none = (song: false, plays: false), waits = (song: true, plays: false), plays = (song: true, plays: true)
+        XCTAssertEqual(next(none, none), "Press A or B on a song to play it")
+        XCTAssertEqual(next(waits, none), "Press Play on Deck A")
+        XCTAssertEqual(next(none, waits), "Press Play on Deck B")
+        XCTAssertEqual(next(plays, none), "Next: press B on the song you want to hear after this one")
+        XCTAssertEqual(next(none, plays), "Next: press A on the song you want to hear after this one")
+        XCTAssertEqual(next(waits, waits), "Press Play on the deck you want to hear first")
+        XCTAssertEqual(next(plays, waits, title: "Ascend"), "Press Mix now to blend into \u{201C}Ascend\u{201D}")
+        XCTAssertEqual(next(waits, plays, title: "  "), "Press Mix now to blend into the other song")
+        XCTAssertEqual(next(plays, plays), "Both songs are playing. Slide the crossfader to the one you want to hear")
+    }
+
+    func testTheTopLineIsQuietWhileAMixRuns() {
+        XCTAssertNil(next((true, true), (true, true), isMixing: true))
+        XCTAssertNil(next((false, false), (false, false), isMixing: true))
+    }
+
+    // MARK: Lines
+
     private func lane(song: Bool = true, local: Bool = false, waveform: Bool = false, percent: Int? = nil, read: Bool = false,
                       heard: Bool = false) -> String? {
         ConsoleWords.lane(hasSong: song, isLocal: local, hasWaveform: waveform, readingPercent: percent, isRead: read, isHeard: heard)
@@ -33,13 +76,97 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.tempo(rate: .nan), "0.0%")
     }
 
-    /// Each move belongs to its deck's drawer: nothing to aim, so the tooltip only says what it does.
-    func testAMoveSaysWhatItDoesAndNothingAboutAiming() {
-        for move in MixerMove.allCases {
-            let text = ConsoleWords.move(move)
-            XCTAssertFalse(text.contains("aim") || text.contains("Deck"), text)
-            XCTAssertLessThan(text.count, 80)
+    func testAToneKnobReadsInWords() {
+        XCTAssertEqual(ConsoleWords.tone(1), "Normal")
+        XCTAssertEqual(ConsoleWords.tone(1.004), "Normal")
+        XCTAssertEqual(ConsoleWords.tone(1.35), "+35%")
+        XCTAssertEqual(ConsoleWords.tone(0.6), "\u{2212}40%")
+        XCTAssertEqual(ConsoleWords.tone(0), "Off")
+        XCTAssertEqual(ConsoleWords.tone(9), "+100%")
+    }
+
+    func testTheFilterSaysWhatIsMissing() {
+        XCTAssertEqual(ConsoleWords.filter(0), "Filter off")
+        XCTAssertEqual(ConsoleWords.filter(-0.4), "Highs cut 40%")
+        XCTAssertEqual(ConsoleWords.filter(0.4), "Bass cut 40%")
+    }
+
+    func testAMatchSaysWhoseSpeedAndHowFast() {
+        XCTAssertEqual(ConsoleWords.matched(.b, bpm: 124), "Deck B now plays at Deck A's speed, 124.0 BPM")
+    }
+
+    func testASongsKeySaysWhetherItFits() {
+        XCTAssertEqual(ConsoleWords.songKey("8A", verdict: nil), "Key 8A")
+        XCTAssertEqual(ConsoleWords.songKey("8A", verdict: .match), "Key 8A fits")
+        XCTAssertEqual(ConsoleWords.songKey("8A", verdict: .clash), "Key 8A clashes")
+    }
+
+    func testAPlayedSongSaysSo() {
+        XCTAssertEqual(ConsoleWords.played(artist: "Tricks & Traps"), "Tricks & Traps \u{00B7} played")
+        XCTAssertEqual(ConsoleWords.played(artist: ""), "Played")
+    }
+
+    func testAKeysSecondLineIsShort() {
+        for move in MixerMove.allCases { XCTAssertLessThanOrEqual(ConsoleWords.moveDetail(move).count, 12) }
+        XCTAssertEqual(ConsoleWords.spot(at: nil), "Save here")
+        XCTAssertEqual(ConsoleWords.spot(at: "1:24"), "1:24")
+        XCTAssertEqual(ConsoleWords.mixTarget(.b), "into Deck B")
+        XCTAssertEqual(ConsoleWords.effect(.echoOut, isOn: true), "Echo Out \u{00B7} on")
+        for mode in DeckFXMode.allCases { XCTAssertLessThanOrEqual(ConsoleWords.effect(mode, isOn: false).count, 20, mode.rawValue) }
+    }
+
+    // MARK: The AI DJ's options
+
+    func testTheAIDJsChoicesUseTheListsOwnName() {
+        XCTAssertEqual(ConsoleWords.aiDJSource(.yourQueue), "Up next")
+        XCTAssertEqual(ConsoleWords.aiDJSource(.pickForMe), "Pick for me")
+        XCTAssertNotEqual(ConsoleWords.aiDJMode(.handsFree), ConsoleWords.aiDJMode(.coPilot))
+    }
+
+    func testAMixIsMeasuredInSeconds() {
+        XCTAssertEqual(AIDJMixingSetup.blendChoices.map { ConsoleWords.mixLength(beats: $0) },
+                       ["4 seconds", "8 seconds", "15 seconds", "30 seconds"])
+    }
+
+    /// Every choice has its own short name (four of them fit side by side) and one sentence.
+    func testEveryChoiceHasItsOwnNameAndASentence() {
+        let groups: [[(name: String, caption: String)]] = [
+            AIDJSetupPanelModel.sources.map { (ConsoleWords.aiDJSource($0), ConsoleWords.aiDJSourceCaption($0)) },
+            AIDJSetupPanelModel.modes.map { (ConsoleWords.aiDJMode($0), ConsoleWords.aiDJModeCaption($0)) },
+            AIDJSetupPanelModel.styles.map { (ConsoleWords.mixStyle($0), ConsoleWords.mixStyleCaption($0)) },
+            AIDJSetupPanelModel.tempoModes.map { (ConsoleWords.songSpeed($0), ConsoleWords.songSpeedCaption($0)) },
+            AIDJSetupPanelModel.arcs.map { (ConsoleWords.energy($0), ConsoleWords.energyCaption($0)) },
+        ]
+        for group in groups {
+            XCTAssertEqual(Set(group.map(\.name)).count, group.count)
+            for (name, caption) in group {
+                XCTAssertLessThanOrEqual(name.count, 22, name)
+                XCTAssertTrue(caption.hasSuffix("."), caption)
+                XCTAssertLessThanOrEqual(caption.count, 90, caption)
+            }
         }
+    }
+
+    func testTheOptionsFitInOneLine() {
+        var setup = AIDJSetup()
+        setup.mixing.blendBeats = 16
+        XCTAssertEqual(ConsoleWords.aiDJSummary(setup), "Plays Up next \u{00B7} mixes of 8 seconds")
+        setup.source = .pickForMe
+        setup.request.genre = .ethiopian
+        setup.mixing.style = .cut
+        XCTAssertEqual(ConsoleWords.aiDJSummary(setup), "Plays Ethiopian \u{00B7} quick cut")
+    }
+
+    func testWhatHappensWhenTheSongsRunOut() {
+        XCTAssertEqual(ConsoleWords.whenSongsRunOut(.stop, genre: "Ethiopian"), "Stops after the last song.")
+        XCTAssertEqual(ConsoleWords.whenSongsRunOut(.keepGoing, genre: nil), "Goes on with songs like the last ones.")
+        XCTAssertEqual(ConsoleWords.whenSongsRunOut(.keepGoing, genre: "Ethiopian"), "Goes on with songs like the last ones (now Ethiopian).")
+    }
+
+    func testTheXYPadSaysWhatIsCut() {
+        XCTAssertEqual(ConsoleWords.xyPad(filter: 0, wet: 0.5, isEffectOn: false), "Filter off · Effect off")
+        XCTAssertEqual(ConsoleWords.xyPad(filter: -0.4, wet: 0.65, isEffectOn: true), "Highs cut 40% · Effect 65%")
+        XCTAssertEqual(ConsoleWords.xyPad(filter: 1, wet: 1, isEffectOn: true), "Bass cut 100% · Effect 100%")
     }
 
     func testGainReadsInWholeDecibels() {
@@ -88,6 +215,54 @@ final class ConsoleWordsTests: XCTestCase {
                        "No songs \u{00B7} YouTube Music did not answer")
     }
 
+    func testTheNoteAboutWhatMovedNamesTheButtonsOnTheScreen() {
+        for name in [ConsoleWords.matchSpeed, ConsoleWords.effectsAndSounds, ConsoleWords.bassAndTreble] {
+            XCTAssertTrue(ConsoleWords.whatMoved.contains(name), name)
+        }
+        XCTAssertEqual(ConsoleWords.whatMoved.split(separator: "\n").count, 4, "four short lines")
+        XCTAssertFalse(ConsoleWords.whatMoved.contains("  "))
+    }
+
+    // MARK: The AI DJ's line
+
+    func testTheAIDJSaysWhatComesNextAndWhen() {
+        func line(_ phase: AutopilotPhase, next: String? = "Lost Utopia", session: AIDJPhase = .playing) -> String {
+            ConsoleWords.aiDJLine(phase: phase, session: session, next: next)
+        }
+        XCTAssertEqual(line(.playing(secondsToMix: 85.4)), "Next: Lost Utopia, in 1:25")
+        XCTAssertEqual(line(.playing(secondsToMix: nil)), "Next: Lost Utopia")
+        XCTAssertEqual(line(.playing(secondsToMix: 5), next: nil), "The next song comes in 0:05")
+        XCTAssertEqual(line(.playing(secondsToMix: .infinity), next: nil), "Playing")
+        XCTAssertEqual(line(.preparing(nextTitle: "Ascend")), "Getting Ascend ready")
+        XCTAssertEqual(line(.preparing(nextTitle: "")), "Getting the next song ready")
+        XCTAssertEqual(line(.armed(secondsToStart: 3)), "Mixing into Lost Utopia")
+        XCTAssertEqual(line(.transitioning(beat: 3, lengthBeats: 32), next: nil), "Mixing into the next song")
+        XCTAssertTrue(line(.waitingForTracks, next: nil).contains("Up next"))
+        XCTAssertEqual(line(.playing(secondsToMix: 5), session: .warmingUp("Finding songs")), "Finding songs")
+        let long = String(repeating: "Very long name ", count: 8)
+        XCTAssertLessThanOrEqual(line(.playing(secondsToMix: 599), next: long).count, 60)
+    }
+
+    /// Every reason the mixing engine gives, said without its own words for things.
+    func testEveryHiccupIsASentenceAnybodyUnderstands() {
+        let reasons = ["both decks playing (manual mix)", "paused by user", "loading Ascend timed out: skipping",
+                       "outgoing ended before the mix: starting the next track", "could not load Ascend: skipping",
+                       "engine busy: retrying the transition", "audio device reset", "transition cancelled",
+                       "stream stalled: retrying Ascend", "stream stalled: skipping Ascend"]
+        for reason in reasons {
+            let text = ConsoleWords.aiDJHiccup(reason)
+            XCTAssertTrue(text.hasSuffix(".") && text.first?.isUppercase == true, text)
+            for word in ["outgoing", "incoming", "stream", "engine", "transition", "track", "user", "skipping", "device"] {
+                XCTAssertFalse(text.contains(word), "\(text) says \(word)")
+            }
+            XCTAssertEqual(reason.contains("Ascend"), text.contains("Ascend"), text)
+        }
+        XCTAssertEqual(ConsoleWords.aiDJHiccup("something new"), "Something new", "an unknown reason is shown as it is")
+        XCTAssertEqual(ConsoleWords.mixStopped("the incoming stream stalled"), "The mix stopped: the next song stopped loading")
+        XCTAssertEqual(ConsoleWords.mixStopped("could not load Ascend"), "The mix stopped: Ascend can't be played")
+        XCTAssertEqual(ConsoleWords.mixStopped("something new"), "The mix stopped: something new")
+    }
+
     func testAnOriginIsOneWord() {
         XCTAssertEqual(ConsoleWords.origin(.local(path: "/a.mp3")), "File")
         XCTAssertEqual(ConsoleWords.origin(.youtube(videoID: "a")), "YouTube")
@@ -119,6 +294,7 @@ final class ConsoleWordsTests: XCTestCase {
         let fresh = StudioSettings()
         XCTAssertFalse(fresh.songsWaitForPlay)
         XCTAssertEqual(fresh.openDeckDrawers, [])
+        XCTAssertFalse(fresh.isToneDrawerOpen)
         XCTAssertTrue(fresh.consoleTipShown)
     }
 
@@ -136,16 +312,19 @@ final class ConsoleWordsTests: XCTestCase {
         var settings = StudioSettings()
         settings.songsWaitForPlay = true
         settings.openDeckDrawers = [.b]
+        settings.isToneDrawerOpen = true
         let back = try JSONDecoder().decode(StudioSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertTrue(back.songsWaitForPlay)
         XCTAssertEqual(back.openDeckDrawers, [.b])
+        XCTAssertTrue(back.isToneDrawerOpen)
         XCTAssertEqual(back, settings)
     }
 
     func testDamagedValuesResetOnlyThemselves() throws {
-        let settings = try decode(#"{"songsWaitForPlay": "yes", "openDeckDrawers": ["B", "Z", "A", "B"], "crateListHidden": true}"#)
+        let settings = try decode(#"{"songsWaitForPlay": "yes", "openDeckDrawers": ["B", "Z", "A", "B"], "isToneDrawerOpen": 3, "crateListHidden": true}"#)
         XCTAssertFalse(settings.songsWaitForPlay)
         XCTAssertEqual(settings.openDeckDrawers, [.a, .b])
+        XCTAssertFalse(settings.isToneDrawerOpen)
         XCTAssertTrue(settings.crateListHidden)
     }
 }

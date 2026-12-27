@@ -1,15 +1,12 @@
 import SwiftUI
 import LyraCore
 
-// Overhaul ownership: U1 (wave 2). The AI DJ setup panel (plan §3 Controls): What to play (My queue / Pick for me:
-// genre, vibe, length, era, mode), Mixing (style, blend length, tempo handling, glide, energy), When the queue ends
-// (keep going / stop) and the connection line. Opened by the header's AI DJ key (U2) and by the mixer's AI DJ key as
-// popover content. While the AI DJ runs, a second tab holds the live panel (energy curve, notes, co-pilot card), which
-// the live strip's "Panel" button opens.
-// FROZEN: `AIDJSetupPanel(viewModel:dismiss:)` (the `initialTab` parameter has a default, so that call still compiles).
+// The AI DJ's options, as three questions: what should it play, how long should a mix last, what happens when your songs
+// run out. The rest (the way of mixing, the songs' speed, the energy) is folded under "More about mixing". The Options
+// button beside the AI DJ key opens it. While the AI DJ runs, a first tab shows what it is doing.
 //
 // Flat controls only; the one light is the status LED. Edits apply as you make them (they are stored settings), and the
-// footer button starts or ends the AI DJ from this setup, the same session the mixer's key drives.
+// button at the top starts or stops the AI DJ, like the key.
 
 struct AIDJSetupPanel: View {
     enum Tab: Hashable {
@@ -44,8 +41,8 @@ struct AIDJSetupPanel: View {
 
             if session.isActive {
                 FlatTabGroup {
-                    FlatTab(title: "Setup", isOn: tab == .setup) { tab = .setup }
-                    FlatTab(title: "Live", isOn: tab == .live) { tab = .live }
+                    FlatTab(title: "Now", isOn: tab == .live) { tab = .live }
+                    FlatTab(title: "Options", isOn: tab == .setup) { tab = .setup }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
@@ -99,8 +96,8 @@ struct AIDJSetupPanel: View {
                 Text("AI DJ")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
-                Text(display.detail)
-                    .font(.system(size: 11.5))
+                Text(display.isOn ? viewModel.aiDJNow : ConsoleWords.aiDJSummary(viewModel.aiDJSetup))
+                    .font(.system(size: 12))
                     .foregroundStyle(display.isOn ? AIDJKeyLook.color(display.tone) : Color.white.opacity(0.55))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -122,25 +119,26 @@ struct AIDJSetupPanel: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: isOn ? "stop.fill" : "play.fill").font(.system(size: 10.5, weight: .semibold))
-                Text(AIDJSetupPanelModel.primaryActionTitle(isOn: isOn)).font(.system(size: 12.5, weight: .semibold))
+                Text(ConsoleWords.aiDJKey(isOn: isOn)).font(.system(size: 12.5, weight: .semibold))
             }
             .padding(.horizontal, 14)
             .frame(height: 28)
         }
         .buttonStyle(FlatButtonStyle(isOn: false, prominent: !isOn))
-        .help(isOn ? "Turn the AI DJ off. The songs on the decks keep playing." : "Start the AI DJ from this setup")
+        .hint(ConsoleHints.aiDJ(isOn: isOn))
     }
 
     // MARK: Setup
 
     private var setupBody: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 22) {
             AIDJWhatToPlaySection(viewModel: viewModel)
-            if let note = AIDJSetupPanelModel.runningNote(isOn: viewModel.isAIDJOn, source: viewModel.aiDJSetup.source) {
-                AIDJSetupCaption(note)
+            if viewModel.isAIDJOn, viewModel.aiDJSetup.source == .pickForMe {
+                AIDJSetupCaption("The kind of music and the choices under it count from the next start.")
             }
-            AIDJMixingSection(viewModel: viewModel)
+            AIDJMixLengthSection(viewModel: viewModel)
             AIDJQueueEndSection(viewModel: viewModel, merge: merge, session: session)
+            AIDJMoreMixingSection(viewModel: viewModel)
         }
     }
 }

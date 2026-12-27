@@ -20,4 +20,12 @@ extension StudioViewModel {
         }
         return AIDJKeyDisplay.make(status: status, setup: aiDJSetup, mixNowReady: mixNowAvailable)
     }
+
+    /// What the running AI DJ does now, in one plain line. Views that show it observe `aiDJMerge`.
+    var aiDJNow: String {
+        if let preview = autopilotReadoutPreview {
+            return ConsoleWords.aiDJLine(phase: preview.phase, session: .playing, next: preview.nextDeck.flatMap { deckState($0).track?.title })
+        }
+        return aiDJMerge.line.isEmpty ? "Starting" : aiDJMerge.line
+    }
 }

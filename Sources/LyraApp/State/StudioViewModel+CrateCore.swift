@@ -349,7 +349,10 @@ extension StudioViewModel {
     /// `trackLibrary.streamingStatus`. A cancelled call returns [] and leaves the status alone.
     public func searchStreamingTracks(_ text: String, limit: Int) async -> [TrackSearchResult] {
         let library = trackLibrary
-        let query = StreamingCrateSearch.cleanQuery(text)
+        // A pasted link: its video is looked up by ID, and is listed even when YouTube Music doesn't find it.
+        let link = YouTubeLink.videoID(in: text)
+        let query = link ?? StreamingCrateSearch.cleanQuery(text)
+        let memoKey = link.map { "link:" + $0 } ?? query.lowercased()
         guard !query.isEmpty, limit > 0 else {
             library.streamingGeneration += 1
             library.streamingStatus = .idle
@@ -358,7 +361,7 @@ extension StudioViewModel {
         library.streamingGeneration += 1
         let generation = library.streamingGeneration
 
-        let memo = library.streamingMemo[query.lowercased()]
+        let memo = library.streamingMemo[memoKey]
         var found: [TrackRecord]
         if let memo, Date().timeIntervalSince(memo.at) < 300 {
             found = memo.records
@@ -376,16 +379,16 @@ extension StudioViewModel {
                 library.streamingStatus = .idle
                 return []
             }
-            if outcome.unavailable && outcome.records.isEmpty {
+            if outcome.unavailable && outcome.records.isEmpty && link == nil {
                 library.streamingStatus = .unavailable
                 return []
             }
-            found = outcome.records
+            found = link.map { [YouTubeLink.song($0, among: outcome.records)] } ?? outcome.records
             if library.streamingMemo.count >= 12,
                let oldest = library.streamingMemo.min(by: { $0.value.at < $1.value.at })?.key {
                 library.streamingMemo[oldest] = nil
             }
-            library.streamingMemo[query.lowercased()] = (Date(), found)
+            library.streamingMemo[memoKey] = (Date(), found)
         }
         if generation != library.streamingGeneration { return [] }
 
@@ -420,8 +423,8 @@ extension StudioViewModel {
         }
         guard !urls.isEmpty, let analyzer = trackLibrary.importAnalyzer else { return }
         analyzer.analyzeAgain(urls)
-        statusMessage = urls.count == 1 ? "Analysing again: \(urls[0].deletingPathExtension().lastPathComponent)"
-                                        : "Analysing \(urls.count) songs again"
+        statusMessage = urls.count == 1 ? "Measuring again: \(urls[0].deletingPathExtension().lastPathComponent)"
+                                        : "Measuring \(urls.count) songs again"
     }
 
     /// The song `deck` plays (or the on-air deck when nil), as MixFit sees it. Nil when that deck has nothing loaded

@@ -21,11 +21,10 @@ enum CrateStyle {
     static let tertiaryText = Color.white.opacity(0.38)
     static let fieldFill = Color.white.opacity(0.06)
 
-    /// Small caps section title ("FIND", "UP NEXT").
+    /// A small section title ("Find", "My music").
     static func caption(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(1.0)
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(tertiaryText)
             .lineLimit(1)
     }

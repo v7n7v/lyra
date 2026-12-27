@@ -181,6 +181,28 @@ final class OneConsoleViewSourceTests: XCTestCase {
         let header = try source("Sources/LyraApp/Views/Crate/SongListHeader.swift")
         XCTAssertTrue(header.contains(".tutorialAnchor(.crateCollapsedStrip)"), "the Bigger list button keeps its anchor")
     }
+
+    /// The mixing engine writes its reasons in its own words. Each one has a plain sentence on this console.
+    func testEveryReasonOfTheMixingEngineHasAPlainSentence() throws {
+        let engine = try source("Core/Sources/LyraCore/Autopilot/AutopilotController.swift")
+        let pattern = try NSRegularExpression(
+            pattern: #"(?:recover|failOneShot)\("([^"]+)"|recovering\(reason: "([^"]+)"|reason = "([^"]+)"|abort\w+\([^\n]*reason: "([^"]+)""#)
+        let title = try NSRegularExpression(pattern: #"\\\([A-Za-z.]+\)"#)
+        var reasons: Set<String> = []
+        for match in pattern.matches(in: engine, range: NSRange(engine.startIndex..., in: engine)) {
+            for group in 1..<match.numberOfRanges {
+                guard let range = Range(match.range(at: group), in: engine) else { continue }
+                let text = String(engine[range])
+                reasons.insert(title.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "Ascend"))
+            }
+        }
+        XCTAssertGreaterThan(reasons.count, 12, "the pattern no longer finds them")
+        for reason in reasons {
+            let isPlain = ConsoleWords.aiDJHiccup(reason) != ConsoleWords.sentence(reason)
+                || ConsoleWords.mixStopped(reason) != "The mix stopped: \(reason)"
+            XCTAssertTrue(isPlain, "no plain words for: \(reason)")
+        }
+    }
 }
 
 extension CrateDockLayoutTests {

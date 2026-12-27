@@ -24,33 +24,23 @@ extension StudioViewModel {
 
     // MARK: The one effect key
 
-    /// The four favourite effect slots (always exactly four).
-    var deckEffectSlots: [DeckFXMode] {
-        DeckEffectBank.normalizedSlots(settings.favoriteFXSlots)
-    }
-
-    /// Picks `mode` from the effect menu. With a `slot`, the effect is also stored in that slot (the old
-    /// "assign from the 20 FX grid") and selected on the deck.
-    public func chooseDeckEffect(_ deck: DeckID, mode: DeckFXMode, assigningToSlot slot: Int?) {
-        if let slot {
-            let index = DeckEffectBank.clampedSlot(slot)
-            setFXSlot(index: index, mode: mode)
-            selectFXSlot(deck: deck, slotIndex: index)
-        } else {
-            updateDeckParams(deck) { $0.fxMode = mode }
+    /// A click on an effect in the menu: you hear it at once. A click on the one you hear switches it off.
+    func playDeckEffect(_ deck: DeckID, mode: DeckFXMode) {
+        updateDeckParams(deck) { params in
+            params.fxEnabled = !(params.fxMode == mode && params.fxEnabled)
+            params.fxMode = mode
+            Self.makeEffectAudible(&params)
         }
     }
 
-    /// Presses one of the four slots: selects its effect; pressing the current effect again switches FX on.
-    public func pressDeckEffectSlot(_ deck: DeckID, slot: Int) {
-        let slots = deckEffectSlots
-        let index = DeckEffectBank.clampedSlot(slot)
-        let mode = slots[index]
-        if deckState(deck).params.fxMode != mode {
-            selectFXSlot(deck: deck, slotIndex: index)
-        } else if !deckState(deck).params.fxEnabled {
-            updateDeckParams(deck) { $0.fxEnabled = true }
-        }
+    /// An effect that is switched on at no strength is heard as a broken button: it starts at the usual strength.
+    private static func makeEffectAudible(_ params: inout DeckChannelParams) {
+        if params.fxEnabled, params.fxWet < 0.05 { params.fxWet = 0.35 }
+    }
+
+    /// The effect the touch pad plays.
+    func setDeckEffect(_ deck: DeckID, mode: DeckFXMode) {
+        updateDeckParams(deck) { $0.fxMode = mode }
     }
 
     /// The beat length of the deck's effect.
@@ -60,6 +50,9 @@ extension StudioViewModel {
 
     /// The effect key's main area: effect on / off.
     public func toggleDeckEffect(_ deck: DeckID) {
-        updateDeckParams(deck) { $0.fxEnabled.toggle() }
+        updateDeckParams(deck) { params in
+            params.fxEnabled.toggle()
+            Self.makeEffectAudible(&params)
+        }
     }
 }

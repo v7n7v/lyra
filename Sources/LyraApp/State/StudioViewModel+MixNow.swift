@@ -25,19 +25,19 @@ extension StudioViewModel {
             self.isAutoTransitioning = false
             switch outcome {
             case .completed:
-                self.statusMessage = "Mix now complete"
+                self.statusMessage = "Mixed"
             case .failed(let reason):
-                self.statusMessage = "Mix now stopped: \(reason)"
+                self.statusMessage = ConsoleWords.mixStopped(reason)
             case .cancelled:
-                self.statusMessage = "Mix now cancelled"
+                self.statusMessage = "Mix stopped"
             }
         }
         if started {
             isAutoTransitioning = true
-            statusMessage = "Mix now: planning the transition"
+            statusMessage = "Getting the mix ready"
             reportTutorial(.mixNowStarted)
         } else {
-            statusMessage = "Mix now needs a song playing and another one on the other deck"
+            statusMessage = "Play a song on one deck and put the next one on the other deck first"
         }
     }
 

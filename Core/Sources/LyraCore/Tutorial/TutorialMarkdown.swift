@@ -16,7 +16,7 @@ public enum TutorialMarkdown {
         out.append("")
         out.append("Learn Lyra is a hands-on tutorial that is built into the app. Every card says what a control does, shows you on the real console with free sample songs, and lets you try it yourself. This guide is the same tutorial, written down with a picture for each card.")
         out.append("")
-        out.append("**How to open it:** choose Learn Lyra in the ⋯ menu at the top right, or in the Help menu. Pick a lesson, or choose Watch the tour: Lyra then plays the first three lessons by itself. Press Esc to leave at any time.")
+        out.append("**How to open it:** press Help at the top right. Pick a lesson, or choose Watch the tour: Lyra then plays the first three lessons by itself. Press Esc to leave at any time.")
         out.append("")
         out.append("A card has up to three parts: the explanation, Show me (Lyra does it for you, with captions) and Try it (you do it, and the card notices).")
         for lesson in lessons { out.append(contentsOf: render(lesson)) }

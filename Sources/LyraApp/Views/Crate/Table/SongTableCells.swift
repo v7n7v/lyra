@@ -238,12 +238,14 @@ final class SongTrackCellView: SongCellView {
             let place = NSRect(x: bounds.width - Self.keycapInset - SongKeycapHost.width,
                                y: (bounds.height - SongKeycapHost.height) / 2,
                                width: SongKeycapHost.width, height: SongKeycapHost.height)
-            keys.draw(in: place, from: .zero, operation: .sourceOver, fraction: dim, respectFlipped: true, hints: nil)
+            keys.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
     }
 
     private func subtitle(_ row: SongTableRow, record: TrackRecord) -> String {
-        guard context.showsPlayedTime, let played = record.lastPlayedAt else { return record.artist }
+        guard context.showsPlayedTime, let played = record.lastPlayedAt else {
+            return row.isPlayed ? ConsoleWords.played(artist: record.artist) : record.artist
+        }
         let when = SongTableFormat.playedText(played, now: context.now)
         return record.artist.isEmpty ? when : "\(record.artist) · \(when)"
     }

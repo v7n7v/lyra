@@ -107,7 +107,7 @@ struct StudioSettingsView: View {
     private var mixing: some View {
         let curve = viewModel.userCrossfaderCurve
         return SettingsSection("Mixing") {
-            SettingsChoice(label: "SYNC matches", options: [SyncMode.auto, .tempo, .tempoAndBeat], selection: settings.syncMode,
+            SettingsChoice(label: ConsoleWords.matchSpeed, options: [SyncMode.auto, .tempo, .tempoAndBeat], selection: settings.syncMode,
                            name: Self.syncName, caption: Self.syncCaption(settings.syncMode)) { viewModel.setSyncMode($0) }
             SettingsChoice(label: "Crossfader", options: CrossfaderCurve.allCases, selection: curve, name: \.rawValue,
                            caption: CrossfaderCurveEntry.caption(for: curve)) { viewModel.setUserCrossfaderCurve($0) }

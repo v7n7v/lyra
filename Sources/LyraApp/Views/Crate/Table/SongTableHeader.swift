@@ -32,6 +32,7 @@ final class SongHeaderCell: NSTableHeaderCell {
         default: break
         }
         text.draw(in: textRect, withAttributes: attributes)
+        if column == .track { nameRowKeys(cellFrame, y: y) }
 
         if let ascending = sortIndicator {
             let textWidth = min(size.width, textRect.width)
@@ -60,6 +61,16 @@ final class SongHeaderCell: NSTableHeaderCell {
         }
     }
 
+    /// "PLAY ON" over the A and B keys, "ADD" over +.
+    private func nameRowKeys(_ cellFrame: NSRect, y: CGFloat) {
+        let attributes = SongTableText.attributes(size: 9.5, weight: .semibold, color: SongTablePalette.tertiary, alignment: .left, kern: 0.9)
+        let left = cellFrame.maxX - SongTrackCellView.keycapInset - SongKeycapHost.width
+        for (title, middle) in [("PLAY ON", SongKeycapHost.decksMiddle), ("ADD", SongKeycapHost.queueMiddle)] {
+            let text = NSString(string: title)
+            text.draw(at: NSPoint(x: left + middle - text.size(withAttributes: attributes).width / 2, y: y), withAttributes: attributes)
+        }
+    }
+
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {}
     override func highlight(_ flag: Bool, withFrame cellFrame: NSRect, in controlView: NSView) {}
 }
@@ -68,6 +79,35 @@ final class SongHeaderCell: NSTableHeaderCell {
 final class SongHeaderView: NSTableHeaderView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
+
+    // MARK: What a heading means, on the console's top line
+
+    private static let hintID = "song table heading"
+    private var hintArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hintArea { removeTrackingArea(hintArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hintArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let index = column(at: convert(event.locationInWindow, from: nil))
+        guard let table = tableView, table.tableColumns.indices.contains(index),
+              let column = SongTableColumn(rawValue: table.tableColumns[index].identifier.rawValue) else {
+            return ConsoleHintModel.shared.leave(Self.hintID)
+        }
+        ConsoleHintModel.shared.enter(Self.hintID, ConsoleHints.heading(column))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        ConsoleHintModel.shared.leave(Self.hintID)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let table = tableView else { return }

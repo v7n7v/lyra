@@ -1,33 +1,24 @@
 #!/usr/bin/env bash
-# Runs the Learn Lyra tour unattended and builds the written guide (and a video) from it.
+# Plays every Learn Lyra lesson by itself and builds the written guide (and a video) from it.
 #
 #   ./Scripts/tutorial_showcase.sh
 #
 # What it does:
-#   1. Builds Lyra.app with the dev hooks if it is missing or was built without them
-#      (LYRA_DEV_HOOKS=1 ./Scripts/bundle_app.sh release). Never ship that build: package_release.sh rebuilds.
-#   2. Launches Lyra (the bundle's own binary) twice, "lite" (1440x900) then "advanced" (1600x1000). Each run plays
-#      every step's demo with the bundled sample songs, writes one picture per step, and quits.
+#   1. Builds "Lyra Dev.app" with the dev hooks (LYRA_DEV_HOOKS=1 LYRA_DEV_APP=1 ./Scripts/bundle_app.sh release)
+#      unless it is there already. Delete it first when the code has changed.
+#   2. Launches it once (1440x900). It plays every card's demo with the bundled sample songs, writes one picture per
+#      card, and quits: about 20 minutes.
 #   3. Exports the guide with TutorialMarkdown to docs/tutorial/README.md, pictures in docs/tutorial/images/
 #      (<lessonID>--<stepID>.jpg, at most 1440 px wide).
 #   4. If ffmpeg is installed: dist/lyra-tour.mp4, a slideshow of those pictures, 3 s each (dist/ is gitignored).
 #
-# It plays real audio and opens a Lyra window for several minutes: run it when you are not DJing, and quit
-# any running Lyra first (the script refuses to start otherwise).
+# Nothing is heard: LYRA_QA_SILENT=1 keeps the sound off every speaker. A window is open the whole time.
 #
-# YOUR DATA: Lyra has no environment override for where it keeps its data (~/Library/Application Support/Lyra
-# and the com.glassdeck.studio preferences), and macOS ignores a changed $HOME for it, so the run cannot use a
-# temporary profile. What protects it instead:
-#   - LYRA_QA_INTERFACE_MODE is set, so the run never saves settings.json (the hook refuses to run without it);
-#   - before it quits, the hook puts your queue (songs and played marks) and your Learn Lyra progress back as
-#     they were. That also holds when the run ends by Ctrl-C, by the script's own timeout (SIGTERM) or by
-#     the hook's timeout: all of them quit Lyra normally, and the restore runs on the way out.
-# What still lands in your profile: the sample songs show up in Mix History, hot cues / mix points the lessons
-# set on the sample songs, and the analysis / waveform caches for them. None of it touches your own tracks.
-# Only if Lyra is killed hard (SIGKILL, a crash, power loss) does the restore not run: then check your queue.
+# YOUR DATA is not touched: "Lyra Dev" is an app of its own, with its own folder (~/Library/Application Support/Lyra Dev)
+# and preferences, and may run beside Lyra. LYRA_QA_FRESH=0 keeps even its settings from being saved.
 #
 # Environment:
-#   LYRA_SHOWCASE_MAX_SECONDS   hard limit per run before the script stops Lyra itself (default 2400)
+#   LYRA_SHOWCASE_MAX_SECONDS   hard limit before the script stops the app itself (default 2400)
 #   LYRA_SHOWCASE_NO_VIDEO=1    skip the video even when ffmpeg exists
 set -euo pipefail
 
@@ -38,25 +29,21 @@ if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
     export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
-APP="$ROOT_DIR/Lyra.app"
+APP="$ROOT_DIR/Lyra Dev.app"
 BIN="$APP/Contents/MacOS/Lyra"
 DOCS_DIR="$ROOT_DIR/docs/tutorial"
 IMAGES_DIR="$DOCS_DIR/images"
 MAX_SECONDS="${LYRA_SHOWCASE_MAX_SECONDS:-2400}"
-# Lite fits 1440x900. Advanced needs 920 pt of height for its waveform strip and 1480 pt of width for the full top
-# bar; 1600x1000 also fits a 1080p screen. (The open crate keeps the waveform lanes on top at that height, so the
-# waveform and Browse lessons show them.)
-window_size() { [[ "$1" == "advanced" ]] && echo "1600x1000" || echo "1440x900"; }
 
-if pgrep -x Lyra > /dev/null 2>&1; then
-    echo "error: Lyra is running. Quit it first (the showcase uses your real Lyra data folder)." >&2
+if pgrep -f "$BIN" > /dev/null 2>&1; then
+    echo "error: Lyra Dev is running. Quit it first." >&2
     exit 1
 fi
 
 # 1. A build with the dev hooks compiled in.
 if [[ ! -x "$BIN" ]] || ! grep -aq "LYRA_TUTORIAL_SHOWCASE" "$BIN"; then
-    echo "▶ Building Lyra.app with the dev hooks..."
-    LYRA_DEV_HOOKS=1 ./Scripts/bundle_app.sh release
+    echo "▶ Building Lyra Dev.app..."
+    LYRA_DEV_HOOKS=1 LYRA_DEV_APP=1 ./Scripts/bundle_app.sh release
 fi
 if ! compgen -G "$APP/Contents/Resources/Samples/*.m4a" > /dev/null; then
     echo "error: $APP has no sample songs (Contents/Resources/Samples). Run Scripts/fetch_samples.sh, then rebuild." >&2
@@ -73,15 +60,12 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-mkdir -p "$WORK_DIR/lite" "$WORK_DIR/advanced"
+mkdir -p "$WORK_DIR/images"
 
-echo "⚠️  Lyra is about to play music and open a window for several minutes. Ctrl-C within 5 s to cancel."
-sleep 5
-
-# Runs Lyra with the given environment (the remaining arguments) and waits for it, with a hard time limit.
+# Runs Lyra Dev with the given environment (the remaining arguments) and waits for it, with a hard time limit.
 run_lyra() {
     local label="$1"; shift
-    env "$@" "$BIN" > "$WORK_DIR/$label.log" 2>&1 &
+    env LYRA_QA_FRESH=0 LYRA_QA_SILENT=1 "$@" "$BIN" > "$WORK_DIR/$label.log" 2>&1 &
     LYRA_PID=$!
     local waited=0
     while kill -0 "$LYRA_PID" 2>/dev/null; do
@@ -99,29 +83,21 @@ run_lyra() {
     LYRA_PID=""
 }
 
-# 2. The two tours.
-for MODE in lite advanced; do
-    echo "▶ Playing the $MODE tour..."
-    run_lyra "$MODE" \
-        LYRA_TUTORIAL_SHOWCASE="$MODE" \
-        LYRA_QA_INTERFACE_MODE="$MODE" \
-        LYRA_WINDOW_SIZE="$(window_size "$MODE")" \
-        LYRA_TUTORIAL_SNAPSHOT_DIR="$WORK_DIR/$MODE" \
-        LYRA_TUTORIAL_QUIT_WHEN_DONE=1 \
-        LYRA_TUTORIAL_TIMEOUT="$((MAX_SECONDS - 60))"
-    COUNT="$(find "$WORK_DIR/$MODE" -name '*.png' | wc -l | tr -d ' ')"
-    echo "  $COUNT pictures"
-    if [[ "$COUNT" -eq 0 ]]; then
-        echo "✗ The $MODE tour wrote no pictures. Lyra's log:" >&2
-        tail -n 30 "$WORK_DIR/$MODE.log" >&2 || true
-        exit 1
-    fi
-done
-
-# Lessons for both consoles (Welcome, Your music) are in both tours: keep the Lite pictures.
-mkdir -p "$WORK_DIR/images"
-cp "$WORK_DIR"/lite/*.png "$WORK_DIR/images/"
-cp -n "$WORK_DIR"/advanced/*.png "$WORK_DIR/images/" || true
+# 2. Every lesson, one after another.
+echo "▶ Playing every lesson, silently (about 20 minutes)..."
+run_lyra "lessons" \
+    LYRA_TUTORIAL_SHOWCASE=all \
+    LYRA_WINDOW_SIZE=1440x900 \
+    LYRA_TUTORIAL_SNAPSHOT_DIR="$WORK_DIR/images" \
+    LYRA_TUTORIAL_QUIT_WHEN_DONE=1 \
+    LYRA_TUTORIAL_TIMEOUT="$((MAX_SECONDS - 60))"
+COUNT="$(find "$WORK_DIR/images" -name '*.png' | wc -l | tr -d ' ')"
+echo "  $COUNT pictures"
+if [[ "$COUNT" -eq 0 ]]; then
+    echo "✗ No pictures were written. Lyra's log:" >&2
+    tail -n 30 "$WORK_DIR/lessons.log" >&2 || true
+    exit 1
+fi
 
 # Pictures: at most 1440 px wide (a retina window renders at 2x), as JPEG at quality 75. The labels stay sharp
 # and the whole guide is about 12 MB instead of ~48 MB of PNG.
@@ -136,9 +112,7 @@ done
 
 # 3. The written guide.
 echo "▶ Writing the guide..."
-run_lyra "markdown" \
-    LYRA_TUTORIAL_EXPORT_MARKDOWN="$WORK_DIR/README.md" \
-    LYRA_QA_INTERFACE_MODE=advanced
+run_lyra "markdown" LYRA_TUTORIAL_EXPORT_MARKDOWN="$WORK_DIR/README.md"
 if [[ ! -s "$WORK_DIR/README.md" ]]; then
     echo "✗ The guide was not written. Lyra's log:" >&2
     tail -n 30 "$WORK_DIR/markdown.log" >&2 || true
