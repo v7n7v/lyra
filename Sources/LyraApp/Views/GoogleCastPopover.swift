@@ -56,7 +56,7 @@ public struct GoogleCastPopover: View {
 
     private var headerSection: some View {
         HStack(spacing: 10) {
-            Label("Cast to Google Home", systemImage: "tv.and.hifispeaker.fill")
+            Label("Cast to a speaker or TV", systemImage: "tv.and.hifispeaker.fill")
                 .font(.system(size: 14, weight: .bold, design: .rounded))
 
             Spacer()
@@ -72,7 +72,7 @@ public struct GoogleCastPopover: View {
             }
             .buttonStyle(.plain)
             .hardwarePill(tint: nil, interactive: true)
-            .help("Refresh Google Cast devices")
+            .help("Look for speakers again")
         }
     }
 
@@ -80,14 +80,14 @@ public struct GoogleCastPopover: View {
     private var statusPill: some View {
         switch castManager.state {
         case .idle:
-            Text("Idle")
+            Text("Not casting")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .hardwarePill(tint: nil, interactive: false)
         case .discovering:
-            Text("Scanning Wi-Fi…")
+            Text("Looking for speakers…")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
@@ -113,7 +113,7 @@ public struct GoogleCastPopover: View {
             .padding(.vertical, 4)
             .hardwarePill(tint: StudioPalette.emerald.opacity(0.22), interactive: false)
         case .error:
-            Text("Cast failed")
+            Text("Did not work")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(StudioPalette.crimson)
                 .lineLimit(1)
@@ -130,7 +130,7 @@ public struct GoogleCastPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Mute Mac speakers while casting")
                     .font(.system(size: 12.5, weight: .semibold))
-                Text("Prevents room echo against Google Home.")
+                Text("So you do not hear the music twice.")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
@@ -155,9 +155,9 @@ public struct GoogleCastPopover: View {
                     )
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Turbo Low-Latency Mode (<1s)")
+                    Text("Shorter delay")
                         .font(.system(size: 12, weight: .semibold))
-                    Text("Minimizes LAN buffer & catches up receiver to live edge")
+                    Text("The speaker follows within about a second. Turn it off if the sound breaks up.")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -179,17 +179,17 @@ public struct GoogleCastPopover: View {
     private var snapToLiveEdgeButton: some View {
         Button {
             viewModel.castManager.resyncLiveEdge()
-            viewModel.statusMessage = "Snapping Cast stream to live edge…"
+            viewModel.statusMessage = "Catching the speaker up…"
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "scope")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(StudioPalette.ledBlue)
-                Text("Snap to Live Edge")
+                Text("Catch up now")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("RESYNC")
+                Text("SKIP THE DELAY")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(StudioPalette.ledBlue.opacity(0.9))
             }
@@ -205,7 +205,7 @@ public struct GoogleCastPopover: View {
             isActive: true,
             cornerRadius: 11
         )
-        .help("Flush LAN audio buffer and catch up receiver to the live edge")
+        .help("Skips what the speaker still has to play, so it is on time again")
     }
 
     // MARK: - Discovered Devices
@@ -214,16 +214,16 @@ public struct GoogleCastPopover: View {
     private var deviceListSection: some View {
         if castManager.devices.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("No Google Cast devices discovered yet.")
+                Text("No speakers found yet.")
                     .font(.system(size: 12.5, weight: .semibold))
-                Text("Make sure your Mac and Google Home / Chromecast are on the same Wi-Fi network and Local Network access is allowed.")
+                Text("Your Mac and the speaker or TV must be on the same Wi-Fi, and macOS must allow Lyra to use your local network.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     castManager.startDiscovery()
                 } label: {
-                    Label("Scan Again", systemImage: "dot.radiowaves.left.and.right")
+                    Label("Look again", systemImage: "dot.radiowaves.left.and.right")
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 14)
                         .frame(height: 32)
@@ -276,7 +276,7 @@ public struct GoogleCastPopover: View {
                                 .frame(width: 26, height: 26)
                         }
                         .buttonStyle(.plain)
-                        .help(renamingDeviceID == device.id ? "Save name" : "Rename this device in Lyra")
+                        .help(renamingDeviceID == device.id ? "Save name" : "Give it another name in Lyra")
 
                         Button {
                             if isActive {
@@ -326,14 +326,14 @@ public struct GoogleCastPopover: View {
         Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(urlString, forType: .string)
-            viewModel.statusMessage = "Copied LAN Cast stream URL"
+            viewModel.statusMessage = "Copied the address of the live mix"
         } label: {
             HStack(spacing: 8) {
                 Circle()
                     .fill(StudioPalette.emerald)
                     .frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Live LAN Stream Active")
+                    Text("The live mix on your network")
                         .font(.system(size: 11, weight: .semibold))
                     Text(urlString)
                         .font(.system(size: 9.5, design: .monospaced))
@@ -353,7 +353,7 @@ public struct GoogleCastPopover: View {
             )
         }
         .buttonStyle(.plain)
-        .help("Copy live WAV stream URL")
+        .help("Copy this address. Any player on your network can open it.")
     }
 
     private func iconName(for model: String) -> String {

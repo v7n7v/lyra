@@ -301,7 +301,7 @@ extension StudioViewModel: AIDJHost {
         session.start(source: .yourQueue)
         state.transitioning = false
         aiDJMerge.sessionSource = .yourQueue
-        statusMessage = "AI DJ on: mixing your queue"
+        statusMessage = "AI DJ on: it mixes the songs in Up next"
         refreshAIDJKeyStatus()
     }
 
@@ -378,8 +378,8 @@ extension StudioViewModel: AIDJHost {
                 guard let self else { return }
                 guard self.autopilotIsEnabled, !self.aiDJState.setIsRunning else { return }
                 self.startQueueAIDJ()
-                self.statusMessage = failure.map { "\($0) The AI DJ keeps mixing your queue." }
-                    ?? "AI DJ set ended: still mixing your queue"
+                self.statusMessage = failure.map { "\($0) The AI DJ goes on with Up next." }
+                    ?? "The set has ended. The AI DJ goes on with Up next"
             }
         }
         refreshAIDJKeyStatus()

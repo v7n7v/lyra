@@ -15,13 +15,13 @@ struct AIDJCoPilotCard: View {
                     FlatTag(text: "\(seconds) s", tint: StudioPalette.amber)
                         .help(session.coPilotTimeout == .playAIPick
                               ? "When this reaches 0 the AI's top pick plays"
-                              : "When this reaches 0 your own queue plays")
+                              : "When this reaches 0 your own list plays")
                 }
             }
             if let seconds = session.coPilotCountdown {
                 Text(session.coPilotTimeout == .playAIPick
                      ? "No answer in \(seconds) s: the AI's top pick plays."
-                     : "No answer in \(seconds) s: your queue plays.")
+                     : "No answer in \(seconds) s: your own list plays.")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.white.opacity(0.55))
             }
@@ -66,7 +66,7 @@ struct AIDJCoPilotCard: View {
                         .font(.system(size: 11.5, weight: .medium)).padding(.horizontal, 8).frame(height: 24)
                 }
                 .buttonStyle(FlatButtonStyle(prominent: true))
-                .help("Queue this song")
+                .help("Play this song next")
                 FlatTextButton(title: "Swap", symbol: "arrow.triangle.2.circlepath", help: "See three other songs") {
                     session.requestSwap(p.id)
                 }

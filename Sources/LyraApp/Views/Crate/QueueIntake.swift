@@ -31,10 +31,10 @@ enum QueueIntake {
 
         let skipped = items.count - accepted.count
         var message = accepted.isEmpty
-            ? "Already in the queue"
-            : "Queued \(accepted.count) track\(accepted.count == 1 ? "" : "s")"
+            ? "Already in Up next"
+            : "Added \(accepted.count) song\(accepted.count == 1 ? "" : "s") to Up next"
         if !source.isEmpty, !accepted.isEmpty { message += " from \(source)" }
-        if skipped > 0, !accepted.isEmpty { message += " (\(skipped) skipped: already queued or queue full)" }
+        if skipped > 0, !accepted.isEmpty { message += " (\(skipped) left out: already there, or the list is full)" }
         viewModel.statusMessage = message
     }
 

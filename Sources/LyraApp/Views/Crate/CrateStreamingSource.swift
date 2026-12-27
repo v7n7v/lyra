@@ -91,7 +91,7 @@ struct CrateStreamingSource: View {
     private var paneToggle: some View {
         let isSplit = layout.mode == .split
         return FlatIconButton(symbol: isSplit ? "rectangle" : "rectangle.split.2x1",
-                              help: isSplit ? "Show one pane" : "Show Library and Search side by side") {
+                              help: isSplit ? "Show one page" : "Show Library and Search side by side") {
             crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) {
                 $0.settingMode(isSplit ? .leftOnly : .split)
             }
@@ -136,8 +136,8 @@ struct CrateStreamingSource: View {
 
     private var dropZoneStrip: some View {
         HStack(spacing: 10) {
-            deckDropZone(deck: .a, title: "Drop \"\(viewModel.draggedTrackTitle)\" to load Deck A", isTargeted: $dropTargetedA)
-            deckDropZone(deck: .b, title: "Drop \"\(viewModel.draggedTrackTitle)\" to load Deck B", isTargeted: $dropTargetedB)
+            deckDropZone(deck: .a, title: "Drop here to play \(viewModel.draggedTrackTitle) on deck A", isTargeted: $dropTargetedA)
+            deckDropZone(deck: .b, title: "Drop here to play \(viewModel.draggedTrackTitle) on deck B", isTargeted: $dropTargetedB)
         }
         .frame(height: 40)
     }

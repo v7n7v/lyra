@@ -104,7 +104,7 @@ struct AIDJPanelView: View {
             Spacer()
             FlatTextButton(title: session.isQueueDriven ? "Turn off" : "Stop", symbol: "stop.fill",
                            help: session.isQueueDriven ? "Turn the AI DJ off. The songs on the decks keep playing."
-                                                       : "End the AI DJ set. The AI DJ keeps mixing your queue.") {
+                                                       : "End this set. The AI DJ goes on with your own list.") {
                 session.stop()
             }
         }
@@ -122,7 +122,7 @@ private struct AIDJTokenLine: View {
              : "AI tokens used: \(used.formatted()) of \(budget.cap.formatted())")
             .font(.system(size: 11))
             .foregroundStyle(Color.white.opacity(budget.canSpend ? 0.5 : 0.85))
-            .help("Only song titles, artists and stats are sent to your AI provider")
+            .help("Only song titles, artists and play counts go to your AI service")
     }
 }
 

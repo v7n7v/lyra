@@ -89,11 +89,11 @@ public struct DeckView: View {
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.white.opacity(hasSong ? 1 : 0.6))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    DeckClock(viewModel: viewModel, deck: deck, duration: reader.duration(deck), shows: .elapsed)
+                    DeckClock(viewModel: viewModel, deck: deck, isLoaded: hasSong, duration: reader.duration(deck), shows: .elapsed)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     secondLine.frame(maxWidth: .infinity, alignment: .leading)
-                    DeckClock(viewModel: viewModel, deck: deck, duration: reader.duration(deck), shows: .remaining)
+                    DeckClock(viewModel: viewModel, deck: deck, isLoaded: hasSong, duration: reader.duration(deck), shows: .remaining)
                 }
                 HStack(alignment: .center, spacing: 10) {
                     HStack(spacing: 6) {
@@ -316,18 +316,21 @@ public struct DeckView: View {
     }
 }
 
-/// The deck's clock: reads the playhead four times a second while the song plays, without redrawing the deck.
+/// The deck's clock: reads the playhead four times a second, without redrawing the deck. It also runs while the song is
+/// paused, so it follows a drag on the platter or the waveform. The view model is not observed here: everything that
+/// must rebuild the clock (`isLoaded`, `duration`) is a parameter.
 @MainActor
 private struct DeckClock: View {
     enum Part { case elapsed, remaining }
 
     let viewModel: StudioViewModel
     let deck: DeckID
+    let isLoaded: Bool
     let duration: Double
     let shows: Part
 
     var body: some View {
-        if viewModel.deckState(deck).isPlaying {
+        if isLoaded {
             TimelineView(.periodic(from: .now, by: 0.25)) { _ in text }
         } else {
             text

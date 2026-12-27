@@ -357,7 +357,7 @@ struct AIDJContinuationGenrePicker: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("The genre the AI DJ keeps going with when your queue runs out. Changing it picks again at once.")
+                .help("What the AI DJ goes on with when your songs run out. Changing it picks again at once.")
                 Spacer(minLength: 0)
             }
         }

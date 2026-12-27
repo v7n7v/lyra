@@ -73,11 +73,6 @@ extension StudioViewModel {
         return (session.learningClock(now: CACurrentMediaTime()), true)
     }
 
-    /// "SCANNING 43%" for the deck's status chip, or nil when no scan runs.
-    public func preScanStatusText(_ deck: DeckID) -> String? {
-        preScanProgress[deck].map { "SCANNING \($0)%" }
-    }
-
     // MARK: Tick
 
     /// Called on every telemetry frame: runs the sessions, and every half second checks whether an idle deck may
@@ -150,7 +145,7 @@ extension StudioViewModel {
         preScan.sessions[deck] = session
         apply(commands, session: session, deck: deck)
         publishPreScanProgress(deck)
-        statusMessage = "Deck \(deck.rawValue): scanning \(track.title) silently"
+        statusMessage = "Reading \(track.title) ahead, silently"
     }
 
     /// The AI DJ's lead time for the deck (wall seconds the scan may still run), or nil when no mix is planned.
@@ -362,9 +357,9 @@ extension StudioViewModel {
             switch outcome {
             case .finished:
                 preScan.close(deck, generation: deckLoadGeneration[deck] ?? 0)
-                statusMessage = "Deck \(deck.rawValue): scan finished, waveform and beat grid ready"
+                statusMessage = "Deck \(deck.rawValue): the whole waveform is ready"
             case .aborted(let reason) where reason == .budget:
-                statusMessage = "Deck \(deck.rawValue): scan stopped before the mix (partial)"
+                statusMessage = "Deck \(deck.rawValue): stopped reading ahead, the mix is near"
             case .aborted:
                 break
             }

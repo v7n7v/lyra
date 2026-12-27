@@ -37,7 +37,7 @@ extension StudioViewModel {
             statusMessage = "Mix now: planning the transition"
             reportTutorial(.mixNowStarted)
         } else {
-            statusMessage = "Mix now needs one deck playing and a track loaded on the other"
+            statusMessage = "Mix now needs a song playing and another one on the other deck"
         }
     }
 

@@ -77,6 +77,8 @@ private struct HardwareVUMeterRepresentable: NSViewRepresentable {
 private final class HardwareVUMeterNSView: NSView {
     private var fallbackLeft: Float = 0
     private var fallbackRight: Float = 0
+    private var wantedSegmentCount: Int = 18
+    /// The segments drawn: `wantedSegmentCount`, or as many as fit.
     private var segmentCount: Int = 18
     private var isHorizontal: Bool = false
     private weak var telemetry: TelemetryStore?
@@ -161,7 +163,7 @@ private final class HardwareVUMeterNSView: NSView {
     func configure(leftLevel: Float, rightLevel: Float, segmentCount: Int, isHorizontal: Bool, telemetry: TelemetryStore?) {
         fallbackLeft = leftLevel
         fallbackRight = rightLevel
-        self.segmentCount = max(segmentCount, 1)
+        wantedSegmentCount = max(segmentCount, 1)
         self.isHorizontal = isHorizontal
         self.telemetry = telemetry
         ensureDisplayLink()
@@ -181,6 +183,8 @@ private final class HardwareVUMeterNSView: NSView {
     private func rebuildIfNeeded() {
         let w = bounds.width, h = bounds.height
         guard w > 4, h > 4 else { return }
+        // Never more segments than fit: a small meter would draw them past its own frame.
+        segmentCount = min(wantedSegmentCount, isHorizontal ? wantedSegmentCount : Self.fittingSegments(height: h))
         let key = "\(Int(w))x\(Int(h))|\(segmentCount)|\(isHorizontal)"
         guard key != layoutKey else { return }
         layoutKey = key
@@ -216,6 +220,14 @@ private final class HardwareVUMeterNSView: NSView {
         CATransaction.commit()
     }
 
+    private static let segmentGap: CGFloat = 1.8
+    private static let segmentMinimum: CGFloat = 1.5
+    private static func verticalPadding(height h: CGFloat) -> CGFloat { min(6, h * 0.14) }
+
+    private static func fittingSegments(height h: CGFloat) -> Int {
+        max(1, Int((h - 2 * verticalPadding(height: h) + segmentGap) / (segmentMinimum + segmentGap)))
+    }
+
     private func segmentRect(channel ch: Int, index idx: Int, w: CGFloat, h: CGFloat) -> CGRect {
         if isHorizontal {
             let padX: CGFloat = 5, padY: CGFloat = 3, gap: CGFloat = 2.0, segGap: CGFloat = 1.75
@@ -223,9 +235,9 @@ private final class HardwareVUMeterNSView: NSView {
             let segW = max(1.5, (w - padX * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
             return CGRect(x: padX + CGFloat(idx) * (segW + segGap), y: padY + CGFloat(ch) * (rowH + gap), width: segW, height: rowH)
         } else {
-            let padX: CGFloat = 5, padY: CGFloat = 6, gap: CGFloat = 3.0, segGap: CGFloat = 1.8
+            let padX: CGFloat = 5, padY = Self.verticalPadding(height: h), gap: CGFloat = 3.0, segGap = Self.segmentGap
             let colW = max(2, (w - padX * 2 - gap) * 0.5)
-            let segH = max(1.5, (h - padY * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
+            let segH = max(Self.segmentMinimum, (h - padY * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
             let inverted = (segmentCount - 1) - idx
             return CGRect(x: padX + CGFloat(ch) * (colW + gap), y: padY + CGFloat(inverted) * (segH + segGap), width: colW, height: segH)
         }

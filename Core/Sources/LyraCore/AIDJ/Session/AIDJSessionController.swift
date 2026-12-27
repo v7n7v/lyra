@@ -274,7 +274,7 @@ public final class AIDJSessionController: ObservableObject {
                                     "lengthMinutes": String(request.lengthMinutes), "vibe": request.vibe,
                                     "tokenCap": String(tokenCap)])
         if dependencies.provider() == nil {
-            addNote(.fallback, "Runs on the ranking only. Add an AI key in Settings ▸ AI DJ for smarter sets.")
+            addNote(.fallback, "Lyra picks the songs itself. With an AI key (Settings ▸ AI DJ) the sets get smarter.")
         }
 
         attachAdvisor()
@@ -521,7 +521,7 @@ public final class AIDJSessionController: ObservableObject {
 
     /// The earlier start: popularity for the found songs, then the AI picks the first `lookahead` songs.
     private func startAfterPlanning(_ found: [TrackCandidate], gen: Int) async {
-        phase = .warmingUp("Ranking \(found.count) songs")
+        phase = .warmingUp("Comparing \(found.count) songs")
         await addToPool(found, gen: gen)
         if !isLive(gen) { return }
         do {
@@ -751,7 +751,7 @@ public final class AIDJSessionController: ObservableObject {
         if chosen.count < count {
             for r in top where chosen.count < count {
                 guard used.insert(r.candidate.videoID).inserted else { continue }
-                chosen.append(SetPick(videoID: r.candidate.videoID, reason: "Next on the ranking."))
+                chosen.append(SetPick(videoID: r.candidate.videoID, reason: "The next best fit."))
             }
         }
         if surprise != nil { surpriseArmed = false }
@@ -780,9 +780,9 @@ public final class AIDJSessionController: ObservableObject {
                 if dependencies.provider() == nil {
                     // Already explained at the start.
                 } else if overBudget {
-                    addNote(.fallback, "AI budget used up: using the ranking for the rest of the set.")
+                    addNote(.fallback, "This set's AI limit is used up: Lyra picks the rest itself.")
                 } else {
-                    addNote(.fallback, "AI unavailable: using the ranking.")
+                    addNote(.fallback, "The AI does not answer: Lyra picks the songs itself.")
                 }
             }
             lastWasFallback = true
@@ -1209,7 +1209,7 @@ public final class AIDJSessionController: ObservableObject {
         let taken = playedVideoIDs.union(proposedVideoIDs).union(rejectedVideoIDs)
             .union(upcomingAIItems.compactMap { itemToVideo[$0.id] })
         let options = lastRanked.filter { !taken.contains($0.candidate.videoID) }.prefix(3).map {
-            AIDJProposal(candidate: $0.candidate, reason: "Another good fit from the ranking.",
+            AIDJProposal(candidate: $0.candidate, reason: "Another good fit.",
                          features: $0.features, score: $0.score)
         }
         guard !options.isEmpty else {

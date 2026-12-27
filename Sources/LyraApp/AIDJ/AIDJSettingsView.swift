@@ -49,13 +49,13 @@ struct AIDJSettingsView: View {
                     }
                     .padding(.top, 10)
                 } label: {
-                    Text("More: token cap, song popularity, set history").font(.system(size: 13, weight: .medium))
+                    Text("More: a limit, song popularity, past sets").font(.system(size: 13, weight: .medium))
                 }
                 .padding(.horizontal, 4)
             }
-            .padding(.trailing, 4)
+            .padding(.bottom, 18)
         }
-        .scrollIndicators(.automatic)
+        .scrollIndicators(.never)
         .onAppear(perform: loadDrafts)
         .onDisappear(perform: commitDrafts)
         .onChange(of: focus) { _, _ in commitDrafts() }
@@ -103,7 +103,7 @@ struct AIDJSettingsView: View {
                     .flatField()
                 if models.isEmpty {
                     FlatTextButton(title: loadingModels ? "Looking…" : "Find models", symbol: "list.bullet",
-                                   help: "Ask the provider which models your key can use") { findModels() }
+                                   help: "Ask the service which models your key can use") { findModels() }
                         .disabled(loadingModels)
                 } else {
                     Menu {
@@ -178,7 +178,7 @@ struct AIDJSettingsView: View {
 
     private var baseURLProblem: String? {
         let text = baseURLDraft.trimmingCharacters(in: .whitespaces)
-        if text.isEmpty { return provider.kind == .custom ? "Enter the provider's address (ends in /v1 for most)." : nil }
+        if text.isEmpty { return provider.kind == .custom ? "Enter the service's address (most end in /v1)." : nil }
         if case .failure(let error) = Result(catching: { try AIProviderSupport.validatedBaseURL(text) }),
            let known = error as? AIProviderError { return known.userMessage }
         return nil
@@ -236,7 +236,7 @@ struct AIDJSettingsView: View {
     // MARK: Budget and set behaviour
 
     private var budgetSection: some View {
-        SettingsSection("Token cap per set", "After this many tokens a set stops asking the AI and goes on with Lyra's own ranking. The music never stops.") {
+        SettingsSection("A limit for each set", "AI services count their work in tokens. After this many a set goes on without the AI. The music never stops.") {
             FlatTabGroup {
                 ForEach(Self.capPresets, id: \.value) { preset in
                     FlatTab(title: preset.label, isOn: ai.sessionTokenCap == preset.value) {
@@ -272,8 +272,8 @@ struct AIDJSettingsView: View {
     private var logSection: some View {
         SettingsSection("Set history", "The songs and choices of your last 50 sets, kept on this Mac. No audio, no keys.") {
             HStack(spacing: 8) {
-                FlatTextButton(title: "Open sessions folder", symbol: "folder") { openSessionsFolder() }
-                FlatTextButton(title: "Export last session as CSV…", symbol: "square.and.arrow.up") { exportLastSession() }
+                FlatTextButton(title: "Open the folder of past sets", symbol: "folder") { openSessionsFolder() }
+                FlatTextButton(title: "Export the last set as CSV…", symbol: "square.and.arrow.up") { exportLastSession() }
                 Spacer(minLength: 0)
             }
             if let logNote { note(logNote, tint: nil) }
@@ -341,7 +341,7 @@ struct AIDJSettingsView: View {
             switch result {
             case .success(let ids):
                 models = ids
-                if ids.isEmpty { modelsNote = "The provider returned no models. Type the model name instead." }
+                if ids.isEmpty { modelsNote = "The service listed no models. Type the model's name instead." }
             case .failure(let error):
                 modelsNote = error.userMessage
             }

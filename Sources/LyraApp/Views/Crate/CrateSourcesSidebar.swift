@@ -145,7 +145,7 @@ struct CrateSourcesSidebar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Make a crate: a playlist of references to your songs")
+                .help("Make a crate: your own list of songs")
                 .onDrop(of: CrateDragItem.types, isTargeted: nil) { providers in
                     // A song dropped on "+ New crate" makes the crate and puts it in.
                     CrateDragItem.read(providers) { drag in
@@ -188,7 +188,7 @@ struct CrateSourcesSidebar: View {
                 draftName = crates.crate(withID: id)?.name ?? ""
                 renaming = id
             }
-            Button("Queue All Songs") { queueAll(of: id) }
+            Button("Add All to Up Next") { queueAll(of: id) }
                 .disabled((crates.crate(withID: id)?.tracks.isEmpty) ?? true)
             Button(shell.arrangingCrate == id ? "Done Arranging" : "Arrange Songs") {
                 viewModel.selectCrateSource(.crate(id))

@@ -33,8 +33,7 @@ struct SongListPanel: View {
                         .frame(width: CGFloat(CrateBrowseRules.sidebarWidth))
                     divider
                 }
-                CrateCentreColumn(viewModel: viewModel, isBig: layout.isListBig,
-                                  songsWidth: layout.songsWidth(windowWidth: windowWidth))
+                CrateCentreColumn(viewModel: viewModel, columns: layout.songColumns(windowWidth: windowWidth))
                 divider
                 if layout.upNext == .rail {
                     UpNextRail(viewModel: viewModel, isForced: window.upNext == .rail)

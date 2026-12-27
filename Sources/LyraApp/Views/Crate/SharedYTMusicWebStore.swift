@@ -539,11 +539,11 @@ public final class SharedYTMusicWebStore: ObservableObject {
         /// Asks the page script to collect the playlist / album tracks and send them back as `queueItems`.
         public func requestQueueScan() {
             guard let webView else { return }
-            viewModel?.statusMessage = "Scanning page for tracks…"
+            viewModel?.statusMessage = "Reading the songs on this page…"
             webView.evaluateJavaScript("window.__lyraQueuePage ? window.__lyraQueuePage() : false") { [weak self] result, _ in
                 let started = (result as? Bool) == true
                 Task { @MainActor [weak self] in
-                    if !started { self?.viewModel?.statusMessage = "Open a YouTube Music playlist or album first, then Queue Playlist" }
+                    if !started { self?.viewModel?.statusMessage = "Open a playlist or an album first, then add it to Up next" }
                 }
             }
         }

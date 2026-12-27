@@ -287,12 +287,12 @@ struct SongListHeader: View {
 
     private func resultsMenu(title: String) -> some View {
         Menu {
-            Button("Queue All \(results.rows.count) Shown") {
+            Button("Add All \(results.rows.count) to Up Next") {
                 QueueIntake.add(results.rows.map { CrateTrackDrag(record: $0.result.record).queueItem }.filter { CrateStore.isValid($0.source) },
                                 from: title, to: viewModel)
             }
             .disabled(results.rows.isEmpty)
-            Menu("Add All Shown to Crate") {
+            Menu("Add All to a Crate") {
                 ForEach(crates.crates) { crate in
                     Button(crate.name) {
                         viewModel.addToCrate(results.rows.map { CrateTrackDrag(record: $0.result.record) }, crate: crate.id)
@@ -315,7 +315,7 @@ struct SongListHeader: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Queue or save the songs shown")
+        .help("Add the songs shown to Up next or to a crate")
         .accessibilityLabel("Actions for the songs shown")
     }
 }

@@ -16,7 +16,7 @@ public struct MixerCenterView: View {
     public init(viewModel: StudioViewModel) { self.viewModel = viewModel }
 
     private var theme: StudioColorTheme { viewModel.colorTheme }
-    /// A separate headphone output is chosen in the audio outputs.
+    /// A separate headphone output is chosen (`SoundPanel`).
     private var hasHeadphoneOutput: Bool { viewModel.selectedCueDeviceID != nil }
 
     public var body: some View {

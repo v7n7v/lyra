@@ -166,7 +166,7 @@ class SongCellView: NSView {
 
     private func drawSource(_ row: SongTableRow) {
         let area = NSRect(x: SongTableMetrics.inset, y: (bounds.height - 13) / 2, width: max(0, bounds.width - 12), height: 13)
-        NSString(string: row.sourceTag).draw(in: area, withAttributes: SongTableText.dimmed(SongTableText.source, by: dim))
+        NSString(string: ConsoleWords.origin(row.result.record.source)).draw(in: area, withAttributes: SongTableText.dimmed(SongTableText.source, by: dim))
     }
 
     // MARK: The key light

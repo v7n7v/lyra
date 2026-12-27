@@ -455,16 +455,16 @@ extension StudioViewModel {
         let item = track.queueItem
         guard CrateStore.isValid(item.source) else { return }
         if queue.isUpcoming(trackID: item.trackID) {
-            statusMessage = "Already in the queue"
+            statusMessage = "Already in Up next"
             return
         }
         guard queue.items.count < QueueIntake.maxQueueSize else {
-            statusMessage = "The queue is full"
+            statusMessage = "Up next is full"
             return
         }
         queue.insert([item], at: index ?? queue.items.count)
         reportTutorial(.queued)
-        statusMessage = "Queued \(item.title)"
+        statusMessage = "Up next: \(item.title)"
     }
 
     /// Plays a crate song next (⇧Return): it goes in front of everything still waiting. A song that is already
@@ -479,7 +479,7 @@ extension StudioViewModel {
             return
         }
         guard queue.items.count < QueueIntake.maxQueueSize else {
-            statusMessage = "The queue is full"
+            statusMessage = "Up next is full"
             return
         }
         queue.insert([item], at: target)

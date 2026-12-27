@@ -42,8 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG || LYRA_DEV_HOOKS
     private var snapshotTimer: Timer?
 
-    /// Debug-only hook: LYRA_SNAPSHOT_DIR=<dir> writes a PNG of the main window
-    /// every 2 s (self-rendered, so no Screen Recording permission needed).
+    /// Debug-only hook: LYRA_SNAPSHOT_DIR=<dir> writes a PNG of the main window every 2 s, and one of each sheet or
+    /// popover over it (self-rendered, so no Screen Recording permission needed).
     private func startSnapshotHookIfRequested() {
         // LYRA_WINDOW_SIZE=<w>x<h> sizes the main window (layout QA at small sizes).
         if let size = ProcessInfo.processInfo.environment["LYRA_WINDOW_SIZE"]?.split(separator: "x").compactMap({ Double($0) }),
@@ -62,14 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var index = 0
         snapshotTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
             MainActor.assumeIsolated {
-                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 && $0.contentView != nil }),
-                      let view = window.contentView?.superview ?? window.contentView,
-                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-                view.cacheDisplay(in: view.bounds, to: rep)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(String(format: "snap-%03d.png", index)))
-                    index += 1
+                let windows = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && $0.contentView != nil }
+                for (offset, window) in windows.enumerated() {
+                    guard let view = window.contentView?.superview ?? window.contentView,
+                          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    let name = String(format: "snap-%03d", index) + (offset == 0 ? ".png" : "-over\(offset).png")
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
                 }
+                if !windows.isEmpty { index += 1 }
             }
         }
     }

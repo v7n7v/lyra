@@ -143,7 +143,7 @@ public final class StudioViewModel: ObservableObject {
     @Published public var isAutoTransitioning: Bool = false
     @Published public var history: [MixHistoryEntry] = []
     @Published public var localLibraryFiles: [URL] = []
-    @Published public var statusMessage: String = "Ready — Load a YT Music or local track"
+    @Published public var statusMessage: String = "Press A or B on a song to play it"
     @Published public var colorTheme: StudioColorTheme = .prismNeon
     /// Decks whose "FX | XY Pad" switch a lesson has flipped to the pad (DeckView follows it; emptied when
     /// the lesson ends, which puts the rack back).
@@ -331,7 +331,7 @@ public final class StudioViewModel: ObservableObject {
         do {
             try engine.start()
         } catch {
-            statusMessage = "Audio engine failed: \(error.localizedDescription)"
+            statusMessage = "Lyra can't play sound: \(error.localizedDescription)"
         }
         liveDeckParams[.a] = deckA.params
         liveDeckParams[.b] = deckB.params
@@ -499,7 +499,7 @@ public final class StudioViewModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(6))
                 guard let self else { return }
                 for (deck, marks) in [(DeckID.a, [16.0, 47.0, 78.0]), (DeckID.b, [31.0, 62.0])] {
-                    for (slot, seconds) in marks.enumerated() {
+                    for (slot, seconds) in marks.enumerated() where self.deckState(deck).hotCues[slot] == nil {
                         self.seek(deck, to: seconds)
                         self.triggerHotCue(deck, slot: slot)
                     }
@@ -635,7 +635,7 @@ public final class StudioViewModel: ObservableObject {
         do {
             try server.start()
         } catch {
-            statusMessage = "Deck \(deck.rawValue) IPC failed: \(error.localizedDescription)"
+            statusMessage = "Lyra can't reach deck \(deck.rawValue)'s player: \(error.localizedDescription)"
         }
         if deck == .a { serverA = server } else { serverB = server }
     }
@@ -651,7 +651,7 @@ public final class StudioViewModel: ObservableObject {
         // Nobody may connect until the new helper's PID is known.
         server(for: deck)?.expectPeer(pid: nil)
         guard let executable = agentExecutableURL(for: deck) else {
-            statusMessage = "LyraAgent\(deck.rawValue) helper not found — build the app bundle"
+            statusMessage = "Deck \(deck.rawValue)'s player is missing. Install Lyra again"
             return
         }
         let process = Process()
@@ -672,7 +672,7 @@ public final class StudioViewModel: ObservableObject {
             if deck == .a { agentProcessA = process } else { agentProcessB = process }
             agentRecovery.spawnedAt[deck] = Date()
         } catch {
-            statusMessage = "Failed to launch Deck \(deck.rawValue) agent: \(error.localizedDescription)"
+            statusMessage = "Deck \(deck.rawValue)'s player did not start: \(error.localizedDescription)"
             scheduleAgentRespawn(deck, afterUptime: 0)
         }
     }
@@ -707,7 +707,6 @@ public final class StudioViewModel: ObservableObject {
                 // Schedule sequential A -> B silent WebAudio handshake once DOM + WebAudio settle.
                 enqueueHandshake(decks: [deck], delaySeconds: 1.8, bypassCooldown: true)
             }
-            statusMessage = "Deck \(deck.rawValue) agent connected"
             // A helper that connects after the Library captured a session (startup, restart) still needs it.
             for (service, session) in sessionCache {
                 server(for: deck)?.send(.syncSession(service: service, cookies: session.cookies, storage: session.storage))
@@ -718,7 +717,9 @@ public final class StudioViewModel: ObservableObject {
             noteAgentReady(deck)
 
         case .playbackState(let deck, let isPlaying, let currentTime, let duration,
-                            let playbackRate, let title, let artist, let artworkURL, let videoID, let reportedService):
+                            let playbackRate, let title, let byline, let artworkURL, let videoID, let reportedService):
+            // The site writes "Artist • Album • Year" in one line.
+            let artist = StreamByline.artist(byline)
             let currentState = deckState(deck)
             guard !currentState.isLocalMode else { return }
             // A report from another service than the one loaded here is a stale page (a service switch is
@@ -1019,7 +1020,7 @@ public final class StudioViewModel: ObservableObject {
         let otherDeck: DeckID = deck == .a ? .b : .a
         guard deckState(otherDeck).displayBPM > 0, deckState(deck).displayBPM > 0 else {
             let unknown = deckState(otherDeck).displayBPM > 0 ? deck : otherDeck
-            statusMessage = "Deck \(unknown.rawValue)'s tempo isn't known yet: let it play a few seconds or tap it"
+            statusMessage = "Deck \(unknown.rawValue)'s tempo isn't known yet: let it play a few seconds, or tap the beat"
             return
         }
         let targetEffectiveBPM = deckState(otherDeck).displayBPM * telemetry.playbackRate(for: otherDeck)
@@ -1163,7 +1164,7 @@ public final class StudioViewModel: ObservableObject {
     public func loadStreamTrack(deck: DeckID, service: StreamingService, trackID: String, title: String,
                                 artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
         guard service.isValidTrackID(trackID) else {
-            statusMessage = "Ignored an invalid \(service.displayName) track ID"
+            statusMessage = "That link is not a song Lyra can play"
             return
         }
         preScanInterrupt(deck, .load, load: true)
@@ -1239,7 +1240,7 @@ public final class StudioViewModel: ObservableObject {
         history = cueStore.recentHistory(limit: 100)
         statusMessage = shouldAutoPlay
             ? "Deck \(deck.rawValue): \(displayTitle)"
-            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(displayTitle)"
+            : "Ready on deck \(deck.rawValue): \(displayTitle)"
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
@@ -1248,7 +1249,7 @@ public final class StudioViewModel: ObservableObject {
 
     public func loadYouTubeTrack(deck: DeckID, videoID: String, title: String, artist: String, artworkURL: String?, autoPlay: Bool? = nil, startAt: Double? = nil) {
         guard Self.isValidYouTubeVideoID(videoID) else {
-            statusMessage = "Ignored an invalid YouTube video ID"
+            statusMessage = "That link is not a song Lyra can play"
             return
         }
         preScanInterrupt(deck, .load, load: true)
@@ -1311,7 +1312,7 @@ public final class StudioViewModel: ObservableObject {
         history = cueStore.recentHistory(limit: 100)
         statusMessage = shouldAutoPlay
             ? "Deck \(deck.rawValue): \(title)"
-            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(title)"
+            : "Ready on deck \(deck.rawValue): \(title)"
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
@@ -1456,7 +1457,7 @@ public final class StudioViewModel: ObservableObject {
                                                            autoPlay: startsPlaying, startAt: startAt)
             guard case .failed(let error) = outcome else { return }
             self.clearPendingLocalLoad(deck, url: url)
-            self.statusMessage = "Failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+            self.statusMessage = "Could not load \(url.lastPathComponent): \(error.localizedDescription)"
         }
     }
 
@@ -1599,7 +1600,7 @@ public final class StudioViewModel: ObservableObject {
         history = cueStore.recentHistory(limit: 100)
         statusMessage = shouldAutoPlay
             ? "Deck \(deck.rawValue): \(overview.title)"
-            : "Cued Deck \(deck.rawValue) at \(Self.formatSeconds(startOffset)): \(overview.title)"
+            : "Ready on deck \(deck.rawValue): \(overview.title)"
         if shouldAutoPlay {
             updateCastMetadataIfActive(for: deck)
         }
@@ -1763,7 +1764,7 @@ public final class StudioViewModel: ObservableObject {
         do {
             try engine.setMasterOutputDevice(id)
         } catch {
-            statusMessage = "Master device failed: \(error.localizedDescription)"
+            statusMessage = "That output does not work: \(error.localizedDescription)"
         }
     }
 
@@ -1772,7 +1773,7 @@ public final class StudioViewModel: ObservableObject {
         do {
             try engine.setCueOutputDevice(id)
         } catch {
-            statusMessage = "Cue device failed: \(error.localizedDescription)"
+            statusMessage = "Those headphones do not work: \(error.localizedDescription)"
         }
     }
 
@@ -1802,7 +1803,7 @@ public final class StudioViewModel: ObservableObject {
                 _ = try engine.startRecording()
                 isRecording = true
             } catch {
-                statusMessage = "Recording failed: \(error.localizedDescription)"
+                statusMessage = "Recording did not start: \(error.localizedDescription)"
             }
         }
     }
@@ -2101,7 +2102,7 @@ public final class StudioViewModel: ObservableObject {
     public func relockAudioTaps() {
         lastHandshakeAttempt.removeAll()
         enqueueHandshake(decks: [.a, .b], delaySeconds: 0.05, bypassCooldown: true)
-        statusMessage = "Re-locking WebKit GPU audio taps..."
+        statusMessage = "Connecting the decks' sound again…"
     }
 
     private func enqueueHandshake(decks: [DeckID], delaySeconds: Double = 0, bypassCooldown: Bool = false) {

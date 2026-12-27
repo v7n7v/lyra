@@ -143,4 +143,23 @@ final class OneConsoleLayoutTests: XCTestCase {
         XCTAssertEqual(metrics.totalHeight, layout.lanesHeight)
         XCTAssertEqual(WaveformStageMath.lanesOnlyMetrics(laneHeight: .nan).laneHeight, 0)
     }
+
+    func testOnlyTheBiggerListAddsColumnsAndOnlyWhereTheyFit() {
+        let columns = { (big: Bool, width: Double) in
+            OneConsoleLayout.make(wantsBigList: big, width: width, height: 900).songColumns(windowWidth: width)
+        }
+        XCTAssertEqual(columns(false, 1920), OneConsoleLayout.SongColumns())
+        XCTAssertEqual(columns(true, 1920), OneConsoleLayout.SongColumns(waveform: true, energy: true, source: true))
+        let narrow = columns(true, OneConsoleLayout.minimumWidth)
+        XCTAssertTrue(narrow.source, "where a song comes from fits in the narrowest window")
+        XCTAssertFalse(narrow.energy)
+        // A wider window never loses a column.
+        var last = OneConsoleLayout.SongColumns()
+        for width in stride(from: OneConsoleLayout.minimumWidth, through: 2400, by: 20) {
+            let now = columns(true, width)
+            XCTAssertTrue(now.waveform || !last.waveform)
+            XCTAssertTrue(now.energy || !last.energy)
+            last = now
+        }
+    }
 }

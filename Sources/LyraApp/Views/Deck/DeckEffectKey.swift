@@ -202,7 +202,7 @@ struct DeckEffectMenu: View {
             }
             .frame(height: 262)
 
-            Text("Tap an effect to use it; it is stored in slot \(targetSlot + 1). Tap a slot to pick the one to change.")
+            Text("Click an effect to use it. It takes the place of slot \(targetSlot + 1): click another slot to change that one.")
                 .font(.system(size: 10.5))
                 .foregroundStyle(Color.white.opacity(0.45))
                 .fixedSize(horizontal: false, vertical: true)

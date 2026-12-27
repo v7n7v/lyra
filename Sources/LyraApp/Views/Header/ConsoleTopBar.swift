@@ -92,7 +92,15 @@ struct AIDJKey: View {
             AIDJSetupPanel(viewModel: viewModel, dismiss: { showSetup = false }, initialTab: display.isOn ? .live : .setup)
         }
         .onChange(of: showSetup) { _, isOpen in if isOpen { viewModel.checkAIDJConnection() } }
-        .task { viewModel.checkAIDJConnection() }
+        .task {
+            viewModel.checkAIDJConnection()
+            #if DEBUG || LYRA_DEV_HOOKS
+            if ConsoleQAHooks.opensAIDJSetup {
+                try? await Task.sleep(for: .seconds(3))
+                showSetup = true
+            }
+            #endif
+        }
         .accessibilityLabel("AI DJ")
         .accessibilityValue(display.isOn ? "on, \(display.detail)" : "off")
         .accessibilityAction(named: "Open AI DJ setup") { showSetup = true }
@@ -238,7 +246,7 @@ private struct AIDJDecisionView: View {
     private func countdown(_ seconds: Int?) -> some View {
         if let seconds {
             FlatTag(text: "\(seconds) s", tint: StudioPalette.amber)
-                .help(session.coPilotTimeout == .playAIPick ? "At 0 the AI DJ plays its own pick" : "At 0 your own queue plays")
+                .help(session.coPilotTimeout == .playAIPick ? "At 0 the AI DJ plays its own pick" : "At 0 your own list plays")
                 .accessibilityLabel("\(seconds) seconds left to decide")
         }
     }
@@ -257,9 +265,9 @@ private struct MasterVolume: View {
         let volume = viewModel.masterParams.masterVolume
         let percent = Int(((dragVolume ?? volume) * 100).rounded())
         HStack(spacing: 10) {
-            LevelMeter(leftLevel: 0, rightLevel: 0, segmentCount: 9, accentColor: StudioPalette.ledGreen,
+            LevelMeter(leftLevel: 0, rightLevel: 0, segmentCount: 8, accentColor: StudioPalette.ledGreen,
                        isHorizontal: false, telemetry: viewModel.telemetry)
-                .frame(width: 20, height: 26)
+                .frame(width: 20, height: 34)
                 .accessibilityHidden(true)
             Text("Volume")
                 .font(.system(size: 12.5, weight: .medium))
@@ -313,7 +321,7 @@ private struct RecordingKey: View {
 
 // MARK: - The ⋯ menu
 
-/// Record, Cast, the audio outputs, Settings and Learn Lyra. The menu button lights while the mix is cast.
+/// Record, Cast, speakers and headphones, Settings and Learn Lyra. The menu button lights while the mix is cast.
 @MainActor
 private struct MoreMenu: View {
     @ObservedObject var viewModel: StudioViewModel
@@ -327,7 +335,7 @@ private struct MoreMenu: View {
             // The main menu owns the keys (⌘R, ⌘,): here they are only text, so each runs once.
             Button((viewModel.isRecording ? "Stop recording" : "Record the mix") + "   ⌘R") { viewModel.toggleRecording() }
             Button(isCasting ? "Casting…" : "Cast to a speaker or TV…") { open { showCast = true } }
-            Button("Audio outputs…") { open { showOutputs = true } }
+            Button("Speakers and headphones…") { open { showOutputs = true } }
             Divider()
             Button("Settings…   ⌘,") { viewModel.openSettings() }
             Button("Learn Lyra…") { TutorialEntry.openPicker(viewModel) }
@@ -343,10 +351,10 @@ private struct MoreMenu: View {
         .menuIndicator(.hidden)
         .buttonStyle(FlatButtonStyle(isOn: false))
         .fixedSize()
-        .help(isCasting ? "Casting the mix. Record, cast, audio outputs, settings and lessons." : "Record, cast, audio outputs, settings and lessons")
+        .help(isCasting ? "Casting the mix. Record, cast, speakers and headphones, settings and lessons." : "Record, cast, speakers and headphones, settings and lessons")
         .accessibilityLabel("More")
         .accessibilityValue(isCasting ? "Casting" : "")
-        .popover(isPresented: $showOutputs, arrowEdge: .bottom) { AudioRoutingPopover(viewModel: viewModel) }
+        .popover(isPresented: $showOutputs, arrowEdge: .bottom) { SoundPanel(viewModel: viewModel) }
         .popover(isPresented: $showCast, arrowEdge: .bottom) { GoogleCastPopover(viewModel: viewModel) }
         .tutorialAnchor(.headerMenu)
         .tutorialAnchor(.recordButton)

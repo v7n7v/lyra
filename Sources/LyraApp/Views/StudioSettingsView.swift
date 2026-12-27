@@ -46,9 +46,11 @@ struct StudioSettingsView: View {
             case .aiDJ: AIDJSettingsView(viewModel: viewModel)
             }
         }
-        .padding(18)
-        .frame(width: 620, height: 600, alignment: .top)
+        .padding([.horizontal, .top], 18)
+        // Tall enough that the next card shows under the fold: there is no scroll bar to say that there is more.
+        .frame(width: 620, height: 700, alignment: .top)
         .background(HardwareSurface.panelMid)
+        .sheetAllowsQuitting()
         .preferredColorScheme(.dark)
     }
 
@@ -61,8 +63,9 @@ struct StudioSettingsView: View {
                 mixing
                 credit
             }
-            .padding(.trailing, 4)
+            .padding(.bottom, 18)
         }
+        .scrollIndicators(.never)
     }
 
     // MARK: Sections

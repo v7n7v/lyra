@@ -170,7 +170,7 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     func requestQueuePlaylist() {
         let requestedAt = Date()
         queueRequestedAt = requestedAt
-        viewModel?.statusMessage = "Scanning \(service.displayName) page for tracks…"
+        viewModel?.statusMessage = "Reading the songs on this page…"
         // Wrapped so a missing function, an exception or a returned Promise all yield a plain string.
         let script = """
         (() => {
@@ -188,9 +188,9 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
             let outcome = (try? await self.webView.evaluateJavaScript(script)) as? String
             switch outcome {
             case "missing":
-                self.viewModel?.statusMessage = "\(self.service.displayName) playlists can't be queued in this Lyra version"
+                self.viewModel?.statusMessage = "\(self.service.displayName) playlists can't be read yet"
             case "none", "error":
-                self.viewModel?.statusMessage = "Open a \(self.service.displayName) playlist or album first, then Queue Playlist"
+                self.viewModel?.statusMessage = "Open a playlist or an album first, then add it to Up next"
             default:
                 // The page answers asynchronously; tell the user when it never does.
                 try? await Task.sleep(for: .seconds(6))
@@ -370,7 +370,7 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
         guard !isTornDown else { return }
         viewModel.syncSessionToAgents(service: service, cookies: session, storage: storage)
         if !wasSignedIn, viewModel.serviceSignedIn.contains(service) {
-            viewModel.statusMessage = "Signed in to \(service.displayName); session synced to both decks"
+            viewModel.statusMessage = "Signed in to \(service.displayName). Both decks can play it"
         }
     }
 }

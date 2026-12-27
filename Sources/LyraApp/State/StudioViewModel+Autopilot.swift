@@ -145,20 +145,20 @@ extension StudioViewModel {
     }
     #endif
 
-    /// AUTO keycap / ⌘⇧A: turns autopilot on or off.
+    /// Turns the mixing engine on or off (the AI DJ key goes through `toggleAIDJ`).
     public func toggleAutopilot() { toggleAutopilot(ignoringLoadedTracks: false) }
 
     func toggleAutopilot(ignoringLoadedTracks: Bool) {
         let controller = autopilot
         if controller.isEnabled {
             controller.stop()
-            statusMessage = "Autopilot off"
+            statusMessage = "AI DJ off"
             reportTutorial(.autopilotStopped)
         } else {
             controller.host = self
             controller.analysis = silenceTrimProvider
             controller.start(ignoringLoadedTracks: ignoringLoadedTracks)
-            statusMessage = "Autopilot on"
+            statusMessage = "AI DJ on"
             reportTutorial(.autopilotStarted)
         }
     }
@@ -184,7 +184,7 @@ extension StudioViewModel {
         guard let track = deckState(deck).track, let item = equivalentQueueItem(for: track) else { return }
         guard !queue.items.contains(where: { $0.id == item.id }) else { return }
         queue.append([item])
-        statusMessage = "Queued: \(item.title)"
+        statusMessage = "Up next: \(item.title)"
         reportTutorial(.queued)
     }
 }
@@ -431,7 +431,7 @@ extension StudioViewModel: AutopilotDeckHost {
     private func loadLocalForAutopilot(_ item: QueueItem, path: String, deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
         let url = URL(fileURLWithPath: path)
         guard FileManager.default.isReadableFile(atPath: path) else {
-            statusMessage = "Autopilot: can't read \(url.lastPathComponent)"
+            statusMessage = "The AI DJ can't open \(url.lastPathComponent)"
             return false
         }
         // resetDeckForLocalLoad also pauses a stream left on this deck, so it can't keep playing behind the local track.
@@ -448,14 +448,14 @@ extension StudioViewModel: AutopilotDeckHost {
         case .superseded:
             return false
         case .failed(let error):
-            statusMessage = "Autopilot: failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+            statusMessage = "The AI DJ could not load \(url.lastPathComponent): \(error.localizedDescription)"
             return false
         }
     }
 
     private func loadYouTubeForAutopilot(_ item: QueueItem, videoID: String, deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
         guard Self.isValidYouTubeVideoID(videoID) else {
-            statusMessage = "Autopilot: skipped an invalid YouTube video ID"
+            statusMessage = "The AI DJ skipped \(item.title): its link does not work"
             return false
         }
         updateDeckParams(deck) { $0.trimDB = 0 }
@@ -479,7 +479,7 @@ extension StudioViewModel: AutopilotDeckHost {
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
-        statusMessage = "Autopilot: Deck \(deck.rawValue) did not report \(item.title) in time"
+        statusMessage = "\(item.title) did not load in time on deck \(deck.rawValue)"
         return false
     }
 
@@ -493,7 +493,7 @@ extension StudioViewModel: AutopilotDeckHost {
     private func loadStreamForAutopilot(_ item: QueueItem, service: StreamingService, trackID: String,
                                         deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
         guard service.isValidTrackID(trackID) else {
-            statusMessage = "Autopilot: skipped an invalid \(service.displayName) track ID"
+            statusMessage = "The AI DJ skipped \(item.title): its link does not work"
             return false
         }
         // Decide the patience before the load replaces the deck's track.
@@ -523,7 +523,7 @@ extension StudioViewModel: AutopilotDeckHost {
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
-        statusMessage = "Autopilot: Deck \(deck.rawValue) did not report \(item.title) in time"
+        statusMessage = "\(item.title) did not load in time on deck \(deck.rawValue)"
         return false
     }
 

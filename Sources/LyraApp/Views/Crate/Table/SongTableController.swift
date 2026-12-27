@@ -62,10 +62,8 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private(set) var rows: [SongTableRow] = []
     private var indexByID: [String: Int] = [:]
     private var sort = TrackSort()
-    private var showsWaveform = true
-    private var showsEnergy = true
+    private var columns = OneConsoleLayout.SongColumns()
     private var showsPlayedTime = false
-    private var isCompact = false
     private var theme: StudioColorTheme = .prismNeon
     private var waveformStyle: WaveformStyle = .rgb
     private var hoverRow: Int?
@@ -111,6 +109,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.intercellSpacing = .zero
         table.style = .plain
         table.backgroundColor = .clear
+        table.cornerView = nil   // or a grey square sits over the scroller
         table.gridStyleMask = []
         table.selectionHighlightStyle = .none
         table.focusRingType = .none
@@ -141,6 +140,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             column.sortDescriptorPrototype = nil
             table.addTableColumn(column)
         }
+        applyColumnVisibility()
 
         let menu = NSMenu()
         menu.delegate = self
@@ -175,8 +175,8 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     // MARK: Updates from SwiftUI
 
-    func update(viewModel: StudioViewModel, rows newRows: [SongTableRow], sort newSort: TrackSort, showsWaveform: Bool,
-                showsEnergy: Bool, showsPlayedTime: Bool, scrollResetKey: String) {
+    func update(viewModel: StudioViewModel, rows newRows: [SongTableRow], sort newSort: TrackSort,
+                columns newColumns: OneConsoleLayout.SongColumns, showsPlayedTime: Bool, scrollResetKey: String) {
         self.viewModel = viewModel
         let themeChanged = theme != viewModel.colorTheme
         theme = viewModel.colorTheme
@@ -185,9 +185,8 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let styleChanged = style != waveformStyle
         waveformStyle = style
 
-        let columnsChanged = showsWaveform != self.showsWaveform || showsEnergy != self.showsEnergy
-        self.showsWaveform = showsWaveform
-        self.showsEnergy = showsEnergy
+        let columnsChanged = columns != newColumns
+        columns = newColumns
         let playedTimeChanged = showsPlayedTime != self.showsPlayedTime
         self.showsPlayedTime = showsPlayedTime
         if columnsChanged { applyColumnVisibility() }
@@ -250,24 +249,13 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         for column in table.tableColumns {
             guard let kind = SongTableColumn(rawValue: column.identifier.rawValue) else { continue }
             switch kind {
-            case .waveform: column.isHidden = !showsWaveform || isCompact
-            case .energy: column.isHidden = !showsEnergy || isCompact
+            case .waveform: column.isHidden = !columns.waveform
+            case .energy: column.isHidden = !columns.energy
+            case .source: column.isHidden = !columns.source
             default: column.isHidden = false
             }
         }
         table.headerView?.needsDisplay = true
-    }
-
-    /// Narrow tables (the Lite crate, a squeezed Browse) drop the waveform and energy columns instead of cramping
-    /// the track.
-    func containerWidthChanged(_ width: CGFloat) {
-        // A little hysteresis, so a window dragged across the limit does not flicker.
-        let compact = isCompact ? width < 640 : width < 600
-        guard compact != isCompact, width > 0 else { return }
-        isCompact = compact
-        applyColumnVisibility()
-        // Not inside this layout pass.
-        DispatchQueue.main.async { [weak self] in self?.table.reloadData() }
     }
 
     private func updateHeaderIndicators() {

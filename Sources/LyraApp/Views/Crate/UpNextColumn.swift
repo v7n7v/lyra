@@ -273,7 +273,7 @@ private struct WhenItEndsRow: View {
         .onHover { hovering = $0 }
         .onReceive(viewModel.crateSettingsChanges) { _ in settingsTick &+= 1 }
         .help(WhenItEndsLine.help(behavior))
-        .accessibilityLabel("When the queue ends")
+        .accessibilityLabel("When Up next ends")
         .accessibilityValue(behavior == .keepGoing ? "Keep going" : "Stop")
         .tutorialAnchor(.crateWhenQueueEnds)
         .tutorialAnchor(.keepPlaying)
@@ -311,7 +311,7 @@ private struct UpNextRowView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 HStack(spacing: 5) {
-                    CrateFitLight(light: row.fitLight)
+                    if row.fitLight != .unknown { CrateFitLight(light: row.fitLight) }
                     Text(subtitle)
                         .font(.system(size: 10.5, weight: .regular))
                         .foregroundStyle(CrateStyle.secondaryText)

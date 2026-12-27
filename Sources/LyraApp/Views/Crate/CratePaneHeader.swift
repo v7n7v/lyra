@@ -231,7 +231,7 @@ struct CratePaneHeader: View {
             FlatIconButton(symbol: "chevron.left", help: "Back") { CratePaneBridge.goBack(slot, viewModel) }
             FlatIconButton(symbol: "chevron.right", help: "Forward") { CratePaneBridge.goForward(slot, viewModel) }
             FlatIconButton(symbol: "text.badge.plus",
-                           help: "Add the open \(slot.service.displayName) playlist or album to the queue") {
+                           help: "Add the playlist or album you have open to Up next") {
                 CratePaneBridge.queuePlaylist(slot, viewModel)
             }
             if let accessory { accessory }
@@ -250,7 +250,7 @@ struct CratePaneHeader: View {
 
     private var servicePicker: some View {
         Menu {
-            Section("Show in this pane") {
+            Section("Show") {
                 ForEach(enabled) { service in
                     Button {
                         onService(service)
@@ -273,12 +273,12 @@ struct CratePaneHeader: View {
             }
             Section(slot.service.displayName) {
                 Button(signedIn ? "Switch Account…" : "Sign In…") { CratePaneBridge.beginSignIn(slot, viewModel) }
-                Button("Sync Login to Decks") {
+                Button("Share the Sign-In with Both Decks") {
                     CratePaneBridge.syncLogin(slot, viewModel)
-                    viewModel.statusMessage = "Syncing the \(slot.service.displayName) login to Deck A & Deck B"
+                    viewModel.statusMessage = "Sharing the \(slot.service.displayName) sign-in with both decks"
                 }
                 if !isYouTube {
-                    Button("Sign In on Decks") { viewModel.signInOnDecks(slot.service) }
+                    Button("Sign In on the Decks…") { viewModel.signInOnDecks(slot.service) }
                     Button("Remove \(slot.service.displayName)", role: .destructive) {
                         viewModel.removeService(slot.service)
                     }
@@ -309,8 +309,8 @@ struct CratePaneHeader: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .help("\(slot.service.displayName) (\(signedIn ? "signed in" : "not signed in")): choose what this pane shows, add a service, or manage the account")
-        .accessibilityLabel("Pane service, \(slot.service.displayName)")
+        .help("\(slot.service.displayName) (\(signedIn ? "signed in" : "not signed in")): choose another site, add one, or change the account")
+        .accessibilityLabel("Site, \(slot.service.displayName)")
         .tutorialAnchor(.crateServiceMenu)
     }
 
@@ -346,8 +346,8 @@ struct CratePaneHeader: View {
             if isYouTube {
                 Divider()
                 let copied = Self.copiedYouTubeVideoID()
-                Button("Load Copied YouTube Link to Deck A") { loadCopied(.a) }.disabled(copied == nil)
-                Button("Load Copied YouTube Link to Deck B") { loadCopied(.b) }.disabled(copied == nil)
+                Button("Play the Copied YouTube Link on Deck A") { loadCopied(.a) }.disabled(copied == nil)
+                Button("Play the Copied YouTube Link on Deck B") { loadCopied(.b) }.disabled(copied == nil)
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -360,7 +360,7 @@ struct CratePaneHeader: View {
         .buttonStyle(.plain)
         .fixedSize()
         .help("More")
-        .accessibilityLabel("More pane actions")
+        .accessibilityLabel("More for this site")
     }
 
     /// A YouTube video ID on the clipboard (read only when the user opens the menu or picks the item).

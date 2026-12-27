@@ -43,7 +43,7 @@ final class ConsoleWordsTests: XCTestCase {
     // MARK: The song list's sources
 
     private var sections: [CrateSidebarSection] {
-        CrateSidebarBuilder.sections(crates: [], folders: [], counts: [:], enabledServices: [.youtubeMusic, .spotify],
+        CrateSidebarBuilder.sections(crates: [], folders: [], counts: CrateSourceCounts(), enabledServices: [.youtubeMusic, .spotify],
                                      includesSounds: true)
     }
 
@@ -67,6 +67,23 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.searchPrompt(.streaming(.youtubeMusic), title: "YouTube Music"), everything)
         XCTAssertEqual(ConsoleWords.searchPrompt(.sounds, title: "Sounds"), everything)
         XCTAssertEqual(ConsoleWords.searchPrompt(.library, title: "Files on this Mac"), "Search Files on this Mac")
+    }
+
+    func testTheCountSaysWhatIsThereAndWhatIsComing() {
+        XCTAssertEqual(ConsoleWords.songCount(0, streaming: .idle, asksStreaming: false), "No songs")
+        XCTAssertEqual(ConsoleWords.songCount(1, streaming: .searching, asksStreaming: false), "1 song")
+        XCTAssertEqual(ConsoleWords.songCount(12_410, streaming: .ready(count: 12_410), asksStreaming: true), "12,410 songs")
+        XCTAssertEqual(ConsoleWords.songCount(3, streaming: .searching, asksStreaming: true),
+                       "3 songs \u{00B7} searching YouTube Music\u{2026}")
+        XCTAssertEqual(ConsoleWords.songCount(0, streaming: .unavailable, asksStreaming: true),
+                       "No songs \u{00B7} YouTube Music did not answer")
+    }
+
+    func testAnOriginIsOneWord() {
+        XCTAssertEqual(ConsoleWords.origin(.local(path: "/a.mp3")), "File")
+        XCTAssertEqual(ConsoleWords.origin(.youtube(videoID: "a")), "YouTube")
+        XCTAssertEqual(ConsoleWords.origin(.stream(service: .spotify, trackID: "a")), "Spotify")
+        XCTAssertEqual(ConsoleWords.origin(.stream(service: .appleMusic, trackID: "a")), "Apple")
     }
 
     // MARK: Settings

@@ -84,8 +84,8 @@ struct AIDJConnectionLine: View {
         switch status {
         case .ready(_, let model): return model.isEmpty ? "The AI DJ will choose each transition." : "Model: \(model). The AI DJ will choose each transition."
         case .checking: return nil
-        case .failed(let message): return message + " The AI DJ still works from the playbook and the ranking."
-        case .notConfigured: return "Works from the playbook and the ranking. Add an AI key in Settings ▸ AI DJ for smarter picks and mixes."
+        case .failed(let message): return message + " The AI DJ still mixes, without the AI."
+        case .notConfigured: return "The AI DJ works without one. With a key an AI also chooses the songs and the mixes."
         }
     }
 }

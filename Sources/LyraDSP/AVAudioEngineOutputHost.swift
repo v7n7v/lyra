@@ -36,6 +36,9 @@ public final class AVAudioEngineOutputHost: AudioOutputHost, @unchecked Sendable
                 return noErr
             }
             render(Int(frameCount), left.assumingMemoryBound(to: Float.self), right.assumingMemoryBound(to: Float.self))
+            #if DEBUG || LYRA_DEV_HOOKS
+            if QASilence.isOn { Self.silence(audioBufferList) }
+            #endif
             return noErr
         }
         sourceNode = node
@@ -101,3 +104,11 @@ public final class AVAudioEngineOutputHost: AudioOutputHost, @unchecked Sendable
         }
     }
 }
+
+#if DEBUG || LYRA_DEV_HOOKS
+/// LYRA_QA_SILENT=1 (test builds only): Lyra plays, meters and mixes as always, but nothing reaches a speaker. Every
+/// unattended test run sets it.
+public enum QASilence {
+    public static let isOn = ProcessInfo.processInfo.environment["LYRA_QA_SILENT"] == "1"
+}
+#endif

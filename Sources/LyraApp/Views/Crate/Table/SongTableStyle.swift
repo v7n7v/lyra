@@ -37,7 +37,7 @@ enum SongTableMetrics {
         ColumnSpec(column: .key, title: "KEY", width: 58, minWidth: 50, maxWidth: 90, alignment: .left, flexible: false),
         ColumnSpec(column: .time, title: "TIME", width: 54, minWidth: 46, maxWidth: 90, alignment: .right, flexible: false),
         ColumnSpec(column: .energy, title: "ENERGY", width: 66, minWidth: 58, maxWidth: 100, alignment: .left, flexible: false),
-        ColumnSpec(column: .source, title: "SRC", width: 46, minWidth: 38, maxWidth: 70, alignment: .left, flexible: false),
+        ColumnSpec(column: .source, title: "FROM", width: 66, minWidth: 56, maxWidth: 90, alignment: .left, flexible: false),
     ]
 
     static func spec(_ column: SongTableColumn) -> ColumnSpec {

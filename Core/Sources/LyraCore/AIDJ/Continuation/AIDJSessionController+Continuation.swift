@@ -39,7 +39,7 @@ extension AIDJSessionController {
         log(.sessionStart, detail: ["source": "yourQueue", "whenQueueEnds": whenQueueEnds.rawValue,
                                     "tokenCap": String(tokenCap)])
         if dependencies.provider() == nil {
-            addNote(.info, "Mixing your queue with the genre playbook. Add an AI key in Settings ▸ AI DJ and it chooses each transition.")
+            addNote(.info, "Mixing your songs the way their genre is usually mixed. With an AI key (Settings ▸ AI DJ) the AI chooses each mix.")
         }
         refreshAdvisorAttachment()
         observePlayedItems()

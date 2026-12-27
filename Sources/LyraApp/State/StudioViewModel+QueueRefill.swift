@@ -35,7 +35,7 @@ extension StudioViewModel {
     }
 
     /// Status shown when the queue ended and the AI DJ was told to stop (or has nothing similar to add).
-    static let queueEndedMessage = "The queue has ended: add songs, or choose Keep going under When the queue ends"
+    static let queueEndedMessage = "Up next is empty. Add songs, or choose Keep going in the AI DJ's setup"
 
     /// One 2 Hz step of the dead-air, loudness and key-status automation (called from the autopilot refresh loop).
     /// The queue itself is no longer topped up here: the AI DJ session's continuation does that when the queue runs dry.

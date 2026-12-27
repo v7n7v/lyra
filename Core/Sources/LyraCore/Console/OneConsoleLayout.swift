@@ -23,7 +23,7 @@ public struct OneConsoleLayout: Sendable, Equatable {
     // MARK: Fixed parts (points)
 
     /// The title bar's height, above the top bar.
-    public static let topInset: Double = 26
+    public static let topInset: Double = 32
     public static let bottomInset: Double = 10
     public static let sideInset: Double = 14
     public static let topBarHeight: Double = 50
@@ -123,6 +123,27 @@ public struct OneConsoleLayout: Sendable, Equatable {
         let sources = showsSidebar ? CrateBrowseRules.sidebarWidth + 14 : 0
         return max(0, windowWidth - 2 * Self.sideInset - 2 * Self.listPadding - next - sources)
     }
+
+    /// The columns the song table adds to song, BPM, key and time.
+    public struct SongColumns: Equatable, Sendable {
+        public var waveform = false
+        public var energy = false
+        /// Where the song comes from (a file, YouTube…).
+        public var source = false
+
+        public init(waveform: Bool = false, energy: Bool = false, source: Bool = false) {
+            self.waveform = waveform
+            self.energy = energy
+            self.source = source
+        }
+    }
+
+    /// Only the bigger list has them, each where it fits beside a readable song column.
+    public func songColumns(windowWidth: Double) -> SongColumns {
+        guard isListBig else { return SongColumns() }
+        let width = songsWidth(windowWidth: windowWidth)
+        return SongColumns(waveform: width >= 760, energy: width >= 830, source: width >= 620)
+    }
 }
 
 /// What loading a song from the list does: the A and B keys on its row, a double-click, or a drop on a deck.
@@ -179,6 +200,28 @@ public enum ConsoleWords {
             if let row = section.rows.first(where: { $0.source == source }) { return row.title }
         }
         return "All songs"
+    }
+
+    /// How many songs the list shows, and what the search on YouTube Music is doing: "38 songs",
+    /// "3 songs · searching YouTube Music…".
+    public static func songCount(_ count: Int, streaming: StreamingSearchStatus, asksStreaming: Bool) -> String {
+        let songs = CrateFilterChips.resultCountText(count, isSearching: false)
+        guard asksStreaming else { return songs }
+        switch streaming {
+        case .searching: return songs + " \u{00B7} searching YouTube Music\u{2026}"
+        case .unavailable: return songs + " \u{00B7} YouTube Music did not answer"
+        case .idle, .ready: return songs
+        }
+    }
+
+    /// Where a song comes from, in one word.
+    public static func origin(_ source: QueueSource) -> String {
+        switch source {
+        case .local: return "File"
+        case .youtube, .stream(.youtubeMusic, _): return "YouTube"
+        case .stream(.appleMusic, _): return "Apple"
+        case .stream(let service, _): return service.displayName
+        }
     }
 
     /// The search field's prompt: what a search looks through.

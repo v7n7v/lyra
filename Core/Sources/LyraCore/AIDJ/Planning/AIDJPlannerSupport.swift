@@ -113,7 +113,7 @@ enum AIDJRankerPlan {
     /// unplayed song is used anyway so the set never runs dry.
     static func picks(from ranked: [RankedCandidate], played: [TrackCandidate], wanted: Int,
                       excluding already: Set<String> = [], relaxWhenEmpty: Bool = true,
-                      reason: String = "Top of the ranking: popular and fits the set") -> [SetPick] {
+                      reason: String = "Popular, and it fits the set") -> [SetPick] {
         let count = max(0, wanted)
         guard count > 0 else { return [] }
         let playedIDs = Set(played.map(\.videoID))

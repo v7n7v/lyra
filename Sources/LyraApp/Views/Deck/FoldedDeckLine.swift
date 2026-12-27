@@ -142,7 +142,7 @@ struct FoldedDeckLine: View {
             .foregroundStyle(text.hasTrack ? Color.white.opacity(0.95) : Color.white.opacity(0.45))
             .lineLimit(1)
             .truncationMode(.tail)
-            .help(text.hasTrack ? text.name : "Drop a song here, or load one from the crate")
+            .help(text.hasTrack ? text.name : "Press \(deck.rawValue) on a song, or drop one here")
     }
 
     private var tempoBlock: some View {

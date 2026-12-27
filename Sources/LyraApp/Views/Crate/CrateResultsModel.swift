@@ -128,8 +128,8 @@ final class CrateResultsModel: ObservableObject {
         }
         rows = built
         hasRefreshed = true
-        resultLine = CrateSearchRules.resultLine(count: built.count, streaming: viewModel.trackLibrary.streamingStatus,
-                                                 asksStreaming: asksStreaming)
+        resultLine = ConsoleWords.songCount(built.count, streaming: viewModel.trackLibrary.streamingStatus,
+                                            asksStreaming: asksStreaming)
     }
 
     // MARK: Sidebar facts

@@ -12,16 +12,13 @@ struct CrateCentreColumn: View {
     let viewModel: StudioViewModel
     @ObservedObject var shell: CrateShellModel
     @ObservedObject var results: CrateResultsModel
-    /// The bigger list also shows each song's small waveform and its energy, where they fit.
-    let isBig: Bool
-    let songsWidth: Double
+    let columns: OneConsoleLayout.SongColumns
 
-    init(viewModel: StudioViewModel, isBig: Bool, songsWidth: Double) {
+    init(viewModel: StudioViewModel, columns: OneConsoleLayout.SongColumns) {
         self.viewModel = viewModel
         self.shell = viewModel.crateShell
         self.results = viewModel.crateShell.results
-        self.isBig = isBig
-        self.songsWidth = songsWidth
+        self.columns = columns
     }
 
     var body: some View {
@@ -59,10 +56,8 @@ struct CrateCentreColumn: View {
     }
 
     private var table: some View {
-        let columns = CrateShellLayout.tableColumns(centreWidth: songsWidth)
-        return ZStack {
-            SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding,
-                          showsWaveform: isBig && columns.waveform, showsEnergy: isBig && columns.energy)
+        ZStack {
+            SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding, columns: columns)
                 .tutorialAnchor(.crateSongTable)
                 .tutorialAnchor(.localFiles)
                 .tutorialAnchor(.historyList)
@@ -147,9 +142,9 @@ private struct CrateEmptyState: View {
         case .history:
             return ("clock.arrow.circlepath", "Nothing played yet", "Songs you play show up here.", false)
         case .upNext:
-            return ("list.number", "Nothing queued", "Press + on a song, or drag it onto Up next.", false)
+            return ("list.number", "Nothing up next", "Press + on a song, or drag it onto Up next.", false)
         case .aiDJPicks:
-            return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to the queue are listed here.", false)
+            return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to Up next are listed here.", false)
         case .crate:
             return ("tray", "This crate is empty", "Right-click a song and choose Add to Crate, or drag songs onto the crate.", false)
         case .streaming, .sounds:
@@ -192,7 +187,7 @@ private struct CrateHeaderBar: View {
                 shell.arrangingCrate = shell.arrangingCrate == crateID ? nil : crateID
             }
             .disabled((crate?.tracks.count ?? 0) < 2)
-            FlatTextButton(title: "Queue All", symbol: "text.badge.plus", help: "Add every song in this crate to Up next") {
+            FlatTextButton(title: "Add All to Up Next", symbol: "text.badge.plus", help: "Add every song in this crate to Up next") {
                 guard let crate else { return }
                 let items = crate.tracks.map {
                     CrateTrackDrag(source: $0.source, title: $0.title, artist: $0.artist, durationSeconds: $0.durationSeconds,

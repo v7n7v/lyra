@@ -912,17 +912,17 @@ final class StageLaneNSView: NSView {
         cues.autoenablesItems = false
         for slot in 0..<4 {
             let existing = input.hotCues.first { $0.slot == slot }
-            let title = "Hot cue \(slot + 1)" + (existing.map { " (now \(WaveformStageMath.clock($0.positionSeconds)))" } ?? "")
+            let title = "Cue \(slot + 1)" + (existing.map { " (now \(WaveformStageMath.clock($0.positionSeconds)))" } ?? "")
             cues.addItem(menuItem(title) { [weak self] in self?.actions.setHotCue(slot, seconds) })
         }
-        let cueItem = NSMenuItem(title: "Set hot cue here", action: nil, keyEquivalent: "")
+        let cueItem = NSMenuItem(title: "Set a Cue Point Here", action: nil, keyEquivalent: "")
         cueItem.submenu = cues
         cueItem.isEnabled = hasTrack
         menu.addItem(cueItem)
-        menu.addItem(menuItem("Set mix-out here", enabled: hasTrack) { [weak self] in self?.actions.setMixPoint(.outgoing, seconds) })
-        menu.addItem(menuItem("Set mix-in here", enabled: hasTrack) { [weak self] in self?.actions.setMixPoint(.incoming, seconds) })
+        menu.addItem(menuItem("Start Mixing Out Here", enabled: hasTrack) { [weak self] in self?.actions.setMixPoint(.outgoing, seconds) })
+        menu.addItem(menuItem("Start Mixing In Here", enabled: hasTrack) { [weak self] in self?.actions.setMixPoint(.incoming, seconds) })
         if actions.hasMixPoints {
-            menu.addItem(menuItem("Clear mix points") { [weak self] in self?.actions.clearMixPoints() })
+            menu.addItem(menuItem("Clear Mix Points") { [weak self] in self?.actions.clearMixPoints() })
         }
         menu.addItem(.separator())
 

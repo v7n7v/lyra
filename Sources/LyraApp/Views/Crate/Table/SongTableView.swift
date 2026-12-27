@@ -3,13 +3,9 @@ import AppKit
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U6 (wave 2). The song table (crate plan §3 table, §4 interaction, §6): an NSTableView
-// wrapped for SwiftUI with reused row views, the columns (#, Track, Waveform, BPM, Key, Time, Energy, Source),
-// mini RGB waveforms (cached CGImages from the overview mip level), deck edges and ON A / ON B tags, played
-// dimming, row keycaps A / B / + on the hovered or selected row, keys (1 / 2, Return, Shift+Return, Space behind
-// `canPreviewCrateTracks`, Esc), drags onto lanes and Up next (`CrateDragItem`'s text), the context menu.
-// FROZEN: `SongTableView(viewModel:rows:sort:showsWaveform:showsEnergy:)`. U5 embeds it; L1's Lite crate
-// passes `showsWaveform: false, showsEnergy: false`. The additive members below all have defaults.
+// The song table: an NSTableView wrapped for SwiftUI with reused row views. Song (with its A and B keys), BPM, key and
+// time; the bigger list adds a small waveform (cached images), energy and where the song comes from. Deck edges, played
+// songs dimmed, keys (1 / 2, Return, Shift+Return, Space, Esc), drags onto a deck and Up next, the context menu.
 //
 // The rows come from the caller (`SongTableRow.make` / `SongTableRows.build`); the table never searches or formats.
 // `sort` is the current order: a click on a header writes the new one back through the binding (the caller
@@ -21,8 +17,7 @@ struct SongTableView: View {
     @ObservedObject var viewModel: StudioViewModel
     var rows: [SongTableRow]
     @Binding var sort: TrackSort
-    var showsWaveform: Bool = true
-    var showsEnergy: Bool = true
+    var columns = OneConsoleLayout.SongColumns()
     /// History: the artist line also says when the song was played ("Hewan K. · 12 min ago").
     var showsPlayedTime: Bool = false
     /// Shown in the middle of an empty table.
@@ -32,9 +27,9 @@ struct SongTableView: View {
     var scrollResetKey: String = ""
 
     var body: some View {
-        SongTableRepresentable(viewModel: viewModel, rows: rows, sort: $sort, showsWaveform: showsWaveform,
-                               showsEnergy: showsEnergy, showsPlayedTime: showsPlayedTime,
-                               emptyTitle: emptyTitle, emptyDetail: emptyDetail, scrollResetKey: scrollResetKey)
+        SongTableRepresentable(viewModel: viewModel, rows: rows, sort: $sort, columns: columns,
+                               showsPlayedTime: showsPlayedTime, emptyTitle: emptyTitle, emptyDetail: emptyDetail,
+                               scrollResetKey: scrollResetKey)
             .tutorialAnchor(.crateSongTable)
     }
 }
@@ -46,8 +41,7 @@ private struct SongTableRepresentable: NSViewRepresentable {
     let viewModel: StudioViewModel
     let rows: [SongTableRow]
     @Binding var sort: TrackSort
-    let showsWaveform: Bool
-    let showsEnergy: Bool
+    let columns: OneConsoleLayout.SongColumns
     let showsPlayedTime: Bool
     let emptyTitle: String
     let emptyDetail: String
@@ -67,8 +61,8 @@ private struct SongTableRepresentable: NSViewRepresentable {
         let binding = $sort
         container.controller.onSortChange = { binding.wrappedValue = $0 }
         container.setEmptyMessage(title: emptyTitle, detail: emptyDetail)
-        container.controller.update(viewModel: viewModel, rows: rows, sort: sort, showsWaveform: showsWaveform,
-                                    showsEnergy: showsEnergy, showsPlayedTime: showsPlayedTime, scrollResetKey: scrollResetKey)
+        container.controller.update(viewModel: viewModel, rows: rows, sort: sort, columns: columns,
+                                    showsPlayedTime: showsPlayedTime, scrollResetKey: scrollResetKey)
         container.setHasRows(!rows.isEmpty)
     }
 }
@@ -116,7 +110,6 @@ final class SongTableContainerView: NSView {
     override func layout() {
         super.layout()
         controller.scrollView.frame = bounds
-        controller.containerWidthChanged(bounds.width)
         guard !hasRows else { return }
         let width = min(340, max(0, bounds.width - 40))
         let titleSize = titleLabel.sizeThatFits(NSSize(width: width, height: 40))

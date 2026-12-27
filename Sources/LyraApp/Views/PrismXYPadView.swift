@@ -193,7 +193,7 @@ public struct PrismXYPadView: View {
                     fxEnabled = false
                 }
             }
-            .help("Drag: X = Filter (LPF/HPF), Y = FX Wet · Double-click resets")
+            .help("Drag sideways for the filter, up for more effect. Double-click puts it back.")
     }
 
     private var padHUD: some View {
@@ -228,7 +228,7 @@ public struct PrismXYPadView: View {
                     isActive: isLockMode,
                     cornerRadius: 10
                 )
-                .help(isLockMode ? "LOCK Mode: holds FX position after release" : "HOLD Mode: snaps filter & FX off on release")
+                .help(isLockMode ? "It stays where you let go" : "It springs back when you let go")
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
