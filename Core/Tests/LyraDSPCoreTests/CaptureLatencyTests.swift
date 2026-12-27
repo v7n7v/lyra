@@ -62,6 +62,32 @@ final class CaptureLatencyTests: XCTestCase {
     }
     #endif
 
+    /// On Bluetooth headphones a player's clock says what is heard in them, a quarter of a second behind its sound.
+    func testAPlayerWhoseClockLagsItsSoundMovesTheGridForward() async throws {
+        XCTAssertEqual(try grid(latency: -0.1, rate: 1).firstBeatSeconds, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(try grid(latency: -0.1, rate: 2).firstBeatSeconds, 0.2, accuracy: 1e-9)
+    }
+
+    /// A grid stored from a live reading before that delay was known has its beats in the wrong place.
+    func testASureLiveReadingReplacesAStoredOneWithBeatsElsewhere() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-latency-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let store = CueStore(storageURL: url)
+        func firstBeat(stored: Double, confidence: Double) throws -> Double {
+            store.setAnalysis(trackID: item.trackID, title: "Stream", artist: "Art", analysis: TrackAnalysis(
+                source: .live, durationSeconds: 200, grid: BeatGrid(bpm: 120, firstBeatSeconds: stored, confidence: 0.95)))
+            let estimate = LiveBeatEstimate(bpm: 120, frame: 0, beatIndexFraction: 0, confidence: confidence)
+            let service = AnalysisService(cueStore: store, sampleRate: 48_000, liveEstimate: { _ in estimate }, liveFrame: { _ in 0 })
+            service.trackPositionProvider = { _ in 90 }
+            service.trackRateProvider = { _ in 1 }
+            return try XCTUnwrap(service.liveAnalysis(for: item, on: .a)?.grid).firstBeatSeconds
+        }
+        XCTAssertEqual(try firstBeat(stored: 0.25, confidence: 0.8), 0, accuracy: 1e-9)
+        XCTAssertEqual(try firstBeat(stored: 0.25, confidence: 0.7), 0.25, accuracy: 1e-9, "not sure enough")
+        XCTAssertEqual(try firstBeat(stored: 0.03, confidence: 0.8), 0.03, accuracy: 1e-9, "the same beats")
+        XCTAssertEqual(try firstBeat(stored: 0.48, confidence: 0.8), 0.48, accuracy: 1e-9, "the same beats, a hair early")
+    }
+
     func testTheEngineReportsTheReaderBacklogPlusTheCapturePath() {
         let engine = DualDeckAudioEngine()
         engine.setDeckMode(.a, isLocal: false)

@@ -102,6 +102,12 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         // Records every audio/video element the page creates or plays (Spotify's is never in the DOM).
         configuration.userContentController.addUserScript(Self.mediaTrackerScript)
+        #if DEBUG || LYRA_DEV_HOOKS
+        // Test runs that play a song: headphones nobody wears make macOS pause every player as it starts.
+        if ProcessInfo.processInfo.environment["LYRA_QA_STREAM_PLAY"] != nil {
+            configuration.userContentController.addUserScript(Self.ignoresMacCommandsScript)
+        }
+        #endif
 
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 640, height: 480),
@@ -136,6 +142,20 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private static var mediaTrackerScript: WKUserScript {
         WKUserScript(source: ServiceAdapterJS.mediaTracker, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// Media keys, Control Center and headphones taken off reach the page as Media Session actions: nothing answers them.
+    private static var ignoresMacCommandsScript: WKUserScript {
+        WKUserScript(source: """
+        (() => { try {
+          const keys = navigator.mediaSession, shared = MediaSession.prototype, answer = shared.setActionHandler;
+          for (const key of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack'])
+            try { answer.call(keys, key, () => {}); } catch (e) {}
+          shared.setActionHandler = () => {};
+        } catch (e) {} })();
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+    #endif
 
     private static func windowTitle(deck: DeckID, service: StreamingService) -> String {
         "Lyra Deck \(deck.rawValue) — \(service.displayName)"
@@ -1225,19 +1245,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private func syncCookies(_ cookies: [SerializableCookie]) {
         let store = webView.configuration.websiteDataStore.httpCookieStore
         for serializable in cookies {
-            var properties: [HTTPCookiePropertyKey: Any] = [
-                .name: serializable.name,
-                .value: serializable.value,
-                .domain: serializable.domain,
-                .path: serializable.path.isEmpty ? "/" : serializable.path
-            ]
-            if serializable.isSecure {
-                properties[.secure] = "TRUE"
-            }
-            if let expiresDate = serializable.expiresDate {
-                properties[.expires] = expiresDate
-            }
-            guard let cookie = HTTPCookie(properties: properties) else { continue }
+            guard let cookie = serializable.httpCookie else { continue }
             store.setCookie(cookie, completionHandler: nil)
         }
     }
@@ -1319,8 +1327,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 let launchingParentPID = getppid()
 if launchingParentPID <= 1 { exit(0) }
 
-let agentDeck = deckFromArguments()
 NSApplication.shared.setActivationPolicy(.accessory)
+if CommandLine.arguments.contains("--scan") { ScanController.main(parent: launchingParentPID) }
+
+let agentDeck = deckFromArguments()
 let agentController = DeckAgentController(deck: agentDeck)
 NSApplication.shared.delegate = agentController
 agentController.watchParent(launchingParentPID)

@@ -18,8 +18,19 @@ import LyraDSP
 @MainActor
 public final class PreScanCoordinator {
     var sessions: [DeckID: PreScanSession] = [:]
-    /// The deck's load generation a scan was tried for: one try per load.
-    var attemptedGeneration: [DeckID: Int] = [:]
+    /// The scans tried for each deck's load. Any touch of the deck ends a scan, so an unfinished one is tried again.
+    var tries: [DeckID: (generation: Int, count: Int, endedAt: Double)] = [:]
+    static let maximumTries = 3
+    static let retrySeconds = 10.0
+
+    /// No scan may start for this load now: enough were tried, or the last one ended a moment ago.
+    func isTried(_ deck: DeckID, generation: Int, now: Double) -> Bool {
+        guard let last = tries[deck], last.generation == generation else { return false }
+        return last.count >= Self.maximumTries || now - last.endedAt < Self.retrySeconds
+    }
+
+    /// There is nothing left to find out about this load.
+    func close(_ deck: DeckID, generation: Int) { tries[deck] = (generation, Self.maximumTries, 0) }
     /// When each deck's current load generation was first seen.
     var loadSeen: [DeckID: (generation: Int, at: Double)] = [:]
     /// The deck's mixer gain when its scan began (moving the crossfader or fader toward it stops the scan).
@@ -77,8 +88,10 @@ extension StudioViewModel {
 
     func preScanTick() {
         let now = CACurrentMediaTime()
-        // The AI DJ loads upcoming streams early while the pre-scan is on, so the scan has time to finish.
-        let wantedPreroll: Double? = settings.scanUpcomingStreams ? Self.preScanStreamPrerollSeconds : nil
+        // The AI DJ loads upcoming streams early while the pre-scan is on, so the scan has time to finish. A song that
+        // is read ahead without a deck needs no such start.
+        let readsAhead = autopilot.nextItem.map { $0.source.service == .youtubeMusic && streamScan.covers($0.trackID) } ?? false
+        let wantedPreroll: Double? = settings.scanUpcomingStreams && !readsAhead ? Self.preScanStreamPrerollSeconds : nil
         if autopilot.streamScanPrerollSeconds != wantedPreroll { autopilot.streamScanPrerollSeconds = wantedPreroll }
         for deck in DeckID.allCases {
             noteLoadGeneration(deck, now: now)
@@ -121,12 +134,13 @@ extension StudioViewModel {
         conditions.learnedInFull = learned
         let generation = deckLoadGeneration[deck] ?? 0
         guard case .start(let budget) = PreScanPolicy.startDecision(conditions, streamLeadSeconds: lead) else {
-            if learned { preScan.attemptedGeneration[deck] = generation }
+            if learned { preScan.close(deck, generation: generation) }
             return
         }
         guard let track = deckState(deck).track, let reportID = Self.reportID(of: track) else { return }
 
-        preScan.attemptedGeneration[deck] = generation
+        let tried = preScan.tries[deck].map { $0.generation == generation ? $0.count : 0 } ?? 0
+        preScan.tries[deck] = (generation, tried + 1, now)
         preScan.ownGainAtStart[deck] = conditions.ownGain
         preScan.expectedReportID[deck] = reportID
         let restoreTime = telemetry.playhead(for: deck).currentTime
@@ -195,7 +209,7 @@ extension StudioViewModel {
     }
 
     /// The AI DJ re-cued the deck while a scan owns it: the scan carries on and goes back to `time` when it ends
-    /// (an AI DJ re-cue is not a user seek and must not cost the scan its one try). Returns false when no scan owns
+    /// (an AI DJ re-cue is not a user seek and must not cost the scan one of its tries). Returns false when no scan owns
     /// the deck (the caller seeks normally).
     func preScanRetarget(_ deck: DeckID, time: Double) -> Bool {
         guard var session = preScan.sessions[deck], session.isActive else { return false }
@@ -344,8 +358,10 @@ extension StudioViewModel {
         server(for: deck)?.send(.requestState)
         if preScanProgress[deck] != nil { preScanProgress[deck] = nil }
         if case .ended(let outcome) = session.phase {
+            preScan.tries[deck]?.endedAt = CACurrentMediaTime()
             switch outcome {
             case .finished:
+                preScan.close(deck, generation: deckLoadGeneration[deck] ?? 0)
                 statusMessage = "Deck \(deck.rawValue): scan finished, waveform and beat grid ready"
             case .aborted(let reason) where reason == .budget:
                 statusMessage = "Deck \(deck.rawValue): scan stopped before the mix (partial)"
@@ -384,7 +400,9 @@ extension StudioViewModel {
         let reportID = state.track.flatMap(Self.reportID(of:))
         let reported = reportID != nil && agentReportedVideoID[deck] == reportID
         return PreScanConditions(
-            enabled: settings.scanUpcomingStreams,
+            // YouTube Music songs are read ahead by the silent player (StudioViewModel+StreamScan.swift) while it can run.
+            enabled: settings.scanUpcomingStreams
+                && !(service == .youtubeMusic && streamScan.covers(state.track?.id ?? "")),
             isStreamingDeck: !state.isLocalMode && service != nil,
             hasTrack: state.track != nil,
             durationSeconds: duration,
@@ -397,7 +415,7 @@ extension StudioViewModel {
             otherPlaying: otherPlaying,
             otherPlayingSameExclusiveService: exclusive,
             learnedInFull: computeLearned ? (preScanLearnedInFull(deck) ?? true) : false,
-            alreadyAttempted: preScan.attemptedGeneration[deck] == generation,
+            alreadyAttempted: preScan.isTried(deck, generation: generation, now: CACurrentMediaTime()),
             autopilot: preScanAutopilotState(deck))
     }
 

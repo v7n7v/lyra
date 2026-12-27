@@ -275,11 +275,20 @@ public final class StudioSettingsStore: @unchecked Sendable {
 
 /// Shared on-disk locations.
 public enum LyraPaths {
+    /// "Lyra Dev", a build made for testing (`LYRA_DEV_APP=1 Scripts/bundle_app.sh`). Its library, settings, saved keys,
+    /// YouTube sign-in and macOS permissions are its own, so testing never touches the real app's.
+    public static let isDevelopmentApp = Bundle.main.bundleIdentifier?.hasSuffix(".dev") ?? false
+
     /// `~/Library/Application Support/Lyra`. On first use, data from the app's
     /// earlier name (`…/GlassDeck`) is moved here so cues and settings carry over.
     public static let applicationSupport: URL = {
         let fm = FileManager.default
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        if isDevelopmentApp {
+            let own = base.appendingPathComponent("Lyra Dev", isDirectory: true)
+            try? fm.createDirectory(at: own, withIntermediateDirectories: true)
+            return own
+        }
         let current = base.appendingPathComponent("Lyra", isDirectory: true)
         let legacy = base.appendingPathComponent("GlassDeck", isDirectory: true)
         if !fm.fileExists(atPath: current.path), fm.fileExists(atPath: legacy.path) {

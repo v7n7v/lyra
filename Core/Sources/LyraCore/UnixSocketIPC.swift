@@ -359,7 +359,7 @@ public enum IPCSecurity {
     /// `$TMPDIR/lyra-ipc`, created on demand with mode 0700.
     public static var socketDirectory: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("lyra-ipc", isDirectory: true)
+            .appendingPathComponent(LyraPaths.isDevelopmentApp ? "lyra-dev-ipc" : "lyra-ipc", isDirectory: true)
     }
 
     /// Creates (or re-secures) the socket directory. Returns false if it is

@@ -44,10 +44,17 @@ final class StreamLearningRulesTests: XCTestCase {
         XCTAssertNotNil(R.place(pending: 5, secondsSinceLastDrain: R.staleGapSeconds, playhead: 10, rate: 1))
     }
 
-    func testAStreamNotAtNormalSpeedLearnsNothing() {
-        XCTAssertNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: 1.1))
-        XCTAssertNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: 0.9))
-        XCTAssertNotNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: 1.02))
+    func testAStreamIsLearnedAtAnyTempoADeckPlays() {
+        for rate in [0.5, 0.84, 0.9, 1.02, 1.1, 1.16, 1.5] {
+            XCTAssertNotNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: rate), "\(rate)")
+        }
+        XCTAssertNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: 0.3))
+        XCTAssertNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: 2))
+        XCTAssertNil(R.place(pending: 10, secondsSinceLastDrain: 0.1, playhead: 10, rate: .nan))
+    }
+
+    func testAStreamPlayedFarOffSpeedLearnsWithNoHolesAndNoDrift() async throws {
+        for rate in [0.84, 1.16, 1.4] { try assertOffSpeedRunIsClean(rate: rate) }
     }
 
     #if os(Windows)
@@ -393,7 +400,7 @@ final class StreamLearningRulesTests: XCTestCase {
     #endif
 
     func testAPauseAStallOrAnOffSpeedPlayResetsTheCursor() {
-        for (gap, rate) in [(R.staleGapSeconds + 0.1, 1.0), (1.0 / 60, 1.5), (-1, 1.0)] {
+        for (gap, rate) in [(R.staleGapSeconds + 0.1, 1.0), (1.0 / 60, 2.5), (-1, 1.0)] {
             var c = R.ColumnCursor()
             _ = c.place(pending: 5, secondsSinceLastDrain: 1.0 / 60, playhead: 10, rate: 1)
             XCTAssertNotNil(c.next)

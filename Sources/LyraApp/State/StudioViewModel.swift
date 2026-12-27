@@ -204,6 +204,8 @@ public final class StudioViewModel: ObservableObject {
     public let waveforms = WaveformLibraryModel()
     /// Silent pre-scan of upcoming streams (StudioViewModel+PreScan.swift).
     public let preScan = PreScanCoordinator()
+    /// The silent player that reads YouTube Music songs ahead (StudioViewModel+StreamScan.swift).
+    let streamScan = StreamScanModel()
     /// The pre-scan's progress per deck in whole percent (the status chip's "SCANNING 43%"); nil when none runs.
     @Published public internal(set) var preScanProgress: [DeckID: Int] = [:]
     /// U1: the moves row's target deck.
@@ -412,6 +414,43 @@ public final class StudioViewModel: ObservableObject {
                 }
             }
         }
+        //   LYRA_QA_STREAM_A / LYRA_QA_STREAM_B=<videoID>[|Title]   load a YouTube Music song on a deck, paused
+        //   LYRA_QA_STREAM_PLAY=<s>          with it: master volume 0, and s seconds later press play (once the deck's
+        //                                    player is tapped, so nothing is heard)
+        //   LYRA_QA_STREAM_RATE=<rate>       with it: at this tempo
+        for (deck, key) in [(DeckID.a, "LYRA_QA_STREAM_A"), (DeckID.b, "LYRA_QA_STREAM_B")] {
+            guard let parts = env[key]?.split(separator: "|", maxSplits: 1).map(String.init), let id = parts.first,
+                  Self.isValidYouTubeVideoID(id) else { continue }
+            let playAfter = env["LYRA_QA_STREAM_PLAY"].flatMap(Double.init)
+            if playAfter != nil { updateMasterParams { $0.masterVolume = 0; $0.cueVolume = 0 } }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                self?.loadYouTubeTrack(deck: deck, videoID: id, title: parts.count > 1 ? parts[1] : id, artist: "YouTube Music",
+                                       artworkURL: nil, autoPlay: false)
+                guard let playAfter else { return }
+                try? await Task.sleep(for: .seconds(playAfter))
+                guard let self, self.engine.isTapActive(for: deck), !self.isPlaying(deck) else { return }
+                if let rate = env["LYRA_QA_STREAM_RATE"].flatMap(Double.init) { self.setPlaybackRateLive(deck, rate: rate, isFinal: true) }
+                self.togglePlayPause(deck)
+            }
+        }
+        //   LYRA_QA_TAP_LOG=1                twice a second, for each playing stream deck: host time, the page's last
+        //                                    report and its age, frames mixed, and the tap reader's counters
+        if env["LYRA_QA_TAP_LOG"] != nil {
+            Task { @MainActor [weak self] in
+                while let self {
+                    for deck in DeckID.allCases where self.isPlaying(deck) && !self.deckState(deck).isLocalMode {
+                        guard let stamp = self.agentPlayheadStamp[deck] else { continue }
+                        let tap = self.engine.tapStreamStats(for: deck), now = CACurrentMediaTime()
+                        let line = String(format: "[tap] %@ host %.4f page %.4f age %.4f frames %llu fill %ld ratio %.5f resyncs %ld underruns %ld dropped %ld\n",
+                                          deck.rawValue, now, stamp.time, now - stamp.at, self.engine.liveFrameCounter(for: deck),
+                                          tap.fillFrames, tap.ratio, tap.resyncCount, tap.underrunCount, tap.discardedFrames)
+                        FileHandle.standardError.write(Data(line.utf8))
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
         //   LYRA_SIMULATE_OUTPUT_STALL=<s>   silently stop the master output after s seconds (watchdog test)
         if let after = env["LYRA_SIMULATE_OUTPUT_STALL"].flatMap(Double.init) {
             Task { @MainActor [weak self] in
@@ -519,6 +558,7 @@ public final class StudioViewModel: ObservableObject {
     public func shutdown() {
         // First: helpers about to be terminated below must never be respawned.
         stopAgentRecovery()
+        streamScanShutdown()
         preScanShutdown()
         autopilot.stop()
         // Quitting clears the queue: each launch starts with an empty set list (the owner's choice).
@@ -1617,6 +1657,7 @@ public final class StudioViewModel: ObservableObject {
         let scoped = cookies.filter { Self.isYouTubeSessionDomain($0.domain) }
         serverA?.send(.syncCookies(scoped))
         serverB?.send(.syncCookies(scoped))
+        streamScanSessionChanged(scoped)
     }
 
     /// Phase D: copies a streaming service's session (cookies + web storage captured from the Library)
@@ -2102,6 +2143,12 @@ public final class StudioViewModel: ObservableObject {
         handshakeTask = nil
     }
 
+    /// The WebKit audio processes a deck's player can be. The silent read-ahead player's process is nobody's deck (it is
+    /// told apart by its PID).
+    private func webKitPlayers() -> [AudioProcessInfo] {
+        AudioDeviceManager.runningWebKitGPUProcesses().filter { $0.pid != streamScan.audioProcess }
+    }
+
     private func performSingleDeckHandshake(_ deck: DeckID) async {
         // Every re-tap comes through here (relock, the 1.5 s tap watchdog, a changed audio process). Re-attaching stops
         // the old tap before the new one starts, and in that gap the helper is heard on the speakers: a silent
@@ -2111,7 +2158,7 @@ public final class StudioViewModel: ObservableObject {
         let otherDeck: DeckID = deck == .a ? .b : .a
         let otherClaimed = Set(engine.tappedObjectIDs(for: otherDeck))
         let ownExisting = Set(engine.tappedObjectIDs(for: deck))
-        let baselineRunning = Set(AudioDeviceManager.runningWebKitGPUProcesses().map(\.objectID))
+        let baselineRunning = Set(webKitPlayers().map(\.objectID))
 
         let pulseDurationMs = 700
         let pulseStart = Date()
@@ -2120,7 +2167,7 @@ public final class StudioViewModel: ObservableObject {
         var candidate: AudioProcessInfo?
         for _ in 0..<24 {
             if Task.isCancelled { return }
-            let running = AudioDeviceManager.runningWebKitGPUProcesses()
+            let running = webKitPlayers()
             if let fresh = running.first(where: { !otherClaimed.contains($0.objectID) && !baselineRunning.contains($0.objectID) }) {
                 candidate = fresh
                 break
@@ -2129,7 +2176,7 @@ public final class StudioViewModel: ObservableObject {
         }
 
         if candidate == nil {
-            let running = AudioDeviceManager.runningWebKitGPUProcesses()
+            let running = webKitPlayers()
             if let existing = running.first(where: { ownExisting.contains($0.objectID) && !otherClaimed.contains($0.objectID) }) {
                 candidate = existing
             } else if deckState(deck).isPlaying,
@@ -2210,6 +2257,7 @@ public final class StudioViewModel: ObservableObject {
 
         applyTelemetry(snapshot.deckA, slice: snapshot.latestSliceA, deck: .a)
         applyTelemetry(snapshot.deckB, slice: snapshot.latestSliceB, deck: .b)
+        streamScanTick()
         preScanTick()
     }
 

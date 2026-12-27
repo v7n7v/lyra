@@ -163,6 +163,8 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
     private var trackID: String?
     private var bytes: [UInt8] = []
     private var filled: [Bool] = []
+    /// Columns a silent scan measured. They sit exactly where they belong, so playing the song never replaces them.
+    private var scanned: [Bool] = []
     private var duration: Double = 0
     private var changed = false          // something was learned since `begin`
     private var stale = true             // `cache` no longer matches `bytes`
@@ -229,6 +231,43 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
             let o = index * WaveformData.bytesPerColumn
             return bytes[o..<(o + WaveformData.bytesPerColumn)].contains { $0 != 0 }
         }
+        scanned = [Bool](repeating: false, count: columns)
+    }
+
+    /// Stretches of `existing` (see `begin`) that a silent scan measured: they stay as they are.
+    public func keepScanned(_ spans: SongSpans) {
+        guard trackID != nil else { return }
+        for span in spans.spans {
+            let first = max(0, Int((span.start * WaveformData.columnsPerSecond).rounded(.up)))
+            let end = min(scanned.count, Int((span.end * WaveformData.columnsPerSecond).rounded(.down)))
+            for index in first..<max(first, end) where filled[index] { scanned[index] = true }
+        }
+    }
+
+    /// Columns a silent scan measured (`WaveformColumn.bytes` order), the first at column `first`. They replace what a
+    /// played deck learned there, now and later.
+    public func overlay(_ columns: [UInt8], first: Int) {
+        let stride = WaveformData.bytesPerColumn
+        let count = columns.count / stride
+        guard trackID != nil, count > 0, first >= 0, first + count <= WaveformData.maximumColumns else { return }
+        if first + count > filled.count { grow(to: first + count) }
+        bytes.replaceSubrange((first * stride)..<((first + count) * stride), with: columns[0..<(count * stride)])
+        for index in first..<(first + count) {
+            filled[index] = true
+            scanned[index] = true
+        }
+        changed = true
+        stale = true
+        dirty = dirty.map { min($0.lowerBound, first)..<max($0.upperBound, first + count) } ?? first..<(first + count)
+    }
+
+    private func grow(to columns: Int) {
+        guard columns > filled.count else { return }
+        let more = columns - filled.count
+        bytes.append(contentsOf: repeatElement(0, count: more * WaveformData.bytesPerColumn))
+        filled.append(contentsOf: repeatElement(false, count: more))
+        scanned.append(contentsOf: repeatElement(false, count: more))
+        structureChanged = true
     }
 
     public func record(columns: [WaveformColumn], startingAt seconds: Double) {
@@ -239,13 +278,10 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
             guard index >= 0, index < WaveformData.maximumColumns else { continue }
             if index >= filled.count {
                 // A stream longer than announced (or announced late): grow.
-                let grown = min(WaveformData.maximumColumns, max(index + 1, filled.count + filled.count / 8 + 150))
-                bytes.append(contentsOf: repeatElement(0, count: (grown - filled.count) * WaveformData.bytesPerColumn))
-                filled.append(contentsOf: repeatElement(false, count: grown - filled.count))
-                structureChanged = true
+                grow(to: min(WaveformData.maximumColumns, max(index + 1, filled.count + filled.count / 8 + 150)))
             }
             // Silence is what an unheard column already is, and it never replaces one that was heard.
-            if column == .silent { continue }
+            if column == .silent || scanned[index] { continue }
             let incoming = column.bytes
             let o = index * WaveformData.bytesPerColumn
             var differs = !filled[index]
@@ -267,6 +303,7 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
             trackID = nil
             bytes = []
             filled = []
+            scanned = []
             mips = []
             dirty = nil
             structureChanged = true

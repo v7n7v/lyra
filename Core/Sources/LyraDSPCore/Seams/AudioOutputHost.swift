@@ -46,8 +46,9 @@ public protocol DeckTapSource: AnyObject, Sendable {
     /// `isCapturing` as a process tap; a platform with other capture paths (Windows: in-page capture, or a player
     /// that plays outside the mixer) reports its own.
     func captureStatus(_ deck: DeckID) -> DeckCaptureStatus
-    /// Real-time seconds from the moment the player's reported position is heard to the moment that audio enters
-    /// the deck's tap ring (the capture path upstream of the engine's own backlog). Default 0.
+    /// Real-time seconds from the moment the player reports a position to the moment that audio enters the deck's tap
+    /// ring (the capture path upstream of the engine's own backlog). Negative when the player's clock runs behind its
+    /// sound, as it does by the delay of the output device on macOS. Default 0.
     func upstreamLatencySeconds(_ deck: DeckID) -> Double
 }
 

@@ -51,7 +51,7 @@ extension StudioViewModel {
             return MainActor.assumeIsolated {
                 let scan = self.preScanAnalysisClock(deck)
                 if scan.owned { return scan.clock?.songTime }
-                return self.isLoaded(deck) ? self.position(deck).current : nil
+                return self.isLoaded(deck) ? self.playerPosition(deck).current : nil
             }
         }
         // Live grids must be divided by the deck's current rate to land on the track timeline.
@@ -381,7 +381,18 @@ extension StudioViewModel: AutopilotDeckHost {
         return item
     }
 
+    /// Where the deck's song is as its audio reaches the mixer now. That is not what a web player's clock says: on
+    /// Bluetooth headphones the mixer is a quarter of a second ahead of it (`captureLatencySeconds`).
     public func position(_ deck: DeckID) -> (current: Double, duration: Double) {
+        var at = playerPosition(deck)
+        guard !deckState(deck).isLocalMode, deckState(deck).isPlaying else { return at }
+        at.current = max(0, at.current - engine.captureLatencySeconds(for: deck) * playbackRate(deck))
+        if at.duration > 0 { at.current = min(at.current, at.duration) }
+        return at
+    }
+
+    /// Where the deck's player says it is.
+    func playerPosition(_ deck: DeckID) -> (current: Double, duration: Double) {
         if deckState(deck).isLocalMode {
             let player = engine.localPlayer(for: deck)
             return (player.currentTime, player.duration)
@@ -696,10 +707,7 @@ extension StudioViewModel: AutopilotDeckHost {
         let (trackNow, _) = position(deck)
         let deckRate = max(0.1, playbackRate(deck))
         let secondsSinceBeat = Double(nowEngine - beatEngineFrameValue) / rate
-        // The tracker hears the stream `captureLatencySeconds` after the page reports it (the capture path and the
-        // reader's backlog), so the beat sits that much further back in song time.
-        let latency = engine.captureLatencySeconds(for: deck)
-        let trackSecondsAtBeat = trackNow - (secondsSinceBeat + latency) * deckRate
+        let trackSecondsAtBeat = trackNow - secondsSinceBeat * deckRate
 
         return AutopilotLiveBeat(
             bpm: liveBPMInUserTempoSpace(estimate.bpm, deck: deck),
