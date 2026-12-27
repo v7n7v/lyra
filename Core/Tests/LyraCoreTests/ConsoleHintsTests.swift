@@ -8,7 +8,8 @@ final class ConsoleHintsTests: XCTestCase {
                      ConsoleHints.lanes, ConsoleHints.songStrip, ConsoleHints.platter, ConsoleHints.opening, ConsoleHints.songTempo, ConsoleHints.savedSpots,
                      ConsoleHints.sounds(keys: "Z X C V"), ConsoleHints.effectMenu, ConsoleHints.speed, ConsoleHints.loudness,
                      ConsoleHints.crossfader, ConsoleHints.sources, ConsoleHints.search, ConsoleHints.filter, ConsoleHints.addAll,
-                     ConsoleHints.rowAdd, ConsoleHints.upNextMenu, ConsoleHints.upNextHide, ConsoleHints.upNextShow, ConsoleHints.addedByAIDJ]
+                     ConsoleHints.rowAdd, ConsoleHints.upNextMenu, ConsoleHints.upNextHide, ConsoleHints.upNextShow, ConsoleHints.addedByAIDJ,
+                     ConsoleHints.pageAddAll, ConsoleHints.pageMenu, ConsoleHints.pageSite]
         for flag in [false, true] {
             texts += [ConsoleHints.aiDJ(isOn: flag, picksSongs: false), ConsoleHints.aiDJ(isOn: flag, picksSongs: true),
                       ConsoleHints.more(isCasting: flag), ConsoleHints.drawer(isOpen: flag),
@@ -23,7 +24,10 @@ final class ConsoleHintsTests: XCTestCase {
             texts += [ConsoleHints.matchSpeed(deck), ConsoleHints.matchSpeed(deck, isMatched: true), ConsoleHints.deckVolume(deck), ConsoleHints.headphones(deck), ConsoleHints.toneReset(deck),
                       ConsoleHints.play(deck, isPlaying: false, hasSong: false), ConsoleHints.play(deck, isPlaying: false, hasSong: true),
                       ConsoleHints.play(deck, isPlaying: true, hasSong: true),
-                      ConsoleHints.rowKey(deck, startsAtOnce: true), ConsoleHints.rowKey(deck, startsAtOnce: false)]
+                      ConsoleHints.rowKey(deck, startsAtOnce: true), ConsoleHints.rowKey(deck, startsAtOnce: false), ConsoleHints.pageKey(deck)]
+        }
+        for site in StreamingService.allCases.map(\.displayName) {
+            texts += [ConsoleHints.pageTabs(site), ConsoleHints.pageSignIn(site)]
         }
         texts += [ConsoleHints.spot(at: nil), ConsoleHints.spot(at: "1:24")]
         texts.append(ConsoleHints.soundPad(nil, isHeld: false, key: "Z"))

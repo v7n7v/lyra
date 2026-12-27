@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard let dir = ProcessInfo.processInfo.environment["LYRA_SNAPSHOT_DIR"] else { return }
+        ConsoleQAHooks.keepMoving()
         var index = 0
         snapshotTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -66,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for (offset, window) in windows.enumerated() {
                     guard let view = window.contentView?.superview ?? window.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    ConsoleQAHooks.catchUp(view)
                     view.cacheDisplay(in: view.bounds, to: rep)
                     let name = String(format: "snap-%03d", index) + (offset == 0 ? ".png" : "-over\(offset).png")
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
@@ -181,9 +183,9 @@ private struct ConsoleCommands: Commands {
         Button("Echo") { viewModel.triggerEchoFreeze(deck) }
         Button("Brake") { viewModel.triggerVinylBrake(deck) }
         Divider()
-        Button("Start Mixing In Here") { viewModel.setMixPointHere(deck, .mixIn) }
-        Button("Start Mixing Out Here") { viewModel.setMixPointHere(deck, .mixOut) }
-        Button("Clear Mix Points") { viewModel.clearMixPoints(deck) }
+        Button(ConsoleWords.MixPlace.start.menuTitle) { viewModel.setMixPointHere(deck, .mixIn) }
+        Button(ConsoleWords.MixPlace.leave.menuTitle) { viewModel.setMixPointHere(deck, .mixOut) }
+        Button(ConsoleWords.MixPlace.automatic.menuTitle) { viewModel.clearMixPoints(deck) }
     }
 
     private func webPage(_ deck: DeckID) -> Binding<Bool> {

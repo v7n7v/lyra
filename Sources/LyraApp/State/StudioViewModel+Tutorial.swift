@@ -320,6 +320,11 @@ extension StudioViewModel {
         }
     }
 
+    /// Opens the AI DJ's options for a demo, and closes what the demo opened.
+    private func showAIDJOptions(_ shows: Bool) {
+        if tutorialShowsAIDJOptions != shows { tutorialShowsAIDJOptions = shows }
+    }
+
     private func putPadsBack() {
         guard let mode = tutorialRuntime.padModeBefore else { return }
         tutorialRuntime.padModeBefore = nil
@@ -344,9 +349,10 @@ extension StudioViewModel {
                 runtime.autopilotWasQueueRun = isAIDJOn && aiDJSession.isActive && aiDJSession.isQueueDriven
                 runtime.autopilotTouchedByTutorial = false
             }
-            if case .running(let lessonID, let index, _, _, _) = state,
+            if case .running(let lessonID, let index, let demoPlaying, _, _) = state,
                let steps = tutorial.lessons.first(where: { $0.id == lessonID })?.steps, steps.indices.contains(index) {
                 cardOpened(steps[index], lessonID: lessonID)
+                showAIDJOptions(demoPlaying && steps[index].anchor == .aiDJSetup)
             }
         } else if let snapshot = runtime.snapshot {
             runtime.snapshot = nil
@@ -406,6 +412,7 @@ extension StudioViewModel {
             crateShell.searchText = snapshot.searchText
         }
         tutorialXYPadDecks = []
+        showAIDJOptions(false)
         for deck in DeckID.allCases where console.openDrawers.contains(deck) != snapshot.openDrawers.contains(deck) {
             setDeckDrawer(deck, open: snapshot.openDrawers.contains(deck), remember: false)
         }

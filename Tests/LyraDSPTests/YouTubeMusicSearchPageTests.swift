@@ -13,7 +13,7 @@ final class YouTubeMusicSearchPageTests: XCTestCase {
     }
 
     private func snapshot(_ body: String, language: String = "en-US") async throws -> SearchPageSnapshot {
-        let page = Page()
+        let page = TestPage()
         let html = """
             <html lang="\(language)"><body>\(body)
             <script>document.querySelectorAll('[data-type]').forEach(r => { r.data = { overlay: { musicVideoType: 'MUSIC_VIDEO_TYPE_' + r.dataset.type } }; });</script>
@@ -96,30 +96,5 @@ final class YouTubeMusicSearchPageTests: XCTestCase {
         XCTAssertEqual(loading.state, .loading)
         let empty = try await snapshot("<ytmusic-message-renderer>No results found</ytmusic-message-renderer>")
         XCTAssertEqual(empty.state, .empty)
-    }
-
-    /// A web view that has loaded one page.
-    private final class Page: NSObject, WKNavigationDelegate {
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
-        private var finished: CheckedContinuation<Bool, Never>?
-
-        func load(_ html: String, at address: String) async -> Bool {
-            view.navigationDelegate = self
-            view.loadHTMLString(html, baseURL: URL(string: address))
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(20))
-                self?.finish(false)
-            }
-            return await withCheckedContinuation { finished = $0 }
-        }
-
-        private func finish(_ isLoaded: Bool) {
-            finished?.resume(returning: isLoaded)
-            finished = nil
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(true) }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(false) }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(false) }
     }
 }

@@ -93,6 +93,27 @@ final class TutorialLayoutTests: XCTestCase {
 
     // MARK: no anchor, tiny and huge
 
+    /// An open panel (its control included) is one thing to stand beside: the card goes to its right, or to its left where
+    /// there is no room, and only then below it.
+    func testBesideAnOpenPanelTheCardGoesToASide() {
+        let wide = CGSize(width: 1440, height: 900)
+        let card = CGSize(width: 340, height: 250)
+        // A deck's touch pad, partly outside the window's left edge.
+        let pad = CGRect(x: -98, y: 222, width: 470, height: 423)
+        let right = TutorialLayout.place(container: wide, anchor: pad, card: card, sidesFirst: true)
+        XCTAssertEqual(right.side, .right)
+        XCTAssertEqual(right.origin.x, pad.maxX + TutorialLayout.gap)
+        XCTAssertFalse(CGRect(origin: right.origin, size: card).intersects(pad))
+        // The same panel at the right edge.
+        let atTheRight = CGRect(x: 1000, y: 222, width: 430, height: 423)
+        XCTAssertEqual(TutorialLayout.place(container: wide, anchor: atTheRight, card: card, sidesFirst: true).side, .left)
+        // Too wide for either side: below, as always.
+        let across = CGRect(x: 200, y: 40, width: 1040, height: 200)
+        XCTAssertEqual(TutorialLayout.place(container: wide, anchor: across, card: card, sidesFirst: true).side, .below)
+        // Without a panel nothing changes: a control at the top has its card below it.
+        XCTAssertEqual(TutorialLayout.place(container: wide, anchor: CGRect(x: 240, y: 40, width: 110, height: 30), card: card).side, .below)
+    }
+
     func testNoAnchorCentres() {
         let p = TutorialLayout.place(container: container, anchor: nil, card: card)
         XCTAssertEqual(p.side, .centered)

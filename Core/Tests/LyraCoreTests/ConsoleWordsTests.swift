@@ -155,6 +155,38 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.played(artist: ""), "Played")
     }
 
+    // MARK: Labels on the waveforms
+
+    func testTheMixLabelCountsDownAndSaysHowLong() {
+        let out = LaneMixWindow(role: .outgoing, source: .plan, startSeconds: 112, endSeconds: 127, lengthBars: 8)
+        XCTAssertEqual(ConsoleWords.mixTag(for: out, deck: .a, position: 100, rate: 1), "The mix starts in 0:12 · 15 seconds long")
+        // A song that plays faster gets there sooner, and its part is over sooner.
+        XCTAssertEqual(ConsoleWords.mixTag(for: out, deck: .a, position: 100, rate: 1.5), "The mix starts in 0:08 · 10 seconds long")
+        XCTAssertEqual(ConsoleWords.mixTag(for: out, deck: .a, position: 115, rate: 1), "The mix is on · 15 seconds long")
+        XCTAssertEqual(ConsoleWords.mixTag(for: out, deck: .a, position: 100, rate: .nan), "The mix starts in 0:12 · 15 seconds long")
+        let cut = LaneMixWindow(role: .outgoing, source: .plan, startSeconds: 112, endSeconds: 112.9)
+        XCTAssertEqual(ConsoleWords.mixTag(for: cut, deck: .a, position: 100, rate: 1), "The mix starts in 0:12 · 1 second long")
+        let incoming = LaneMixWindow(role: .incoming, source: .plan, startSeconds: 8, endSeconds: 23)
+        XCTAssertEqual(ConsoleWords.mixTag(for: incoming, deck: .b, position: 4, rate: 1), "Deck B comes in here")
+    }
+
+    func testAPlaceYouChoseSaysWhatItIsFor() {
+        let leave = LaneMixWindow(role: .outgoing, source: .userPoint, startSeconds: 161, endSeconds: 176)
+        XCTAssertEqual(ConsoleWords.mixTag(for: leave, deck: .a, position: 0, rate: 1), "Mixes leave here · 2:41")
+        let start = LaneMixWindow(role: .incoming, source: .userPoint, startSeconds: 12, endSeconds: 27)
+        XCTAssertEqual(ConsoleWords.mixTag(for: start, deck: .a, position: 0, rate: 1), "Mixes start here · 0:12")
+        XCTAssertEqual(ConsoleWords.mixPlaceSet(.a, isStart: true, at: "0:12", clearedOther: false),
+                       "Deck A: mixes start this song at 0:12")
+        XCTAssertEqual(ConsoleWords.mixPlaceSet(.b, isStart: false, at: "2:41", clearedOther: true),
+                       "Deck B: mixes leave this song at 2:41. They were to start it later, so that is cleared")
+        XCTAssertEqual(Set(ConsoleWords.MixPlace.allCases.map(\.menuTitle)).count, 3)
+    }
+
+    func testAPartWithoutBassSaysHowLong() {
+        XCTAssertEqual(ConsoleWords.breakdownTag(WaveformBreakdown(startSeconds: 60, endSeconds: 67.6, bars: 4)), "No bass for 8 seconds")
+        XCTAssertEqual(ConsoleWords.breakdownTag(WaveformBreakdown(startSeconds: 60, endSeconds: 60.4)), "No bass for 1 second")
+    }
+
     func testAKeysSecondLineIsShort() {
         for move in MixerMove.allCases { XCTAssertLessThanOrEqual(ConsoleWords.moveDetail(move).count, 12) }
         XCTAssertEqual(ConsoleWords.spot(at: nil), "Save here")
@@ -404,5 +436,32 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(settings.openDeckDrawers, [.a, .b])
         XCTAssertFalse(settings.isToneDrawerOpen)
         XCTAssertTrue(settings.crateListHidden)
+    }
+
+    // MARK: Streaming
+
+    func testADeckSaysWhyAStreamingSiteDoesNotPlay() throws {
+        let signedOut = try XCTUnwrap(ConsoleWords.streamProblem(service: .spotify, message: "adapter:spotify:signed-out"))
+        XCTAssertEqual(signedOut.short, "Sign in to Spotify first")
+        XCTAssertTrue(signedOut.text.contains("click Sign in"), "says what to do")
+        XCTAssertFalse(signedOut.staysWhilePlaying)
+        XCTAssertEqual(ConsoleWords.streamProblem(service: .spotify, message: "adapter:spotify:off-player"), signedOut)
+
+        let preview = try XCTUnwrap(ConsoleWords.streamProblem(service: .appleMusic, message: "adapter:appleMusic:preview"))
+        XCTAssertTrue(preview.staysWhilePlaying, "still true while the start of the song plays")
+
+        let changed = try XCTUnwrap(ConsoleWords.streamProblem(service: .appleMusic, message: "adapter:appleMusic:no-player-api: MusicKit missing"))
+        XCTAssertTrue(changed.text.contains("(no-player-api)"), "the code helps whoever fixes it")
+        XCTAssertFalse(changed.text.contains("MusicKit"))
+        XCTAssertNotNil(ConsoleWords.streamProblem(service: nil, message: "adapter:"))
+        XCTAssertNil(ConsoleWords.streamProblem(service: .spotify, message: "Failed to load page"))
+        let stuck = ConsoleWords.Deck(hasSong: true, title: "Alone Again", problem: signedOut.text), playing = ConsoleWords.Deck(hasSong: true, isPlaying: true, title: "Tezeta")
+        for other in [ConsoleWords.Deck(), playing] {
+            XCTAssertEqual(ConsoleWords.nextStep(a: other, b: stuck, isMixing: false), "Deck B: \(signedOut.text)", "Play and Mix now would not help")
+        }
+        for problem in [signedOut, preview, changed] {
+            XCTAssertLessThanOrEqual(problem.short.count, 30)
+            XCTAssertLessThanOrEqual("Deck A: \(problem.text)".count, 130)
+        }
     }
 }

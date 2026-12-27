@@ -10,9 +10,9 @@ import LyraCore
 // the written guide (docs/tutorial/README.md) and a video from them. No screen capture: the window renders
 // itself (cacheDisplay), like the LYRA_SNAPSHOT_DIR hook.
 //
-//   LYRA_TUTORIAL_SHOWCASE=tour|all|<lessonID>
-//        ~4 s after launch: play the tour, every lesson one after another, or one lesson step by step (a lesson ID:
-//        start, Show me, Next ... through every step).
+//   LYRA_TUTORIAL_SHOWCASE=tour|all|<lessonID>|<lessonID>,<lessonID>...
+//        ~4 s after launch: play the tour, every lesson one after another, some lessons one after another, or one lesson
+//        step by step (a lesson ID: start, Show me, Next ... through every step).
 //        Needs LYRA_QA_FRESH=0 too: that is what keeps settings.json from being saved (and skips the tour offer).
 //        Without it the hook refuses to run.
 //   LYRA_TUTORIAL_SNAPSHOT_DIR=<dir>
@@ -100,7 +100,9 @@ enum TutorialShowcase {
 
     /// Steps whose subject is gone again when their demo ends: their picture is taken while this caption shows.
     static let pictureCaptions = [
-        "adv-waveforms--mix-window": "The tag says how long the mix is",
+        "your-music--fit": "Green fits, amber is close, gray does not fit",
+        "adv-autopilot--setup": "Three questions; you can leave them as they are",
+        "adv-waveforms--mix-window": "The shaded window is where the mix will happen",
         "adv-effects--xy-pad": "Left and right sweep the filter",
     ]
 
@@ -157,6 +159,7 @@ enum TutorialShowcase {
         func begin() {
             if let snapshotDir {
                 try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+                ConsoleQAHooks.keepMoving()
             }
             cancellable = session.$state.sink { [weak self] state in
                 MainActor.assumeIsolated { self?.handle(state) }
@@ -223,11 +226,16 @@ enum TutorialShowcase {
         }
 
         private func run() async {
+            // At the left edge of the screen, macOS keeps the panels that a demo opens inside the window's picture.
+            if let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 }), let screen = window.screen {
+                window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX, y: window.frame.minY))
+            }
             await stageSamples()
             try? await Task.sleep(for: .seconds(1.5))      // loads and analysis settle before the first picture
             let lowered = target.lowercased()
-            if lowered == "tour" || lowered == "all" {
-                let lessons = lowered == "all" ? session.lessons : TutorialCatalog.oneConsoleTour
+            let listed = target.split(separator: ",").compactMap { id in session.lessons.first { $0.id == id } }
+            if lowered == "tour" || lowered == "all" || listed.count > 1 {
+                let lessons = lowered == "all" ? session.lessons : lowered == "tour" ? TutorialCatalog.oneConsoleTour : listed
                 tourLastLessonID = lessons.last?.id
                 session.startTour(of: lessons)
                 return
@@ -358,6 +366,7 @@ enum TutorialShowcase {
                 return
             }
             view.layoutSubtreeIfNeeded()   // a table that has just got new rows places them in its next layout
+            ConsoleQAHooks.catchUp(view)
             view.cacheDisplay(in: view.bounds, to: rep)
             for popover in window.childWindows ?? [] where popover.isVisible && popover.alphaValue > 0 {
                 draw(popover, over: window, into: rep)
@@ -374,17 +383,25 @@ enum TutorialShowcase {
             }
         }
 
-        /// An open menu or pad is a window of its own: it goes into the picture where it is on the screen.
+        /// An open panel is a window of its own: it goes into the picture where it is on the screen. Its glass frame does not
+        /// render into a bitmap, so the panel gets a plain rounded one.
         private func draw(_ popover: NSWindow, over window: NSWindow, into rep: NSBitmapImageRep) {
-            guard let view = popover.contentView?.superview ?? popover.contentView,
-                  let own = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+            guard let view = popover.contentView, let own = view.bitmapImageRepForCachingDisplay(in: view.bounds),
                   let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
             view.cacheDisplay(in: view.bounds, to: own)
+            let place = view.convert(view.bounds, to: nil)
+                .offsetBy(dx: popover.frame.minX - window.frame.minX, dy: popover.frame.minY - window.frame.minY)
+            let shape = NSBezierPath(roundedRect: place, xRadius: 16, yRadius: 16)
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
-            own.draw(in: NSRect(x: popover.frame.minX - window.frame.minX, y: popover.frame.minY - window.frame.minY,
-                                width: view.bounds.width, height: view.bounds.height),
-                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSColor(white: 0.12, alpha: 1).setFill()
+            shape.fill()
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            own.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor(white: 1, alpha: 0.18).setStroke()
+            shape.stroke()
             NSGraphicsContext.restoreGraphicsState()
         }
 

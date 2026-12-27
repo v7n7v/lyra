@@ -36,18 +36,21 @@ public enum TutorialLayout {
     /// is used only when the card fits entirely on it, so the card never overlaps the anchor while any
     /// side has room. When no side fits (a huge anchor, a tiny container) the side with the most room is
     /// used and the card is clamped into the container. With no anchor the card is centred.
-    public static func place(container: CGSize, anchor: CGRect?, card: CGSize) -> TutorialCardPlacement {
+    ///
+    /// `sidesFirst` tries right and left before below and above: beside an open panel, which may still grow downwards.
+    public static func place(container: CGSize, anchor: CGRect?, card: CGSize, sidesFirst: Bool = false) -> TutorialCardPlacement {
         guard let anchor, !anchor.isNull, !anchor.isEmpty else {
             return TutorialCardPlacement(origin: centred(container, card), side: .centered)
         }
 
         // Free space on each side of the anchor (after the edge inset and the gap) against what the card needs.
-        let room: [(side: TutorialCardSide, free: CGFloat, need: CGFloat)] = [
+        var room: [(side: TutorialCardSide, free: CGFloat, need: CGFloat)] = [
             (.below, container.height - edgeInset - (anchor.maxY + gap), card.height),
             (.above, (anchor.minY - gap) - edgeInset, card.height),
             (.right, container.width - edgeInset - (anchor.maxX + gap), card.width),
             (.left, (anchor.minX - gap) - edgeInset, card.width)
         ]
+        if sidesFirst { room = Array(room[2...] + room[..<2]) }
         let side = room.first { $0.free >= $0.need }?.side
             ?? room.max { $0.free < $1.free }?.side
             ?? .below

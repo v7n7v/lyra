@@ -43,20 +43,17 @@ struct CrateSourcesSidebar: View {
     @State private var draftName = ""
     @State private var crateToDelete: Crate?
     @FocusState private var nameFocused: Bool
-    /// The enabled services, kept current from the settings (the sidebar does not observe the whole view model).
-    @State private var services: [StreamingService]
 
     init(viewModel: StudioViewModel) {
         self.viewModel = viewModel
         self.shell = viewModel.crateShell
         self.results = viewModel.crateShell.results
         self.crates = viewModel.trackLibrary.crates
-        self._services = State(initialValue: viewModel.settings.enabledServices)
     }
 
     private var sections: [CrateSidebarSection] {
         ConsoleWords.sources(CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders,
-                                                          counts: results.counts, enabledServices: services,
+                                                          counts: results.counts, enabledServices: CrateLayoutStore.sites,
                                                           includesSounds: true))
     }
 
@@ -83,7 +80,6 @@ struct CrateSourcesSidebar: View {
             .padding(.trailing, 8)
         }
         .tutorialAnchor(.crateSources)
-        .onReceive(viewModel.crateShell.enabledServicesChanges(for: viewModel)) { services = $0 }
         .tutorialAnchor(.crateTabs)
         .confirmationDialog("Delete this playlist?", isPresented: Binding(
             get: { crateToDelete != nil }, set: { if !$0 { crateToDelete = nil } }), presenting: crateToDelete) { crate in
@@ -278,7 +274,7 @@ private struct SidebarRow: View {
                 Spacer(minLength: 4)
                 if let count = row.count {
                     Text("\(count)")
-                        .font(.system(size: 11, weight: .regular).monospacedDigit())
+                        .font(.system(size: 11, weight: .regular))
                         .foregroundStyle(CrateStyle.tertiaryText)
                         .monospacedDigit()
                 }

@@ -37,7 +37,8 @@ public struct StudioSettings: Codable, Sendable, Equatable {
     /// same keys as before. Older settings files without them decode to defaults.
     public var autopilot: AutopilotSettings
     /// Streaming services with a Library tab and a deck player (Phase D). YouTube Music is always on;
-    /// older settings files without the key decode to just YouTube Music.
+    /// older settings files without the key decode to just YouTube Music. The Mac always lists every site and leaves
+    /// this as it is.
     public var enabledServices: [StreamingService]
     /// Lite or Advanced console (M2).
     public var interfaceMode: InterfaceMode

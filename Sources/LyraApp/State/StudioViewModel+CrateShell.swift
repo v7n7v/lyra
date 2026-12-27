@@ -44,7 +44,6 @@ public final class CrateShellModel: ObservableObject {
     private var cachedTabChanges: AnyPublisher<LibraryTab, Never>?
     private var cachedSettingsChanges: AnyPublisher<Void, Never>?
     private var cachedThemeChanges: AnyPublisher<Void, Never>?
-    private var cachedEnabledServices: AnyPublisher<[StreamingService], Never>?
 
     /// Shared change publishers for views that re-read on a change (`onReceive` in a view body must not build a new
     /// publisher on every redraw; the console redraws at the deck publish rate). Each drops the replayed first value.
@@ -67,14 +66,6 @@ public final class CrateShellModel: ObservableObject {
         let shared = viewModel.$colorTheme.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
         cachedThemeChanges = shared
         return shared
-    }
-
-    /// The enabled streaming services (replays the current value, then only changes).
-    func enabledServicesChanges(for viewModel: StudioViewModel) -> AnyPublisher<[StreamingService], Never> {
-        if let cachedEnabledServices { return cachedEnabledServices }
-        let publisher = viewModel.$settings.map(\.enabledServices).removeDuplicates().eraseToAnyPublisher()
-        cachedEnabledServices = publisher
-        return publisher
     }
 
     /// The shared "fit inputs changed" publisher (see `StudioViewModel.crateFitInputs`).
@@ -137,7 +128,7 @@ extension StudioViewModel {
         }
     }
 
-    /// The source a legacy tab write means (the menu's "Show Queue", the lessons, "Add a service").
+    /// The source a legacy tab write means (the menu's "Show Queue", the lessons).
     static func crateSource(for tab: LibraryTab) -> CrateSource {
         switch tab {
         case .youtubeMusic: return .streaming(.youtubeMusic)

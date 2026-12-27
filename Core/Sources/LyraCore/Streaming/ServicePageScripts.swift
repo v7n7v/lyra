@@ -3,8 +3,8 @@ import Foundation
 // Phase D shared contract (orchestrator scaffold), implemented by S2 for Apple Music and Spotify. Consumer: S3.
 //
 // Library page scripts: JavaScript injected (document end, main frame) into the Library's web view for
-// a service's player page. They add Lyra's in-page affordances (Load to A / Load to B, Add to Queue,
-// drag to a deck) and the "Queue Playlist" scraper, and talk to the app ONLY through
+// a service's player page. They add the keys A, B and + to every song (the same three as in Lyra's own list), let
+// songs be dragged to a deck, read a whole playlist for "Add all to Up next", and talk to the app ONLY through
 // `window.webkit.messageHandlers.lyra.postMessage(body)` with these bodies:
 //
 //   { action: "load", deck: "A" | "B", trackID: String, title: String, artist: String,
@@ -19,21 +19,21 @@ import Foundation
 // `service.playerOrigins` main frames and validates every field (see StreamImportParser).
 // The app starts the playlist scrape by evaluating `window.__lyraQueuePlaylist && window.__lyraQueuePlaylist()`;
 // the page answers with one "queueItems" message, or none when the page shows no playlist/album.
-// YouTube Music keeps its existing script in LibraryDrawerView (not moved in Phase D).
+// YouTube Music has a script of its own: ServicePageScripts+YouTubeMusic.swift.
 //
 // Design notes for the two scripts below (shared body + a small per-service config):
 //  - Read-only on the page: they never make network requests and never change page state except
-//    appending a hidden-until-hover button group to track rows and marking rows draggable.
+//    adding the keys to songs (ServicePageScripts+Keys.swift) and marking songs draggable.
 //  - Rows are decorated once (a MutationObserver, throttled), but the track ID and metadata are read
 //    again at click / drag time, because Spotify recycles row elements as the list scrolls.
 //  - Every selector lives in the per-service config, with fallbacks; a selector that stops matching
 //    makes the affordances disappear, never the page break (everything is wrapped in try/catch).
 
 public enum ServicePageScripts {
-    /// The Library page script for `service`, or nil when the service has none yet.
-    public static func libraryScript(for service: StreamingService) -> String? {
+    /// The script of `service`'s pages in the song list.
+    public static func libraryScript(for service: StreamingService) -> String {
         switch service {
-        case .youtubeMusic: return nil          // existing script stays in LibraryDrawerView
+        case .youtubeMusic: return youtubeMusicScript
         case .appleMusic: return assemble(config: appleMusicConfig)
         case .spotify: return assemble(config: spotifyConfig)
         }
@@ -47,11 +47,10 @@ public enum ServicePageScripts {
     /// 60-110 pt of rows, so they are hidden ONLY WHILE THE CRATE PAGE IS SILENT: every rule below is scoped
     /// under `crateSilentSelector` (`html:not(.lyra-crate-audible)`), and `crateAudibleJS` toggles that class
     /// on `<html>` while any media element is playing, so a preview always has its bar (pause button,
-    /// YouTube Music's Deck 1 / Deck 2 pills) back on screen. The rules are CSS only, scoped, and harmless
+    /// YouTube Music's keys A, B and +) back on screen. The rules are CSS only, scoped, and harmless
     /// when a selector stops matching; nothing is removed from the DOM and no browse, search, sign-in or
-    /// consent control is hidden. They are injected only by the crate's page scripts (YouTube Music:
-    /// LibraryDrawerView, Spotify / Apple Music: `libraryScript`), never by the deck helpers or the AI DJ's
-    /// hidden search page. Each block carries `crateHideMarker` so tests can tell the crate scripts from
+    /// consent control is hidden. They are injected only by the crate's page scripts (`libraryScript`), never by
+    /// the deck helpers or the AI DJ's hidden search page. Each block carries `crateHideMarker` so tests can tell the crate scripts from
     /// the others.
     public static let crateHideMarker = "lyra-crate-hide-player-bar"
 
@@ -194,6 +193,7 @@ public enum ServicePageScripts {
     /// Spotify: hide the left navigation / library column and give its grid column back.
     public static let spotifyCrateHideSidebarCSS = """
         /* \(crateHideMarker) sidebar */
+        #Desktop_LeftSidebar_Id,
         .Root__nav-bar,
         [data-testid="left-sidebar"] {
           display: none !important;
@@ -205,8 +205,8 @@ public enum ServicePageScripts {
         }
         """
 
-    /// Apple Music: hide the sidebar. The page lays the sidebar out beside the content, so it needs no
-    /// layout variable.
+    /// Apple Music: hide the sidebar and give its room back. Below 484 pt the site has a bar on top instead of the
+    /// column.
     public static let appleMusicCrateHideSidebarCSS = """
         /* \(crateHideMarker) sidebar */
         [data-testid="navigation"],
@@ -214,6 +214,12 @@ public enum ServicePageScripts {
         .app-container > .navigation,
         amp-sidebar {
           display: none !important;
+        }
+        @media (min-width: 484px) {
+          .app-container {
+            --web-navigation-width: 0px !important;
+            grid-template-columns: 0px minmax(0, 1fr) !important;
+          }
         }
         """
 
@@ -234,15 +240,26 @@ public enum ServicePageScripts {
 
     // MARK: Apple Music (music.apple.com)
 
-    /// Config for Apple Music's web app. Rows are `.songs-list-row` (newer builds also tag them
-    /// `data-testid="track-list-item"`). The song's catalog ID rides on any link in the row as
-    /// `?i=<id>` (the album link) or `/song/<id>`; library songs carry `?i=i.<id>`.
+    /// Config for Apple Music's web app. The songs of an album, a playlist or the library are `.songs-list-row` (newer
+    /// builds also tag them `data-testid="track-list-item"`); a search shows its songs as small tiles and the best ones as
+    /// cards. The song's catalog ID rides on any link in it as `?i=<id>` (the album link) or `/song/<id>`; library songs
+    /// carry `?i=i.<id>`.
     private static let appleMusicConfig = #"""
       const SERVICE = 'appleMusic';
       const SERVICE_NAME = 'Apple Music';
       const HOST = 'music.apple.com';
       const ID_RE = /[?&]i=(\d{1,12}|i\.[A-Za-z0-9]{6,40})(?![A-Za-z0-9.])|\/song\/(?:[^\/?#]+\/)?(\d{1,12})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '.songs-list-row, [data-testid="track-list-item"]';
+      const KEY_SELECTOR = ROW_SELECTOR + ', [data-testid="track-lockup"], [data-testid="top-search-result"]';
+      // The song list is a table with fixed columns: the keys get one of their own, so nothing else moves.
+      const KEY_PLACES_CSS = `
+        .songs-list__header::after { content: ''; display: table-cell; width: 124px; }
+        .songs-list-row > .lyra-keys { display: table-cell; vertical-align: middle; text-align: right; white-space: nowrap; }
+        .songs-list-row > .lyra-keys > .lyra-key + .lyra-key { margin-left: 5px; }
+        [data-testid="top-search-result"] > .lyra-keys { position: absolute; top: 12px; right: 12px; }
+        [data-testid="top-search-result"].lyra-keyed > .top-search-lockup__content { padding-inline-end: 124px; }
+        \#(tileKeysCSS("[data-testid=\"track-lockup\"]", place: "right: 34px; top: 50%; transform: translateY(-50%);"))
+      `;
       const CRATE_HIDE_CSS = `\#(appleMusicCrateHidePlayerBarCSS)\n\#(appleMusicCrateHideSidebarCSS)`;
 
       function rowID(row) {
@@ -290,8 +307,10 @@ public enum ServicePageScripts {
       function rowInfo(row, header) {
         const trackID = rowID(row);
         if (!trackID) return null;
-        const title = txt(row.querySelector('.songs-list-row__song-name, [data-testid="track-title"]'));
-        let artist = txt(row.querySelector('.songs-list-row__by-line, [data-testid="track-title-by-line"]'));
+        const title = txt(row.querySelector('.songs-list-row__song-name, [data-testid="track-title"], [data-testid="track-lockup-title"], [data-testid="top-search-result-title"]'));
+        let artist = txt(row.querySelector('.songs-list-row__by-line, [data-testid="track-title-by-line"], [data-testid="track-lockup-subtitle"]'));
+        // A card says "Song · Artist".
+        if (!artist) artist = txt(row.querySelector('[data-testid="top-search-result-subtitle"]')).split('·').slice(1).join('·').trim();
         if (!artist && header) artist = header.artist;      // album pages omit the artist column
         const durationSeconds = clock(txt(row.querySelector('.songs-list-row__length, [data-testid="track-duration"], time')));
         return { trackID, title, artist, durationSeconds, artworkURL: artFrom(row) || (header ? header.art : '') };
@@ -312,12 +331,32 @@ public enum ServicePageScripts {
     /// Config for Spotify's web player. Track rows are `[data-testid="tracklist-row"]`; the title is a
     /// link to `/track/<22-char id>`, artists link to `/artist/…`, and the duration is the last grid
     /// cell that reads like a clock. Spotify virtualizes long lists (only rows near the viewport exist).
+    /// A search shows its best hit as a card, which can be a song.
     private static let spotifyConfig = #"""
       const SERVICE = 'spotify';
       const SERVICE_NAME = 'Spotify';
       const HOST = 'open.spotify.com';
       const ID_RE = /\/track\/([A-Za-z0-9]{22})(?![A-Za-z0-9])/;
       const ROW_SELECTOR = '[data-testid="tracklist-row"]';
+      const KEY_SELECTOR = ROW_SELECTOR + ', [data-testid="top-result-card"]';
+      // Rows and the line with the headings leave room for the keys at their end. A narrow row has none to spare: there the
+      // keys take the place of its last column (the song's length and Spotify's own small buttons). The page itself asks for
+      // 800 px; with two pages side by side the keys would be out of sight on the right.
+      const KEY_PLACES_CSS = `
+        body { min-width: 0 !important; }
+        [data-testid="tracklist-row"], [role="row"][aria-rowindex="1"][data-preserve-tracklist-selection] { padding-right: 126px !important; }
+        [data-testid="tracklist-row"] > .lyra-keys { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
+        [role="row"]:has(> [data-testid="tracklist-row"]) { container-type: inline-size; }
+        @container (max-width: 520px) {
+          [data-testid="tracklist-row"] { padding-right: 16px !important; }
+          [data-testid="tracklist-row"] > div:last-of-type { visibility: hidden; }
+        }
+        @media (max-width: 588px) {
+          [role="row"][aria-rowindex="1"][data-preserve-tracklist-selection] { padding-right: 16px !important; }
+          [role="row"][aria-rowindex="1"][data-preserve-tracklist-selection] > div:last-of-type { visibility: hidden; }
+        }
+        [data-testid="top-result-card"] > .lyra-keys { position: absolute; top: 20px; right: 20px; }
+      `;
       const CRATE_HIDE_CSS = `\#(spotifyCrateHidePlayerBarCSS)\n\#(spotifyCrateHideSidebarCSS)`;
 
       function rowID(row) {
@@ -372,8 +411,9 @@ public enum ServicePageScripts {
 
     // MARK: Shared body
 
-    /// Everything that is the same for both services. Expects the config's `SERVICE`, `SERVICE_NAME`,
-    /// `HOST`, `ROW_SELECTOR`, `rowID`, `rowInfo`, `pageInfo`, `isQueueablePath`, `pauseLocal`.
+    /// Everything that is the same for both services. Expects the config's `SERVICE`, `SERVICE_NAME`, `HOST`,
+    /// `ROW_SELECTOR` (the songs of a list), `KEY_SELECTOR` (every song that gets the keys), `KEY_PLACES_CSS`, `rowID`,
+    /// `rowInfo`, `pageInfo`, `isQueueablePath`, `pauseLocal`.
     private static let sharedBody = #"""
 
       if (location.hostname !== HOST) return;
@@ -394,29 +434,15 @@ public enum ServicePageScripts {
       // ---- styles -----------------------------------------------------------------
       const style = document.createElement('style');
       style.id = 'lyra-svc-style';
-      style.textContent = `
-        .lyra-svc-actions {
-          position: absolute; right: 56px; top: 50%; transform: translateY(-50%);
-          display: none; gap: 4px; z-index: 50; pointer-events: auto;
-        }
-        .lyra-svc-row:hover .lyra-svc-actions, .lyra-svc-actions:focus-within { display: inline-flex; }
-        .lyra-svc-btn {
-          padding: 4px 9px; border-radius: 999px; cursor: pointer;
-          font: 600 11px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; letter-spacing: 0.15px;
-          color: rgba(255,255,255,0.95); border: 1px solid rgba(255,255,255,0.22);
-          background: rgba(28, 30, 38, 0.82);
-          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-          transition: transform 0.12s ease;
-        }
-        .lyra-svc-btn:hover { transform: scale(1.06); }
-        .lyra-svc-a { border-color: rgba(122, 184, 250, 0.55); background: rgba(122, 184, 250, 0.26); }
-        .lyra-svc-b { border-color: rgba(235, 184, 122, 0.55); background: rgba(235, 184, 122, 0.26); }
-      ` + '\n' + CRATE_HIDE_CSS;
+      style.textContent = `\#(keysCSS)` + '\n' + KEY_PLACES_CSS + '\n' + CRATE_HIDE_CSS;
       (document.head || document.documentElement).appendChild(style);
 
       // ---- row actions ------------------------------------------------------------
+      \#(keysJS)
+
+      // The songs of an album name neither its artist nor its cover: those come from the top of the page.
       function infoFor(row) {
-        try { return rowInfo(row, null) || null; } catch (e) { return null; }
+        try { return rowInfo(row, isQueueablePath() ? pageInfo() : null) || null; } catch (e) { return null; }
       }
 
       function triggerLoad(deck, row) {
@@ -449,31 +475,10 @@ public enum ServicePageScripts {
           if (!row || row.dataset.lyraBound === '1') return;
           if (!rowID(row)) return;               // not a playable track row (yet)
           row.dataset.lyraBound = '1';
-          row.classList.add('lyra-svc-row');
-          // Absolutely positioned buttons need a positioned ancestor; never override an existing position
+          // Keys in a corner need a positioned ancestor; never override an existing position
           // (Spotify positions some rows itself and relies on it).
           if (getComputedStyle(row).position === 'static') row.style.position = 'relative';
-
-          const wrap = document.createElement('span');
-          wrap.className = 'lyra-svc-actions';
-          const specs = [
-            { label: 'A', cls: 'lyra-svc-a', title: 'Load (cued) on Deck A', fn: () => triggerLoad('A', row) },
-            { label: 'B', cls: 'lyra-svc-b', title: 'Load (cued) on Deck B', fn: () => triggerLoad('B', row) },
-            { label: '+Queue', cls: 'lyra-svc-q', title: 'Add to the Lyra queue', fn: () => triggerQueue(row) }
-          ];
-          for (const spec of specs) {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'lyra-svc-btn ' + spec.cls;
-            b.textContent = spec.label;
-            b.title = spec.title;
-            b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); spec.fn(); });
-            // Keep the page's own row handlers (play on double-click, selection) out of our buttons.
-            b.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); });
-            b.addEventListener('mousedown', (e) => e.stopPropagation());
-            wrap.appendChild(b);
-          }
-          row.appendChild(wrap);
+          addKeys(row, (deck) => triggerLoad(deck, row), () => triggerQueue(row));
 
           // Drag the row onto a deck.
           row.setAttribute('draggable', 'true');
@@ -493,7 +498,7 @@ public enum ServicePageScripts {
       }
 
       function scan() {
-        try { document.querySelectorAll(ROW_SELECTOR).forEach(decorate); } catch (e) {}
+        try { document.querySelectorAll(KEY_SELECTOR).forEach(decorate); } catch (e) {}
         try { if (window.__lyraCrateAudibleSync) window.__lyraCrateAudibleSync(); } catch (e) {}
       }
 
@@ -508,7 +513,7 @@ public enum ServicePageScripts {
       new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
       scan();
 
-      // ---- Queue Playlist ---------------------------------------------------------
+      // ---- Add all to Up next -----------------------------------------------------
       function scrollParentOf(el) {
         for (let n = el && el.parentElement; n; n = n.parentElement) {
           const oy = getComputedStyle(n).overflowY;
@@ -517,7 +522,7 @@ public enum ServicePageScripts {
         return null;
       }
 
-      // Called from Swift (the "Queue Playlist" button). Scrolls so lazily rendered rows appear, collects
+      // Called from Swift ("Add all to Up next"). Scrolls so lazily rendered rows appear, collects
       // up to MAX tracks, then posts ONE queueItems message. Returns true when a scan started.
       window.__lyraQueuePlaylist = function () {
         if (location.hostname !== HOST || window.__lyraQueueBusy || !isQueueablePath()) return false;

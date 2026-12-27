@@ -35,13 +35,13 @@ It is built natively for macOS in Swift with a real-time audio engine and Core A
 **Songs**
 - One search over your own files and YouTube Music. Every song has an **A** and a **B** key: press one and it plays on that deck, or waits there while the other deck plays
 - **Up next**, your own playlists, history, and Lyra's hint which songs fit the one that is playing
-- **Start AI DJ** picks songs and mixes them for you; **Mix now** does a single mix
+- **Start AI DJ** mixes the songs in Up next for you and goes on with similar ones; **Mix now** does a single mix, and a second press stops it
 
 **Decks**
 - Two decks, each playing a **local file** or a track from **YouTube Music**, **Apple Music** or **Spotify** (either deck, any service)
 - Scrolling three-band (low / mid / high) waveforms, and a small one of the whole song you can click to jump. Songs from YouTube Music are read ahead, so their waveform, beat and key are complete before you need them
 - **Match speed** (DJs call it sync), automatic BPM and key detection, speed ±15%
-- Spinning platters you can grab to move through the song: clean black vinyl by default, album art optional
+- Spinning platters you can grab to move through the song, with its cover in the middle
 
 **Mixer**
 - Crossfader, a volume fader for each deck with LED level meters, master volume
@@ -115,7 +115,7 @@ Type a song's name in the search box, or paste a YouTube link, and press **A** o
 
 ## Using Apple Music and Spotify
 
-Choose **Apple Music** or **Spotify** in the menu beside the search, then sign in once on that page with your own subscription (email sign-in is the most reliable). Both decks pick up the sign-in. Hover a song and click **A**, **B** or **+Queue**, or drag it onto a deck; **Queue Playlist** adds a whole playlist or album to Up next.
+Choose **Apple Music** or **Spotify** in the menu beside the search, then sign in once on that page with your own subscription (email sign-in is the most reliable). Both decks pick up the sign-in. Every song on the page has the same keys as in Lyra's own list (**A**, **B** and **+**), and you can drag it onto a deck. **Add all to Up next**, above the page, takes the whole playlist or album you have open.
 
 - Playback is live only: Lyra never records, caches or saves Apple Music or Spotify audio, and the mix recorder stays off while one of their tracks is on a deck.
 - Apple Music and Spotify allow one stream per account at a time, so the AI DJ never overlaps two songs from the same one of these services: it cuts or echoes out instead. Transitions between different services (or to YouTube and local files) blend as usual.

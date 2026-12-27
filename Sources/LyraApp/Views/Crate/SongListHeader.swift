@@ -85,8 +85,6 @@ struct SongListHeader: View {
     let isBig: Bool
     /// Bumped when the decks change, so "Fits deck A / B" names the deck that is playing now.
     @State private var fitTick = 0
-    /// The enabled services, kept current from the settings (the row does not observe the whole view model).
-    @State private var services: [StreamingService]
 
     init(viewModel: StudioViewModel, isBig: Bool) {
         self.viewModel = viewModel
@@ -94,12 +92,11 @@ struct SongListHeader: View {
         self.results = viewModel.crateShell.results
         self.crates = viewModel.trackLibrary.crates
         self.isBig = isBig
-        self._services = State(initialValue: viewModel.settings.enabledServices)
     }
 
     private var sections: [CrateSidebarSection] {
         ConsoleWords.sources(CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders,
-                                                          counts: results.counts, enabledServices: services,
+                                                          counts: results.counts, enabledServices: CrateLayoutStore.sites,
                                                           includesSounds: true))
     }
 
@@ -146,7 +143,6 @@ struct SongListHeader: View {
         }
         .frame(height: 34)
         .onReceive(viewModel.crateFitInputs) { _ in fitTick &+= 1 }
-        .onReceive(viewModel.crateShell.enabledServicesChanges(for: viewModel)) { services = $0 }
     }
 
     // MARK: Sources

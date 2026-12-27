@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import WebKit
 import LyraCore
 
 #if DEBUG || LYRA_DEV_HOOKS
@@ -14,6 +15,11 @@ import LyraCore
 ///   LYRA_QA_PANEL=outputs|lessons|moved   open the speakers panel (read by the More menu), the lesson list, or the
 ///                                   note that tells who knew the two consoles what moved
 ///   LYRA_QA_SOURCE=<service>|history|picks|upnext   show that source in the song list
+///   LYRA_QA_PAGE=<address>          with LYRA_QA_SOURCE=<service>: open this page of the site in the pane
+///   LYRA_QA_TWO_PAGES=1             with LYRA_QA_SOURCE=<service>: its library and its search side by side
+///   LYRA_QA_PAGE_SCRIPT=<file>      run its lines in that page, 8 s after it opened and 3 s apart (a file holds one script;
+///                                   several files with "," between them); logs what each answers, then saves a picture of
+///                                   the page as page.png beside the other pictures (they can't show web content)
 ///   LYRA_QA_UPNEXT_FOLDED=1         fold Up next away
 ///   LYRA_QA_BIG_LIST=1              the bigger song list, the decks folded into one line
 ///   LYRA_QA_HINT=<text>             the top line explains something, as if the pointer were on it
@@ -25,6 +31,27 @@ enum ConsoleQAHooks {
     static var opensMoreMixing: Bool { environment["LYRA_QA_AIDJ_SETUP"] == "more" }
     static var opensEffectMenu: Bool { environment["LYRA_QA_EFFECT_MENU"] != nil }
     static var panel: String? { environment["LYRA_QA_PANEL"] }
+
+    /// Moves every waveform in `view` to where the music is, just before a picture of it is taken.
+    static func catchUp(_ view: NSView) {
+        (view as? WaveformTileLaneNSView)?.catchUp()
+        (view as? SmoothScrubberNSView)?.catchUp()
+        (view as? HardwareVUMeterNSView)?.catchUp()
+        view.subviews.forEach(catchUp)
+    }
+
+    private static var mover: Timer?
+
+    /// Moves the waveforms and the level meter along while pictures are taken: macOS stops their own timers while the
+    /// display sleeps, and a waveform needs a moment to draw the part it has just come to.
+    static func keepMoving() {
+        guard mover == nil else { return }
+        mover = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                for window in NSApp.windows where window.isVisible { window.contentView.map(catchUp) }
+            }
+        }
+    }
 
     static func applyIfRequested(viewModel: StudioViewModel) {
         ConsoleQAPointer.runIfRequested(viewModel: viewModel)
@@ -49,6 +76,27 @@ enum ConsoleQAHooks {
             if let text = environment["LYRA_QA_SEARCH"] { viewModel.crateShell.searchText = text }
             if let text = environment["LYRA_QA_HINT"] { ConsoleHintModel.shared.enter("qa", text) }
             if let tab = environment["LYRA_QA_SETTINGS"] { viewModel.openSettings(tab == "aidj" ? .aiDJ : .general) }
+            await runPageScripts(viewModel)
+        }
+    }
+
+    private static func runPageScripts(_ viewModel: StudioViewModel) async {
+        guard let service = environment["LYRA_QA_SOURCE"].flatMap(StreamingService.init(rawValue:)),
+              environment["LYRA_QA_PAGE"] != nil || environment["LYRA_QA_PAGE_SCRIPT"] != nil else { return }
+        CrateLayoutStore.shared.update { $0.settingMode(environment["LYRA_QA_TWO_PAGES"] == nil ? .leftOnly : .split) }
+        let slot = CratePaneSlot(service: service, page: .browse)
+        if let url = environment["LYRA_QA_PAGE"].flatMap(URL.init(string:)) { CratePaneBridge.load(url, in: slot, viewModel) }
+        try? await Task.sleep(for: .seconds(8))
+        let page = CratePaneBridge.webView(for: slot, viewModel: viewModel)
+        for path in (environment["LYRA_QA_PAGE_SCRIPT"] ?? "").split(separator: ",") {
+            guard let script = try? String(contentsOfFile: String(path), encoding: .utf8) else { continue }
+            let answer = try? await page.evaluateJavaScript(script)
+            FileHandle.standardError.write(Data("[qa-page] \(path.split(separator: "/").last ?? "") -> \(answer.map { "\($0)" } ?? "no answer")\n".utf8))
+            try? await Task.sleep(for: .seconds(3))
+        }
+        if let folder = environment["LYRA_SNAPSHOT_DIR"], let picture = try? await page.takeSnapshot(configuration: nil),
+           let tiff = picture.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("page.png"))
         }
     }
 

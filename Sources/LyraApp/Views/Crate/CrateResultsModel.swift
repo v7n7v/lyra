@@ -60,8 +60,7 @@ final class CrateResultsModel: ObservableObject {
                    viewModel.queue.$items.map { _ in () },
                    viewModel.queue.$playedIDs.map { _ in () },
                    viewModel.$history.map { _ in () },
-                   viewModel.$localLibraryFiles.map { _ in () },
-                   viewModel.$settings.map(\.enabledServices).removeDuplicates().map { _ in () })
+                   viewModel.$localLibraryFiles.map { _ in () })
             .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
         background
             .sink { [weak self] in self?.refresh(includingFacts: true) }
@@ -91,14 +90,13 @@ final class CrateResultsModel: ObservableObject {
         guard let viewModel else { return }
         let shell = viewModel.crateShell
         let library = viewModel.trackLibrary
-        let enabled = viewModel.settings.enabledServices
 
         // Counts, folders and genres for the sidebar and the filter menu (not on every keystroke).
         if includingFacts { refreshFacts(viewModel) }
 
-        // A source that no longer exists (a deleted crate, a removed service) falls back to Search everything.
+        // A source that no longer exists (a deleted crate) falls back to Search everything.
         let resolved = CrateSidebarBuilder.resolved(shell.source, crates: library.crates.crates, folders: folders,
-                                                   enabledServices: enabled,
+                                                   enabledServices: CrateLayoutStore.sites,
                                                    includesSounds: true)
         if resolved != shell.source { shell.select(resolved) }
         let source = resolved

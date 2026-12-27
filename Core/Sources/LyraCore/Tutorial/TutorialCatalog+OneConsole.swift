@@ -78,10 +78,14 @@ extension TutorialCatalog {
         ]
     }
 
-    /// Deck A plays a song with about 38 seconds left, so the AI DJ takes it over and a mix is heard soon.
+    /// Where Lost Utopia starts when the AI DJ is to mix out of it: its last good place to leave is 36 seconds before its
+    /// end, so the mix is still a few seconds ahead when a caption points at it.
+    private static let beforeTheMix: Double = 48
+
+    /// Deck A plays a song that is nearly over, so the AI DJ takes it over and a mix is heard soon.
     private static let nearlyOver: [TutorialAction] = [.setAIDJ(false)] + deckAOnlyAdvanced + [
         .loadSample(sampleID: lostUtopia, deck: .a, autoPlay: true),
-        nearEnd(lostUtopia, .a, before: 38),
+        nearEnd(lostUtopia, .a, before: beforeTheMix),
     ]
 }
 
@@ -144,7 +148,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.loaded, deck: .a, instruction: "Press A on any song in the list")),
             TutorialStep(
                 id: "ai-dj", title: "Or let Lyra DJ",
-                body: "Press Start AI DJ at the top and Lyra picks songs and mixes them for you. Press it again to stop; the songs on the decks keep playing.",
+                body: "Add songs to Up next with their + key and press Start AI DJ at the top. Lyra plays them and mixes each into the next. Press the key again to stop; the songs on the decks keep playing.",
                 anchor: .aiDJHeaderKey,
                 demo: [
                     .spotlight(.aiDJHeaderKey),
@@ -259,7 +263,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "streaming", title: "Streaming sites",
-                body: "YouTube Music, Spotify and Apple Music are in the same menu. You sign in yourself, inside the page; Lyra never signs in for you.",
+                body: "YouTube Music, Spotify and Apple Music are in the same menu. You sign in yourself, inside the page. The songs there have the same A, B and + keys as your list.",
                 anchor: .crateSources,
                 setup: [.setCrateOpen(false)],
                 demo: [
@@ -307,7 +311,7 @@ extension TutorialCatalog {
                     .queueSamples([ascend]),
                     .setTransitionBars(4),
                     .setAIDJ(false),
-                    nearEnd(lostUtopia, .a, before: 38),
+                    nearEnd(lostUtopia, .a, before: beforeTheMix),
                     .play(.a),
                     .setAIDJ(true),
                     .wait(seconds: 8),
@@ -778,7 +782,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "lanes", title: "Two lanes, one time scale",
-                body: "Deck A is the top lane and Deck B the bottom one, on one shared time scale with the playhead fixed in the middle. When the decks are synced, their beats line up in a column.",
+                body: "Deck A is the top lane and Deck B the bottom one, on one shared time scale with the playhead fixed in the middle. When both songs play at one speed, their beats line up in a column.",
                 anchor: .waveformLanes,
                 setup: twoSongs(startingOver, flyingTemple),
                 demo: [
@@ -848,14 +852,14 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "mix-window", title: "Where the mix happens",
-                body: "When the AI DJ plans a mix, a shaded window appears on both lanes. Drag its edges to move the mix, or right-click a deck's song strip to choose where a song comes in and goes out.",
+                body: "When the AI DJ plans a mix, a shaded window appears on both lanes. Drag its edge to move the mix, or right-click a deck's song strip to choose where mixes start and leave that song.",
                 anchor: .waveformMixWindow,
                 setup: nearlyOver,
                 demo: [
                     .queueSamples([ascend]),
                     .setTransitionBars(4),
                     .setAIDJ(false),
-                    nearEnd(lostUtopia, .a, before: 38),
+                    nearEnd(lostUtopia, .a, before: beforeTheMix),
                     .play(.a),
                     .setAIDJ(true),
                     .wait(seconds: 6),
@@ -873,7 +877,7 @@ extension TutorialCatalog {
         ])
 
     static let outputs = TutorialLesson(
-        id: "adv-outputs", title: "Record, speakers and headphones",
+        id: "adv-outputs", title: "Recording and speakers",
         summary: "Record your mix, choose where it plays, and listen ahead in headphones.",
         console: .advanced, minutes: 1, symbol: "headphones",
         steps: [

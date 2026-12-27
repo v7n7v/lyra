@@ -46,11 +46,14 @@ public enum ConsoleWords {
         public var hasSong: Bool
         public var isPlaying: Bool
         public var title: String
+        /// Why its song can't play (`StreamProblem.text`), nil when nothing is wrong.
+        public var problem: String?
 
-        public init(hasSong: Bool = false, isPlaying: Bool = false, title: String = "") {
+        public init(hasSong: Bool = false, isPlaying: Bool = false, title: String = "", problem: String? = nil) {
             self.hasSong = hasSong
             self.isPlaying = isPlaying
             self.title = title
+            self.problem = problem
         }
     }
 
@@ -58,6 +61,9 @@ public enum ConsoleWords {
     /// - Parameter hasSongs: the song list has a song to press A or B on.
     public static func nextStep(a: Deck, b: Deck, isMixing: Bool, hasSongs: Bool = true) -> String {
         if isMixing { return "The mix runs by itself. Press its key again to stop it." }
+        for (name, deck) in [("A", a), ("B", b)] {   // pressing Play or Mix now would not help
+            if let problem = deck.problem, deck.hasSong, !deck.isPlaying { return "Deck \(name): \(problem)" }
+        }
         switch (a.hasSong, b.hasSong) {
         case (false, false):
             return hasSongs ? "Press A or B on a song to play it" : "Find a song first: type its name in the search below"
@@ -250,6 +256,60 @@ public enum ConsoleWords {
     /// The XY pad's readout: "Bass cut 40% · Effect 65%".
     public static func xyPad(filter: Float, wet: Float, isEffectOn: Bool) -> String {
         Self.filter(filter) + (isEffectOn ? " · Effect \(Int((min(1, abs(wet)) * 100).rounded()))%" : " · Effect off")
+    }
+
+    // MARK: Labels on the waveforms
+
+    /// The label on the part of a song where the AI DJ or Mix now will mix, or on a place you chose for that yourself.
+    /// `position` and the window are song seconds; `rate` turns them into the seconds you wait.
+    public static func mixTag(for window: LaneMixWindow, deck: DeckID, position: Double, rate: Double) -> String {
+        let rate = rate.isFinite && rate > 0 ? rate : 1
+        switch (window.source, window.role) {
+        case (.plan, .outgoing):
+            let length = "\(seconds((window.endSeconds - window.startSeconds) / rate)) long"
+            if position >= window.startSeconds { return "The mix is on \u{00B7} \(length)" }
+            return "The mix starts in \(WaveformStageMath.clock((window.startSeconds - position) / rate)) \u{00B7} \(length)"
+        case (.plan, .incoming):
+            return "Deck \(deck.rawValue) comes in here"
+        case (.userPoint, .outgoing):
+            return "Mixes leave here \u{00B7} \(WaveformStageMath.clock(window.startSeconds))"
+        case (.userPoint, .incoming):
+            return "Mixes start here \u{00B7} \(WaveformStageMath.clock(window.startSeconds))"
+        }
+    }
+
+    /// The label on a part of a song where the bass drops out.
+    public static func breakdownTag(_ breakdown: WaveformBreakdown) -> String {
+        "No bass for \(seconds(breakdown.endSeconds - breakdown.startSeconds))"
+    }
+
+    /// "1 second", "15 seconds"; never none.
+    private static func seconds(_ length: Double) -> String {
+        let whole = max(1, Int(length.rounded()))
+        return "\(whole) second\(whole == 1 ? "" : "s")"
+    }
+
+    /// Choosing where a mix starts and leaves a song: the same three items in the right-click menus of the waveform and the
+    /// song strip, and in the menu bar.
+    public enum MixPlace: CaseIterable, Sendable {
+        case start, leave, automatic
+
+        public var menuTitle: String {
+            switch self {
+            case .start: return "When Mixing, Start the Song Here"
+            case .leave: return "When Mixing, Leave the Song Here"
+            case .automatic: return "When Mixing, Let Lyra Choose"
+            }
+        }
+    }
+
+    /// The top line after you chose one of the two places. `clearedOther`: the other one no longer made sense.
+    public static func mixPlaceSet(_ deck: DeckID, isStart: Bool, at time: String, clearedOther: Bool) -> String {
+        var text = "Deck \(deck.rawValue): mixes \(isStart ? "start" : "leave") this song at \(time)"
+        if clearedOther {
+            text += isStart ? ". They were to leave it earlier, so that is cleared" : ". They were to start it later, so that is cleared"
+        }
+        return text
     }
 
     /// The Mix now key's second line: where the blend goes.
@@ -507,6 +567,34 @@ public enum ConsoleWords {
         switch setup.mixing.style {
         case .crossfade, .cut: return "Plays \(songs) \u{00B7} \(mixStyle(setup.mixing.style).lowercased())"
         default: return "Plays \(songs) \u{00B7} mixes of \(mixLength(beats: setup.mixing.blendBeats))"
+        }
+    }
+
+    // MARK: Streaming
+
+    /// Why a streaming site doesn't play a deck's song: a few words for the deck, and the whole story for the top line.
+    public struct StreamProblem: Equatable, Sendable {
+        public let short: String
+        public let text: String
+        /// It is still true while the deck plays; any other problem is over then.
+        public var staysWhilePlaying = false
+    }
+
+    /// The problem in a helper's error `message`; nil when it is about something else.
+    public static func streamProblem(service: StreamingService?, message: String) -> StreamProblem? {
+        guard let code = LibraryBridge.adapterCode(message) else { return nil }
+        let name = service?.displayName ?? "This site"
+        switch code {
+        case "not-signed-in", "signed-out", "sign-in-required", "off-player":
+            return StreamProblem(short: "Sign in to \(service?.displayName ?? "the site") first",
+                                 text: "\(name) plays only when you are signed in. Open its page in the song list and click Sign in")
+        case "preview":
+            return StreamProblem(short: "Only a short preview",
+                                 text: "\(name) plays only the start of a song until you sign in. Open its page in the song list and click Sign in",
+                                 staysWhilePlaying: true)
+        default:
+            return StreamProblem(short: "This song doesn't play",
+                                 text: "\(name) would not play this song. Its page may be newer than this version of Lyra (\(code))")
         }
     }
 

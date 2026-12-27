@@ -215,31 +215,30 @@ final class StreamAdaptersTests: XCTestCase {
     func testEveryAdapterScriptParses() throws {
         let adapters: [any ServiceAdapter] = [AppleMusicAdapter(), SpotifyAdapter()]
         for adapter in adapters {
-            for script in [adapter.playScript, adapter.pauseScript, adapter.metadataScript, adapter.signedInScript, adapter.selfTestScript] {
+            for script in [adapter.playScript, adapter.pauseScript, adapter.metadataScript, adapter.signedInScript, adapter.signedOutScript,
+                           adapter.selfTestScript] {
                 try assertParses(script, "\(adapter.service)")
             }
         }
     }
 
     func testLibraryScriptsExistAndParse() throws {
-        XCTAssertNil(ServicePageScripts.libraryScript(for: .youtubeMusic), "YouTube Music keeps its script in LibraryDrawerView")
-        for service in [StreamingService.appleMusic, .spotify] {
-            let script = try XCTUnwrap(ServicePageScripts.libraryScript(for: service))
+        for service in StreamingService.allCases {
+            let script = ServicePageScripts.libraryScript(for: service)
             XCTAssertTrue(script.contains("window.webkit.messageHandlers.lyra.postMessage"))
             for action in ["'load'", "'queueItems'", "'dragStart'", "'dragEnd'"] {
                 XCTAssertTrue(script.contains("action: " + action), "\(service) script must post \(action)")
             }
-            XCTAssertTrue(script.contains("window.__lyraQueuePlaylist"))
+            XCTAssertTrue(script.contains(service == .youtubeMusic ? "window.__lyraQueuePage" : "window.__lyraQueuePlaylist"))
             XCTAssertTrue(script.contains("MutationObserver"))
-            XCTAssertTrue(script.contains("'+Queue'"))
-            XCTAssertTrue(script.contains("trackID"))
-            XCTAssertTrue(script.contains(service == .spotify ? "open.spotify.com" : "music.apple.com"))
+            XCTAssertTrue(script.contains(service == .youtubeMusic ? "videoID" : "trackID"))
+            XCTAssertTrue(script.contains(service.playerOrigins[0]))
             XCTAssertFalse(script.contains("fetch("), "no network requests")
             XCTAssertFalse(script.contains("XMLHttpRequest"))
             try assertParses(script, "\(service)")
         }
-        XCTAssertTrue(try XCTUnwrap(ServicePageScripts.libraryScript(for: .spotify)).contains("tracklist-row"))
-        XCTAssertTrue(try XCTUnwrap(ServicePageScripts.libraryScript(for: .appleMusic)).contains("songs-list-row"))
+        XCTAssertTrue(ServicePageScripts.libraryScript(for: .spotify).contains("tracklist-row"))
+        XCTAssertTrue(ServicePageScripts.libraryScript(for: .appleMusic).contains("songs-list-row"))
     }
 
     // MARK: Query scripts against fake pages
@@ -260,6 +259,19 @@ final class StreamAdaptersTests: XCTestCase {
         let text = try XCTUnwrap(value.toString())
         let data = Data(text.utf8)
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// Only a page that says so counts as signed out: one that is still opening, or that changed, does not.
+    func testAMissingSignInIsToldApartFromAPageThatChanged() throws {
+        let logIn = "document.querySelector = q => q.includes('login-button') ? {} : null;"
+        XCTAssertEqual(try evaluate(SpotifyAdapter().signedOutScript, setup: logIn).toString(), "signed-out")
+        XCTAssertEqual(try evaluate(SpotifyAdapter().signedOutScript, setup: "").toString(), "")
+        for (authorized, code) in [("false", "preview"), ("true", ""), ("undefined", "")] {
+            let kit = "window.MusicKit = { getInstance: () => ({ isAuthorized: \(authorized) }) };"
+            XCTAssertEqual(try evaluate(AppleMusicAdapter().signedOutScript, setup: kit).toString(), code, authorized)
+        }
+        XCTAssertEqual(try evaluate(AppleMusicAdapter().signedOutScript, setup: "").toString(), "")
+        XCTAssertEqual(try evaluate(ServiceAdapters.adapter(for: .youtubeMusic).signedOutScript, setup: "").toString(), "", "plays without a sign-in")
     }
 
     func testAppleMusicMetadataPrefersMediaSessionThenMusicKit() throws {

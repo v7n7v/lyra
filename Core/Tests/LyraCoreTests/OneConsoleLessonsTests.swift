@@ -49,7 +49,8 @@ final class OneConsoleLessonsTests: XCTestCase {
             XCTAssertTrue((3...7).contains(lesson.steps.count), "\(lesson.id) has \(lesson.steps.count) steps")
             XCTAssertEqual(Set(lesson.steps.map(\.id)).count, lesson.steps.count, "duplicate step id in \(lesson.id)")
             XCTAssertFalse(lesson.summary.isEmpty)
-            XCTAssertLessThanOrEqual(lesson.title.count, 34, lesson.title)
+            // In a tour the card's second line is "<title> · Step 2 of 4": a longer title pushes the step out.
+            XCTAssertLessThanOrEqual(lesson.title.count, 26, lesson.title)
         }
         XCTAssertLessThanOrEqual(lessons.reduce(0) { $0 + $1.steps.count }, 45, "the console got simpler; so do its lessons")
     }
@@ -260,7 +261,7 @@ final class OneConsoleLessonsTests: XCTestCase {
             XCTAssertFalse(actions(step).contains(.selectCrateTab(.streaming)), "\(name) opens a site by itself")
         }
         let streaming = lessons.flatMap(\.steps).first { $0.id == "streaming" }
-        XCTAssertTrue(streaming?.body.contains("never signs in") ?? false)
+        XCTAssertTrue(streaming?.body.contains("You sign in yourself") ?? false)
     }
 
     /// A card can only point at a control that is on screen: these are the ones the app has to bring out first.

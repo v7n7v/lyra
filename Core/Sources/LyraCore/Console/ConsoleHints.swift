@@ -178,6 +178,15 @@ public enum ConsoleHints {
                      : "Puts this song on Deck \(deck.rawValue), where it waits. Then press Mix now to blend into it."
     }
     public static let rowAdd = "Adds this song to Up next, the songs that play after this one."
+    /// The same keys on a song in a streaming site's own page.
+    public static func pageKey(_ deck: DeckID) -> String {
+        "Plays this song on Deck \(deck.rawValue). While the other deck plays, it waits there."
+    }
+    public static func pageTabs(_ name: String) -> String { "Your own library on \(name), or its search. Click the lit one to go back to its start." }
+    public static let pageAddAll = "Adds every song of the playlist or album you have open to Up next."
+    public static let pageMenu = "The parts of the site and your account there. Also loads the page again, or shows two side by side."
+    public static let pageSite = "The site on this side. Click to have another one here."
+    public static func pageSignIn(_ name: String) -> String { "Opens \(name)'s own sign-in. You do it once; both decks and your library use it." }
     /// A column's heading. A click on it sorts by it.
     public static func heading(_ column: SongTableColumn) -> String {
         switch column {

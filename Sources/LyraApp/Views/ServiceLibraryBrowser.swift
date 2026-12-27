@@ -55,13 +55,6 @@ final class ServiceLibraryStore {
         browsers[key] = browser
         return browser
     }
-
-    /// Drops both panes' browsers (web views, pop-ups, message handlers) when a service tab is removed.
-    func release(_ service: StreamingService) {
-        for pane in ServicePane.allCases {
-            browsers.removeValue(forKey: Key(service: service, pane: pane))?.tearDown()
-        }
-    }
 }
 
 // MARK: - Browser
@@ -83,13 +76,10 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     let webView: WKWebView
     weak var viewModel: StudioViewModel?
 
-    private let messageHandler: WeakScriptMessageHandler
-    private let contentController: WKUserContentController
     private var popupWindows: [WKWebView: NSWindow] = [:]
     private var sessionSyncTask: Task<Void, Never>?
     private var queueRequestedAt: Date?
     private var lastQueueItemsAt: Date?
-    private var isTornDown = false
 
     init(service: StreamingService, pane: ServicePane = .library, viewModel: StudioViewModel) {
         self.service = service
@@ -104,14 +94,10 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         // No autoplay: audio should only start from the user's own click in the page.
         config.mediaTypesRequiringUserActionForPlayback = .all
-        if let source = ServicePageScripts.libraryScript(for: service) {
-            config.userContentController.addUserScript(
-                WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-            )
-        }
+        config.userContentController.addUserScript(
+            WKUserScript(source: ServicePageScripts.libraryScript(for: service), injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
         config.userContentController.add(handler, name: "lyra")
-        self.messageHandler = handler
-        self.contentController = config.userContentController
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
@@ -120,27 +106,6 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
         webView.uiDelegate = self
         webView.allowsMagnification = true
         webView.load(URLRequest(url: pane.startURL(for: service)))
-    }
-
-    /// Releases everything the browser holds (called when the service tab is removed).
-    func tearDown() {
-        guard !isTornDown else { return }
-        isTornDown = true
-        sessionSyncTask?.cancel()
-        for (popup, window) in popupWindows {
-            popup.navigationDelegate = nil
-            popup.uiDelegate = nil
-            window.delegate = nil
-            window.close()
-        }
-        popupWindows.removeAll()
-        webView.stopLoading()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        contentController.removeScriptMessageHandler(forName: "lyra")
-        contentController.removeAllUserScripts()
-        webView.removeFromSuperview()
-        messageHandler.target = nil
     }
 
     // MARK: Toolbar actions
@@ -153,19 +118,15 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     /// Opens the service's sign-in page in this Library web view (the session is copied to the decks
     /// once the page returns to the player).
     func beginSignIn() {
-        // Free crates: the login page must load into a web view that is on screen, so a pane that is
-        // hidden (or showing something else) is revealed in the selected crate tab first.
-        if let viewModel, let tab = viewModel.selectedLibraryTab.streamingService {
-            CrateLayoutStore.shared.reveal(
-                CratePaneSlot(service: service, page: pane.cratePage), tab: tab,
-                enabled: viewModel.settings.enabledServices
-            )
+        // The login page must load into a web view that is on screen.
+        if viewModel?.selectedLibraryTab.streamingService != nil {
+            CrateLayoutStore.shared.reveal(CratePaneSlot(service: service, page: pane.cratePage))
         }
         webView.load(URLRequest(url: service.signInURL))
-        viewModel?.statusMessage = "Sign in to \(service.displayName) in the Library tab"
+        viewModel?.statusMessage = "Sign in to \(service.displayName) on the page below"
     }
 
-    /// "Queue Playlist": asks the page to scrape the open playlist / album; it answers with one
+    /// "Add all to Up next": asks the page to scrape the open playlist / album; it answers with one
     /// `queueItems` message, or none when the page shows no playlist.
     func requestQueuePlaylist() {
         let requestedAt = Date()
@@ -204,7 +165,7 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     // MARK: Bridge
 
     fileprivate func handle(_ message: WKScriptMessage) {
-        guard message.name == "lyra", !isTornDown, message.webView === webView else { return }
+        guard message.name == "lyra", message.webView === webView else { return }
         let origin = message.frameInfo.securityOrigin
         guard LibraryBridge.isTrustedSender(
                 service: service, scheme: origin.protocol, host: origin.host,
@@ -343,7 +304,7 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
     }
 
     private func captureSession() async {
-        guard !isTornDown, let viewModel else { return }
+        guard let viewModel else { return }
         let service = self.service
         let wasSignedIn = viewModel.serviceSignedIn.contains(service)
 
@@ -367,7 +328,6 @@ final class ServiceLibraryBrowser: NSObject, WKNavigationDelegate, WKUIDelegate,
             storage[dump.origin] = dump.entries
         }
 
-        guard !isTornDown else { return }
         viewModel.syncSessionToAgents(service: service, cookies: session, storage: storage)
         if !wasSignedIn, viewModel.serviceSignedIn.contains(service) {
             viewModel.statusMessage = "Signed in to \(service.displayName). Both decks can play it"

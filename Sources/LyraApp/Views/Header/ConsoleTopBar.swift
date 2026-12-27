@@ -100,6 +100,7 @@ private struct AIDJOptionsButton: View {
                                initialTab: viewModel.aiDJKeyDisplay.isOn ? .live : .setup)
             }
             .onChange(of: isOpen) { _, isOpen in if isOpen { viewModel.checkAIDJConnection() } }
+            .onChange(of: viewModel.tutorialShowsAIDJOptions) { _, shows in isOpen = shows }
             #if DEBUG || LYRA_DEV_HOOKS
             .task {
                 guard ConsoleQAHooks.opensAIDJSetup else { return }
@@ -151,7 +152,8 @@ struct ConsoleStatusLine: View {
 
     private func step(_ deck: DeckID) -> ConsoleWords.Deck {
         let state = viewModel.deckState(deck)
-        return .init(hasSong: (state.track?.source ?? .empty) != .empty, isPlaying: state.isPlaying, title: state.track?.title ?? "")
+        let problem = viewModel.deckAdapterStatus[deck].flatMap { $0.staysWhilePlaying ? nil : $0.text }
+        return .init(hasSong: (state.track?.source ?? .empty) != .empty, isPlaying: state.isPlaying, title: state.track?.title ?? "", problem: problem)
     }
 
     var body: some View {

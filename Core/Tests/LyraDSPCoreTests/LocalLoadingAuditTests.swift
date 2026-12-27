@@ -73,6 +73,18 @@ final class LocalLoadingAuditTests: XCTestCase {
         XCTAssertTrue(player.debugDecodedSamples() == syncPlayer.debugDecodedSamples())
     }
 
+    /// A deck that was matched to another song's speed does not hand that speed on to the next song.
+    func testANewSongStartsAtItsOwnSpeed() async throws {
+        let first = try musicLikeWAV(sampleRate: 48000, seconds: 0.5)
+        let second = try musicLikeWAV(sampleRate: 48000, seconds: 0.4)
+        let player = LocalDeckPlayer(targetSampleRate: 48000)
+        player.install(try await LocalDeckPlayer.decode(url: first, targetSampleRate: 48000))
+        player.playbackRate = 1.035
+        XCTAssertEqual(player.playbackRate, 1.035, accuracy: 0.0001)
+        player.install(try await LocalDeckPlayer.decode(url: second, targetSampleRate: 48000))
+        XCTAssertEqual(player.playbackRate, 1)
+    }
+
     func testEngineDecodeAndInstallSwitchesTheDeckToTheTrack() async throws {
         let url = try musicLikeWAV(sampleRate: 48000, seconds: 0.8)
         let engine = DualDeckAudioEngine()

@@ -8,9 +8,9 @@ import LyraDSP
 // Overhaul ownership: U5 (wave 2). A streaming site inside its source (crate plan §3 "The streaming websites"): picking
 // "YouTube Music", "Spotify" or "Apple Music" in the sidebar shows that service's own Library / Search pages in the
 // centre column. The crate's page scripts keep hiding the site's own player bar while the page is silent
-// (`ServicePageScripts`, silent-only); "Queue Playlist" and "Load to A / B" stay in the page and the pane header.
+// (`ServicePageScripts`, silent-only); the keys A, B and + are in the page, "Add all to Up next" is in the pane header.
 // Web views keep their one host (the stores own them), the sign-in and allow-list code is untouched.
-// The old drawer's two panes live on as the "two panes" switch: Library and Search side by side.
+// The old drawer's two panes live on in the header's Page menu: Library and Search side by side.
 
 @MainActor
 struct CrateStreamingSource: View {
@@ -20,8 +20,7 @@ struct CrateStreamingSource: View {
     @State private var dropTargetedA = false
     @State private var dropTargetedB = false
 
-    private var enabled: [StreamingService] { viewModel.settings.enabledServices }
-    private var layout: CrateLayout { crates.layout(for: CrateLayoutStore.sharedKey, enabled: enabled) }
+    private var layout: CrateLayout { crates.layout }
     private var theme: StudioColorTheme { viewModel.colorTheme }
 
     /// "Single pane" is the default in the crate: the one-time switch from the old split default (the user's later
@@ -59,22 +58,12 @@ struct CrateStreamingSource: View {
         let slot = layout.slot(side)
         return VStack(spacing: 6) {
             CratePaneHeader(
-                viewModel: viewModel, slot: slot, width: width, enabled: enabled,
-                onService: { picked in
-                    if side == .left {
-                        viewModel.selectCrateSource(.streaming(picked))
-                    } else {
-                        crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) {
-                            $0.settingService(picked, on: .right, enabled: enabled)
-                        }
-                    }
+                viewModel: viewModel, slot: slot, width: width,
+                onPage: { page in crates.update { $0.settingPage(page, on: side, enabled: CrateLayoutStore.sites) } },
+                onSite: side == .left ? nil : { site in
+                    crates.update { $0.settingService(site, on: side, enabled: CrateLayoutStore.sites) }
                 },
-                onPage: { page in
-                    crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) {
-                        $0.settingPage(page, on: side, enabled: enabled)
-                    }
-                },
-                accessory: side == .left ? AnyView(paneToggle) : nil,
+                sideBySide: side == .left ? sideBySide : nil,
                 tagsSearchAnchor: false
             )
             .padding(.horizontal, 4)
@@ -87,27 +76,21 @@ struct CrateStreamingSource: View {
         }
     }
 
-    /// One pane or two side by side (one keeps the left pane; its service menu picks anything).
-    private var paneToggle: some View {
-        let isSplit = layout.mode == .split
-        return FlatIconButton(symbol: isSplit ? "rectangle" : "rectangle.split.2x1",
-                              help: isSplit ? "Show one page" : "Show Library and Search side by side") {
-            crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) {
-                $0.settingMode(isSplit ? .leftOnly : .split)
-            }
-        }
-        .tutorialAnchor(.cratePaneToggle)
+    /// One pane or two side by side (one keeps the left pane).
+    private var sideBySide: Binding<Bool> {
+        Binding(get: { layout.mode == .split }, set: { isSplit in
+            crates.update { $0.settingMode(isSplit ? .split : .leftOnly) }
+        })
     }
 
     // MARK: Layout bookkeeping
 
     /// The left pane shows the selected service; a right pane (two panes) shows the same service's other page.
     private func align() {
-        guard enabled.contains(service) else { return }
-        crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) { current in
+        crates.update { current in
             var next = current
-            if next.left.service != service { next = next.settingService(service, on: .left, enabled: enabled) }
-            if next.right.service != service { next = next.settingService(service, on: .right, enabled: enabled) }
+            if next.left.service != service { next = next.settingService(service, on: .left, enabled: CrateLayoutStore.sites) }
+            if next.right.service != service { next = next.settingService(service, on: .right, enabled: CrateLayoutStore.sites) }
             return next
         }
     }
@@ -119,7 +102,7 @@ struct CrateStreamingSource: View {
         // The new one-pane default only applies when the layout was never saved: a stored layout is the user's own
         // choice (and the Lite drawer shares it), so it is left alone.
         guard crates.layouts.stored[CrateLayoutStore.sharedKey] == nil else { return }
-        crates.update(tab: CrateLayoutStore.sharedKey, enabled: enabled) { $0.settingMode(.leftOnly) }
+        crates.update { $0.settingMode(.leftOnly) }
     }
 
     /// Leaving a site (another source, or the crate collapsing) copies its login to both decks, like the old crate's

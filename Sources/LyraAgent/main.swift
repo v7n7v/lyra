@@ -1019,7 +1019,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     }
 
     /// After a non-YouTube load: extend the cue guard, force the player volume, apply startSeconds once the
-    /// media has a duration, and run the adapter self-test about 5 s in.
+    /// media has a duration, and see what keeps the song from playing: a missing sign-in about 3 s in, else the
+    /// adapter's self-test at 5 s.
     private func beginStreamPostLoad() {
         let token = loadToken
         let service = currentService
@@ -1030,10 +1031,21 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         scheduleStreamSeek(token: token, attempt: 0)
 
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(3))
             guard let self, token == self.loadToken, service == self.currentService else { return }
+            if await self.reportsMissingSignIn(service: service) { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard token == self.loadToken, service == self.currentService else { return }
             self.runSelfTest(service: service, token: token)
         }
+    }
+
+    /// Whether nobody is signed in on the service's page; the app is told what that means for the song.
+    private func reportsMissingSignIn(service: StreamingService) async -> Bool {
+        let script = ServiceAdapters.adapter(for: service).signedOutScript
+        guard let code = try? await webView.evaluateJavaScript(script) as? String, !code.isEmpty, service == currentService else { return false }
+        sendError("adapter:\(service.rawValue):\(Self.sanitizedCode(code))")
+        return true
     }
 
     private func applyStreamVolume() {

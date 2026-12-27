@@ -24,8 +24,8 @@ final class StageTag {
     private var currentScale: CGFloat = 0
     private var currentAccent: CGColor?
 
-    static let height: CGFloat = 14
-    private static let font = NSFont.systemFont(ofSize: 8.5, weight: .bold)
+    static let height: CGFloat = 17
+    private static let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
 
     init() {
         layer.cornerRadius = 4
@@ -52,17 +52,17 @@ final class StageTag {
         currentScale = scale
         currentAccent = accent
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: Self.font, .kern: 0.35,
+            .font: Self.font,
             .foregroundColor: NSColor(white: 1, alpha: 0.92)
         ]
         let width = ceil((string as NSString).size(withAttributes: attributes).width)
         size = CGSize(width: width + 12, height: Self.height)
         layer.bounds = CGRect(origin: .zero, size: size)
-        layer.backgroundColor = StageColors.cg(white: 0, alpha: 0.58)
+        layer.backgroundColor = StageColors.cg(white: 0, alpha: 0.8)
         layer.borderColor = accent ?? StageColors.cg(white: 1, alpha: 0.16)
         layer.contentsScale = scale
         text.contentsScale = scale
-        text.frame = CGRect(x: 6, y: 1.5, width: width + 4, height: 11)
+        text.frame = CGRect(x: 6, y: 1.5, width: width + 4, height: 14)
         text.string = NSAttributedString(string: string, attributes: attributes)
     }
 
@@ -85,6 +85,14 @@ final class StageLaneNSView: NSView {
     }
 
     let tileLane: WaveformTileLaneNSView
+
+    /// Carries the marking layers. A view of its own over the waveform: a view that draws itself into a picture ignores the
+    /// layers' `zPosition` and would put the waveform over them.
+    private final class MarksView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private let marks = MarksView()
 
     // MARK: Layers
 
@@ -158,11 +166,15 @@ final class StageLaneNSView: NSView {
         let shade = CALayer()
         let startEdge = CALayer()
         let endEdge = CALayer()
+        /// Joins the two edges along the bottom, where the label sits.
+        let bar = CALayer()
         let tag = StageTag()
+
+        var layers: [CALayer] { [shade, bar, startEdge, endEdge] }
         init(window: LaneMixWindow) {
             self.role = window.role
             self.window = window
-            for layer in [shade, startEdge, endEdge] { layer.actions = StageLaneNSView.noActions }
+            for layer in layers { layer.actions = StageLaneNSView.noActions }
         }
     }
 
@@ -212,11 +224,15 @@ final class StageLaneNSView: NSView {
         root.masksToBounds = true
         root.actions = StageLaneNSView.noActions
         addSubview(tileLane)
+        marks.wantsLayer = true
+        marks.layerContentsRedrawPolicy = .never
+        marks.layer?.actions = StageLaneNSView.noActions
+        addSubview(marks)
 
         container.anchorPoint = .zero
         container.actions = StageLaneNSView.noActions
         container.zPosition = 20
-        root.addSublayer(container)
+        marks.layer?.addSublayer(container)
         for layer in [loopBand, loopEdgeIn, loopEdgeOut] {
             layer.actions = StageLaneNSView.noActions
             layer.isHidden = true
@@ -226,7 +242,7 @@ final class StageLaneNSView: NSView {
         pinned.anchorPoint = .zero
         pinned.actions = StageLaneNSView.noActions
         pinned.zPosition = 40
-        root.addSublayer(pinned)
+        marks.layer?.addSublayer(pinned)
 
         playheadLine.backgroundColor = StageColors.cg(white: 1, alpha: 1)
         playheadLine.actions = StageLaneNSView.noActions
@@ -304,6 +320,7 @@ final class StageLaneNSView: NSView {
     override func layout() {
         super.layout()
         tileLane.frame = bounds
+        marks.frame = bounds
         reconfigureGeometry(force: false)
         tickFrame(time: lastTime, moving: false)
     }
@@ -536,24 +553,21 @@ final class StageLaneNSView: NSView {
 
     private func rebuildMixWindows() {
         for entry in mixEntries.values {
-            entry.shade.removeFromSuperlayer()
-            entry.startEdge.removeFromSuperlayer()
-            entry.endEdge.removeFromSuperlayer()
+            entry.layers.forEach { $0.removeFromSuperlayer() }
             entry.tag.layer.removeFromSuperlayer()
         }
         mixEntries.removeAll()
         for window in input.mixWindows {
             let entry = MixEntry(window: window)
+            // Clear at a glance: a light veil with a bar under it. A place the user set for some later mix is quieter.
             let userPoint = window.source == .userPoint
-            entry.shade.backgroundColor = StageColors.cg(white: 1, alpha: userPoint ? 0.035 : 0.055)
-            entry.startEdge.backgroundColor = StageColors.cg(white: 1, alpha: 0.55)
-            entry.endEdge.backgroundColor = StageColors.cg(white: 1, alpha: 0.28)
+            entry.shade.backgroundColor = StageColors.cg(white: 1, alpha: userPoint ? 0.07 : 0.13)
+            entry.bar.backgroundColor = StageColors.cg(white: 1, alpha: userPoint ? 0.45 : 0.85)
+            entry.startEdge.backgroundColor = StageColors.cg(white: 1, alpha: userPoint ? 0.6 : 0.85)
+            entry.endEdge.backgroundColor = StageColors.cg(white: 1, alpha: userPoint ? 0.35 : 0.6)
             entry.shade.zPosition = 1
-            entry.startEdge.zPosition = 2
-            entry.endEdge.zPosition = 2
-            container.addSublayer(entry.shade)
-            container.addSublayer(entry.startEdge)
-            container.addSublayer(entry.endEdge)
+            for layer in [entry.bar, entry.startEdge, entry.endEdge] { layer.zPosition = 2 }
+            entry.layers.forEach(container.addSublayer)
             pinned.addSublayer(entry.tag.layer)
             mixEntries[window.role] = entry
         }
@@ -571,6 +585,7 @@ final class StageLaneNSView: NSView {
             let length = max(0, entry.window.endSeconds - entry.window.startSeconds)
             let x1 = snap(stripX(start)), x2 = snap(stripX(start + length))
             entry.shade.frame = CGRect(x: x1, y: 0, width: max(0, x2 - x1), height: height)
+            entry.bar.frame = CGRect(x: x1, y: 0, width: max(0, x2 - x1), height: 3)
             entry.startEdge.frame = CGRect(x: x1, y: 0, width: 1.5, height: height)
             entry.endEdge.frame = CGRect(x: x2 - 1, y: 0, width: 1, height: height)
         }
@@ -652,7 +667,7 @@ final class StageLaneNSView: NSView {
                 var shown = entry.window
                 shown.startSeconds = start
                 shown.endSeconds = start + length
-                let text = MixWindowPlanner.tag(for: shown, deck: input.deck, position: time, rate: input.rate)
+                let text = ConsoleWords.mixTag(for: shown, deck: input.deck, position: time, rate: input.rate)
                 entry.tag.set(text, scale: scale)
             }
             put(entry.tag, desiredLeft: left + 5)
@@ -662,7 +677,7 @@ final class StageLaneNSView: NSView {
         let visibleStart = time - Double(width) / 2 * secondsPerPoint
         let visibleEnd = time + Double(width) / 2 * secondsPerPoint
         if let breakdown = breakdowns.first(where: { $0.endSeconds > visibleStart && $0.startSeconds < visibleEnd }) {
-            breakdownTag.set(breakdown.tag, scale: scale)
+            breakdownTag.set(ConsoleWords.breakdownTag(breakdown), scale: scale)
             put(breakdownTag, desiredLeft: laneX(breakdown.startSeconds, time: time) + 5)
         } else {
             breakdownTag.hide()
@@ -912,17 +927,21 @@ final class StageLaneNSView: NSView {
         cues.autoenablesItems = false
         for slot in 0..<4 {
             let existing = input.hotCues.first { $0.slot == slot }
-            let title = "Cue \(slot + 1)" + (existing.map { " (now \(WaveformStageMath.clock($0.positionSeconds)))" } ?? "")
+            let title = "Spot \(slot + 1)" + (existing.map { " (now \(WaveformStageMath.clock($0.positionSeconds)))" } ?? "")
             cues.addItem(menuItem(title) { [weak self] in self?.actions.setHotCue(slot, seconds) })
         }
-        let cueItem = NSMenuItem(title: "Set a Cue Point Here", action: nil, keyEquivalent: "")
+        let cueItem = NSMenuItem(title: "Save This Spot As", action: nil, keyEquivalent: "")
         cueItem.submenu = cues
         cueItem.isEnabled = hasTrack
         menu.addItem(cueItem)
-        menu.addItem(menuItem("Start Mixing Out Here", enabled: hasTrack) { [weak self] in self?.actions.setMixPoint(.outgoing, seconds) })
-        menu.addItem(menuItem("Start Mixing In Here", enabled: hasTrack) { [weak self] in self?.actions.setMixPoint(.incoming, seconds) })
+        menu.addItem(menuItem(ConsoleWords.MixPlace.start.menuTitle, enabled: hasTrack) { [weak self] in
+            self?.actions.setMixPoint(.incoming, seconds)
+        })
+        menu.addItem(menuItem(ConsoleWords.MixPlace.leave.menuTitle, enabled: hasTrack) { [weak self] in
+            self?.actions.setMixPoint(.outgoing, seconds)
+        })
         if actions.hasMixPoints {
-            menu.addItem(menuItem("Clear Mix Points") { [weak self] in self?.actions.clearMixPoints() })
+            menu.addItem(menuItem(ConsoleWords.MixPlace.automatic.menuTitle) { [weak self] in self?.actions.clearMixPoints() })
         }
         menu.addItem(.separator())
 
@@ -932,7 +951,7 @@ final class StageLaneNSView: NSView {
             zoom.addItem(menuItem("\(option.rawValue) bars", checked: option == input.zoom) { [weak self] in self?.actions.setZoom(option) })
         }
         zoom.addItem(.separator())
-        zoom.addItem(menuItem("Reset zoom") { [weak self] in self?.actions.setZoom(nil) })
+        zoom.addItem(menuItem("Usual Zoom") { [weak self] in self?.actions.setZoom(nil) })
         let zoomItem = NSMenuItem(title: "Zoom", action: nil, keyEquivalent: "")
         zoomItem.submenu = zoom
         menu.addItem(zoomItem)
@@ -942,11 +961,13 @@ final class StageLaneNSView: NSView {
         for style in WaveformStyle.allCases {
             styles.addItem(menuItem(style.displayName, checked: style == actions.style) { [weak self] in self?.actions.setStyle(style) })
         }
-        let styleItem = NSMenuItem(title: "Waveform style", action: nil, keyEquivalent: "")
+        let styleItem = NSMenuItem(title: "Colors", action: nil, keyEquivalent: "")
         styleItem.submenu = styles
         menu.addItem(styleItem)
-        menu.addItem(menuItem("Show bar numbers", checked: actions.showBarNumbers) { [weak self] in self?.actions.toggleBarNumbers() })
-        menu.addItem(menuItem("Show AI DJ mix window", checked: actions.showMixWindow) { [weak self] in self?.actions.toggleMixWindow() })
+        menu.addItem(menuItem("Bar Numbers", checked: actions.showBarNumbers) { [weak self] in self?.actions.toggleBarNumbers() })
+        menu.addItem(menuItem("Show Where the Next Mix Happens", checked: actions.showMixWindow) { [weak self] in
+            self?.actions.toggleMixWindow()
+        })
         return menu
     }
 

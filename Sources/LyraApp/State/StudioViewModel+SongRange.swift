@@ -9,8 +9,6 @@ import LyraCore
 public enum MixPointKind: Sendable {
     case mixIn
     case mixOut
-
-    public var title: String { self == .mixIn ? "mix-in" : "mix-out" }
 }
 
 extension StudioViewModel {
@@ -26,13 +24,8 @@ extension StudioViewModel {
         let outcome = DeckControlMath.applying(edit, to: state.songRange, duration: knownDuration(deck))
         guard let applied = outcome.appliedSeconds else { return }
         store(outcome.range, for: deck)
-        var message = "Deck \(deck.rawValue): a mix \(kind == .mixIn ? "comes in" : "goes out") at \(Self.formatMixPoint(applied))"
-        if outcome.clearedOther {
-            message += kind == .mixIn
-                ? ". The place where it goes out was earlier, so that one is cleared"
-                : ". The place where it comes in was later, so that one is cleared"
-        }
-        statusMessage = message
+        statusMessage = ConsoleWords.mixPlaceSet(deck, isStart: kind == .mixIn, at: Self.formatMixPoint(applied),
+                                                 clearedOther: outcome.clearedOther)
         reportTutorial(.mixPointSet, deck: deck)
     }
 

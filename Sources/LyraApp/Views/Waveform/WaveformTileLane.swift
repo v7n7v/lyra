@@ -223,6 +223,11 @@ final class WaveformTileLaneNSView: NSView {
         tick(force: false)
     }
 
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// For the pictures of the test hooks: the display link stands still while the display sleeps.
+    func catchUp() { tick(force: true) }
+    #endif
+
     /// One frame: read the playhead, move the strip. Nothing is drawn.
     private func tick(force: Bool) {
         guard bounds.width > 2, bounds.height > 2 else { return }

@@ -225,6 +225,11 @@ final class SmoothScrubberNSView: NSView {
         updateProgress()
     }
 
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// For the pictures of the test hooks: the display link stands still while the display sleeps.
+    func catchUp() { updateProgress() }
+    #endif
+
     private func rebuildIfNeeded() {
         let w = bounds.width
         let h = bounds.height

@@ -212,6 +212,20 @@ public enum LibraryBridge {
     /// error (prefix "adapter:", then a stable code such as "no-media"); nil for any other error.
     /// `service` is the service loaded on that deck (nil when unknown).
     public static func adapterStatus(service: StreamingService?, message: String) -> String? {
+        guard let code = adapterCode(message) else { return nil }
+        let name = service?.displayName ?? "The streaming service"
+        switch code {
+        case "not-signed-in", "signed-out", "sign-in-required":
+            return "\(name) is not signed in on this deck; use Sign in on decks in the Library"
+        case "off-player":
+            return "\(name) didn't open its player on this deck; sign in to \(name) in the Library"
+        default:
+            return "\(name)'s player changed; this Lyra version can't control it (\(code))"
+        }
+    }
+
+    /// The stable code in such a message, in lower case; nil when it is no adapter error.
+    static func adapterCode(_ message: String) -> String? {
         guard message.hasPrefix("adapter:") else { return nil }
         var rest = String(message.dropFirst("adapter:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
         // The helper sends `adapter:<service>:<code>`; older senders `adapter:<code>[: detail]`.
@@ -221,16 +235,7 @@ public enum LibraryBridge {
             rest = String(rest.dropFirst(first.count + 1))
         }
         let code = String(rest.prefix { $0 != ":" && !$0.isWhitespace }).lowercased()
-        let name = service?.displayName ?? "The streaming service"
-        let shown = code.isEmpty ? "unknown" : String(code.prefix(40))
-        switch code {
-        case "not-signed-in", "signed-out", "sign-in-required":
-            return "\(name) is not signed in on this deck; use Sign in on decks in the Library"
-        case "off-player":
-            return "\(name) didn't open its player on this deck; sign in to \(name) in the Library"
-        default:
-            return "\(name)'s player changed; this Lyra version can't control it (\(shown))"
-        }
+        return code.isEmpty ? "unknown" : String(code.prefix(40))
     }
 
     // MARK: Session capture

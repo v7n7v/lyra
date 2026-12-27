@@ -26,9 +26,42 @@ private struct TutorialOverlayModifier: ViewModifier {
                 GeometryReader { proxy in
                     // Resolve every tagged anchor in this overlay's coordinate space.
                     let frames = anchors.mapValues { proxy[$0] }
-                    TutorialOverlayView(session: viewModel.tutorial, size: proxy.size, frames: frames, viewModel: viewModel)
+                    TutorialOverlayView(session: viewModel.tutorial, size: proxy.size, origin: proxy.frame(in: .global).origin,
+                                        frames: frames, viewModel: viewModel)
                 }
             }
+    }
+}
+
+/// Remembers the window a view is in, without keeping it alive.
+@MainActor
+private final class WindowBox {
+    weak var window: NSWindow?
+}
+
+private struct WindowReader: NSViewRepresentable {
+    let box: WindowBox
+
+    func makeNSView(context: Context) -> NSView { Reader(box: box) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Reader: NSView {
+        private let box: WindowBox
+
+        init(box: WindowBox) {
+            self.box = box
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            box.window = window
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -36,6 +69,8 @@ private struct TutorialOverlayModifier: ViewModifier {
 struct TutorialOverlayView: View {
     @ObservedObject var session: TutorialSession
     let size: CGSize
+    /// Where this overlay begins in its window.
+    let origin: CGPoint
     let frames: [TutorialAnchor: CGRect]
     /// Passed through (not observed) for the card's narration button.
     let viewModel: StudioViewModel
@@ -43,6 +78,16 @@ struct TutorialOverlayView: View {
     @State private var cardSize = CGSize(width: TutorialCardView.width, height: 230)
     /// The last cut-out, so a spotlight that appears after a gap glides from where it was.
     @State private var lastCutout: CGRect?
+    /// A panel that is open over the console (the AI DJ's options, a deck's tempo, its effects), in this overlay's space. It
+    /// opens right where the card stands, so the card steps aside.
+    @State private var panel: OpenPanel?
+    /// The console's window, to tell where a panel is over it.
+    @State private var console = WindowBox()
+
+    private struct OpenPanel {
+        let id: ObjectIdentifier
+        let frame: CGRect
+    }
 
     private var isRunning: Bool {
         if case .running = session.state { return true }
@@ -64,9 +109,45 @@ struct TutorialOverlayView: View {
     }
 
     var body: some View {
+        // Followed all the time: a panel may be open already when a lesson starts.
+        Color.clear
+            .allowsHitTesting(false)
+            .background(WindowReader(box: console))
+            // As it starts to open, so the card is out of the way at once, and again when it is open, at its final place.
+            .onReceive(NotificationCenter.default.publisher(for: NSPopover.willShowNotification)) { note in
+                let popover = note.object as? NSPopover
+                DispatchQueue.main.async { follow(popover) }   // its window has its place by then
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSPopover.didShowNotification)) { note in
+                follow(note.object as? NSPopover)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSPopover.willCloseNotification)) { note in
+                guard let popover = note.object as? NSPopover, panel?.id == ObjectIdentifier(popover) else { return }
+                panel = nil
+            }
+            .overlay(alignment: .topLeading) { lesson }
+    }
+
+    private func follow(_ popover: NSPopover?) {
+        guard let popover, popover.isShown, let frame = frame(of: popover) else { return }
+        panel = OpenPanel(id: ObjectIdentifier(popover), frame: frame)
+    }
+
+    /// Where a panel that has just opened is, in this overlay's space.
+    private func frame(of popover: NSPopover) -> CGRect? {
+        guard let window = popover.contentViewController?.view.window, let console = console.window, window !== console,
+              let content = console.contentView else { return nil }
+        let inWindow = console.convertFromScreen(window.frame)   // counted from the bottom left
+        return CGRect(x: inWindow.minX - origin.x, y: content.bounds.height - inWindow.maxY - origin.y,
+                      width: inWindow.width, height: inWindow.height)
+    }
+
+    @ViewBuilder
+    private var lesson: some View {
         if isShowingCard {
             let cutout = spotlightFrame.map(TutorialLayout.spotlightRect(for:))
-            let placement = TutorialLayout.place(container: size, anchor: cutout, card: cardSize)
+            let occupied = panel.map { panel in cutout.map(panel.frame.union) ?? panel.frame } ?? cutout
+            let placement = TutorialLayout.place(container: size, anchor: occupied, card: cardSize, sidesFirst: panel != nil)
 
             ZStack(alignment: .topLeading) {
                 if isRunning {

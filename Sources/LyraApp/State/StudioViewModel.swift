@@ -153,15 +153,17 @@ public final class StudioViewModel: ObservableObject {
     /// Decks whose "FX | XY Pad" switch a lesson has flipped to the pad (DeckView follows it; emptied when
     /// the lesson ends, which puts the rack back).
     @Published public var tutorialXYPadDecks: Set<DeckID> = []
+    /// The lesson about the AI DJ's options shows them: open while its demo plays.
+    @Published public var tutorialShowsAIDJOptions = false
     @Published public var activeStuntLabel: String? = nil
     @Published public var deckATapPID: Int32? = nil
     @Published public var deckBTapPID: Int32? = nil
     @Published public var isDraggingYouTubeTrack: Bool = false
     @Published public var draggedTrackTitle: String = ""
     @Published public var isYouTubeSignedIn: Bool = false
-    /// Per-deck status line for a streaming adapter problem (e.g. "Spotify's player changed; …").
+    /// Why a streaming site doesn't play a deck's song (nobody is signed in, its page changed).
     /// Cleared when a new track is loaded on the deck or the deck plays again.
-    @Published public internal(set) var deckAdapterStatus: [DeckID: String] = [:]
+    @Published public internal(set) var deckAdapterStatus: [DeckID: ConsoleWords.StreamProblem] = [:]
     /// Best-effort sign-in hint per non-YouTube service, from the Library's session cookies.
     @Published public internal(set) var serviceSignedIn: Set<StreamingService> = []
     @Published public var settings: StudioSettings
@@ -510,7 +512,7 @@ public final class StudioViewModel: ObservableObject {
                         let st = self.deckState(d)
                         var line = "\(d.rawValue):\(st.track?.title.prefix(24) ?? "-")\(st.isPlaying ? "▶" : "⏸")"
                         line += String(format: "{%.0f/%.0fs r%.3f}", st.currentTime, st.duration, self.playbackRate(d))
-                        if let status = self.deckAdapterStatus[d] { line += "[\(status)]" }
+                        if let status = self.deckAdapterStatus[d] { line += "[\(status.text)]" }
                         if let beat = self.liveBeat(d) {
                             line += String(format: "[live %.0fbpm c%.1f]", beat.bpm, beat.confidence)
                         }
@@ -769,7 +771,7 @@ public final class StudioViewModel: ObservableObject {
             // A silent pre-scan owns the deck: its reports feed the scan, never the deck's transport or playhead.
             if preScanHandlesReport(deck: deck, isPlaying: isPlaying, currentTime: currentTime, duration: duration,
                                     playbackRate: playbackRate, title: title, videoID: videoID) { return }
-            if isPlaying, deckAdapterStatus[deck] != nil { deckAdapterStatus[deck] = nil }
+            if isPlaying, deckAdapterStatus[deck]?.staysWhilePlaying == false { deckAdapterStatus[deck] = nil }
 
             let effectiveDuration = duration > 0 ? duration : currentState.duration
             telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
@@ -879,9 +881,9 @@ public final class StudioViewModel: ObservableObject {
         case .error(let deck, let message):
             // Adapter problems (a streaming page changed, signed out, …) get a clear per-deck line built
             // from the stable code only; the page-derived detail is never shown.
-            if let status = LibraryBridge.adapterStatus(service: deckState(deck).track?.source.streamingService, message: message) {
-                deckAdapterStatus[deck] = status
-                statusMessage = "Deck \(deck.rawValue): \(status)"
+            if let problem = ConsoleWords.streamProblem(service: deckState(deck).track?.source.streamingService, message: message) {
+                deckAdapterStatus[deck] = problem
+                statusMessage = "Deck \(deck.rawValue): \(problem.text)"
             } else {
                 statusMessage = "Deck \(deck.rawValue): \(message)"
             }
@@ -1723,26 +1725,7 @@ public final class StudioViewModel: ObservableObject {
     public func signInOnDecks(_ service: StreamingService) {
         server(for: .a)?.send(.signIn(service: service))
         server(for: .b)?.send(.signIn(service: service))
-        statusMessage = "Sign in to \(service.displayName) in the Deck A and Deck B windows"
-    }
-
-    // MARK: Services (Library tabs)
-
-    /// Adds a streaming service's Library tab and selects it. YouTube Music is always present.
-    public func addService(_ service: StreamingService) {
-        guard !settings.enabledServices.contains(service) else { return }
-        updateSettings { $0.enabledServices.append(service) }
-        selectCrateSource(.streaming(service))
-    }
-
-    /// Removes a service's Library tab (not YouTube Music) and releases its web view.
-    public func removeService(_ service: StreamingService) {
-        guard service != .youtubeMusic, settings.enabledServices.contains(service) else { return }
-        updateSettings { $0.enabledServices.removeAll { $0 == service } }
-        if selectedLibraryTab == .streaming(service) { selectedLibraryTab = .youtubeMusic }
-        sessionCache[service] = nil
-        serviceSignedIn.remove(service)
-        ServiceLibraryStore.shared.release(service)
+        statusMessage = "Sign in to \(service.displayName) in the two windows that opened, one for each deck"
     }
 
     public static func isYouTubeSessionDomain(_ domain: String) -> Bool {

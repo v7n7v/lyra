@@ -136,10 +136,10 @@ public struct DeckView: View {
     @ViewBuilder
     private var secondLine: some View {
         if let problem = viewModel.deckAdapterStatus[deck] {
-            Label(problem, systemImage: "exclamationmark.triangle.fill")
+            Label(problem.short, systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(StudioPalette.amber)
-                .help(problem)
+                .help(problem.text)
         } else if hasSong, !state.isLocalMode, state.duration <= 0 {   // only the song itself says how long it is
             DeckOpeningLine(viewModel: viewModel, deck: deck, artist: state.track?.artist ?? "", isPlaying: state.isPlaying)
                 .id(state.track?.id)
@@ -289,12 +289,14 @@ public struct DeckView: View {
     @ViewBuilder
     private var mixPointItems: some View {
         let range = state.songRange
-        Button("Start Mixing In Here") { viewModel.setMixPointHere(deck, .mixIn) }.disabled(!hasSong)
-        Button("Start Mixing Out Here") { viewModel.setMixPointHere(deck, .mixOut) }.disabled(!hasSong)
-        Divider()
-        if let mixIn = range?.mixInSeconds { Text("Mixes in at \(StudioViewModel.formatMixPoint(mixIn))") }
-        if let mixOut = range?.mixOutSeconds { Text("Mixes out at \(StudioViewModel.formatMixPoint(mixOut))") }
-        Button("Clear Mix Points", role: .destructive) { viewModel.clearMixPoints(deck) }.disabled(range?.isEmpty ?? true)
+        Button(ConsoleWords.MixPlace.start.menuTitle) { viewModel.setMixPointHere(deck, .mixIn) }.disabled(!hasSong)
+        Button(ConsoleWords.MixPlace.leave.menuTitle) { viewModel.setMixPointHere(deck, .mixOut) }.disabled(!hasSong)
+        Button(ConsoleWords.MixPlace.automatic.menuTitle) { viewModel.clearMixPoints(deck) }.disabled(range?.isEmpty ?? true)
+        if let range, !range.isEmpty {
+            Divider()
+            if let start = range.mixInSeconds { Text("Mixes start it at \(StudioViewModel.formatMixPoint(start))") }
+            if let leave = range.mixOutSeconds { Text("Mixes leave it at \(StudioViewModel.formatMixPoint(leave))") }
+        }
     }
 
     // MARK: - The card

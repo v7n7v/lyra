@@ -74,7 +74,7 @@ private struct HardwareVUMeterRepresentable: NSViewRepresentable {
 /// only toggles the colours of segments whose lit state changed, so steady
 /// playback costs a handful of property writes instead of a full CPU redraw.
 @MainActor
-private final class HardwareVUMeterNSView: NSView {
+final class HardwareVUMeterNSView: NSView {
     private var fallbackLeft: Float = 0
     private var fallbackRight: Float = 0
     private var wantedSegmentCount: Int = 18
@@ -248,7 +248,14 @@ private final class HardwareVUMeterNSView: NSView {
         return frac < 0.68 ? green : (frac < 0.88 ? amber : red)
     }
 
-    @objc private func onDisplayLink(_ link: CADisplayLink) {
+    @objc private func onDisplayLink(_ link: CADisplayLink) { step(link) }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// For the pictures of the test hooks: the display link stands still while the display sleeps.
+    func catchUp() { step(nil) }
+    #endif
+
+    private func step(_ link: CADisplayLink?) {
         let raw: [Float] = [
             min(max(telemetry?.masterPeakLeft ?? fallbackLeft, 0), 1.2),
             min(max(telemetry?.masterPeakRight ?? fallbackRight, 0), 1.2)
@@ -265,7 +272,7 @@ private final class HardwareVUMeterNSView: NSView {
             let p = Double(min(max(peakLevel[ch], 0), 1))
             newPeak[ch] = p > 0.03 ? min(segmentCount - 1, max(0, Int(p * Double(segmentCount)) - 1)) : -1
         }
-        updateIdleRate(link, silent: raw[0] <= 0 && raw[1] <= 0 && displayLevel == [0, 0] && peakLevel == [0, 0])
+        if let link { updateIdleRate(link, silent: raw[0] <= 0 && raw[1] <= 0 && displayLevel == [0, 0] && peakLevel == [0, 0]) }
         guard newLit != litCount || newPeak != peakIndex else { return }
 
         CATransaction.begin()
