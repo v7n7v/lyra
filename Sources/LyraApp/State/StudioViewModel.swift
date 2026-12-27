@@ -70,14 +70,17 @@ public struct DeckUIState: Equatable {
     /// The user's mix-in / mix-out points for the loaded track (M7), nil when none.
     public var songRange: SongRange? = nil
     /// The beat tracker's raw tempo for the loaded track (stored or live grid), refreshed with the badges
-    /// every 2 s. Used when the track has no `detectedBPM` (streams). nil until a tempo is found.
+    /// every 2 s. nil until a tempo is found.
     public var trackedBPM: Double? = nil
 
-    /// The raw tempo the readout starts from: the file analysis, else the beat tracker. nil when unknown.
+    /// The raw tempo the readout starts from. A file has a quick estimate at once; the beat tracker's reading, the one
+    /// the song list shows, is more exact and takes over when it comes. Only when both mean the same tempo, though: the
+    /// half and double corrections are relative to the estimate. A stream has the tracker's alone. nil when unknown.
     var rawBPM: Double? {
-        if let d = track?.detectedBPM, d > 0 { return d }
-        if let t = trackedBPM, t > 0 { return t }
-        return nil
+        let tracked = trackedBPM.flatMap { $0 > 0 ? $0 : nil }
+        guard let estimate = track?.detectedBPM, estimate > 0 else { return tracked }
+        if let tracked, abs(tracked / estimate - 1) < 0.03 { return tracked }
+        return estimate
     }
 
     /// The tempo shown on the deck: a tap, else the user's exact tempo, else the corrected detection.
@@ -85,6 +88,8 @@ public struct DeckUIState: Equatable {
     public var displayBPM: Double {
         manualBPM ?? bpmOverride ?? ((rawBPM ?? 0) * tempoMultiplier)
     }
+    /// The tempo you hear: the song's own, at the deck's speed. 0 while the song's own is unknown.
+    public var heardBPM: Double { displayBPM * playbackRate }
     public var isLocalMode: Bool { if case .localFile = track?.source { return true }; return false }
 
     public init(id: DeckID) {
@@ -246,6 +251,7 @@ public final class StudioViewModel: ObservableObject {
     let tutorialRuntime = TutorialRuntime()
     var transitionVisualRecipe: (recipe: TransitionRecipe, outgoing: DeckID)?
     var transitionVisualTimer: Timer?
+    var mixNowPressedAt: CFAbsoluteTime = 0
     var autopilotHostItems: [DeckID: QueueItem] = [:]
     var deckLoadGeneration: [DeckID: Int] = [.a: 0, .b: 0]
     /// Last agent playhead report per YouTube deck, to extrapolate between reports.
@@ -371,7 +377,7 @@ public final class StudioViewModel: ObservableObject {
         let autoloads = [(DeckID.a, "LYRA_AUTOLOAD_A"), (DeckID.b, "LYRA_AUTOLOAD_B")]
             .compactMap { deck, key in env[key].map { (deck, $0) } }
             .filter { FileManager.default.fileExists(atPath: $0.1) }
-        //   LYRA_QUEUE=<entry>:<entry>:…    replace the queue; an entry is a local file path
+        //   LYRA_QUEUE=<entry>:<entry>:…    replace the queue; an entry is a local file path[|Title[|Artist]]
         //                                    or yt=<videoID>[|Title] for a YouTube track,
         //                                    am=<id>[|Title] for Apple Music, sp=<id>[|Title] for Spotify
         //   LYRA_AUTOPILOT_START=1           start autopilot once the queue is set
@@ -394,10 +400,11 @@ public final class StudioViewModel: ObservableObject {
                                      title: parts.count > 1 ? parts[1] : id,
                                      artist: service.displayName)
                 }
-                guard FileManager.default.fileExists(atPath: entry) else { return nil }
-                return QueueItem(source: .local(path: entry),
-                                 title: URL(fileURLWithPath: entry).deletingPathExtension().lastPathComponent,
-                                 artist: "Lyra Demo")
+                let parts = entry.split(separator: "|").map(String.init)
+                guard let path = parts.first, FileManager.default.fileExists(atPath: path) else { return nil }
+                return QueueItem(source: .local(path: path),
+                                 title: parts.count > 1 ? parts[1] : URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
+                                 artist: parts.count > 2 ? parts[2] : "Lyra Demo")
             }
             let startAutopilot = env["LYRA_AUTOPILOT_START"] != nil
             let skipEvery = env["LYRA_AUTOPILOT_SKIP_EVERY"].flatMap(Double.init)
@@ -433,6 +440,36 @@ public final class StudioViewModel: ObservableObject {
                 guard let self, self.engine.isTapActive(for: deck), !self.isPlaying(deck) else { return }
                 if let rate = env["LYRA_QA_STREAM_RATE"].flatMap(Double.init) { self.setPlaybackRateLive(deck, rate: rate, isFinal: true) }
                 self.togglePlayPause(deck)
+            }
+        }
+        //   LYRA_QA_STREAM_STEPS="9 A seek 60; 10 A play; 12 B load <videoID>"   so many seconds after the start, and
+        //                                    twice a second what both decks say
+        if let steps = env["LYRA_QA_STREAM_STEPS"] {
+            func log(_ line: String) { FileHandle.standardError.write(Data((String(format: "[steps] %.2f ", CACurrentMediaTime()) + line + "\n").utf8)) }
+            for step in steps.split(separator: ";").map({ $0.split(separator: " ").map(String.init) }) {
+                guard step.count >= 3, let after = Double(step[0]), let deck = DeckID(rawValue: step[1]) else { continue }
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(after))
+                    guard let self else { return }
+                    log("-> " + step.dropFirst().joined(separator: " "))
+                    switch step[2] {
+                    case "play" where !self.isPlaying(deck), "pause" where self.isPlaying(deck): self.togglePlayPause(deck)
+                    case "seek": self.seek(deck, to: Double(step.last ?? "") ?? 0)
+                    case "load": self.loadYouTubeTrack(deck: deck, videoID: step.last ?? "", title: step.last ?? "", artist: "YouTube Music",
+                                                       artworkURL: nil, autoPlay: false)
+                    default: break
+                    }
+                }
+            }
+            Task { @MainActor [weak self] in
+                while let self {
+                    for deck in DeckID.allCases where self.deckState(deck).track != nil {
+                        let head = self.telemetry.playhead(for: deck), meter = self.telemetry.meter(for: deck)
+                        log(String(format: "%@ %@ %@ %.2f of %.1f level %.3f", deck.rawValue, self.deckState(deck).track?.id ?? "-",
+                                   self.isPlaying(deck) ? "plays" : "waits", head.currentTime, head.duration, max(meter.peakLeft, meter.peakRight)))
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
             }
         }
         //   LYRA_QA_TAP_LOG=1                twice a second, for each playing stream deck: host time, the page's last
@@ -738,6 +775,7 @@ public final class StudioViewModel: ObservableObject {
             telemetry.updatePlayhead(deck: deck, currentTime: currentTime, duration: effectiveDuration)
             agentPlayheadStamp[deck] = (currentTime, playbackRate > 0 ? playbackRate : 1, CACurrentMediaTime())
             if let videoID, !videoID.isEmpty { agentReportedVideoID[deck] = videoID }
+            streamScanDeck(deck, reports: duration, videoID: videoID)
             if (activePitchBend[deck] ?? 0) == 0 {
                 telemetry.updatePlaybackRate(deck: deck, rate: playbackRate)
             }
@@ -953,6 +991,10 @@ public final class StudioViewModel: ObservableObject {
 
     public func togglePlayPause(_ deck: DeckID) {
         let state = deckState(deck)
+        guard state.isPlaying || (state.track?.source ?? .empty) != .empty else {   // the space bar, a menu, a controller
+            statusMessage = ConsoleWords.deckIsEmpty(deck)
+            return
+        }
         if state.isLocalMode {
             let player = engine.localPlayer(for: deck)
             player.isPlaying = !player.isPlaying
@@ -1016,6 +1058,9 @@ public final class StudioViewModel: ObservableObject {
             modifyDeck(deck) { $0.playbackRate = clamped }
         }
     }
+
+    /// Both decks hold a song and play at one speed: the light on Match speed.
+    var speedsMatch: Bool { ConsoleWords.isSameTempo(deckA.heardBPM, deckB.heardBPM) }
 
     /// 1-click tempo sync matching `deck` effective BPM to the opposite deck. With the Tempo + beat sync mode
     /// (or Auto on two local files) it also moves the deck so its beats land on the other deck's (M7).
@@ -1605,11 +1650,6 @@ public final class StudioViewModel: ObservableObject {
         refreshDeckAnalysis(deck)
         startBackgroundAnalysis(deck: deck, track: track)
         reportTutorial(.loaded, deck: deck)
-    }
-
-    static func formatSeconds(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
     public func addLocalFiles(_ urls: [URL]) {

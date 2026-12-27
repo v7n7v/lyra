@@ -152,7 +152,8 @@ final class OneConsoleLessonsTests: XCTestCase {
         for (name, step) in allSteps() {
             guard let goal = step.goal, [.loaded, .queued, .searched].contains(goal.kind) else { continue }
             XCTAssertTrue(step.setup.contains { if case .loadSample = $0 { return true }; return false }, name)
-            XCTAssertTrue(step.setup.contains(.selectCrateTab(.localFiles)), name)
+            // The list shows the samples: under Files on this Mac, or under All songs, which a search opens.
+            XCTAssertTrue(step.setup.contains(.selectCrateTab(.localFiles)) || step.setup.contains(.searchCrate("")), name)
         }
     }
 

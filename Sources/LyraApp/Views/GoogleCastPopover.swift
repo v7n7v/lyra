@@ -69,6 +69,7 @@ public struct GoogleCastPopover: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11.5, weight: .semibold))
                     .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .hardwarePill(tint: nil, interactive: true)
@@ -227,6 +228,7 @@ public struct GoogleCastPopover: View {
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 14)
                         .frame(height: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .hardwarePill(tint: viewModel.colorTheme.deckA.opacity(0.18), interactive: true)
@@ -274,6 +276,7 @@ public struct GoogleCastPopover: View {
                             Image(systemName: renamingDeviceID == device.id ? "checkmark" : "pencil")
                                 .font(.system(size: 11, weight: .semibold))
                                 .frame(width: 26, height: 26)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help(renamingDeviceID == device.id ? "Save name" : "Give it another name in Lyra")
@@ -291,6 +294,7 @@ public struct GoogleCastPopover: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .frame(height: 30)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .hardwarePill(

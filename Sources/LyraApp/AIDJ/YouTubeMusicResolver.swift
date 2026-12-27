@@ -170,12 +170,26 @@ final class YouTubeMusicResolver: SongResolving {
               StreamingService.youtubeMusic.allowsNavigation(to: url) else { return .failed }
         // No visible app window (the user closed them all): do not keep Lyra alive for a search.
         guard let host = ensureHost() else { return .failed }
-        guard await host.load(url, timeout: Self.navigationBudget) else { return .failed }
+        #if DEBUG || LYRA_DEV_HOOKS
+        if searchesToFail > 0 {
+            searchesToFail -= 1
+            try? await Task.sleep(for: .seconds(3))
+            return .failed
+        }
+        #endif
+        let isLoaded = await host.load(url, timeout: Self.navigationBudget)
+        #if DEBUG || LYRA_DEV_HOOKS
+        await logPage(host, "\(isLoaded ? "loaded" : "not loaded") for \(text)")
+        #endif
+        guard isLoaded else { return .failed }
 
         var tracker = SearchPollTracker(expectedQuery: text)
         let deadline = Date().addingTimeInterval(Self.pollBudget)
         while Date() < deadline, !Task.isCancelled {
             let snapshot = SearchPageSnapshot.decode(await host.run(YouTubeMusicSearchScript.source))
+            #if DEBUG || LYRA_DEV_HOOKS
+            await logPage(host, snapshot.map { "\($0.state) q=\($0.query ?? "-") rows \($0.rows.count)" } ?? "no answer")
+            #endif
             switch tracker.ingest(snapshot) {
             case .rows(let rows):
                 host.quiet()
@@ -192,6 +206,26 @@ final class YouTubeMusicResolver: SongResolving {
         if let rows = tracker.rowsAtTimeout { return .rows(rows) }
         return .failed
     }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// LYRA_QA_SEARCH_FAILS=<count>: the first searches get no answer (compiled out of release builds).
+    private lazy var searchesToFail = Int(ProcessInfo.processInfo.environment["LYRA_QA_SEARCH_FAILS"] ?? "") ?? 0
+
+    /// LYRA_QA_SEARCH_LOG=1|<file>: what the hidden search page shows, at every look (compiled out of release builds). A
+    /// file holds a page script of its own that describes the page.
+    private func logPage(_ host: SearchHost, _ what: String) async {
+        guard let choice = ProcessInfo.processInfo.environment["LYRA_QA_SEARCH_LOG"] else { return }
+        let script = (try? String(contentsOfFile: choice, encoding: .utf8)) ?? """
+            (() => {
+              const count = s => document.querySelectorAll(s).length;
+              return 'cards ' + count('ytmusic-card-shelf-renderer') + ', shelves ' + count('ytmusic-shelf-renderer') + ', rows '
+                + count('ytmusic-responsive-list-item-renderer') + ', messages ' + count('ytmusic-message-renderer');
+            })()
+            """
+        let page = await host.run(script) ?? "-"
+        FileHandle.standardError.write(Data("[search] \(ProcessInfo.processInfo.systemUptime) \(what) :: \(page)\n".utf8))
+    }
+    #endif
 
     // MARK: Data API fallback
 

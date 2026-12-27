@@ -41,9 +41,13 @@ extension StudioViewModel {
         }
     }
 
-    /// Kept for the keyboard shortcut and the app menu: the old Smart Auto-Mix is now "Mix now".
-    public func triggerSmartAutoTransition() {
-        mixNow()
+    /// The Mix now key and ⇧⌘M: a press starts the mix, and another one stops it, before its first beat or on the way.
+    /// The second click of a double-click is no other press.
+    public func pressMixNow() {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - mixNowPressedAt > 0.7 else { return }
+        mixNowPressedAt = now
+        if isAutoTransitioning, !autopilotIsEnabled { autopilot.cancelMixNow() } else { mixNow() }
     }
 
     /// Whether "Mix now" can do something right now (drives the button's enabled state): Autopilot is on,

@@ -144,11 +144,15 @@ final class OneConsoleLayoutTests: XCTestCase {
         XCTAssertEqual(WaveformStageMath.lanesOnlyMetrics(laneHeight: .nan).laneHeight, 0)
     }
 
-    func testOnlyTheBiggerListAddsColumnsAndOnlyWhereTheyFit() {
+    func testTheListAddsColumnsOnlyWhereTheyFit() {
         let columns = { (big: Bool, width: Double) in
             OneConsoleLayout.make(wantsBigList: big, width: width, height: 900).songColumns(windowWidth: width)
         }
-        XCTAssertEqual(columns(false, 1920), OneConsoleLayout.SongColumns())
+        // Under the decks the list stays simple; a wide window has room for the waveforms.
+        XCTAssertEqual(columns(false, 1280), OneConsoleLayout.SongColumns())
+        XCTAssertEqual(columns(false, 1440), OneConsoleLayout.SongColumns())
+        XCTAssertEqual(columns(false, 1512), OneConsoleLayout.SongColumns(waveform: true))
+        XCTAssertEqual(columns(false, 1920), OneConsoleLayout.SongColumns(waveform: true))
         XCTAssertEqual(columns(true, 1920), OneConsoleLayout.SongColumns(waveform: true, energy: true, source: true))
         let narrow = columns(true, OneConsoleLayout.minimumWidth)
         XCTAssertTrue(narrow.source, "where a song comes from fits in the narrowest window")

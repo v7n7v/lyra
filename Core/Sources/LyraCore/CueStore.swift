@@ -207,6 +207,18 @@ public final class CueStore: @unchecked Sendable {
         saveLocked()
     }
 
+    /// Forgets how a track sounds (its analysis and its learned waveform): that was another recording. What the user did
+    /// with it, such as saved spots, stays.
+    public func forgetSound(trackID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var memory = file.tracks[trackID], memory.analysis != nil || memory.learnedWaveform != nil else { return }
+        memory.analysis = nil
+        memory.learnedWaveform = nil
+        file.tracks[trackID] = memory
+        saveLocked()
+    }
+
     /// All stored track memories, most recently played first.
     public func allTrackMemories() -> [TrackMemory] {
         lock.lock()

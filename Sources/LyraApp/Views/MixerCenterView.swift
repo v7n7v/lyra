@@ -247,28 +247,45 @@ public struct MixerCenterView: View {
     }
 
     private var mixNowKey: some View {
-        Button { viewModel.mixNow() } label: {
+        let isMixing = viewModel.isAutoTransitioning
+        return Button { viewModel.pressMixNow() } label: {
             TransitionVisualReader(model: viewModel.transitionVisual) { visual in
-                VStack(spacing: 1) {
-                    Text(visual.map { "Mixing \(Int(($0.progress * 100).rounded()))%" } ?? ConsoleWords.mixNow)
-                        .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
-                        .ledLegend(StudioPalette.ledGreen, isOn: viewModel.isAutoTransitioning, offColor: Color.white.opacity(0.92))
-                        .minimumScaleFactor(0.8)
-                    if visual == nil, let mixTarget {
-                        Text(ConsoleWords.mixTarget(mixTarget))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.6))
+                MixWaitReader(autopilot: viewModel.autopilot) { seconds in
+                    let words = ConsoleWords.mixKey(visual.map { .mixing(percent: Int(($0.progress * 100).rounded())) }
+                                                    ?? (isMixing ? .waiting(seconds: seconds) : .ready(into: mixTarget)))
+                    VStack(spacing: 1) {
+                        Text(words.name)
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .ledLegend(StudioPalette.ledGreen, isOn: isMixing, offColor: Color.white.opacity(0.92))
+                        if let detail = words.detail {
+                            Text(detail)
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Color.white.opacity(0.6))
+                        }
                     }
+                    .lineLimit(1)
                 }
-                .lineLimit(1)
             }
             .offset(y: -3)
             .frame(width: 104, height: Self.rowHeight)
         }
         .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: StudioPalette.ledGreen, pose: viewModel.isAutoTransitioning ? .latched : .rest)
-        .disabled(!viewModel.mixNowAvailable)
-        .hint(ConsoleHints.mixNow(isReady: viewModel.mixNowAvailable, isAIDJOn: viewModel.isAIDJOn))
+        .hardwareKeycap(led: StudioPalette.ledGreen, pose: isMixing ? .latched : .rest)
+        .disabled(!viewModel.mixNowAvailable && !isMixing)
+        .hint(ConsoleHints.mixNow(isReady: viewModel.mixNowAvailable, isAIDJOn: viewModel.isAIDJOn, isMixing: isMixing))
         .tutorialAnchor(.mixNow)
+    }
+}
+
+/// The whole seconds until a pressed mix starts. The mixing engine reports ten times a second; only a new number redraws
+/// the key.
+private struct MixWaitReader<Content: View>: View {
+    let autopilot: AutopilotController
+    @ViewBuilder let content: (Int?) -> Content
+    @State private var seconds: Int?
+
+    var body: some View {
+        content(seconds)
+            .onReceive(autopilot.$mixNowPhase.map(ConsoleWords.mixWait).removeDuplicates()) { seconds = $0 }
     }
 }

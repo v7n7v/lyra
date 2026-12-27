@@ -285,6 +285,8 @@ struct AIDJMixLengthSection: View {
 /// What most people never need: the way of mixing, the songs' speed, the energy from song to song.
 struct AIDJMoreMixingSection: View {
     @ObservedObject var viewModel: StudioViewModel
+    /// Told when the section folds or unfolds, so the panel can bring it into view.
+    var unfolded: (Bool) -> Void = { _ in }
     @State private var isOpen = false
 
     var body: some View {
@@ -309,6 +311,7 @@ struct AIDJMoreMixingSection: View {
         } label: {
             AIDJSectionTitle("More about mixing")
         }
+        .onChange(of: isOpen) { _, isOpen in unfolded(isOpen) }
         #if DEBUG || LYRA_DEV_HOOKS
         .onAppear { if ConsoleQAHooks.opensMoreMixing { isOpen = true } }
         #endif
@@ -324,7 +327,7 @@ struct AIDJQueueEndSection: View {
 
     var body: some View {
         let behavior = viewModel.aiDJSetup.whenQueueEnds
-        AIDJSetupSection(title: "What when your songs run out?") {
+        AIDJSetupSection(title: "What happens when your songs run out?") {
             AIDJSetupChoice(label: nil, options: AIDJSetupPanelModel.queueEnds, selection: behavior,
                             name: AIDJSetupPanelModel.queueEndName,
                             caption: ConsoleWords.whenSongsRunOut(behavior, genre: merge.lastGenreGuess.genre?.displayName)) { choice in
@@ -355,20 +358,13 @@ struct AIDJContinuationGenrePicker: View {
                         Button(genre.displayName) { session.setContinuationGenre(genre) }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(currentName).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                    .flatChrome()
+                    FlatMenuLabel(title: currentName)
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
+                .buttonStyle(.plain)
                 .fixedSize()
-                .help("Choose another kind of music and it picks again at once.")
+                .hint("Choose another kind of music, and the AI DJ picks again at once.")
                 Spacer(minLength: 0)
             }
         }

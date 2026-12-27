@@ -270,6 +270,12 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         cueStore.setAnalysis(trackID: trackID, title: title, artist: artist, analysis: kept)
     }
 
+    /// Takes back what `adoptScan` kept: the scan heard another recording than the deck plays.
+    public func forgetScan(trackID: String) {
+        memoryCache[trackID] = nil
+        cueStore.forgetSound(trackID: trackID)
+    }
+
     /// What a live reading adds to the analysis of a whole song: nothing while that one is sure of its beats. When it
     /// is not, a confident live reading of the same tempo vouches for it (and its bars and phrases stay); one of
     /// another tempo is handed out in its place, but never stored over it.

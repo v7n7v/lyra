@@ -200,7 +200,7 @@ struct FlatTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: FlatControlStyle.tagFontSize, weight: .semibold, design: .monospaced))
+            .font(.system(size: FlatControlStyle.tagFontSize, weight: .semibold).monospacedDigit())
             .foregroundStyle(tint ?? Color.white.opacity(FlatControlStyle.tagLabelWhite))
             .padding(.horizontal, FlatControlStyle.tagHorizontalPadding)
             .frame(height: FlatControlStyle.tagHeight)

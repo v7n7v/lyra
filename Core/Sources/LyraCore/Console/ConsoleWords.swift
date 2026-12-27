@@ -30,11 +30,11 @@ public enum ConsoleWords {
 
     /// Shown once to somebody who knew the two consoles.
     public static let whatMoved = """
-        Lyra has one console now, and your songs are always at the bottom: press A or B on a song to play it.
+        Lyra has one console now. Your songs are always at the bottom: press A or B on one to play it.
 
-        The buttons have plain names: SYNC is \(matchSpeed), cue points are saved spots, and gain is loudness.
+        The buttons have plain names: SYNC is “\(matchSpeed)”, cue points are “Saved spots”, gain is “Loudness”.
 
-        \(effectsAndSounds) in each deck and \(bassAndTreble) in the mixer open the rest. Recording, casting and settings are under More.
+        The rest opens with “\(effectsAndSounds)” in each deck, “\(bassAndTreble)” in the mixer, and “More” at the top right.
 
         Point at any button, and the line at the top says what it does.
         """
@@ -54,12 +54,13 @@ public enum ConsoleWords {
         }
     }
 
-    /// The one useful thing to do next, while the AI DJ is off and there is nothing else to say. nil: a mix is running.
-    public static func nextStep(a: Deck, b: Deck, isMixing: Bool) -> String? {
-        if isMixing { return nil }
+    /// The one useful thing to do next, while the AI DJ is off and there is nothing else to say.
+    /// - Parameter hasSongs: the song list has a song to press A or B on.
+    public static func nextStep(a: Deck, b: Deck, isMixing: Bool, hasSongs: Bool = true) -> String {
+        if isMixing { return "The mix runs by itself. Press its key again to stop it." }
         switch (a.hasSong, b.hasSong) {
         case (false, false):
-            return "Press A or B on a song to play it"
+            return hasSongs ? "Press A or B on a song to play it" : "Find a song first: type its name in the search below"
         case (true, false), (false, true):
             let loaded = a.hasSong ? "A" : "B", free = a.hasSong ? "B" : "A"
             return (a.hasSong ? a : b).isPlaying ? "Next: press \(free) on the song you want to hear after this one"
@@ -77,6 +78,11 @@ public enum ConsoleWords {
         }
     }
 
+    /// Play was pressed on a deck without a song (its own key is off then; the space bar is not).
+    public static func deckIsEmpty(_ deck: DeckID) -> String {
+        "Put a song on Deck \(deck.rawValue) first: press \(deck.rawValue) on a song"
+    }
+
     // MARK: Short lines
 
     /// What a waveform lane says beside the song's title while the waveform is not finished. nil: nothing to say.
@@ -92,6 +98,12 @@ public enum ConsoleWords {
         if isRead { return nil }
         if isHeard { return "Drawing as it plays" }
         return hasWaveform ? nil : "Not read yet"
+    }
+
+    /// A streamed song that takes its time to come on.
+    /// - Parameter isAdvertHeard: the deck was started and something plays, but it is not the song yet.
+    public static func opening(isAdvertHeard: Bool) -> String {
+        isAdvertHeard ? "An advert first, then your song" : "Getting the song ready"
     }
 
     /// The song list's sources with plain names: what the shared list calls "Search everything" is simply all songs here,
@@ -132,15 +144,57 @@ public enum ConsoleWords {
     }
 
     /// How many songs the list shows, and what the search on YouTube Music is doing: "38 songs",
-    /// "3 songs · searching YouTube Music…".
+    /// "3 songs · searching YouTube Music…". An empty list says it in its middle (`nothingFound`), not twice.
     public static func songCount(_ count: Int, streaming: StreamingSearchStatus, asksStreaming: Bool) -> String {
+        if count == 0, asksStreaming, streaming == .searching { return "" }
         let songs = CrateFilterChips.resultCountText(count, isSearching: false)
-        guard asksStreaming else { return songs }
+        guard asksStreaming, count > 0 else { return songs }
         switch streaming {
         case .searching: return songs + " \u{00B7} searching YouTube Music\u{2026}"
         case .unavailable: return songs + " \u{00B7} YouTube Music did not answer"
         case .idle, .ready: return songs
         }
+    }
+
+    /// What an empty list says while a search or a filter is on, and the one button that helps.
+    public struct NothingFound: Equatable, Sendable {
+        public enum Button: Equatable, Sendable {
+            case tryAgain, clearFilters, searchAllSongs
+
+            public var title: String {
+                switch self {
+                case .tryAgain: return "Try again"
+                case .clearFilters: return "Clear filters"
+                case .searchAllSongs: return "Search all songs"
+                }
+            }
+        }
+
+        public var title: String
+        public var detail: String
+        public var button: Button?
+        /// YouTube Music is still looking: nothing is missing yet.
+        public var isSearching = false
+    }
+
+    /// `isAllSongs`: the search looks through everything, not through one list only.
+    public static func nothingFound(streaming: StreamingSearchStatus, asksStreaming: Bool, hasFilters: Bool,
+                                    isAllSongs: Bool) -> NothingFound {
+        if asksStreaming, streaming == .searching {
+            return NothingFound(title: "Searching YouTube Music\u{2026}", detail: "This takes a few seconds.", isSearching: true)
+        }
+        if asksStreaming, streaming == .unavailable {
+            return NothingFound(title: "YouTube Music did not answer",
+                                detail: "Check your internet connection, then try again.", button: .tryAgain)
+        }
+        if hasFilters {
+            return NothingFound(title: "No songs match", detail: "Clear the filters to see more songs.", button: .clearFilters)
+        }
+        guard isAllSongs else {
+            return NothingFound(title: "Not in this list", detail: "Look through all your songs and YouTube Music instead.",
+                                button: .searchAllSongs)
+        }
+        return NothingFound(title: "No songs found", detail: "Check the spelling, or try fewer words.")
     }
 
     /// Where a song comes from, in one word.
@@ -169,6 +223,16 @@ public enum ConsoleWords {
         return (percent > 0 ? "+" : "\u{2212}") + String(format: "%.1f%%", abs(percent))
     }
 
+    /// A key written out: "G minor", "E♭ major".
+    public static func keyName(_ key: MusicalKey) -> String {
+        key.isMinor ? key.displayName.dropLast() + " minor" : key.displayName + " major"
+    }
+
+    /// Both decks run at one tempo, to the tenth that they show. `a` and `b` are the tempos you hear.
+    public static func isSameTempo(_ a: Double, _ b: Double) -> Bool {
+        a > 0 && b > 0 && abs(a - b) < 0.1
+    }
+
     /// A tone knob's place: "Normal", "+35%", "−40%", "Off".
     public static func tone(_ value: Float) -> String {
         let change = Int(((min(2, max(0, value)) - 1) * 100).rounded())
@@ -190,6 +254,34 @@ public enum ConsoleWords {
 
     /// The Mix now key's second line: where the blend goes.
     public static func mixTarget(_ deck: DeckID) -> String { "into Deck \(deck.rawValue)" }
+
+    /// Where a mix started with the Mix now key stands.
+    public enum MixStage: Equatable, Sendable {
+        /// No mix. A press blends into this deck; nil: there is nothing to blend yet.
+        case ready(into: DeckID?)
+        /// Pressed: it starts on the next beat that fits, in this many seconds. nil: not known yet.
+        case waiting(seconds: Int?)
+        case mixing(percent: Int)
+    }
+
+    /// The Mix now key's two lines. While it waits for its beat it counts down, so a press never looks lost.
+    public static func mixKey(_ stage: MixStage) -> (name: String, detail: String?) {
+        switch stage {
+        case .ready(let deck): return (mixNow, deck.map(mixTarget))
+        case .waiting(let seconds): return ("Mixing", seconds.map { "in \($0) s" } ?? "getting ready")
+        case .mixing(let percent): return ("Mixing", "\(min(100, max(0, percent)))%")
+        }
+    }
+
+    /// The whole seconds until a pressed mix starts, from what the mixing engine reports. nil: not known.
+    public static func mixWait(_ phase: AutopilotPhase?) -> Int? {
+        switch phase {
+        case .playing(let seconds?), .armed(let seconds):
+            guard seconds.isFinite, seconds >= 0, seconds < 1000 else { return nil }
+            return Int(seconds.rounded(.up))
+        default: return nil
+        }
+    }
 
     /// The effect key's second line: which effect, and whether it is on.
     public static func effect(_ mode: DeckFXMode, isOn: Bool) -> String { "\(mode.rawValue) \u{00B7} \(isOn ? "on" : "off")" }
@@ -230,6 +322,14 @@ public enum ConsoleWords {
         return first.uppercased() + text.dropFirst()
     }
 
+    /// What the AI DJ says as it starts to play your own songs, with nothing to play yet or with a song.
+    public static func aiDJStarted(hasSongs: Bool) -> String {
+        hasSongs ? "AI DJ on: it mixes the songs in Up next" : aiDJNeedsSong
+    }
+
+    /// The AI DJ is on and has no song: what makes it go.
+    static let aiDJNeedsSong = "Press + on a song, and the AI DJ plays it"
+
     /// What the running AI DJ does now. `next`: the song that comes after this one.
     public static func aiDJLine(phase: AutopilotPhase, session: AIDJPhase, next: String?) -> String {
         switch session {
@@ -239,7 +339,7 @@ public enum ConsoleWords {
         let next = next.map(shortTitle)
         switch phase {
         case .off: return "Starting"
-        case .waitingForTracks: return "Waiting for a song. Add one to Up next."
+        case .waitingForTracks: return aiDJNeedsSong
         case .playing(let seconds):
             guard let seconds, seconds.isFinite, seconds >= 0 else { return next.map { "Next: \($0)" } ?? "Playing" }
             let whole = Int(min(seconds, 99 * 60 + 59))
@@ -248,6 +348,20 @@ public enum ConsoleWords {
         case .preparing(let title): return title.isEmpty ? "Getting the next song ready" : "Getting \(shortTitle(title)) ready"
         case .armed, .transitioning: return next.map { "Mixing into \($0)" } ?? "Mixing into the next song"
         case .recovering(let reason): return aiDJHiccup(reason)
+        }
+    }
+
+    /// The light beside "Stop AI DJ": green while it works, with or without an AI service (the shared status turns amber
+    /// without one, which reads like a fault), amber while it waits or has trouble, red when it gave up.
+    public static func aiDJLight(phase: AutopilotPhase, session: AIDJPhase) -> AIDJKeyDisplay.Tone {
+        switch session {
+        case .failed: return .red
+        case .warmingUp: return .amber
+        case .off, .playing: break
+        }
+        switch phase {
+        case .waitingForTracks, .recovering: return .amber
+        case .off, .playing, .preparing, .armed, .transitioning: return .green
         }
     }
 
@@ -260,7 +374,7 @@ public enum ConsoleWords {
         if let title = between("stream stalled: skipping ", "", in: reason) { return "\(title) stopped loading. \(takesNext)" }
         switch reason {
         case "both decks playing (manual mix)": return "You are mixing, so the AI DJ waits."
-        case "paused by user": return "Paused. The AI DJ goes on when you press Play."
+        case "paused by user": return "Paused. Press Play to go on."
         case "outgoing ended before the mix: starting the next track": return "That song is over. The next one starts now."
         case "engine busy: retrying the transition": return "One moment, the AI DJ tries that mix again."
         case "audio device reset": return "The speakers changed. The AI DJ plans the mix again."

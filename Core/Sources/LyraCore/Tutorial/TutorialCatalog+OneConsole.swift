@@ -179,7 +179,7 @@ extension TutorialCatalog {
                 id: "search", title: "Find a song with ⌘K",
                 body: "Press ⌘K, or click the search field, and type. One search looks through all your songs and YouTube Music.",
                 anchor: .crateSearch,
-                setup: samplesOnScreen,
+                setup: samplesInLocalFiles + [.setCrateOpen(false), .searchCrate("")],
                 demo: [
                     .spotlight(.crateSearch),
                     .caption("Typing a few letters finds the song"),
@@ -216,7 +216,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.loaded, deck: .b, instruction: "Press B on any song in the list")),
             TutorialStep(
                 id: "fit", title: "Will it mix well?",
-                body: "Each row shows tempo and key. The small lights say how well a song mixes with the one playing: green fits, amber is close, grey does not fit. Tempo is green within 2 percent.",
+                body: "Each row shows tempo and key. The small lights say how well a song mixes with the one playing: green fits, amber is close, gray does not fit. Tempo is green within 2 percent.",
                 anchor: .crateSongTable,
                 setup: samplesOnScreen + deckAOnlyAdvanced,
                 demo: [
@@ -225,7 +225,7 @@ extension TutorialCatalog {
                     .spotlight(.crateSongTable),
                     .caption("The lights compare each song with Deck A"),
                     .wait(seconds: 4),
-                    .caption("Green fits, amber is close, grey does not fit"),
+                    .caption("Green fits, amber is close, gray does not fit"),
                     .wait(seconds: 4),
                     .pause(.a),
                 ]),
@@ -327,9 +327,9 @@ extension TutorialCatalog {
             TutorialStep(
                 id: "setup", title: "What it plays, how it mixes",
                 body: "Options, beside the key, asks three questions: what to play, how long a mix lasts, and what to do when your songs run out. The rest is under More about mixing.",
-                anchor: .aiDJHeaderKey,
+                anchor: .aiDJSetup,
                 demo: [
-                    .spotlight(.aiDJHeaderKey),
+                    .spotlight(.aiDJSetup),
                     .caption("Click Options, beside the key"),
                     .wait(seconds: 3),
                     .caption("Three questions; you can leave them as they are"),
@@ -338,7 +338,7 @@ extension TutorialCatalog {
                 goal: TutorialGoal(.barsChanged, instruction: "Open Options and pick how long a mix should last")),
             TutorialStep(
                 id: "mix-now", title: "Mix now",
-                body: "Mix now blends into the next song immediately. While it works, the button counts the mix, for example Mixing 40%.",
+                body: "Mix now blends into the next song by itself. The button counts down to the right beat, then shows how far the mix is. Press it again to stop.",
                 anchor: .mixNow,
                 setup: mixNowSetup + [.resetMixer],
                 demo: [
@@ -442,7 +442,7 @@ extension TutorialCatalog {
                 setup: oneSong(startingOver),
                 demo: [
                     .spotlight(.waveformOverview(.a)),
-                    .caption("The whole song, in the same colours"),
+                    .caption("The whole song, in the same colors"),
                     .wait(seconds: 3),
                     .caption("Click it to jump to that spot"),
                     .seek(.a, seconds: 150),
@@ -452,7 +452,7 @@ extension TutorialCatalog {
                 ]),
             TutorialStep(
                 id: "sync", title: "Match the speed",
-                body: "Match speed makes this deck as fast as the other one, so the beats line up. DJs call it sync. Deck A is at 122 and Deck B at 128, so press it on Deck A.",
+                body: "Match speed makes this deck as fast as the other one, so the beats line up. DJs call it sync. Here Deck A plays the slower song, so press it on Deck A.",
                 anchor: .deckSync(.a),
                 setup: twoSongs(startingOver, flyingTemple),
                 demo: [
@@ -461,14 +461,14 @@ extension TutorialCatalog {
                     .play(.b),
                     .play(.a),
                     .spotlight(.deckBPM(.a)),
-                    .caption("Deck A runs at 122 and Deck B at 128"),
+                    .caption("Deck A plays the slower song"),
                     .wait(seconds: 4),
                     .spotlight(.deckSync(.a)),
                     .caption("Pressing Match speed on Deck A"),
                     .sync(.a),
                     .wait(seconds: 3),
                     .spotlight(.deckBPM(.a)),
-                    .caption("Deck A now runs at 128 and the beats match"),
+                    .caption("Now both play at one speed, and the beats match"),
                     .wait(seconds: 5),
                     .pause(.a),
                     .pause(.b),
@@ -747,21 +747,21 @@ extension TutorialCatalog {
                 anchor: .deckHotCues(.a),
                 demo: [
                     .spotlight(.deckHotCues(.a)),
-                    .caption("Sounds is above these pads"),
+                    .caption("Sounds is chosen now: each pad plays one"),
                     .wait(seconds: 3),
-                    .caption("Press it, and these pads play sounds"),
+                    .caption("Saved spots brings your spots back"),
                     .wait(seconds: 3),
                 ]),
         ])
 
     static let theWaveforms = TutorialLesson(
         id: "adv-waveforms", title: "Reading the waveforms",
-        summary: "What the colours mean, beats and bars, and where the next mix happens.",
+        summary: "What the colors mean, beats and bars, and where the next mix happens.",
         console: .advanced, minutes: 3, symbol: "waveform",
         steps: [
             TutorialStep(
-                id: "colours", title: "Colour is the sound",
-                body: "Colour shows the sound: red is bass, green the middle, blue the highs, and white means everything at once. Height is loudness.",
+                id: "colors", title: "Color is the sound",
+                body: "Color shows the sound: red is bass, green the middle, blue the highs, and white means everything at once. Height is loudness.",
                 anchor: .waveformLanes,
                 setup: twoSongs(startingOver, flyingTemple) + deckAOnly,
                 demo: [

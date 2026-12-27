@@ -278,7 +278,7 @@ private struct SidebarRow: View {
                 Spacer(minLength: 4)
                 if let count = row.count {
                     Text("\(count)")
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(.system(size: 11, weight: .regular).monospacedDigit())
                         .foregroundStyle(CrateStyle.tertiaryText)
                         .monospacedDigit()
                 }

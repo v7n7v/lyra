@@ -30,7 +30,7 @@ struct ConsoleTopBar: View {
                 AIDJOptionsButton(viewModel: viewModel)
             }
             ConsoleStatusLine(viewModel: viewModel, status: viewModel.headerStatus, merge: viewModel.aiDJMerge,
-                              session: viewModel.aiDJSession)
+                              session: viewModel.aiDJSession, results: viewModel.crateShell.results)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if viewModel.isRecording {
                 RecordingKey(viewModel: viewModel, telemetry: viewModel.telemetry)
@@ -59,10 +59,10 @@ struct AIDJKey: View {
     @ObservedObject var merge: AIDJMergeState
 
     var body: some View {
-        let display = viewModel.aiDJKeyDisplay
+        let display = viewModel.aiDJKeyDisplay, light = viewModel.aiDJLight
         Button { viewModel.toggleAIDJ() } label: {
             HStack(spacing: 9) {
-                HardwareLED(color: AIDJKeyLook.color(display.tone), isOn: display.tone != .off, width: 10, height: 10)
+                HardwareLED(color: AIDJKeyLook.color(light), isOn: light != .off, width: 10, height: 10)
                     .frame(width: 10, height: 10)
                 Text(ConsoleWords.aiDJKey(isOn: display.isOn))
                     .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -74,7 +74,7 @@ struct AIDJKey: View {
         }
         .buttonStyle(Hardware3DButtonStyle())
         .hardwareKeycap(led: nil, pose: display.isOn ? .latched : .rest, metrics: .small)
-        .hint(ConsoleHints.aiDJ(isOn: display.isOn))
+        .hint(ConsoleHints.aiDJ(isOn: display.isOn, picksSongs: viewModel.aiDJSetup.source == .pickForMe))
         .task { viewModel.checkAIDJConnection() }
         .accessibilityLabel(ConsoleWords.aiDJKey(isOn: display.isOn))
         .accessibilityValue(display.isOn ? viewModel.aiDJNow : "")
@@ -93,6 +93,7 @@ private struct AIDJOptionsButton: View {
     var body: some View {
         FlatTextButton(title: "Options", symbol: "slider.horizontal.3", isOn: isOpen) { isOpen.toggle() }
             .hint(ConsoleHints.aiDJOptions)
+            .tutorialAnchor(.aiDJSetup)
             .accessibilityLabel("AI DJ options")
             .popover(isPresented: $isOpen, arrowEdge: .bottom) {
                 AIDJSetupPanel(viewModel: viewModel, dismiss: { isOpen = false },
@@ -119,6 +120,7 @@ struct ConsoleStatusLine: View {
     @ObservedObject var status: HeaderStatusModel
     @ObservedObject var merge: AIDJMergeState
     @ObservedObject var session: AIDJSessionController
+    @ObservedObject var results: CrateResultsModel
     @ObservedObject private var hints = ConsoleHintModel.shared
 
     private var decision: AIDJStripModel.Decision {
@@ -138,7 +140,13 @@ struct ConsoleStatusLine: View {
         if let running = viewModel.activeStuntLabel { return Self.plainMove(running) }
         if let message = status.message { return message }
         if viewModel.aiDJKeyDisplay.isOn { return viewModel.aiDJNow }
-        return ConsoleWords.nextStep(a: step(.a), b: step(.b), isMixing: viewModel.isAutoTransitioning)
+        return ConsoleWords.nextStep(a: step(.a), b: step(.b), isMixing: viewModel.isAutoTransitioning, hasSongs: hasSongs)
+    }
+
+    /// Whether there is a song to press A or B on. A service's own page and the sounds are no song list.
+    private var hasSongs: Bool {
+        let source = viewModel.crateShell.source
+        return !results.hasRefreshed || !results.rows.isEmpty || source.streamingService != nil || source == .sounds
     }
 
     private func step(_ deck: DeckID) -> ConsoleWords.Deck {
@@ -188,6 +196,7 @@ struct ConsoleStatusLine: View {
             }
             .padding(16)
             .frame(width: 340)
+            .background(StudioPalette.obsidian)
         }
     }
 

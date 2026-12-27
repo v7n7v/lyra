@@ -88,7 +88,7 @@ final class CrateCSSTests: XCTestCase {
                       "Core/Sources/LyraStreamingAdapters/AppleMusicAdapter.swift",
                       "Core/Sources/LyraStreamingAdapters/ServiceAdapter.swift",
                       "Sources/LyraAgent/main.swift",
-                      "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
+                      "Core/Sources/LyraCore/AIDJ/Popularity/YouTubeMusicSearchScript.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
         for path in others {
             let src = try source(path)
@@ -181,7 +181,7 @@ final class CrateCSSTests: XCTestCase {
                       "Core/Sources/LyraStreamingAdapters/AppleMusicAdapter.swift",
                       "Core/Sources/LyraStreamingAdapters/ServiceAdapter.swift",
                       "Sources/LyraAgent/main.swift",
-                      "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
+                      "Core/Sources/LyraCore/AIDJ/Popularity/YouTubeMusicSearchScript.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
         for path in others {
             let src = try source(path)
@@ -258,7 +258,7 @@ final class CrateCSSTests: XCTestCase {
                       "Core/Sources/LyraStreamingAdapters/AppleMusicAdapter.swift",
                       "Core/Sources/LyraStreamingAdapters/ServiceAdapter.swift",
                       "Sources/LyraAgent/main.swift",
-                      "Sources/LyraApp/AIDJ/YouTubeMusicSearchScript.swift",
+                      "Core/Sources/LyraCore/AIDJ/Popularity/YouTubeMusicSearchScript.swift",
                       "Sources/LyraApp/AIDJ/YouTubeMusicResolver.swift"]
         for path in others {
             let text = try source(path)

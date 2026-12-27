@@ -37,7 +37,7 @@ public struct MainConsoleView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deckRowHeight = Double($0) }
                     }
                     SongListPanel(viewModel: viewModel, layout: layout, windowWidth: proxy.size.width)
-                        .frame(height: CGFloat(layout.listHeight))
+                        .frame(height: CGFloat(layout.listHeight), alignment: .top)
                         .clipped()
                 }
                 .padding(.top, CGFloat(OneConsoleLayout.topInset))

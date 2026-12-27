@@ -246,7 +246,7 @@ private struct SoundSlotCell: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(SoundPadSlotMap.label(forSlot: slot))
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .bold).monospacedDigit())
                         .foregroundStyle(StudioPalette.accent(for: deck))
                     Spacer(minLength: 0)
                     if let sound {

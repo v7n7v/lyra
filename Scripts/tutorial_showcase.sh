@@ -15,7 +15,8 @@
 # Nothing is heard: LYRA_QA_SILENT=1 keeps the sound off every speaker. A window is open the whole time.
 #
 # YOUR DATA is not touched: "Lyra Dev" is an app of its own, with its own folder (~/Library/Application Support/Lyra Dev)
-# and preferences, and may run beside Lyra. LYRA_QA_FRESH=0 keeps even its settings from being saved.
+# and preferences, and may run beside Lyra. LYRA_QA_FRESH=0 keeps even its settings from being saved. Its own songs and
+# history are set aside while this runs, so the pictures show nothing but the sample songs, and put back at the end.
 #
 # Environment:
 #   LYRA_SHOWCASE_MAX_SECONDS   hard limit before the script stops the app itself (default 2400)
@@ -50,17 +51,30 @@ if ! compgen -G "$APP/Contents/Resources/Samples/*.m4a" > /dev/null; then
     exit 1
 fi
 
+DATA="$HOME/Library/Application Support/Lyra Dev"
+ASIDE="$DATA (set aside by tutorial_showcase)"
+if [[ -e "$ASIDE" ]]; then
+    echo "error: \"$ASIDE\" is still there from a run that was cut off. Move it back to \"$DATA\" first." >&2
+    exit 1
+fi
+
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lyra-showcase.XXXXXX")"
 LYRA_PID=""
 cleanup() {
     if [[ -n "$LYRA_PID" ]] && kill -0 "$LYRA_PID" 2>/dev/null; then
         kill -TERM "$LYRA_PID" 2>/dev/null || true
+        wait "$LYRA_PID" 2>/dev/null || true
+    fi
+    if [[ -e "$ASIDE" ]]; then
+        rm -rf "$DATA"
+        mv "$ASIDE" "$DATA"
     fi
     rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 mkdir -p "$WORK_DIR/images"
+if [[ -d "$DATA" ]]; then mv "$DATA" "$ASIDE"; mkdir -p "$DATA"; fi
 
 # Runs Lyra Dev with the given environment (the remaining arguments) and waits for it, with a hard time limit.
 run_lyra() {

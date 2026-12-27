@@ -21,7 +21,7 @@ final class ConsoleWordsTests: XCTestCase {
 
     // MARK: The next step
 
-    private func next(_ a: (song: Bool, plays: Bool), _ b: (song: Bool, plays: Bool), title: String = "", isMixing: Bool = false) -> String? {
+    private func next(_ a: (song: Bool, plays: Bool), _ b: (song: Bool, plays: Bool), title: String = "", isMixing: Bool = false) -> String {
         ConsoleWords.nextStep(a: .init(hasSong: a.song, isPlaying: a.plays, title: title),
                               b: .init(hasSong: b.song, isPlaying: b.plays, title: title), isMixing: isMixing)
     }
@@ -39,9 +39,43 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(next(plays, plays), "Both songs are playing. Slide the crossfader to the one you want to hear")
     }
 
-    func testTheTopLineIsQuietWhileAMixRuns() {
-        XCTAssertNil(next((true, true), (true, true), isMixing: true))
-        XCTAssertNil(next((false, false), (false, false), isMixing: true))
+    /// A new user has no songs yet: "press A on a song" would point at nothing.
+    func testWithoutAnySongTheNextStepIsToFindOne() {
+        let empty = ConsoleWords.Deck(hasSong: false, isPlaying: false, title: ""), full = ConsoleWords.Deck(hasSong: true, isPlaying: false, title: "x")
+        XCTAssertEqual(ConsoleWords.nextStep(a: empty, b: empty, isMixing: false, hasSongs: false),
+                       "Find a song first: type its name in the search below")
+        XCTAssertEqual(ConsoleWords.nextStep(a: full, b: empty, isMixing: false, hasSongs: false), "Press Play on Deck A")
+        XCTAssertEqual(ConsoleWords.aiDJStarted(hasSongs: false), ConsoleWords.aiDJLine(phase: .waitingForTracks, session: .playing, next: nil))
+        XCTAssertNotEqual(ConsoleWords.aiDJStarted(hasSongs: true), ConsoleWords.aiDJStarted(hasSongs: false))
+    }
+
+    func testTheTopLineSaysHowToStopAMix() {
+        XCTAssertEqual(next((true, true), (true, false), isMixing: true), next((true, true), (true, true), isMixing: true))
+        XCTAssertTrue(next((true, true), (true, true), isMixing: true).contains("stop"))
+    }
+
+    func testTheMixKeyCountsDownToItsBeat() {
+        func key(_ stage: ConsoleWords.MixStage) -> String {
+            let words = ConsoleWords.mixKey(stage)
+            return [words.name, words.detail].compactMap { $0 }.joined(separator: " / ")
+        }
+        XCTAssertEqual(key(.ready(into: nil)), "Mix now")
+        XCTAssertEqual(key(.ready(into: .b)), "Mix now / into Deck B")
+        XCTAssertEqual(key(.waiting(seconds: nil)), "Mixing / getting ready")
+        XCTAssertEqual(key(.waiting(seconds: 8)), "Mixing / in 8 s")
+        XCTAssertEqual(key(.mixing(percent: 45)), "Mixing / 45%")
+        XCTAssertEqual(key(.mixing(percent: 104)), "Mixing / 100%")
+    }
+
+    func testTheWaitForAMixIsInWholeSeconds() {
+        XCTAssertEqual(ConsoleWords.mixWait(.playing(secondsToMix: 7.2)), 8)
+        XCTAssertEqual(ConsoleWords.mixWait(.armed(secondsToStart: 0.4)), 1)
+        XCTAssertEqual(ConsoleWords.mixWait(.armed(secondsToStart: 0)), 0)
+        XCTAssertNil(ConsoleWords.mixWait(.playing(secondsToMix: nil)))
+        XCTAssertNil(ConsoleWords.mixWait(.playing(secondsToMix: .infinity)))
+        XCTAssertNil(ConsoleWords.mixWait(.armed(secondsToStart: -1)))
+        XCTAssertNil(ConsoleWords.mixWait(.transitioning(beat: 3, lengthBeats: 16)))
+        XCTAssertNil(ConsoleWords.mixWait(nil))
     }
 
     // MARK: Lines
@@ -74,6 +108,21 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.tempo(rate: 0.96), "\u{2212}4.0%")
         XCTAssertEqual(ConsoleWords.tempo(rate: 0), "0.0%")
         XCTAssertEqual(ConsoleWords.tempo(rate: .nan), "0.0%")
+    }
+
+    func testAKeyIsWrittenOut() {
+        XCTAssertEqual(ConsoleWords.keyName(MusicalKey(pitchClass: 7, isMinor: true)), "G minor")
+        XCTAssertEqual(ConsoleWords.keyName(MusicalKey(pitchClass: 3, isMinor: false)), "E♭ major")
+        XCTAssertEqual(ConsoleWords.keyName(MusicalKey(pitchClass: 6, isMinor: true)), "F♯ minor")
+    }
+
+    func testTheSpeedsMatchWhenBothDecksShowTheSameTempo() {
+        XCTAssertTrue(ConsoleWords.isSameTempo(126.9, 126.9))
+        XCTAssertTrue(ConsoleWords.isSameTempo(130.4 * 0.9731, 126.9))
+        XCTAssertFalse(ConsoleWords.isSameTempo(130.4, 126.9))
+        XCTAssertFalse(ConsoleWords.isSameTempo(128.2, 128))
+        XCTAssertFalse(ConsoleWords.isSameTempo(0, 0), "nothing is known yet")
+        XCTAssertFalse(ConsoleWords.isSameTempo(.nan, 128))
     }
 
     func testAToneKnobReadsInWords() {
@@ -211,8 +260,27 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(ConsoleWords.songCount(12_410, streaming: .ready(count: 12_410), asksStreaming: true), "12,410 songs")
         XCTAssertEqual(ConsoleWords.songCount(3, streaming: .searching, asksStreaming: true),
                        "3 songs \u{00B7} searching YouTube Music\u{2026}")
-        XCTAssertEqual(ConsoleWords.songCount(0, streaming: .unavailable, asksStreaming: true),
-                       "No songs \u{00B7} YouTube Music did not answer")
+        XCTAssertEqual(ConsoleWords.songCount(2, streaming: .unavailable, asksStreaming: true),
+                       "2 songs \u{00B7} YouTube Music did not answer")
+        // The middle of the empty list says it.
+        XCTAssertEqual(ConsoleWords.songCount(0, streaming: .searching, asksStreaming: true), "")
+        XCTAssertEqual(ConsoleWords.songCount(0, streaming: .unavailable, asksStreaming: true), "No songs")
+    }
+
+    func testAnEmptySearchSaysWhyAndOffersTheButtonThatHelps() {
+        func says(_ status: StreamingSearchStatus, asks: Bool = true, filters: Bool = false, all: Bool = true) -> ConsoleWords.NothingFound {
+            ConsoleWords.nothingFound(streaming: status, asksStreaming: asks, hasFilters: filters, isAllSongs: all)
+        }
+        XCTAssertTrue(says(.searching).isSearching)
+        XCTAssertEqual(says(.searching).title, "Searching YouTube Music\u{2026}")
+        XCTAssertNil(says(.searching).button, "nothing to press while it is still looking")
+        XCTAssertEqual(says(.unavailable).button, .tryAgain)
+        XCTAssertNil(says(.ready(count: 0)).button)
+        XCTAssertEqual(says(.ready(count: 0), filters: true).button, .clearFilters)
+        XCTAssertEqual(says(.idle, asks: false, all: false).button, .searchAllSongs, "Up next, History or a playlist")
+        XCTAssertEqual(says(.idle, asks: false, filters: true, all: false).button, .clearFilters)
+        // A search of one list never blames YouTube Music, whatever the last search there did.
+        XCTAssertEqual(says(.unavailable, asks: false, all: false).title, "Not in this list")
     }
 
     func testTheNoteAboutWhatMovedNamesTheButtonsOnTheScreen() {
@@ -224,6 +292,16 @@ final class ConsoleWordsTests: XCTestCase {
     }
 
     // MARK: The AI DJ's line
+
+    func testTheAIDJsLightIsGreenWhileItWorks() {
+        for phase in [AutopilotPhase.off, .playing(secondsToMix: 40), .preparing(nextTitle: "A"), .armed(secondsToStart: 1),
+                      .transitioning(beat: 1, lengthBeats: 16)] {
+            XCTAssertEqual(ConsoleWords.aiDJLight(phase: phase, session: .playing), .green, "\(phase)")
+        }
+        XCTAssertEqual(ConsoleWords.aiDJLight(phase: .waitingForTracks, session: .playing), .amber)
+        XCTAssertEqual(ConsoleWords.aiDJLight(phase: .recovering(reason: "paused by user"), session: .playing), .amber)
+        XCTAssertEqual(ConsoleWords.aiDJLight(phase: .off, session: .failed("No songs")), .red)
+    }
 
     func testTheAIDJSaysWhatComesNextAndWhen() {
         func line(_ phase: AutopilotPhase, next: String? = "Lost Utopia", session: AIDJPhase = .playing) -> String {
@@ -237,7 +315,7 @@ final class ConsoleWordsTests: XCTestCase {
         XCTAssertEqual(line(.preparing(nextTitle: "")), "Getting the next song ready")
         XCTAssertEqual(line(.armed(secondsToStart: 3)), "Mixing into Lost Utopia")
         XCTAssertEqual(line(.transitioning(beat: 3, lengthBeats: 32), next: nil), "Mixing into the next song")
-        XCTAssertTrue(line(.waitingForTracks, next: nil).contains("Up next"))
+        XCTAssertTrue(line(.waitingForTracks, next: nil).contains("Press + on a song"), "what makes it go")
         XCTAssertEqual(line(.playing(secondsToMix: 5), session: .warmingUp("Finding songs")), "Finding songs")
         let long = String(repeating: "Very long name ", count: 8)
         XCTAssertLessThanOrEqual(line(.playing(secondsToMix: 599), next: long).count, 60)

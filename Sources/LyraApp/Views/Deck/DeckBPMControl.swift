@@ -2,8 +2,9 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-/// The deck's tempo as a number. Click it for the tempo panel; a long press or a right-click corrects a song that was read
-/// at half or double its tempo. A correction stays visible as a small lit tag beside the number.
+/// The tempo you hear, as a number: the song's own at the deck's speed, so two matched decks show the same. Click it for
+/// the tempo panel; a long press or a right-click corrects a song that was read at half or double its tempo. A changed
+/// speed and a correction stay visible as small lit tags beside the number.
 @MainActor
 struct DeckBPMControl: View {
     let deck: DeckID
@@ -19,6 +20,7 @@ struct DeckBPMControl: View {
     private var hasTrack: Bool { state.track != nil }
     private var choice: DeckTempoFixChoice { DeckTempoFixChoice(multiplier: state.tempoMultiplier) }
     private var isExact: Bool { state.bpmOverride != nil && state.manualBPM == nil }
+    private var isSpeedChanged: Bool { hasTrack && abs(state.playbackRate - 1) > 0.0005 }
 
     var body: some View {
         readout
@@ -51,7 +53,7 @@ struct DeckBPMControl: View {
             .hint(hasTrack ? ConsoleHints.songTempo : "")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Tempo")
-            .accessibilityValue(state.displayBPM > 0 ? String(format: "%.1f BPM", state.displayBPM) : "unknown")
+            .accessibilityValue(state.heardBPM > 0 ? String(format: "%.1f BPM", state.heardBPM) : "unknown")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { if hasTrack { showPanel = true } }
             .accessibilityAction(named: "Half or double time") { if hasTrack { showHalfOrDouble = true } }
@@ -61,12 +63,18 @@ struct DeckBPMControl: View {
 
     private var readout: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if isSpeedChanged {
+                Text(ConsoleWords.tempo(rate: state.playbackRate))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                    .ledLegend(StudioPalette.ledAmber, isOn: true)
+                    .padding(.trailing, 2)
+            }
             if choice != .normal {
                 Text(choice.shortTitle)
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .ledLegend(StudioPalette.ledAmber, isOn: true)
             }
-            Text(state.displayBPM > 0 ? String(format: "%.1f", state.displayBPM) : "—")
+            Text(state.heardBPM > 0 ? String(format: "%.1f", state.heardBPM) : "—")
                 .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
                 // Amber = a tempo you set yourself.
                 .ledLegend(StudioPalette.ledAmber, isOn: isExact, offColor: .white)

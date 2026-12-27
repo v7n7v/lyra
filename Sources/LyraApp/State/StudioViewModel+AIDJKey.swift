@@ -21,6 +21,16 @@ extension StudioViewModel {
         return AIDJKeyDisplay.make(status: status, setup: aiDJSetup, mixNowReady: mixNowAvailable)
     }
 
+    /// The light beside the AI DJ's button. Views that show it observe `aiDJMerge`.
+    var aiDJLight: AIDJKeyDisplay.Tone {
+        if let preview = autopilotReadoutPreview {
+            return preview.enabled ? ConsoleWords.aiDJLight(phase: preview.phase, session: .playing) : .off
+        }
+        guard aiDJKeyDisplay.isOn else { return .off }
+        // On, but the 2 Hz refresh has not caught up: it has just been started.
+        return aiDJMerge.light == .off ? .green : aiDJMerge.light
+    }
+
     /// What the running AI DJ does now, in one plain line. Views that show it observe `aiDJMerge`.
     var aiDJNow: String {
         if let preview = autopilotReadoutPreview {

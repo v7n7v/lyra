@@ -145,7 +145,7 @@ struct FoldedDeckLine: View {
         let key = viewModel.deckAnalysis[deck]?.key
         let verdict = viewModel.deckKeyVerdict(deck)
         let bpm = Text(text.bpm)
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .font(.system(size: 11, weight: .medium).monospacedDigit())
             .foregroundStyle(Color.white.opacity(0.72))
             .lineLimit(1)
             .fixedSize()
@@ -153,14 +153,12 @@ struct FoldedDeckLine: View {
             if let camelot = text.key {
                 HarmonicKeyLED(verdict: verdict, size: 5.5)
                 Text(camelot)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(Color.white.opacity((key?.confidence ?? 1) >= HarmonicBadge.minimumKeyConfidence ? 0.92 : 0.6))
                     .fixedSize()
             }
         }
-        .help(key.map { k in
-            verdict.map { "\($0.text) (key \(k.camelot), \(k.displayName))" } ?? "Key \(k.camelot) (\(k.displayName))"
-        } ?? "")
+        .hint(key.map { ConsoleHints.songKey(ConsoleWords.keyName($0), isSure: $0.confidence >= HarmonicBadge.minimumKeyConfidence, verdict) } ?? "")
         return HStack(spacing: 8) {
             if deck == .a { bpm; keyBadge } else { keyBadge; bpm }
         }
@@ -173,17 +171,17 @@ struct FoldedDeckLine: View {
         } label: {
             Text(ConsoleWords.matchSpeed)
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.9))
+                .ledLegend(StudioPalette.ledBlue, isOn: viewModel.speedsMatch, offColor: Color.white.opacity(0.9))
                 .lineLimit(1)
                 .offset(y: -1.5)
                 .frame(width: 92, height: 28)
         }
         .buttonStyle(Hardware3DButtonStyle())
-        .hardwareKeycap(led: nil, pose: .rest, metrics: .small)
+        .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest, isLit: viewModel.speedsMatch, metrics: .small)
         .disabled(state.track == nil)
         .opacity(state.track == nil ? 0.5 : 1)
         .contextMenu { MatchSpeedMenu(viewModel: viewModel) }
-        .hint(ConsoleHints.matchSpeed(deck))
+        .hint(ConsoleHints.matchSpeed(deck, isMatched: viewModel.speedsMatch))
     }
 
     // MARK: Text
@@ -194,7 +192,7 @@ struct FoldedDeckLine: View {
             title: state.track?.title,
             currentTime: live?.currentTime ?? state.currentTime,
             duration: live?.duration ?? state.duration,
-            bpm: state.displayBPM,
+            bpm: state.heardBPM,
             keyCamelot: viewModel.deckAnalysis[deck]?.key?.camelot
         )
     }
@@ -233,7 +231,7 @@ private struct FoldedDeckTime: View {
             Text(state.track == nil ? "" : text.remaining)
                 .foregroundStyle(Color.white.opacity(0.5))
         }
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .font(.system(size: 11, weight: .medium).monospacedDigit())
         .lineLimit(1)
         .fixedSize()
     }

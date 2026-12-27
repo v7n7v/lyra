@@ -140,6 +140,9 @@ public struct DeckView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(StudioPalette.amber)
                 .help(problem)
+        } else if hasSong, !state.isLocalMode, state.duration <= 0 {   // only the song itself says how long it is
+            DeckOpeningLine(viewModel: viewModel, deck: deck, artist: state.track?.artist ?? "", isPlaying: state.isPlaying)
+                .id(state.track?.id)
         } else {
             Text(hasSong ? (state.track?.artist ?? "") : "Press \(deck.rawValue) on a song, or drop one here")
                 .font(.system(size: 12.5, weight: .medium))
@@ -203,7 +206,7 @@ public struct DeckView: View {
             .frame(height: 22)
             .hardwarePill(tint: nil, interactive: false)
             .fixedSize()
-            .hint(ConsoleHints.songKey(verdict))
+            .hint(ConsoleHints.songKey(ConsoleWords.keyName(key), isSure: isSure, verdict))
         }
     }
 
@@ -245,15 +248,16 @@ public struct DeckView: View {
             .tutorialAnchor(.deckPlay(deck))
 
             Button { viewModel.syncTempo(deck) } label: {
-                keyFace(ConsoleWords.matchSpeed, symbol: "speedometer", light: StudioPalette.ledBlue, isOn: false)
+                keyFace(ConsoleWords.matchSpeed, symbol: "speedometer", light: StudioPalette.ledBlue, isOn: viewModel.speedsMatch)
                     .frame(width: 88, height: Self.keyHeight)
             }
             .buttonStyle(Hardware3DButtonStyle())
-            .hardwareKeycap(led: nil, pose: .rest)
+            .hardwareKeycap(led: StudioPalette.ledBlue, pose: .rest, isLit: viewModel.speedsMatch)
             .disabled(!hasSong)
             .contextMenu { MatchSpeedMenu(viewModel: viewModel) }
-            .hint(ConsoleHints.matchSpeed(deck))
+            .hint(ConsoleHints.matchSpeed(deck, isMatched: viewModel.speedsMatch))
             .accessibilityLabel(ConsoleWords.matchSpeed + ", deck \(deck.rawValue)")
+            .accessibilityValue(viewModel.speedsMatch ? "both songs play at the same speed" : "")
             .tutorialAnchor(.deckSync(deck))
 
             StageOverviewCard(input: reader.overview(deck), telemetry: viewModel.telemetry) { [weak viewModel] seconds in
@@ -371,5 +375,33 @@ private struct DeckClock: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// Under the title of a streamed song that is not on yet: the artist at first, and what it waits for when it takes longer.
+private struct DeckOpeningLine: View {
+    let viewModel: StudioViewModel
+    let deck: DeckID
+    let artist: String
+    let isPlaying: Bool
+    @State private var line: String?
+
+    var body: some View {
+        Text(line ?? artist)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.72))
+            .hint(line == nil ? "" : ConsoleHints.opening)
+            .task(id: isPlaying) {
+                line = nil
+                var isAdvertHeard = false
+                try? await Task.sleep(for: .seconds(2.5))
+                while !Task.isCancelled {
+                    let meter = viewModel.telemetry.meter(for: deck)
+                    // An advert has silent moments too.
+                    isAdvertHeard = isAdvertHeard || (isPlaying && max(meter.peakLeft, meter.peakRight) > 0.003)
+                    line = ConsoleWords.opening(isAdvertHeard: isAdvertHeard)
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
     }
 }

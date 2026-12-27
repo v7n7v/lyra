@@ -57,18 +57,22 @@ struct CrateCentreColumn: View {
 
     private var table: some View {
         ZStack {
-            SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding, columns: columns)
+            SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding, columns: columns,
+                          showsPlayedTime: shell.source == .history, scrollResetKey: scrollResetKey)
                 .tutorialAnchor(.crateSongTable)
                 .tutorialAnchor(.localFiles)
                 .tutorialAnchor(.historyList)
             if results.hasRefreshed, results.rows.isEmpty {
-                CrateEmptyState(viewModel: viewModel, shell: shell)
+                CrateEmptyState(viewModel: viewModel, shell: shell, nothingFound: results.nothingFound)
                     .allowsHitTesting(true)
             }
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    /// Another list, search or filter starts at the top.
+    private var scrollResetKey: String { "\(shell.source.hashValue)|\(shell.searchText)|\(shell.filters.hashValue)" }
 
     /// The table's sort: the user's choice once made, else the source's own order or best fit.
     private var sortBinding: Binding<TrackSort> {
@@ -101,13 +105,20 @@ struct CrateCentreColumn: View {
 private struct CrateEmptyState: View {
     let viewModel: StudioViewModel
     @ObservedObject var shell: CrateShellModel
+    let nothingFound: ConsoleWords.NothingFound?
 
     var body: some View {
         let content = message
         VStack(spacing: 8) {
-            Image(systemName: content.symbol)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(CrateStyle.tertiaryText)
+            if nothingFound?.isSearching == true {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(height: 26)
+            } else {
+                Image(systemName: content.symbol)
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(CrateStyle.tertiaryText)
+            }
             Text(content.title)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(CrateStyle.secondaryText)
@@ -121,8 +132,8 @@ private struct CrateEmptyState: View {
                     viewModel.chooseMusicToAdd()
                 }
                 .padding(.top, 4)
-            } else if !shell.filters.isEmpty {
-                FlatTextButton(title: "Clear filters", help: "Show every song again") { shell.filters = TrackFilters() }
+            } else if let button = nothingFound?.button {
+                FlatTextButton(title: button.title, isOn: button != .clearFilters) { press(button) }
                     .padding(.top, 4)
             }
         }
@@ -130,11 +141,16 @@ private struct CrateEmptyState: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
-    private var message: (symbol: String, title: String, detail: String, offersAdd: Bool) {
-        let searching = !shell.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if searching || !shell.filters.isEmpty {
-            return ("magnifyingglass", "No songs match", "Try fewer words, or remove a filter.", false)
+    private func press(_ button: ConsoleWords.NothingFound.Button) {
+        switch button {
+        case .tryAgain: shell.results.searchAgain()
+        case .clearFilters: shell.filters = TrackFilters()
+        case .searchAllSongs: viewModel.selectCrateSource(.searchEverything)
         }
+    }
+
+    private var message: (symbol: String, title: String, detail: String, offersAdd: Bool) {
+        if let nothingFound { return ("magnifyingglass", nothingFound.title, nothingFound.detail, false) }
         switch shell.source {
         case .library, .searchEverything, .folder:
             return ("music.note.list", "No songs yet",

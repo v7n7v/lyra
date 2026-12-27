@@ -61,7 +61,9 @@ public struct YouTubeAdapter: ServiceAdapter {
 
     public func seekScript(seconds: Double) -> String {
         let target = seconds.isFinite ? max(0, seconds) : 0
-        return "const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.currentTime=\(target);}"
+        // In a function of its own: the page keeps what a script declares outside one, and a second `const v` is an error,
+        // so that only the first seek in a song would do anything.
+        return "(() => { const v=document.querySelector('#movie_player video, video.html5-main-video, video, audio'); if(v){v.currentTime=\(target);} })();"
     }
 
     /// Player-bar selectors (the same ones the helper's poll uses), falling back to the page title.

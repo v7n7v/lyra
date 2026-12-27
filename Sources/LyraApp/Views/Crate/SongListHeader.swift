@@ -29,13 +29,15 @@ struct CrateSearchField: View {
                 .accessibilityLabel(prompt)
             if text.isEmpty {
                 Text("⌘K")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(CrateStyle.tertiaryText)
             } else {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(CrateStyle.tertiaryText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(CrateStyle.secondaryText)
+                        .frame(width: 22, height: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Clear the search")

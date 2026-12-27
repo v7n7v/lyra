@@ -154,11 +154,19 @@ final class StreamScanTests: XCTestCase {
         retry.fail(now: 10)
         XCTAssertFalse(retry.mayTry(now: 50))
         XCTAssertTrue(retry.mayTry(now: 56))
-        retry.fail(now: 60); retry.fail(now: 400)
-        XCTAssertFalse(retry.mayTry(now: 1e9), "four failures are enough")
+        retry.fail(now: 60)
+        XCTAssertFalse(retry.isGivenUp)
+        retry.fail(now: 400)
+        XCTAssertTrue(retry.isGivenUp, "after four failures the deck reads the song itself")
+        XCTAssertFalse(retry.mayTry(now: 1200))
+        XCTAssertTrue(retry.mayTry(now: 1301), "the connection may be back")
+        retry.fail(now: 1301)
+        XCTAssertFalse(retry.mayTry(now: 2200))
+        XCTAssertTrue(retry.mayTry(now: 2202))
         var refused = ScanRetry()
         refused.refuse()
         XCTAssertFalse(refused.mayTry(now: 1e9))
+        XCTAssertTrue(refused.isGivenUp)
     }
 
     // MARK: Index and messages
@@ -178,6 +186,39 @@ final class StreamScanTests: XCTestCase {
         XCTAssertEqual(again.record(for: "Ryszphg43gE")?.isComplete, true)
         XCTAssertNil(again.record(for: "old"))
         XCTAssertNil(again.record(for: "never"))
+    }
+
+    /// Signed in, YouTube may play the song where the scanner got its video.
+    func testASongOfWhichTheDecksPlayAnotherRecordingIsLeftToThem() throws {
+        let read = ScanRecord(duration: 251, spans: SongSpans([SongSpan(0, 251)]), isAnalysed: true)
+        XCTAssertEqual(read.verdict(deckPlays: 250.2), .fits)
+        XCTAssertEqual(read.verdict(deckPlays: 0), .fits, "it does not know yet")
+        XCTAssertEqual(read.verdict(deckPlays: 238), .drop)
+        let left = ScanRecord.leftToDecks(duration: 238)
+        XCTAssertFalse(left.isComplete)
+        XCTAssertEqual(left.verdict(deckPlays: 238.4), .fits)
+        XCTAssertEqual(left.verdict(deckPlays: 251), .tryAgain)
+        // It is remembered, and records written before there was such a thing still count.
+        XCTAssertEqual(try JSONDecoder().decode(ScanRecord.self, from: JSONEncoder().encode(left)), left)
+        let old = try XCTUnwrap(String(data: JSONEncoder().encode(read), encoding: .utf8))
+        XCTAssertFalse(old.contains("isLeftToDecks"))
+        XCTAssertEqual(try JSONDecoder().decode(ScanRecord.self, from: Data(old.utf8)), read)
+    }
+
+    func testForgettingHowASongSoundsKeepsWhatTheUserDidWithIt() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-forget-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CueStore(storageURL: folder.appendingPathComponent("memory.json"))
+        store.setHotCue(trackID: "a", title: "A", artist: "", cue: HotCue(slot: 0, positionSeconds: 12))
+        store.setAnalysis(trackID: "a", title: "A", artist: "", analysis: TrackAnalysis(source: .offline, durationSeconds: 9))
+        store.setLearnedWaveform(trackID: "a", title: "A", artist: "", slices: [WaveformSlice(low: 1, peak: 1)])
+        store.forgetSound(trackID: "a")
+        store.forgetSound(trackID: "never seen")
+        XCTAssertNil(store.analysis(for: "a"))
+        XCTAssertNil(store.memory(for: "a")?.learnedWaveform)
+        XCTAssertEqual(store.memory(for: "a")?.hotCues.count, 1)
+        XCTAssertNil(store.memory(for: "never seen"))
     }
 
     func testMessagesSurviveTheWire() throws {

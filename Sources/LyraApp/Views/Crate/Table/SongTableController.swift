@@ -78,8 +78,6 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     /// and move the keycaps); one look when it ends.
     private var isLiveScrolling = false
     var onSortChange: ((TrackSort) -> Void)?
-    /// Called when the number of rows changes (the container shows or hides its empty message).
-    var onRowCountChange: ((Int) -> Void)?
 
     private let services = SongTableServices.shared
 
@@ -241,7 +239,6 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             table.selectRowIndexes(restored, byExtendingSelection: false)
         }
         scrollToTopIfPending()
-        onRowCountChange?(newRows.count)
         refreshKeycapRow()
         refreshHoverFromPointer()
     }

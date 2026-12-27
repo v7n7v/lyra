@@ -37,15 +37,6 @@ enum CrateStyle {
         case .unknown: return .clear
         }
     }
-
-    static func ledColor(_ light: AIDJKeyStatus.LED) -> Color {
-        switch light {
-        case .green: return StudioPalette.ledGreen
-        case .amber: return StudioPalette.ledAmber
-        case .red: return StudioPalette.ledRed
-        case .off: return Color.white.opacity(0.22)
-        }
-    }
 }
 
 /// The crate panel's surface: opaque, with a hairline. (`hardwarePanel` adds a drop shadow the crate does not need.)
@@ -66,19 +57,6 @@ struct CratePanelBackground: View {
 struct CrateFitLight: View {
     let light: KeyFitLight
     var size: CGFloat = 6
-
-    var body: some View {
-        Circle()
-            .fill(CrateStyle.ledColor(light))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
-/// The AI DJ's light: the same lens in its own colours.
-struct CrateAILight: View {
-    let light: AIDJKeyStatus.LED
-    var size: CGFloat = 7
 
     var body: some View {
         Circle()

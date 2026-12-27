@@ -81,6 +81,35 @@ final class WaitingAdvertTests: XCTestCase {
         XCTAssertEqual(look(&advert, at: 1, ad: true, paused: false), .none)
     }
 
+    /// What the site did on 2026-12-27: asked to go to 60 as soon as the advert was over, the song still began at 7.
+    func testADeckMovedDuringTheAdvertInsistsOnItsPlace() {
+        var seek = WaitingSeek(to: 60)
+        XCTAssertEqual(seek.look(time: 0, duration: 449, isReady: false, now: 0), 60)
+        XCTAssertNil(seek.look(time: 60, duration: 449, isReady: false, now: 0.12), "it says so, but it is still fetching")
+        XCTAssertEqual(seek.look(time: 7.05, duration: 449, isReady: true, now: 0.4), 60, "the page had its own idea")
+        XCTAssertNil(seek.look(time: 60.05, duration: 449, isReady: true, now: 0.6))
+        XCTAssertFalse(seek.isDone)
+        XCTAssertNil(seek.look(time: 60.7, duration: 449, isReady: true, now: 1.2))
+        XCTAssertTrue(seek.isDone)
+    }
+
+    func testAPlaceJustBeforeTheSongsOwnStartIsKeptToo() {
+        var seek = WaitingSeek(to: 6.4)
+        XCTAssertEqual(seek.look(time: 7, duration: 200, isReady: true, now: 0), 6.4)
+        XCTAssertEqual(seek.look(time: 7.05, duration: 200, isReady: true, now: 0.12), 6.4)
+        XCTAssertNil(seek.look(time: 6.5, duration: 200, isReady: true, now: 0.24))
+        XCTAssertNil(seek.look(time: 7.1, duration: 200, isReady: true, now: 0.8), "by now it has played on")
+        XCTAssertTrue(seek.isDone)
+    }
+
+    func testAPlaceBehindTheEndIsTheEndAndNobodyAsksForEver() {
+        var seek = WaitingSeek(to: 500)
+        XCTAssertEqual(seek.look(time: 0, duration: 200, isReady: false, now: 0), 199)
+        XCTAssertEqual(seek.look(time: 3, duration: 200, isReady: false, now: 19), 199)
+        XCTAssertNil(seek.look(time: 4, duration: 200, isReady: true, now: 20.1))
+        XCTAssertTrue(seek.isDone)
+    }
+
     func testTheAIDJLoadsEarlyEnoughForAnAdvert() {
         XCTAssertLessThan(WaitingAdvert.patienceSeconds(isOnSong: false), WaitingAdvert.patienceSeconds(isOnSong: true))
         XCTAssertLessThanOrEqual(WaitingAdvert.patienceSeconds(isOnSong: true) + WaitingAdvert.patienceSeconds(isOnSong: false),

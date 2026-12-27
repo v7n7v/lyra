@@ -318,9 +318,11 @@ public enum ScanPlanner {
     }
 }
 
-/// Waits longer after every failure of a song, and stops trying it after a few.
+/// Waits longer after every failure of a song. After a few, the deck that plays the song has to read it itself, and the
+/// scanner comes back to it only now and then.
 public struct ScanRetry: Equatable, Sendable {
     public static let delays: [Double] = [8, 45, 240]
+    public static let laterDelay: Double = 900
     public private(set) var failures = 0
     public private(set) var notBefore: Double = 0
     /// The service will not play this song to the scanner: never tried again in this run of the app.
@@ -329,15 +331,16 @@ public struct ScanRetry: Equatable, Sendable {
     public init() {}
 
     public mutating func fail(now: Double) {
-        notBefore = now + (Self.delays[min(failures, Self.delays.count - 1)])
+        notBefore = now + (failures < Self.delays.count ? Self.delays[failures] : Self.laterDelay)
         failures += 1
     }
 
     public mutating func refuse() { isRefused = true }
 
-    public func mayTry(now: Double) -> Bool {
-        !isRefused && failures <= Self.delays.count && now >= notBefore
-    }
+    public func mayTry(now: Double) -> Bool { !isRefused && now >= notBefore }
+
+    /// Nobody should wait for the scanner any more.
+    public var isGivenUp: Bool { isRefused || failures > Self.delays.count }
 }
 
 // MARK: - What was scanned
@@ -349,6 +352,9 @@ public struct ScanRecord: Codable, Equatable, Sendable {
     public var spans: SongSpans
     /// Beat grid, key, energy and structure were measured from the whole song.
     public var isAnalysed: Bool
+    /// The decks play another recording under this ID than the scanner gets: it leaves the song to them. `duration` is
+    /// the length of theirs.
+    public var isLeftToDecks: Bool?
 
     public init(version: Int = StreamScanRules.version, duration: Double, spans: SongSpans = SongSpans(), isAnalysed: Bool = false) {
         self.version = version
@@ -357,7 +363,29 @@ public struct ScanRecord: Codable, Equatable, Sendable {
         self.isAnalysed = isAnalysed
     }
 
+    public static func leftToDecks(duration: Double) -> ScanRecord {
+        var record = ScanRecord(duration: duration)
+        record.isLeftToDecks = true
+        return record
+    }
+
     public var isComplete: Bool { StreamScanRules.isComplete(spans, duration: duration) }
+
+    /// What a deck's own player says about a song the scanner knows.
+    public enum Verdict: Equatable, Sendable {
+        /// The same recording, as far as anybody can tell.
+        case fits
+        /// Another one: nothing that was read fits it.
+        case drop
+        /// The song was left to the decks, but by now they play yet another recording: the scanner may try again.
+        case tryAgain
+    }
+
+    /// - Parameter seconds: how long the deck's player says the song is.
+    public func verdict(deckPlays seconds: Double) -> Verdict {
+        guard duration > 0, seconds > 0, abs(duration - seconds) > StreamScanRules.durationTolerance else { return .fits }
+        return isLeftToDecks == true ? .tryAgain : .drop
+    }
 }
 
 /// The scanned songs, one small file next to the learned waveforms. Songs are filed under a hash of their ID, like

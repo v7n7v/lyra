@@ -301,7 +301,7 @@ extension StudioViewModel: AIDJHost {
         session.start(source: .yourQueue)
         state.transitioning = false
         aiDJMerge.sessionSource = .yourQueue
-        statusMessage = "AI DJ on: it mixes the songs in Up next"
+        statusMessage = ConsoleWords.aiDJStarted(hasSongs: !queue.items.isEmpty || DeckID.allCases.contains { isLoaded($0) })
         refreshAIDJKeyStatus()
     }
 

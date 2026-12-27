@@ -7,8 +7,11 @@ import Foundation
 public enum ConsoleHints {
     // MARK: Top bar
 
-    public static func aiDJ(isOn: Bool) -> String {
-        isOn ? "Stops the AI DJ. The songs on the decks keep playing." : "Lyra picks the songs and mixes them for you."
+    /// - Parameter picksSongs: it finds the songs itself; otherwise it plays the ones in Up next.
+    public static func aiDJ(isOn: Bool, picksSongs: Bool) -> String {
+        if isOn { return "Stops the AI DJ. The songs on the decks keep playing." }
+        return picksSongs ? "Lyra picks the songs and mixes them for you."
+                          : "Plays and mixes the songs in Up next for you. Press + on a song to put it there."
     }
     public static let aiDJOptions = "What the AI DJ plays, how long its mixes last, and what happens when your songs run out."
     public static let skip = "Mixes into the next song now."
@@ -31,21 +34,25 @@ public enum ConsoleHints {
         let key = deck == .a ? "the space bar" : "Shift and the space bar"
         return "\(isPlaying ? "Pauses" : "Plays") the song on Deck \(deck.rawValue). So does \(key)."
     }
-    public static func matchSpeed(_ deck: DeckID) -> String {
+    public static func matchSpeed(_ deck: DeckID, isMatched: Bool = false) -> String {
+        if isMatched { return "The light is on: both songs play at the same speed, so the beats fit together." }
         let other: DeckID = deck == .a ? .b : .a
         return "Plays this song at Deck \(other.rawValue)'s speed, so the beats fit together. DJs call it SYNC."
     }
     public static let songStrip = "The whole song. Click anywhere to jump there."
     public static let platter = "Drag it to move through the song, like a record."
-    public static func songKey(_ verdict: HarmonicBadge?) -> String {
+    public static let opening = "Without YouTube Premium a song may open with an advert. A deck that waits lets it pass in silence."
+    /// - Parameter name: "A minor".
+    public static func songKey(_ name: String, isSure: Bool, _ verdict: HarmonicBadge?) -> String {
+        let song = isSure ? "This song is in \(name)" : "This song is probably in \(name)"
         switch verdict {
-        case .match: return "This song's key fits the song that is playing: they sound good together."
-        case .boost: return "This song's key is a step above the song that is playing: the mix lifts the energy."
-        case .clash: return "This song's key clashes with the song that is playing. Mix fast, or choose another song."
-        case .unknown, .none: return "The notes this song is built on. When the next song is on the other deck, it says if the two fit."
+        case .match: return "\(song). That fits the song that is playing: they sound good together."
+        case .boost: return "\(song). That is a step above the song that is playing: the mix lifts the energy."
+        case .clash: return "\(song). That clashes with the song that is playing: mix fast, or choose another."
+        case .unknown, .none: return "\(song). With the next song on the other deck, this says if the two fit."
         }
     }
-    public static let songTempo = "How fast the song is, in beats per minute. Click to make it faster or slower, or to correct the number."
+    public static let songTempo = "How fast the song plays now, in beats per minute. Click to make it faster or slower, or to correct it."
     public static func drawer(isOpen: Bool) -> String {
         isOpen ? "Hides these buttons again. What you switched on stays on."
                : "Save spots in the song, play horns and sirens, add effects, change the speed."
@@ -115,8 +122,9 @@ public enum ConsoleHints {
         "Lets you hear Deck \(deck.rawValue) in your headphones before everybody else does."
     }
     public static let crossfader = "Slides from one song to the other: left is Deck A, right is Deck B, the middle is both."
-    public static func mixNow(isReady: Bool, isAIDJOn: Bool) -> String {
+    public static func mixNow(isReady: Bool, isAIDJOn: Bool, isMixing: Bool = false) -> String {
         if isAIDJOn { return "Mixes into the next song now, instead of waiting for the right moment." }
+        if isMixing { return "Press again to stop the mix. The volumes stay where they are then." }
         return isReady ? "Blends into the song on the other deck by itself, with the beats together."
                        : "Blends into the other song by itself. Play a song on one deck and put the next one on the other first."
     }

@@ -18,9 +18,10 @@ final class ScanAudioAssemblerTests: XCTestCase {
 
     /// Plays `song` from `start` to `end` into the assembler and returns the columns by index.
     /// `stallAt`: the page stands still for half a second there and the tap hears silence.
+    /// `startsAfter`: how long the page takes to start, while the tap already hears its silence.
     private func play(_ song: [Float], into assembler: ScanAudioAssembler, from start: Double, to end: Double, drift: Double = 0,
-                      stallAt: Double? = nil, columns: inout [Int: [UInt8]]) {
-        assembler.beginRun(lead: lead)
+                      stallAt: Double? = nil, startsAfter: Double = 0, columns: inout [Int: [UInt8]]) {
+        assembler.beginRun(lead: lead, at: start)
         let h0 = 500.0 + start   // the page's clock starts moving here
         let speed = 4 * (1 + drift)
         func page(_ host: Double) -> Double {
@@ -28,14 +29,14 @@ final class ScanAudioAssemblerTests: XCTestCase {
             if let stallAt, t > stallAt { return stallAt }
             return t
         }
-        var host = h0 - lead, nextReport = h0 - 0.1, jitter = 0.0
+        var host = h0 - lead - startsAfter, nextReport = h0 - 0.1, jitter = 0.0
         while page(host) < end, !assembler.isBroken {
             let frames = 512
             var block = [Float](repeating: 0, count: frames * 2)
             let first = Int(((start + (host + lead - h0) * speed) * songRate).rounded())
             for i in 0..<frames {
                 let k = first + i
-                let silent = stallAt.map { Double(k) / songRate > $0 } ?? false
+                let silent = (stallAt.map { Double(k) / songRate > $0 } ?? false) || (startsAfter > 0 && Double(k) / songRate < start)
                 let v = k >= 0 && k < song.count && !silent ? song[k] : 0
                 block[2 * i] = v; block[2 * i + 1] = v
             }
@@ -95,6 +96,18 @@ final class ScanAudioAssemblerTests: XCTestCase {
         }
         XCTAssertFalse(assembler.canAnalyse)
         XCTAssertNil(assembler.analysis())
+    }
+
+    func testAPageThatStartsLateLeavesTheSongBeforeItAlone() {
+        let audio = song(20)
+        let assembler = ScanAudioAssembler(tapRate: tapRate, rate: 4, duration: 20, keepsAudio: true)
+        var columns: [Int: [UInt8]] = [:]
+        play(audio, into: assembler, from: 0, to: 12, columns: &columns)
+        let before = columns
+        // It goes on a little earlier than where it stopped, and the page takes four tenths of a second to start.
+        play(audio, into: assembler, from: 11, to: 19.6, startsAfter: 0.4, columns: &columns)
+        for index in 0..<(11 * 150) { XCTAssertEqual(columns[index], before[index], "column \(index)") }
+        XCTAssertGreaterThan(assembler.heard.fraction(of: SongSpan(0, 19)), 0.99)
     }
 
     func testTheWholeSongGivesABeatGrid() throws {

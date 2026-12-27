@@ -19,6 +19,8 @@ struct AIDJSetupPanel: View {
     @ObservedObject var merge: AIDJMergeState
     let dismiss: () -> Void
     @State private var tab: Tab
+    /// The scrolling part's own height: the popover grows with what is unfolded.
+    @State private var bodyHeight: CGFloat = 320
 
     init(viewModel: StudioViewModel, dismiss: @escaping () -> Void, initialTab: Tab = .setup) {
         self.viewModel = viewModel
@@ -50,19 +52,29 @@ struct AIDJSetupPanel: View {
 
             separator
 
-            ScrollView {
-                Group {
-                    if tab == .live && session.isActive {
-                        AIDJPanelView(viewModel: viewModel, session: session, showsTitle: false, inset: 0)
-                    } else {
-                        setupBody
+            ScrollViewReader { scroller in
+                ScrollView {
+                    Group {
+                        if tab == .live && session.isActive {
+                            AIDJPanelView(viewModel: viewModel, session: session, showsTitle: false, inset: 0)
+                        } else {
+                            setupBody { unfolded in
+                                guard unfolded else { return }
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(60))   // laid out by then
+                                    scroller.scrollTo(Self.bodyID, anchor: .bottom)
+                                }
+                            }
+                        }
                     }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(Self.bodyID)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollIndicators(.automatic)
+                .frame(height: min(max(bodyHeight, 80), Self.maxBodyHeight))
             }
-            .scrollIndicators(.automatic)
-            .frame(maxHeight: Self.maxBodyHeight)
 
             separator
 
@@ -74,7 +86,6 @@ struct AIDJSetupPanel: View {
         }
         .frame(width: Self.width)
         .background(StudioPalette.obsidian)
-        .tutorialAnchor(.aiDJSetup)
         .onChange(of: session.isActive) { _, active in if !active { tab = .setup } }
         .task { viewModel.checkAIDJConnection() }
     }
@@ -88,9 +99,9 @@ struct AIDJSetupPanel: View {
     private var display: AIDJKeyDisplay { viewModel.aiDJKeyDisplay }
 
     private var header: some View {
-        let display = display
+        let display = display, light = viewModel.aiDJLight
         return HStack(alignment: .center, spacing: 10) {
-            AIDJStatusLED(color: AIDJKeyLook.color(display.tone), lit: display.tone != .off, size: 10)
+            AIDJStatusLED(color: AIDJKeyLook.color(light), lit: light != .off, size: 10)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
                 Text("AI DJ")
@@ -98,9 +109,9 @@ struct AIDJSetupPanel: View {
                     .foregroundStyle(Color.white.opacity(0.92))
                 Text(display.isOn ? viewModel.aiDJNow : ConsoleWords.aiDJSummary(viewModel.aiDJSetup))
                     .font(.system(size: 12))
-                    .foregroundStyle(display.isOn ? AIDJKeyLook.color(display.tone) : Color.white.opacity(0.55))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .foregroundStyle(light == .off || light == .green ? Color.white.opacity(0.62) : AIDJKeyLook.color(light))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             primaryAction
@@ -125,12 +136,14 @@ struct AIDJSetupPanel: View {
             .frame(height: 28)
         }
         .buttonStyle(FlatButtonStyle(isOn: false, prominent: !isOn))
-        .hint(ConsoleHints.aiDJ(isOn: isOn))
+        .hint(ConsoleHints.aiDJ(isOn: isOn, picksSongs: viewModel.aiDJSetup.source == .pickForMe))
     }
 
     // MARK: Setup
 
-    private var setupBody: some View {
+    private static let bodyID = "body"
+
+    private func setupBody(moreUnfolded: @escaping (Bool) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             AIDJWhatToPlaySection(viewModel: viewModel)
             if viewModel.isAIDJOn, viewModel.aiDJSetup.source == .pickForMe {
@@ -138,7 +151,7 @@ struct AIDJSetupPanel: View {
             }
             AIDJMixLengthSection(viewModel: viewModel)
             AIDJQueueEndSection(viewModel: viewModel, merge: merge, session: session)
-            AIDJMoreMixingSection(viewModel: viewModel)
+            AIDJMoreMixingSection(viewModel: viewModel, unfolded: moreUnfolded)
         }
     }
 }

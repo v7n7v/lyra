@@ -10,11 +10,14 @@ import LyraCore
 ///   LYRA_QA_SEARCH=<text>           type into the search field
 ///   LYRA_QA_SETTINGS=general|aidj   open Settings on that tab
 ///   LYRA_QA_AIDJ_SETUP=1|more       open the AI DJ's options (read by their button); more: "More about mixing" too
-///   LYRA_QA_PANEL=outputs|lessons   open the speakers panel (read by the More menu) or the lesson list
+///   LYRA_QA_AIDJ_PICKS=1            the AI DJ picks the songs itself (with LYRA_QA_FRESH, which saves nothing)
+///   LYRA_QA_PANEL=outputs|lessons|moved   open the speakers panel (read by the More menu), the lesson list, or the
+///                                   note that tells who knew the two consoles what moved
 ///   LYRA_QA_SOURCE=<service>|history|picks|upnext   show that source in the song list
 ///   LYRA_QA_UPNEXT_FOLDED=1         fold Up next away
 ///   LYRA_QA_BIG_LIST=1              the bigger song list, the decks folded into one line
 ///   LYRA_QA_HINT=<text>             the top line explains something, as if the pointer were on it
+///   LYRA_QA_POINTER=<steps>         points at, clicks and drags the real controls (ConsoleQAPointer)
 @MainActor
 enum ConsoleQAHooks {
     static let environment = ProcessInfo.processInfo.environment
@@ -24,6 +27,10 @@ enum ConsoleQAHooks {
     static var panel: String? { environment["LYRA_QA_PANEL"] }
 
     static func applyIfRequested(viewModel: StudioViewModel) {
+        ConsoleQAPointer.runIfRequested(viewModel: viewModel)
+        if environment["LYRA_QA_AIDJ_PICKS"] != nil, environment["LYRA_QA_FRESH"] != nil {
+            viewModel.updateAIDJSetup { $0.source = .pickForMe }
+        }
         if environment["LYRA_QA_PAD_MODE"] == "sounds" {
             for deck in DeckID.allCases { viewModel.setPadMode(deck, .sounds) }
         }
@@ -38,6 +45,7 @@ enum ConsoleQAHooks {
             if environment["LYRA_QA_UPNEXT_FOLDED"] != nil { viewModel.crateShell.upNextFolded = true }
             if environment["LYRA_QA_BIG_LIST"] != nil { viewModel.setListBig(true) }
             if panel == "lessons" { TutorialEntry.openPicker(viewModel) }
+            if panel == "moved" { viewModel.headerStatus.updateTip = ConsoleWords.whatMoved }
             if let text = environment["LYRA_QA_SEARCH"] { viewModel.crateShell.searchText = text }
             if let text = environment["LYRA_QA_HINT"] { ConsoleHintModel.shared.enter("qa", text) }
             if let tab = environment["LYRA_QA_SETTINGS"] { viewModel.openSettings(tab == "aidj" ? .aiDJ : .general) }

@@ -68,6 +68,12 @@ final class TutorialRuntime {
     var autopilotTouchedByTutorial = false
     /// A demo picked another source for the song list, and the songs demos added to Up next.
     var sourceTouchedByTutorial = false
+    /// The drawers a card opened, and the lesson it belongs to.
+    var openedDrawers: Set<DeckID> = []
+    var openedToneDrawer = false
+    var shownLesson: String?
+    /// What Deck A's pads were before the card about sounds switched them.
+    var padModeBefore: PadMode?
     var queuedByTutorial: Set<UUID> = []
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
@@ -271,11 +277,53 @@ extension StudioViewModel {
 
     private func showForTutorial(_ anchor: TutorialAnchor) {
         if anchor.needsDecksVisible { setListBig(false) }
+        let runtime = tutorialRuntime
+        // One drawer at a time: what an earlier card opened closes when this one needs another.
+        if anchor.drawerDeck != nil || anchor.isInToneDrawer {
+            closeDrawersOpenedByLesson(except: anchor.drawerDeck, keepsTone: anchor.isInToneDrawer)
+        }
         if let deck = anchor.drawerDeck, !console.openDrawers.contains(deck) {
             setDeckDrawer(deck, open: true, remember: false)
+            runtime.openedDrawers.insert(deck)
         }
-        if anchor.isInToneDrawer, !console.isToneOpen { setToneDrawer(open: true, remember: false) }
+        if anchor.isInToneDrawer, !console.isToneOpen {
+            setToneDrawer(open: true, remember: false)
+            runtime.openedToneDrawer = true
+        }
         if anchor.isInUpNext, crateShell.upNextFolded { crateShell.upNextFolded = false }
+    }
+
+    private func closeDrawersOpenedByLesson(except deck: DeckID? = nil, keepsTone: Bool = false) {
+        let runtime = tutorialRuntime
+        for opened in runtime.openedDrawers where opened != deck { setDeckDrawer(opened, open: false, remember: false) }
+        runtime.openedDrawers.formIntersection(deck.map { [$0] } ?? [])
+        if runtime.openedToneDrawer, !keepsTone {
+            setToneDrawer(open: false, remember: false)
+            runtime.openedToneDrawer = false
+        }
+    }
+
+    /// A card came up: a new lesson starts with the drawers closed, and the card about sounds has them on the pads.
+    private func cardOpened(_ step: TutorialStep, lessonID: String) {
+        let runtime = tutorialRuntime
+        if runtime.shownLesson != lessonID {
+            runtime.shownLesson = lessonID
+            closeDrawersOpenedByLesson()
+            if let anchor = step.anchor { showForTutorial(anchor) }
+        }
+        if step.id == "sounds" {
+            guard runtime.padModeBefore == nil, padMode(.a) != .sounds else { return }
+            runtime.padModeBefore = padMode(.a)
+            setPadMode(.a, .sounds)
+        } else {
+            putPadsBack()
+        }
+    }
+
+    private func putPadsBack() {
+        guard let mode = tutorialRuntime.padModeBefore else { return }
+        tutorialRuntime.padModeBefore = nil
+        setPadMode(.a, mode)
     }
 
     /// Opens the bigger list for a lesson and waits for it to lay out.
@@ -295,6 +343,10 @@ extension StudioViewModel {
                 runtime.autopilotWasOn = isAIDJOn
                 runtime.autopilotWasQueueRun = isAIDJOn && aiDJSession.isActive && aiDJSession.isQueueDriven
                 runtime.autopilotTouchedByTutorial = false
+            }
+            if case .running(let lessonID, let index, _, _, _) = state,
+               let steps = tutorial.lessons.first(where: { $0.id == lessonID })?.steps, steps.indices.contains(index) {
+                cardOpened(steps[index], lessonID: lessonID)
             }
         } else if let snapshot = runtime.snapshot {
             runtime.snapshot = nil
@@ -358,6 +410,10 @@ extension StudioViewModel {
             setDeckDrawer(deck, open: snapshot.openDrawers.contains(deck), remember: false)
         }
         if console.isToneOpen != snapshot.toneWasOpen { setToneDrawer(open: snapshot.toneWasOpen, remember: false) }
+        runtime.openedDrawers = []
+        runtime.openedToneDrawer = false
+        runtime.shownLesson = nil
+        putPadsBack()
         if isListBig != snapshot.listWasBig { setListBig(snapshot.listWasBig) }
         if crateShell.source != snapshot.source, runtime.sourceTouchedByTutorial { selectCrateSource(snapshot.source) }
         runtime.sourceTouchedByTutorial = false
@@ -641,6 +697,11 @@ extension StudioViewModel: TutorialActionPerformer {
             }
             _ = await tutorialSleep(0.3, gen: gen)
         case .searchCrate(let text):
+            // The search that looks everywhere belongs to "All songs".
+            if crateShell.source != .searchEverything {
+                runtime.sourceTouchedByTutorial = true
+                selectCrateSource(.searchEverything)
+            }
             // Short, plain text from the catalog; capped anyway.
             let clipped = String(text.prefix(60))
             runtime.searchTouchedByTutorial = true

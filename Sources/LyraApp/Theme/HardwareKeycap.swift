@@ -18,9 +18,10 @@ import LyraStyle
 
 public extension View {
     /// A hardware keycap in `pose`, with an LED of `led` (nil = no LED). The LED is on whenever the key is
-    /// latched or pressed. The legend is embossed and centred on the face.
-    func hardwareKeycap(led: Color?, pose: KeycapPose, metrics: KeycapMetrics = .standard) -> some View {
-        modifier(HardwareKeycapBody(led: led, ledOn: pose != .rest, pose: pose, metrics: metrics))
+    /// latched or pressed, or whenever `isLit` says so (a light that reports something, on a key that does not stay
+    /// down). The legend is embossed and centred on the face.
+    func hardwareKeycap(led: Color?, pose: KeycapPose, isLit: Bool? = nil, metrics: KeycapMetrics = .standard) -> some View {
+        modifier(HardwareKeycapBody(led: led, ledOn: isLit ?? (pose != .rest), pose: pose, metrics: metrics))
     }
 
     /// The stamped-in look for key labels and icons: a one-pixel dark copy straight under the legend (a

@@ -36,6 +36,10 @@ final class ScanController: NSObject {
     private var session: [SerializableCookie]?
     private var askedForSession = false
     private var tapped: pid_t?
+    /// The output device the tap was made for: its sample rate is that device's.
+    private var tappedOutput: AudioDeviceManager.OutputTiming?
+    /// The audio process the app knows about.
+    private var announced: pid_t?
     private var lead = ScanLead()
     private var output: AudioDeviceManager.OutputTiming?
     private var reportedLead: Double?
@@ -154,11 +158,16 @@ final class ScanController: NSObject {
     /// Waits for the song. False: it takes the user's session, which has arrived. Throws when it will not play.
     private func isReady(_ page: ScanPage, job: Job, hasSession: Bool) async throws -> Bool {
         let began = ScanTap.hostSeconds()
-        var advertSince: Double?
+        var looked = began, inAdverts = 0.0, asked: Double?
         while true {
             try await Task.sleep(for: .milliseconds(150))
             let now = ScanTap.hostSeconds()
+            let passed = now - looked
+            looked = now
             if page.loadFailed { pageSong = nil; throw ScanReport.Failure.load }
+            if now - began - inAdverts > 30 { pageSong = nil; throw ScanReport.Failure.load }
+            guard page.hasArrived else { continue }
+            announce(page)
             let state = await page.state()
             let refused = !["", "OK"].contains(state?.playability ?? "") || (page.isElsewhere && now - began > 4)
             if refused {
@@ -168,16 +177,16 @@ final class ScanController: NSObject {
             }
             if let state, state.isAdvert {
                 // Adverts run in silence at their own speed. With the user's session there may be none.
-                if advertSince == nil { advertSince = now; log("advert"); await page.playAdvert() }
-                if !hasSession, now - advertSince! < 1, try await sessionArrives(job) { return false }
-                if now - advertSince! > 120 { throw ScanReport.Failure.interrupted }
+                if asked == nil { log("advert") } else { inAdverts += passed }
+                if asked == nil || state.isPaused && now - asked! > 1 { asked = now; await page.playAdvert() }
+                if !hasSession, inAdverts < 1, try await sessionArrives(job) { return false }
+                if inAdverts > 120 { throw ScanReport.Failure.interrupted }
                 continue
             }
             if let state, state.isReady, state.duration > 5, !page.webView.isLoading || now - began > 6 {
                 await page.pause()
                 return true
             }
-            if now - began - (advertSince.map { now - $0 } ?? 0) > 30 { pageSong = nil; throw ScanReport.Failure.load }
         }
     }
 
@@ -221,26 +230,32 @@ final class ScanController: NSObject {
         lead.use(device: "\(now.uid) \(now.sampleRate)", reported: now.latencySeconds)
     }
 
+    /// The app must know the page's audio process before it makes a sound: its decks look for theirs by who just started to.
+    private func announce(_ page: ScanPage) {
+        guard let process = page.audioProcess, process != announced else { return }
+        announced = process
+        pipe.send(.audioProcess(pid: process))
+    }
+
+    /// The tap hears this very page, on the device in use.
+    private func isConnected(_ page: ScanPage) -> Bool {
+        guard let tapped, tapped == page.audioProcess, tap.isRunning else { return false }
+        return tappedOutput?.uid == output?.uid && tappedOutput?.sampleRate == output?.sampleRate
+    }
+
     /// Puts the muting tap on the page's audio process and proves that it hears the page. The page is silent throughout.
     private func connect(_ page: ScanPage) async throws {
         try checkOutput()
-        if let tapped, tapped == page.audioProcess, tap.isRunning { return }
+        if isConnected(page) { return }
         guard await page.hold(true) else { throw ScanReport.Failure.load }
         tap.stop()
         tapped = nil
         await page.pause()
-        var announced: pid_t?
-        func announce() {
-            // The app must know this process before it makes a sound: its decks look for theirs by who just started to.
-            guard let process = page.audioProcess, process != announced else { return }
-            announced = process
-            pipe.send(.audioProcess(pid: process))
-        }
         for attempt in 0..<4 {
-            announce()
+            announce(page)
             try await Task.sleep(for: .milliseconds(attempt == 0 ? 150 : 700))
             await page.pulse()   // a process that never played is unknown to CoreAudio
-            announce()
+            announce(page)
             guard let process = page.audioProcess else { continue }
             var object: AudioObjectID?
             for _ in 0..<20 where object == nil {
@@ -260,6 +275,7 @@ final class ScanController: NSObject {
             if silence < 1e-6, tone > 2e-5, tone < 1e-2 {
                 await page.endPulse()
                 tapped = process
+                tappedOutput = output
                 return
             }
         }
@@ -309,9 +325,11 @@ final class ScanController: NSObject {
         guard let state, state.isReady, !state.isSeeking else { return from }
         try await Task.sleep(for: .milliseconds(80))
         // From here to the end of this function the page may sound, into the tap alone.
-        guard tapped != nil, tapped == page.audioProcess, tap.isRunning, await page.hold(false) else {
+        guard isConnected(page), await page.hold(false) else {
             _ = await page.hold(true)
             try await connect(page)
+            // Another device may have another sample rate: what was heard so far does not go with it.
+            guard tap.sampleRate == audio.tapRate else { throw ScanReport.Failure.interrupted }
             // A new audio process, a new clock.
             lead.beginPage()
             try await calibrate(page, duration: audio.duration)
@@ -319,7 +337,7 @@ final class ScanController: NSObject {
         }
         let gain = Float(state.level / ScanPage.volume)
         tap.read { _, _ in }
-        audio.beginRun(lead: lead.seconds)
+        audio.beginRun(lead: lead.seconds, at: start)
         var onset = OnsetFinder(sampleRate: tap.sampleRate)
         func drain() {
             tap.read { samples, host in
@@ -378,8 +396,7 @@ final class ScanController: NSObject {
         log(String(format: "  %.2f to %.2f: reached %.2f, page at %.2f, %@ after %.1f s", from, end, reached, last, why, ScanTap.hostSeconds() - began))
         try Task.checkCancellation()
         if why == "advert" { _ = try await isReady(page, job: job ?? Job(id: 0, videoID: "", spans: [], analyse: false), hasSession: true) }
-        if why == "output changed" { try checkOutput(); try await calibrate(page, duration: audio.duration) }
-        return reached
+        return reached   // had the output changed, the next stretch connects the tap again
     }
 
     private func analyse(_ song: Song, on page: ScanPage, job: Job) async throws {

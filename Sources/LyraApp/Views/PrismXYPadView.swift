@@ -200,7 +200,7 @@ public struct PrismXYPadView: View {
         VStack {
             HStack(spacing: 6) {
                 Text(telemetryLabel)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.88))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)

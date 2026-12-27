@@ -399,12 +399,16 @@ struct UpNextRail: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(CrateStyle.primaryText)
                     .monospacedDigit()
-                Text("Up next")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(CrateStyle.secondaryText)
-                    .fixedSize()
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 16, height: 56)
+                // Left out where a short window has no room for it (an open drawer).
+                ViewThatFits(in: .vertical) {
+                    Text("Up next")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(CrateStyle.secondaryText)
+                        .fixedSize()
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 16, height: 56)
+                    Color.clear.frame(width: 16, height: 0)
+                }
                 Spacer(minLength: 0)
             }
             .padding(.top, 2)

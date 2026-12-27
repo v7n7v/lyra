@@ -28,6 +28,9 @@ enum WaitingAdvertScripts {
       });
     """
 
+    /// Whatever players the page has by now, none of them is heard.
+    static let staySilent = "(() => { \(quieten) })();"
+
     /// Silent, and on it goes.
     static let play = """
     (() => {

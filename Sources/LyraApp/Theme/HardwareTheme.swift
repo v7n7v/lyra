@@ -179,6 +179,8 @@ public struct Hardware3DButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            // The whole face takes the click, not only the letters on it (the cap is drawn behind and takes none).
+            .contentShape(Rectangle())
             .opacity(configuration.isPressed ? KeycapStyle.pressedLegendOpacity : 1.0)
             .preference(key: KeycapPressedKey.self, value: configuration.isPressed)
             .animation(.easeOut(duration: KeycapStyle.pressAnimationSeconds), value: configuration.isPressed)
@@ -238,45 +240,6 @@ private struct LEDLegendModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(isOn ? color : offColor)
-    }
-}
-
-/// Hardware replacement for segmented pickers: a row of mini keycaps where the
-/// selected key lights its LED and backlit legend.
-public struct HardwareSegmented<Value: Hashable>: View {
-    @Binding var selection: Value
-    var options: [(value: Value, label: String)]
-    var ledColor: Color
-    var height: CGFloat
-
-    public init(selection: Binding<Value>, options: [(value: Value, label: String)], ledColor: Color = StudioPalette.ledBlue, height: CGFloat = CGFloat(SegmentedStyle.height)) {
-        _selection = selection
-        self.options = options
-        self.ledColor = ledColor
-        self.height = height
-    }
-
-    public var body: some View {
-        HStack(spacing: SegmentedStyle.spacing) {
-            ForEach(options.indices, id: \.self) { index in
-                let option = options[index]
-                let isOn = option.value == selection
-                Button { selection = option.value } label: {
-                    Text(option.label)
-                        .font(.system(size: SegmentedStyle.fontSize, weight: .semibold))
-                        .ledLegend(ledColor, isOn: isOn, offColor: Color.white.opacity(SegmentedStyle.legendOffWhite))
-                        .lineLimit(1)
-                        .minimumScaleFactor(SegmentedStyle.minimumScale)
-                        .padding(.horizontal, SegmentedStyle.horizontalPadding)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: height)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: ledColor, isActive: isOn, cornerRadius: SegmentedStyle.cornerRadius)
-            }
-        }
-        .padding(.horizontal, SegmentedStyle.outerPadding)
     }
 }
 

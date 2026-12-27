@@ -98,6 +98,12 @@ enum TutorialShowcase {
         return "\(clean(lessonID))--\(clean(stepID))"
     }
 
+    /// Steps whose subject is gone again when their demo ends: their picture is taken while this caption shows.
+    static let pictureCaptions = [
+        "adv-waveforms--mix-window": "The tag says how long the mix is",
+        "adv-effects--xy-pad": "Left and right sweep the filter",
+    ]
+
     /// Longest a step's demo should take (glides and waits), used to size the fallback timers.
     static func demoSeconds(_ step: TutorialStep) -> Double {
         step.demo.reduce(0) { total, action in
@@ -121,6 +127,7 @@ enum TutorialShowcase {
         private let timeout: Double
 
         private var cancellable: AnyCancellable?
+        private var captionCancellable: AnyCancellable?
         private var historyCancellable: AnyCancellable?
         private var opened: Set<String> = []
         private var demoSeen: Set<String> = []
@@ -153,6 +160,9 @@ enum TutorialShowcase {
             }
             cancellable = session.$state.sink { [weak self] state in
                 MainActor.assumeIsolated { self?.handle(state) }
+            }
+            captionCancellable = session.$caption.sink { [weak self] caption in
+                MainActor.assumeIsolated { self?.captionChanged(to: caption) }
             }
             // Ctrl-C / SIGTERM / Quit all end in NSApp.terminate: put the owner's queue back first. The restore
             // flushes the queue itself, so it does not matter whether this runs before or after shutdown().
@@ -297,9 +307,10 @@ enum TutorialShowcase {
                 if demoPlaying {
                     demoSeen.insert(key)
                 } else if demoSeen.contains(key) {
-                    // The demo just finished: give the card a moment to settle, then shoot if still here.
+                    // The demo just finished: give the card and the song list a moment to settle, then shoot if
+                    // still here.
                     Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(0.35))
+                        try? await Task.sleep(for: .seconds(0.9))
                         self?.captureIfStillAt(lessonID, index, key)
                     }
                 }
@@ -311,6 +322,16 @@ enum TutorialShowcase {
                     // A tour reports "finished" for its last lesson; a single lesson is driven by `drive`.
                     finishAfterLastPicture()
                 }
+            }
+        }
+
+        /// The one moment that shows some steps' subject (see `pictureCaptions`).
+        private func captionChanged(to caption: String?) {
+            guard let caption, let key = shown?.key, TutorialShowcase.pictureCaptions[key] == caption else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !self.isFinishing, self.shown?.key == key else { return }
+                self.writeSnapshot(key)
             }
         }
 
@@ -336,7 +357,11 @@ enum TutorialShowcase {
                 TutorialShowcase.log("no window to capture for \(key)")
                 return
             }
+            view.layoutSubtreeIfNeeded()   // a table that has just got new rows places them in its next layout
             view.cacheDisplay(in: view.bounds, to: rep)
+            for popover in window.childWindows ?? [] where popover.isVisible && popover.alphaValue > 0 {
+                draw(popover, over: window, into: rep)
+            }
             guard let png = rep.representation(using: .png, properties: [:]) else { return }
             let url = snapshotDir.appendingPathComponent("\(key).png")
             do {
@@ -347,6 +372,20 @@ enum TutorialShowcase {
             } catch {
                 TutorialShowcase.log("could not write \(url.lastPathComponent): \(error.localizedDescription)")
             }
+        }
+
+        /// An open menu or pad is a window of its own: it goes into the picture where it is on the screen.
+        private func draw(_ popover: NSWindow, over window: NSWindow, into rep: NSBitmapImageRep) {
+            guard let view = popover.contentView?.superview ?? popover.contentView,
+                  let own = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+                  let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            view.cacheDisplay(in: view.bounds, to: own)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            own.draw(in: NSRect(x: popover.frame.minX - window.frame.minX, y: popover.frame.minY - window.frame.minY,
+                                width: view.bounds.width, height: view.bounds.height),
+                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
         }
 
         // MARK: Finishing

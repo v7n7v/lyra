@@ -366,6 +366,39 @@ final class StreamAdaptersTests: XCTestCase {
         XCTAssertFalse(try signedIn("/nothing-matches-this-zzz/"))
     }
 
+    // MARK: Every script, every time
+
+    /// A deck runs the same scripts on the same page again and again. What a script declares outside a function stays
+    /// there, and declaring it a second time is an error: until 2026-12-27 only the first jump in a YouTube song worked.
+    func testEveryScriptWorksASecondTime() throws {
+        for service in StreamingService.allCases {
+            let adapter = ServiceAdapters.adapter(for: service)
+            let scripts = ["play": adapter.playScript, "pause": adapter.pauseScript, "seek": adapter.seekScript(seconds: 60),
+                           "metadata": adapter.metadataScript, "signed in": adapter.signedInScript, "self-test": adapter.selfTestScript,
+                           "tracker": ServiceAdapterJS.mediaTracker]
+            for (name, script) in scripts {
+                let context = try XCTUnwrap(JSContext())
+                var failure: String?
+                context.exceptionHandler = { _, exception in failure = exception?.toString() }
+                for _ in 0..<2 {
+                    failure = nil
+                    context.evaluateScript(script)
+                    // There is no page here, so a script may stumble over what it looks for, but never over itself.
+                    XCTAssertFalse(failure?.contains("SyntaxError") ?? false, "\(service.displayName), \(name): \(failure ?? "")")
+                }
+            }
+        }
+    }
+
+    func testAYouTubeDeckCanBeMovedAgainAndAgain() throws {
+        let context = try XCTUnwrap(JSContext())
+        context.evaluateScript("var song = { currentTime: 0 }; var document = { querySelector: () => song };")
+        for place in [60.0, 120, 30] {
+            context.evaluateScript(YouTubeAdapter().seekScript(seconds: place))
+            XCTAssertEqual(context.evaluateScript("song.currentTime")?.toDouble(), place)
+        }
+    }
+
     // MARK: Helpers
 
     /// The syntax error JavaScriptCore reports for `script`, or nil when it parses (parsed, never executed).

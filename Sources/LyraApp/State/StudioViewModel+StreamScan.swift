@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import QuartzCore
 import LyraCore
 import LyraDSP
@@ -49,8 +50,21 @@ final class StreamScanModel {
     var retries: [String: ScanRetry] = [:]
     /// Songs whose waveform file was seen on disk in this run.
     var onDisk: Set<String> = []
-    /// The process that plays the scanner's page: no deck may take it for its own.
-    var audioProcess: Int32?
+    /// The process that plays the scanner's page: no deck may take it for its own. It outlives the scanner by a moment, so
+    /// it is only forgotten once it is gone.
+    var audioProcess: Int32? {
+        get {
+            if let known = knownAudioProcess, kill(known, 0) != 0, errno == ESRCH { knownAudioProcess = nil }
+            return knownAudioProcess
+        }
+        set { knownAudioProcess = newValue }
+    }
+    private var knownAudioProcess: Int32?
+    /// How long the scanner's page said each song is. Up next knows some songs without a length.
+    var lengths: [String: Double] = [:]
+    /// What the decks' own players say they play, and since when they say so.
+    struct DeckReport { var trackID = "", videoID = "", seconds = 0.0, since = 0.0 }
+    var deckReports: [DeckID: DeckReport] = [:]
     /// The user's YouTube Music session, in memory only. The scanner gets it if a page asks for a signed-in user.
     var cookies: [SerializableCookie] = []
     var wantsCookies = false
@@ -69,12 +83,36 @@ final class StreamScanModel {
     /// Songs in a row YouTube would not play to it.
     var refusals = 0
 
+    /// Without a connection no page opens, and that is not held against a song.
+    private(set) var isOnline = true
+    private let connection = NWPathMonitor()
+
+    init() {
+        connection.pathUpdateHandler = { [weak self] path in
+            let isOnline = path.status != .unsatisfied
+            Task { @MainActor in self?.connectionChanged(isOnline: isOnline) }
+        }
+        connection.start(queue: DispatchQueue(label: "app.lyra.connection"))
+    }
+
+    private func connectionChanged(isOnline: Bool) {
+        guard isOnline != self.isOnline else { return }
+        self.isOnline = isOnline
+        if isOnline { retries = retries.filter { $0.value.isRefused } }
+    }
+
+    /// The output device carries too little of the sound for it (a headset in call mode).
+    private var isOutputPoor: Bool {
+        checkedAt > 0 && (output?.sampleRate ?? 0) < StreamScanRules.minimumOutputSampleRate
+    }
+
     /// It runs or could.
-    var isUsable: Bool { ScanHelper.bundledExecutable != nil && troubles < 3 }
+    var isUsable: Bool { ScanHelper.bundledExecutable != nil && troubles < 3 && !isOutputPoor }
 
     /// It takes care of this YouTube Music song: the deck that holds it need not scan it itself.
     func covers(_ trackID: String) -> Bool {
-        isUsable && refusals < Self.refusalLimit && retries[trackID]?.isRefused != true
+        isUsable && refusals < Self.refusalLimit && retries[trackID]?.isGivenUp != true
+            && index.record(for: trackID)?.isLeftToDecks != true
     }
 
     static let idleSeconds = 180.0
@@ -93,6 +131,7 @@ extension StudioViewModel {
         streamScan.checkedAt = now
         followOutput()
         guard !agentRecovery.isShuttingDown else { return }
+        dropOtherRecordings(now: now)
         guard settings.scanUpcomingStreams, streamScan.isUsable else { return stopStreamScan() }
 
         let wants = streamScanWants(now: now)
@@ -104,14 +143,15 @@ extension StudioViewModel {
             return
         }
         streamScan.idleSince = nil
-        guard startStreamScanHelper(now: now) else { return }
+        guard streamScan.isOnline || streamScan.job != nil, startStreamScanHelper(now: now) else { return }
         if let job = streamScan.job, job.trackID == next.trackID, !mustReorder(job, for: next, now: now) { return }
         beginStreamScan(next)
     }
 
     /// What the decks hear is placed on the song by their players' clocks, and those lag by the output device's delay.
     private func followOutput() {
-        let output = AudioDeviceManager.defaultOutputTiming()
+        // Between two devices there is none for a moment.
+        let output = AudioDeviceManager.defaultOutputTiming() ?? streamScan.output
         if output != streamScan.output {
             streamScan.output = output
             streamScan.outputLead = nil
@@ -156,7 +196,8 @@ extension StudioViewModel {
     }
 
     private func mayScan(_ trackID: String, now: Double) -> Bool {
-        streamScan.job?.trackID == trackID || streamScan.retries[trackID]?.mayTry(now: now) ?? true
+        streamScan.job?.trackID == trackID
+            || (streamScan.retries[trackID]?.mayTry(now: now) ?? true && streamScan.index.record(for: trackID)?.isLeftToDecks != true)
     }
 
     /// What earlier scans and the running one know of a song.
@@ -180,7 +221,9 @@ extension StudioViewModel {
         if let job = streamScan.job, job.trackID == trackID {
             return KnownStream(spans: job.spans, duration: job.duration > 0 ? job.duration : duration, isAnalysed: job.isAnalysed)
         }
-        guard let record = streamScan.index.record(for: trackID) else { return KnownStream(duration: duration) }
+        let duration = streamScan.lengths[trackID] ?? duration
+        guard let record = streamScan.index.record(for: trackID), record.isLeftToDecks != true
+        else { return KnownStream(duration: duration) }
         // The waveform may have been trimmed to make room.
         if !streamScan.onDisk.contains(trackID) {
             guard waveforms.learned.hasWaveform(forTrackID: trackID) else {
@@ -211,14 +254,12 @@ extension StudioViewModel {
         let now = CACurrentMediaTime()
         if let job = streamScan.job { streamScan.retries[job.trackID, default: ScanRetry()].fail(now: now) }
         endStreamScanJob()
-        streamScan.audioProcess = nil
         streamScan.notBefore = now + streamScan.backoff.nextDelay(afterUptime: now - streamScan.startedAt)
     }
 
     private func stopStreamScan() {
         endStreamScanJob()
         streamScan.helper.stop()
-        streamScan.audioProcess = nil
         streamScan.idleSince = nil
     }
 
@@ -330,16 +371,8 @@ extension StudioViewModel {
             if !streamScan.cookies.isEmpty { streamScan.helper.send(.session(cookies: streamScan.cookies)) }
         case .song(let id, let duration, _):
             guard let job = streamScan.job, job.id == id else { return }
-            func isAnother(_ known: Double) -> Bool { known > 0 && abs(known - duration) > StreamScanRules.durationTolerance }
-            if decksPlaying(job.trackID).contains(where: { isAnother(telemetry.playhead(for: $0).duration) }) {
-                // The deck plays another recording under this ID than the scanner got: the deck must read it itself.
-                streamScan.retries[job.trackID, default: ScanRetry()].refuse()
-                streamScan.helper.send(.stop)
-                streamScan.job = nil
-                publishStreamScanProgress()
-                return
-            }
-            if isAnother(job.duration) {
+            streamScan.lengths[job.trackID] = duration
+            if ScanRecord(duration: job.duration).verdict(deckPlays: duration) != .fits {
                 // Another recording than the one read before: start over with this one.
                 streamScan.job?.spans = SongSpans()
                 streamScan.job?.isAnalysed = false
@@ -384,6 +417,61 @@ extension StudioViewModel {
                 streamScan.retries[job.trackID, default: ScanRetry()].fail(now: now)
             }
             endStreamScanJob()
+        }
+    }
+
+    /// The deck's own player knows how long its song is.
+    func streamScanDeck(_ deck: DeckID, reports duration: Double, videoID: String?) {
+        guard duration > 0, let videoID, let track = deckState(deck).track, case .youtubeMusic(let id, _) = track.source else { return }
+        let last = streamScan.deckReports[deck] ?? .init()
+        if last.trackID == track.id, last.videoID == videoID, last.seconds == duration { return }
+        // Right after a load a word about the song before may still be on its way. Any other ID is this song under
+        // another name: YouTube has one for a song and one for its video.
+        if videoID != id, last.trackID != track.id, last.videoID == videoID { return }
+        streamScan.deckReports[deck] = .init(trackID: track.id, videoID: videoID, seconds: duration, since: CACurrentMediaTime())
+    }
+
+    /// Signed in, YouTube may play another recording under the same ID than it plays to the scanner (the song instead of
+    /// its video): nothing that was read fits that one. The deck has to be sure of its length for a moment, though: what
+    /// was read is gone afterwards.
+    private func dropOtherRecordings(now: Double) {
+        for (deck, said) in streamScan.deckReports where now - said.since > 4 && deckState(deck).track?.id == said.trackID {
+            let running = streamScan.job.flatMap { $0.trackID == said.trackID ? ScanRecord(duration: $0.duration) : nil }
+            switch (running ?? streamScan.index.record(for: said.trackID))?.verdict(deckPlays: said.seconds) ?? .fits {
+            case .fits: break
+            case .drop: dropStreamScan(of: said.trackID, deckPlays: said.seconds)
+            case .tryAgain: streamScan.index.remove(said.trackID)
+            }
+        }
+    }
+
+    /// The deck plays another recording than the scanner got: forget what it read, and let the deck read its own.
+    private func dropStreamScan(of trackID: String, deckPlays seconds: Double) {
+        var hasBegun = streamScan.index.record(for: trackID) != nil
+        if let job = streamScan.job, job.trackID == trackID {
+            hasBegun = hasBegun || job.learner != nil
+            streamScan.helper.send(.stop)
+            streamScan.job = nil
+            publishStreamScanProgress()
+        }
+        streamScan.index.set(.leftToDecks(duration: seconds), for: trackID)
+        streamScan.onDisk.remove(trackID)
+        guard hasBegun else { return }
+        let index = streamScan.index.pendingData(), url = streamScan.index.url, store = waveforms.learned
+        waveforms.storeQueue.async {
+            store.remove(trackID: trackID)
+            try? index?.write(to: url, options: .atomic)
+        }
+        analysisService.forgetScan(trackID: trackID)
+        for deck in decksPlaying(trackID) {
+            waveforms.learners[deck] = WaveformStreamLearner()
+            waveforms.preloaded[deck] = nil
+            waveforms.preloadFinished[deck] = trackID   // nothing is stored any more
+            modifyDeck(deck) { state in
+                state.waveform = .empty
+                state.learnedWaveform = nil
+            }
+            refreshDeckAnalysis(deck)
         }
     }
 

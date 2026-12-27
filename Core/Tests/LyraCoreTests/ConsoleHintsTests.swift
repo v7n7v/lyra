@@ -5,20 +5,22 @@ import XCTest
 final class ConsoleHintsTests: XCTestCase {
     private var all: [String] {
         var texts = [ConsoleHints.aiDJOptions, ConsoleHints.skip, ConsoleHints.volume, ConsoleHints.help, ConsoleHints.recording,
-                     ConsoleHints.lanes, ConsoleHints.songStrip, ConsoleHints.platter, ConsoleHints.songTempo, ConsoleHints.savedSpots,
+                     ConsoleHints.lanes, ConsoleHints.songStrip, ConsoleHints.platter, ConsoleHints.opening, ConsoleHints.songTempo, ConsoleHints.savedSpots,
                      ConsoleHints.sounds(keys: "Z X C V"), ConsoleHints.effectMenu, ConsoleHints.speed, ConsoleHints.loudness,
                      ConsoleHints.crossfader, ConsoleHints.sources, ConsoleHints.search, ConsoleHints.filter, ConsoleHints.addAll,
                      ConsoleHints.rowAdd, ConsoleHints.upNextMenu, ConsoleHints.upNextHide, ConsoleHints.upNextShow, ConsoleHints.addedByAIDJ]
         for flag in [false, true] {
-            texts += [ConsoleHints.aiDJ(isOn: flag), ConsoleHints.more(isCasting: flag), ConsoleHints.drawer(isOpen: flag),
+            texts += [ConsoleHints.aiDJ(isOn: flag, picksSongs: false), ConsoleHints.aiDJ(isOn: flag, picksSongs: true),
+                      ConsoleHints.more(isCasting: flag), ConsoleHints.drawer(isOpen: flag),
                       ConsoleHints.toneDrawer(isOpen: flag), ConsoleHints.listSize(isBig: flag),
                       ConsoleHints.pin(isPinned: flag), ConsoleHints.whenSongsRunOut(keepsGoing: flag),
-                      ConsoleHints.mixNow(isReady: flag, isAIDJOn: false), ConsoleHints.mixNow(isReady: flag, isAIDJOn: true)]
+                      ConsoleHints.mixNow(isReady: flag, isAIDJOn: false), ConsoleHints.mixNow(isReady: flag, isAIDJOn: true),
+                      ConsoleHints.mixNow(isReady: false, isAIDJOn: false, isMixing: flag)]
             texts += ConsoleHints.Tone.allCases.map { ConsoleHints.cut($0, isCut: flag) }
             texts += DeckFXMode.allCases.map { ConsoleHints.effect($0, isOn: flag) }
         }
         for deck in DeckID.allCases {
-            texts += [ConsoleHints.matchSpeed(deck), ConsoleHints.deckVolume(deck), ConsoleHints.headphones(deck), ConsoleHints.toneReset(deck),
+            texts += [ConsoleHints.matchSpeed(deck), ConsoleHints.matchSpeed(deck, isMatched: true), ConsoleHints.deckVolume(deck), ConsoleHints.headphones(deck), ConsoleHints.toneReset(deck),
                       ConsoleHints.play(deck, isPlaying: false, hasSong: false), ConsoleHints.play(deck, isPlaying: false, hasSong: true),
                       ConsoleHints.play(deck, isPlaying: true, hasSong: true),
                       ConsoleHints.rowKey(deck, startsAtOnce: true), ConsoleHints.rowKey(deck, startsAtOnce: false)]
@@ -30,7 +32,9 @@ final class ConsoleHintsTests: XCTestCase {
         }
         texts += MixerMove.allCases.map(ConsoleHints.move)
         texts += DeckFXMode.allCases.map(ConsoleHints.effectMeaning)
-        texts += [nil, .unknown, .match, .boost, .clash].map(ConsoleHints.songKey)
+        for verdict in [nil, HarmonicBadge.unknown, .match, .boost, .clash] {
+            texts += [true, false].map { ConsoleHints.songKey("F sharp minor", isSure: $0, verdict) }
+        }
         texts += ConsoleHints.Tone.allCases.map(ConsoleHints.tone)
         texts += SongTableColumn.allCases.map(ConsoleHints.heading)
         return texts
@@ -60,7 +64,9 @@ final class ConsoleHintsTests: XCTestCase {
     }
 
     func testAKeySaysWhatThePressDoesNow() {
-        XCTAssertNotEqual(ConsoleHints.aiDJ(isOn: true), ConsoleHints.aiDJ(isOn: false))
+        XCTAssertTrue(ConsoleHints.aiDJ(isOn: true, picksSongs: false).hasPrefix("Stops"))
+        XCTAssertTrue(ConsoleHints.aiDJ(isOn: false, picksSongs: false).contains("Up next"), "it plays your songs unless you say otherwise")
+        XCTAssertTrue(ConsoleHints.aiDJ(isOn: false, picksSongs: true).contains("picks"))
         XCTAssertTrue(ConsoleHints.play(.a, isPlaying: true, hasSong: true).hasPrefix("Pauses"))
         XCTAssertTrue(ConsoleHints.play(.a, isPlaying: false, hasSong: true).hasPrefix("Plays"))
         XCTAssertTrue(ConsoleHints.play(.b, isPlaying: false, hasSong: false).contains("press B on a song"))
@@ -68,6 +74,7 @@ final class ConsoleHintsTests: XCTestCase {
         XCTAssertTrue(ConsoleHints.rowKey(.a, startsAtOnce: false).contains("waits"))
         XCTAssertTrue(ConsoleHints.mixNow(isReady: false, isAIDJOn: false).contains("first"), "says what is missing")
         XCTAssertTrue(ConsoleHints.matchSpeed(.a).contains("Deck B's speed"))
+        XCTAssertTrue(ConsoleHints.matchSpeed(.a, isMatched: true).contains("same speed"))
     }
 
     func testEveryHeadingIsExplained() {

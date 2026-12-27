@@ -54,7 +54,7 @@ struct DeckTempoPanel: View {
         let isWhole = abs(current - current.rounded()) < 0.005
         return VStack(alignment: .leading, spacing: 10) {
             heading("Tempo reading", value: current > 0 ? String(format: "%.2f BPM", current) : "Unknown", isChanged: isYours)
-            Text(source(analysed: analysed))
+            Text(source(analysed: analysed) + heardNow)
                 .font(.system(size: 11.5))
                 .foregroundStyle(Color.white.opacity(0.6))
             HStack(spacing: 3) {
@@ -87,6 +87,12 @@ struct DeckTempoPanel: View {
                 .foregroundStyle(Color.white.opacity(0.5))
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// The deck shows the tempo you hear; the reading here is the song at its normal speed.
+    private var heardNow: String {
+        guard state.displayBPM > 0, abs(state.playbackRate - 1) > 0.0005 else { return "" }
+        return String(format: ". At this speed you hear %.1f", state.heardBPM)
     }
 
     private func source(analysed: Double) -> String {

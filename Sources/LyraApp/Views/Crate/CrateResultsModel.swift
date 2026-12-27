@@ -14,6 +14,8 @@ import LyraDSP
 final class CrateResultsModel: ObservableObject {
     @Published private(set) var rows: [SongTableRow] = []
     @Published private(set) var resultLine = ""
+    /// Why the list is empty, while a search or a filter is on (nil: the list itself has no songs).
+    @Published private(set) var nothingFound: ConsoleWords.NothingFound?
     @Published private(set) var counts = CrateSourceCounts()
     @Published private(set) var folders: [String] = []
     @Published private(set) var genres: [String] = []
@@ -77,6 +79,12 @@ final class CrateResultsModel: ObservableObject {
         viewModel = nil
     }
 
+    /// "Try again": asks YouTube Music once more for the text in the search field.
+    func searchAgain() {
+        streamingText = ""
+        refresh(includingFacts: false)
+    }
+
     // MARK: Refresh
 
     private func refresh(includingFacts: Bool) {
@@ -101,6 +109,7 @@ final class CrateResultsModel: ObservableObject {
             rows = []
             hasRefreshed = true
             resultLine = ""
+            nothingFound = nil
             return
         }
 
@@ -114,7 +123,7 @@ final class CrateResultsModel: ObservableObject {
     }
 
     private func publishRows(source: CrateSource, asksStreaming: Bool, viewModel: StudioViewModel) {
-        let merged = CrateSearchRules.merged(local: localResults, streaming: asksStreaming ? streamingResults : [])
+        let merged = SongListOrder.keepingPlaces(local: localResults, found: asksStreaming ? streamingResults : [])
         let now = Date()
         let dims = CratePlayedRules.dimsPlayed(in: source)
         var onDeck: [String: DeckID] = [:]
@@ -128,8 +137,17 @@ final class CrateResultsModel: ObservableObject {
         }
         rows = built
         hasRefreshed = true
-        resultLine = ConsoleWords.songCount(built.count, streaming: viewModel.trackLibrary.streamingStatus,
-                                            asksStreaming: asksStreaming)
+        let status = viewModel.trackLibrary.streamingStatus
+        resultLine = ConsoleWords.songCount(built.count, streaming: status, asksStreaming: asksStreaming)
+        let shell = viewModel.crateShell
+        // The first letter of a search of everything is not a search yet.
+        let shortest = source == .searchEverything ? CrateSearchRules.streamingMinimumLength : 1
+        let isNarrowed = !shell.filters.isEmpty
+            || shell.searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= shortest
+        nothingFound = built.isEmpty && isNarrowed
+            ? ConsoleWords.nothingFound(streaming: status, asksStreaming: asksStreaming, hasFilters: !shell.filters.isEmpty,
+                                        isAllSongs: source == .searchEverything)
+            : nil
     }
 
     // MARK: Sidebar facts

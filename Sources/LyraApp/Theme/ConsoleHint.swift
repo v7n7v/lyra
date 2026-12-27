@@ -60,6 +60,11 @@ private struct ConsoleHintModifier: ViewModifier {
             }
             .onChange(of: text) { _, new in if isInside { ConsoleHintModel.shared.enter(id, new) } }
             .onDisappear { ConsoleHintModel.shared.leave(id) }
+        #if DEBUG || LYRA_DEV_HOOKS
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ConsoleQAPointer.places[id] = ($0, text) }
+            .onChange(of: text) { _, new in ConsoleQAPointer.places[id]?.text = new }
+            .onDisappear { ConsoleQAPointer.places[id] = nil }
+        #endif
     }
 }
 

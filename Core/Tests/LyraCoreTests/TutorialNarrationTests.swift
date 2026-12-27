@@ -34,6 +34,12 @@ final class TutorialNarrationTests: XCTestCase {
         }
     }
 
+    func testBothSpellingsShareARecording() {
+        XCTAssertEqual(TutorialNarration.id(for: "Color shows the sound"), TutorialNarration.id(for: "Colour shows the sound"))
+        XCTAssertEqual(TutorialNarration.id(for: "gray does not fit"), TutorialNarration.id(for: "grey does not fit"))
+        XCTAssertNotEqual(TutorialNarration.id(for: "green"), TutorialNarration.id(for: "gray"))
+    }
+
     func testIDIsStableAndIgnoresSpacing() {
         XCTAssertEqual(TutorialNarration.id(for: "Press  Show me\n now"), TutorialNarration.id(for: "Press Show me now"))
         XCTAssertNotEqual(TutorialNarration.id(for: "Deck A"), TutorialNarration.id(for: "Deck B"))

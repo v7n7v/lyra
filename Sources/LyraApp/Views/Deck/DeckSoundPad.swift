@@ -135,7 +135,7 @@ struct DeckSoundPad: View {
                     .font(.system(size: 15, weight: .black, design: .rounded))
                     .foregroundStyle(Color.white.opacity(0.34))
                 Text(slotLabel)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.30))
             }
         }

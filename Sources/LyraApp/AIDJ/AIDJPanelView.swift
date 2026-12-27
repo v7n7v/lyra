@@ -49,10 +49,7 @@ struct AIDJPanelView: View {
                     Text("AI DJ").font(.system(size: 15, weight: .semibold))
                 }
                 if session.isQueueDriven {
-                    FlatTag(text: session.isContinuing ? "Goes on by itself" : "Plays Up next")
-                    if let genre = session.continuationGenre.genre {
-                        FlatTag(text: genre.displayName)
-                    }
+                    AIDJSectionTitle(session.isContinuing ? "Your songs are over. It picks similar ones" : "It plays your songs in Up next")
                 } else if let request = session.request {
                     FlatTag(text: request.genre.displayName)
                     FlatTag(text: ConsoleWords.aiDJMode(request.mode))
@@ -73,12 +70,15 @@ struct AIDJPanelView: View {
         return false
     }
 
+    /// Wilder and Calmer never touch the user's own list: they count for the songs the AI DJ adds after it.
+    private var ownSongsFirst: Bool { session.isQueueDriven && !session.isContinuing }
+
     private var feedbackRow: some View {
         HStack(spacing: 2) {
             FlatTextButton(title: "Wilder", isOn: session.energyShift > 0) { session.send(.moreEnergy) }
-                .hint("Stronger songs next.")
+                .hint(ownSongsFirst ? "Stronger songs, once your own are over." : "Stronger songs next.")
             FlatTextButton(title: "Calmer", isOn: session.energyShift < 0) { session.send(.chill) }
-                .hint("Quieter songs next.")
+                .hint(ownSongsFirst ? "Quieter songs, once your own are over." : "Quieter songs next.")
             if !session.isQueueDriven {
                 FlatTextButton(title: "Surprise me", isOn: session.surpriseArmed) { session.send(.surpriseMe) }
                     .hint("The next song is one you would not expect.")

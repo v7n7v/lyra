@@ -155,9 +155,9 @@ private struct ConsoleCommands: Commands {
         CommandMenu("Deck A") { deckItems(.a) }
         CommandMenu("Deck B") { deckItems(.b) }
         CommandMenu("Mix") {
-            Button("Mix Now") { viewModel.mixNow() }
+            Button(viewModel.isAutoTransitioning ? "Stop the Mix" : "Mix Now") { viewModel.pressMixNow() }
                 .keyboardShortcut(ConsoleKeyTable.mixNow.keyEquivalent, modifiers: [.command, .shift])
-                .disabled(!viewModel.mixNowAvailable)
+                .disabled(!viewModel.mixNowAvailable && !viewModel.isAutoTransitioning)
             Button("Move the Crossfader to A") { viewModel.nudgeCrossfader(delta: -0.08) }
             Button("Move the Crossfader to B") { viewModel.nudgeCrossfader(delta: 0.08) }
             Divider()

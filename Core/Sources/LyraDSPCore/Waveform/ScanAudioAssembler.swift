@@ -55,6 +55,8 @@ public final class ScanAudioAssembler: @unchecked Sendable {
     private var window: [Float] = []
     private var windowBase = 0
     private var nextFrame: Int?
+    /// Nothing before this frame belongs to the run in progress.
+    private var firstFrame = 0
     private var nextColumn = 0
     private let framesPerColumn: Double
     private let lastFrame: Int
@@ -73,10 +75,12 @@ public final class ScanAudioAssembler: @unchecked Sendable {
 
     // MARK: A run
 
-    /// The page was just started somewhere else in the song.
-    public func beginRun(lead: Double) {
+    /// The page is about to start at `start`. What the tap hears until then is the page standing still, and not the song
+    /// before that place.
+    public func beginRun(lead: Double, at start: Double) {
         clock = ScanClock(rate: rate)
         self.lead = lead
+        firstFrame = Int((max(0, start) * songRate).rounded())
         pending.removeAll()
         window.removeAll(keepingCapacity: true)
         nextFrame = nil
@@ -146,11 +150,9 @@ public final class ScanAudioAssembler: @unchecked Sendable {
                 }
             }
         } else {
-            // Sound from before the song's first instant is the silence before it.
-            let early = max(0, -expected)
-            samples = samples.dropFirst(early)
+            samples = samples.dropFirst(max(0, firstFrame - expected))
             guard !samples.isEmpty else { return true }
-            let start = max(0, expected)
+            let start = max(firstFrame, expected)
             nextFrame = start
             windowBase = start
             let settled = start == 0 ? 0 : Double(start) / songRate + Self.settleSeconds

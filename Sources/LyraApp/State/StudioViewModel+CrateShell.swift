@@ -44,8 +44,6 @@ public final class CrateShellModel: ObservableObject {
     private var cachedTabChanges: AnyPublisher<LibraryTab, Never>?
     private var cachedSettingsChanges: AnyPublisher<Void, Never>?
     private var cachedThemeChanges: AnyPublisher<Void, Never>?
-    private var cachedQueueChanges: AnyPublisher<Void, Never>?
-    private var cachedLibraryCount: AnyPublisher<Int, Never>?
     private var cachedEnabledServices: AnyPublisher<[StreamingService], Never>?
 
     /// Shared change publishers for views that re-read on a change (`onReceive` in a view body must not build a new
@@ -69,21 +67,6 @@ public final class CrateShellModel: ObservableObject {
         let shared = viewModel.$colorTheme.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
         cachedThemeChanges = shared
         return shared
-    }
-
-    func queueChanges(for viewModel: StudioViewModel) -> AnyPublisher<Void, Never> {
-        if let cachedQueueChanges { return cachedQueueChanges }
-        let shared = viewModel.queue.$items.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
-        cachedQueueChanges = shared
-        return shared
-    }
-
-    /// The local library's song count (replays the current value to a new subscriber, then only changes).
-    func libraryCountChanges(for viewModel: StudioViewModel) -> AnyPublisher<Int, Never> {
-        if let cachedLibraryCount { return cachedLibraryCount }
-        let publisher = viewModel.$localLibraryFiles.map(\.count).removeDuplicates().eraseToAnyPublisher()
-        cachedLibraryCount = publisher
-        return publisher
     }
 
     /// The enabled streaming services (replays the current value, then only changes).
@@ -194,7 +177,6 @@ extension StudioViewModel {
     var crateTabChanges: AnyPublisher<LibraryTab, Never> { crateShell.tabChanges(for: self) }
     var crateSettingsChanges: AnyPublisher<Void, Never> { crateShell.settingsChanges(for: self) }
     var crateThemeChanges: AnyPublisher<Void, Never> { crateShell.themeChanges(for: self) }
-    var crateQueueChanges: AnyPublisher<Void, Never> { crateShell.queueChanges(for: self) }
 
     /// Builds the fit-inputs publisher (`CrateShellModel` keeps the one shared instance).
     func makeCrateFitInputs() -> AnyPublisher<Void, Never> {

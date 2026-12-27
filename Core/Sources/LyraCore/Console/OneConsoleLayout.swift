@@ -125,6 +125,9 @@ public struct OneConsoleLayout: Sendable, Equatable {
         return max(0, windowWidth - 2 * Self.sideInset - 2 * Self.listPadding - next - sources)
     }
 
+    /// The song table's width from which the list under the decks shows waveforms (a window of about 1,500 points).
+    static let waveformInSmallListFrom: Double = 1140
+
     /// The columns the song table adds to song, BPM, key and time.
     public struct SongColumns: Equatable, Sendable {
         public var waveform = false
@@ -139,10 +142,11 @@ public struct OneConsoleLayout: Sendable, Equatable {
         }
     }
 
-    /// Only the bigger list has them, each where it fits beside a readable song column.
+    /// The list under the decks stays simple: a wide window adds the waveforms, which also brings the A and B keys nearer
+    /// to the song's name. The bigger list has them all, each where it fits beside a readable song column.
     public func songColumns(windowWidth: Double) -> SongColumns {
-        guard isListBig else { return SongColumns() }
         let width = songsWidth(windowWidth: windowWidth)
+        guard isListBig else { return SongColumns(waveform: width >= Self.waveformInSmallListFrom) }
         return SongColumns(waveform: width >= 760, energy: width >= 830, source: width >= 620)
     }
 }

@@ -38,6 +38,9 @@ final class ScanPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Seconds to add to the page's idea of the time of day, should the Mac's clock have been set since it was opened.
     private var clockCorrection = 0.0
     private(set) var loadFailed = false
+    /// The song's page is there. Until then the page before it still answers every question.
+    private(set) var hasArrived = false
+    private var arriving: WKNavigation?
 
     /// `cookies`: the user's session, kept in memory only. Without it the page is signed out, in a store of its own.
     init(cookies: [SerializableCookie]?) async {
@@ -69,8 +72,9 @@ final class ScanPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard StreamingService.youtubeMusic.isValidTrackID(videoID),
               let url = URL(string: "https://music.youtube.com/watch?v=\(videoID)") else { loadFailed = true; return }
         loadFailed = false
+        hasArrived = false
         clockCorrection = 0
-        webView.load(URLRequest(url: url))
+        arriving = webView.load(URLRequest(url: url))
     }
 
     func close() {
@@ -291,6 +295,10 @@ final class ScanPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if navigation === arriving { hasArrived = true }
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { loadFailed = true }

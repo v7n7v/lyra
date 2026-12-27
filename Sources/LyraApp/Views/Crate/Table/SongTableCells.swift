@@ -33,6 +33,15 @@ final class SongRowView: NSTableRowView {
         for sub in subviews where sub is SongKeycapHost { sub.removeFromSuperview() }
     }
 
+    /// The keys take the click even when the row's cells were added after them (each time the table loads its rows again),
+    /// and so lie above them.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let keys = subviews.first(where: { $0 is SongKeycapHost }), let hit = keys.hitTest(convert(point, from: superview)) {
+            return hit
+        }
+        return super.hitTest(point)
+    }
+
     override func drawBackground(in dirtyRect: NSRect) {}
 
     override func drawSelection(in dirtyRect: NSRect) {}

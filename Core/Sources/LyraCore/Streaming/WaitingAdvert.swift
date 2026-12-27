@@ -18,7 +18,7 @@ public struct WaitingAdvert: Sendable, Equatable {
         case none
         /// Make the page silent and play on.
         case play
-        /// All is well, leave the page alone.
+        /// All is well. Only see to it that the page is still silent: it may have got a new player.
         case wait
         /// The song itself began: stop it and go back to its start.
         case hold
@@ -78,4 +78,44 @@ public struct WaitingAdvert: Sendable, Equatable {
     public static func patienceSeconds(isOnSong: Bool) -> Double { isOnSong ? 75 : 15 }
     /// How long before its mix the AI DJ loads a YouTube Music song, so that there is time for all of that.
     public static let leadSeconds = 90.0
+}
+
+/// A deck was moved while its song was not on yet. When the song comes on, the page still puts it at the start it was
+/// loaded with, sometimes a moment after the deck asked for the new place. So the deck asks until the song has stayed.
+public struct WaitingSeek: Sendable, Equatable {
+    /// How long the song has to stay where it was asked to go, and when the deck stops asking.
+    static let settleSeconds = 0.5, longestSeconds = 20.0
+
+    public let target: Double
+    /// The song is where it belongs, or will not go there.
+    public private(set) var isDone = false
+    private var began: Double?
+    private var asked: Double?
+    private var arrived: Double?
+
+    public init(to target: Double) { self.target = max(0, target) }
+
+    /// One look at the song, which is on by now. Returns where it still has to go.
+    /// - Parameter isReady: it plays, or stands still because the deck waits. A page that is still fetching does neither.
+    public mutating func look(time: Double, duration: Double, isReady: Bool, now: Double) -> Double? {
+        let place = min(target, max(0, duration - 1))
+        if began == nil { began = now }
+        guard now - began! < Self.longestSeconds else {
+            isDone = true
+            return nil
+        }
+        // It may have played on since, a little faster than normal.
+        guard let asked, time >= place - 0.1, time <= place + (now - asked) * 1.6 + 0.3 else {
+            asked = now
+            arrived = nil
+            return place
+        }
+        guard isReady else {
+            arrived = nil
+            return nil
+        }
+        if arrived == nil { arrived = now }
+        isDone = now - arrived! >= Self.settleSeconds
+        return nil
+    }
 }

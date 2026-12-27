@@ -536,19 +536,6 @@ extension StudioViewModel {
         for item in queue.items where queue.isPlayed(item.id) { played.insert(item.trackID) }
         return SongTableContext(loadedDecks: loaded, playedTrackIDs: played, now: now)
     }
-
-    /// What changes the table's rows besides the index: the songs on the decks, what was played, and the playing
-    /// song's tempo, key and energy. `CrateListRefreshPolicy` rebuilds at once for the first three and waits for the
-    /// tempo to settle for the last.
-    public func crateListSignature() -> CrateListSignature {
-        var hasher = Hasher()
-        for deck in DeckID.allCases {
-            hasher.combine(deckState(deck).track?.id)
-        }
-        hasher.combine(queue.items.reduce(0) { $0 + (queue.isPlayed($1.id) ? 1 : 0) })
-        hasher.combine(history.first?.id)
-        return CrateListSignature(structure: hasher.finalize(), reference: mixFitReference(for: nil))
-    }
 }
 
 /// The song on a deck and whether its full waveform is ready (what the crate watches on the decks).

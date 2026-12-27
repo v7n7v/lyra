@@ -47,17 +47,6 @@ public struct KeycapMetrics: Sendable, Equatable {
     }
 }
 
-// MARK: - Waveform stage layout (U4 implements, U5 chooses)
-
-/// How the stage is laid out. `overviewsOnly` is the crate's Full height on small screens; `compact` is the collapsed
-/// console on a short window (the lanes sized to the height the stage is given, `WaveformStageMath.compactMetrics`).
-public enum WaveformStageLayout: Sendable, Equatable {
-    case standard
-    case expanded
-    case overviewsOnly
-    case compact
-}
-
 // MARK: - Song table keys (U6 conforms; U5's console shortcuts yield to it)
 
 /// The console keys that the song table takes over while it has keyboard focus.

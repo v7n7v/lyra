@@ -43,7 +43,7 @@ struct AIDJConnectionLine: View {
                 Text(Self.headline(status, active: false))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(status.isReady ? StudioPalette.ledGreen : Color.white.opacity(0.88))
-                if let detail = Self.detail(status) {
+                if let detail = Self.detail(status, picksSongs: viewModel.aiDJSetup.source == .pickForMe) {
                     Text(detail)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.58))
@@ -78,12 +78,14 @@ struct AIDJConnectionLine: View {
         }
     }
 
-    static func detail(_ status: AIDJConnectionStatus) -> String? {
+    static func detail(_ status: AIDJConnectionStatus, picksSongs: Bool) -> String? {
         switch status {
         case .ready(_, let model): return "The AI chooses the songs and the way of mixing." + (model.isEmpty ? "" : " Model: \(model).")
         case .checking: return nil
         case .failed(let message): return message + " The AI DJ still mixes, without the AI."
-        case .notConfigured: return "The AI DJ works without one. With a key an AI also chooses the songs and the mixes."
+        case .notConfigured:
+            return picksSongs ? "Without one it can only pick songs you have played in Lyra before. With a key it finds new ones."
+                              : "The AI DJ works without one. With a key an AI also chooses the songs and the mixes."
         }
     }
 }
