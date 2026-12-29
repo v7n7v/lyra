@@ -59,6 +59,31 @@ public struct YouTubeAdapter: ServiceAdapter {
         """
     }
 
+    /// One look at whether the song is about to end. If so it is held there, or YouTube Music would go on to a song of its
+    /// own on this deck. An advert is never held: the song after it would not start.
+    ///
+    /// The page also looks by itself, but while nobody sees it the browser slows its timers to about one a second, which is
+    /// too seldom for the last 0.3 s. So whoever watches the page runs this with every look of theirs.
+    public var endHoldScript: String {
+        """
+        (() => {
+          if (!window.__lyraEndHold) {
+            window.__lyraEndHold = () => {
+              const v = document.querySelector('#movie_player video, video.html5-main-video, video');
+              if (!v || v.paused || !isFinite(v.duration) || v.duration < 5) return;
+              const mp = document.getElementById('movie_player');
+              if (mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting'))) return;
+              if (v.duration - v.currentTime >= 0.3 * Math.max(1, v.playbackRate || 1)) return;
+              try { v.pause(); } catch (_) {}
+              if (mp && typeof mp.pauseVideo === 'function') { try { mp.pauseVideo(); } catch (_) {} }
+            };
+            setInterval(window.__lyraEndHold, 100);
+          }
+          window.__lyraEndHold();
+        })();
+        """
+    }
+
     public func seekScript(seconds: Double) -> String {
         let target = seconds.isFinite ? max(0, seconds) : 0
         // In a function of its own: the page keeps what a script declares outside one, and a second `const v` is an error,

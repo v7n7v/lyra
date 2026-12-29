@@ -58,6 +58,8 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     private var youtubeExpectedVideoID: String?
     private var youtubeLastTime: Double = 0
     private var youtubeLastDuration: Double = 0
+    /// YouTube Music is on a song of its own, because the deck's is over. Nothing it says is about the deck any more.
+    private var hasPageLeftSong = false
     /// YouTube without Premium: the advert before a song that waits on this deck.
     private var advert = WaitingAdvert()
     /// The page showed an advert, or was about to, when it last answered.
@@ -393,6 +395,14 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         }
     }
 
+    private var endHoldScript: String {
+        #if DEBUG || LYRA_DEV_HOOKS
+        // LYRA_QA_RUN_ON=1: the end of every song is missed, so that YouTube Music goes on to one of its own.
+        if ProcessInfo.processInfo.environment["LYRA_QA_RUN_ON"] != nil { return "" }
+        #endif
+        return youTube.endHoldScript
+    }
+
     /// The shipped YouTube Music poll. Unchanged except that the element lookup tries YouTube's own
     /// selectors before the tracker, and the event carries the service.
     private func pollYouTubeState() {
@@ -404,23 +414,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         let token = loadToken
         let script = """
         (() => {
-          // Hold every song a fraction before its end, so YouTube Music's autoplay never starts the next one
-          // on this deck (installed once per page; the page is a single-page app, so it survives song changes).
-          if (!window.__lyraEndHold) {
-            window.__lyraEndHold = setInterval(() => {
-              const v = document.querySelector('#movie_player video, video.html5-main-video, video');
-              if (!v || v.paused || !isFinite(v.duration) || v.duration < 5) return;
-              // Never hold an ad (without Premium a pre-roll would freeze 0.3 s before its end and the song
-              // would never start).
-              const ep = document.getElementById('movie_player');
-              if (ep && ep.classList && (ep.classList.contains('ad-showing') || ep.classList.contains('ad-interrupting'))) return;
-              if (v.duration - v.currentTime < 0.3) {
-                try { v.pause(); } catch (_) {}
-                const p = document.getElementById('movie_player');
-                if (p && typeof p.pauseVideo === 'function') { try { p.pauseVideo(); } catch (_) {} }
-              }
-            }, 100);
-          }
+          \(endHoldScript)
           const mp = document.getElementById('movie_player');
           const v = document.querySelector('#movie_player video, video.html5-main-video, video')
             || (window.__lyraActiveMedia && window.__lyraActiveMedia());
@@ -511,13 +505,14 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 }
 
                 // Backstop for YouTube's autoplay: the page moved on to another song by itself right after the
-                // loaded one ended. Pause it and keep reporting nothing new; the deck stays on its finished song.
+                // loaded one ended. Pause it; the deck stays on its finished song.
                 if let expected = self.youtubeExpectedVideoID, let videoID, !videoID.isEmpty, videoID != expected,
                    Date() >= self.cuePauseGuardUntil {
                     let endedJustBefore = self.youtubeLastDuration > 0
                         && self.youtubeLastTime >= self.youtubeLastDuration - 4
                     if endedJustBefore {
                         if !paused { self.webView.evaluateJavaScript(self.youTube.pauseScript, completionHandler: nil) }
+                        self.pageLeftSong(expected)
                         return
                     }
                     // Not at an end: YouTube swapped in its own ID for the same song (song vs. video); adopt it.
@@ -527,6 +522,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
                 // the app sees song time stand still (the live learners and a silent pre-scan wait, keeping their
                 // song-time mapping) rather than a jump to the ad's 0:00.
                 if videoID == self.youtubeExpectedVideoID, !isAd {
+                    self.hasPageLeftSong = false
                     self.youtubeLastTime = currentTime
                     if duration > 0 { self.youtubeLastDuration = duration }
                 }
@@ -823,6 +819,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
             youtubeExpectedVideoID = Self.isValidVideoID(videoID) ? videoID : nil
             youtubeLastTime = 0
             youtubeLastDuration = 0
+            hasPageLeftSong = false
             advert = WaitingAdvert()
             showsAdvert = false
             seekWhenOn = nil
@@ -904,6 +901,10 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
 
         case .seek(let seconds):
             guard seconds.isFinite else { return }
+            if currentService == .youtubeMusic, hasPageLeftSong {
+                bringSongBack(at: seconds)
+                return
+            }
             if currentService == .youtubeMusic, !isOnSongPage || advert.isRunning || showsAdvert {
                 // Not into the page before it, and not into an advert: the song goes there once it is on.
                 pendingStartSeconds = max(0, seconds)
@@ -1423,6 +1424,7 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
     }
 
     private func performPlay() {
+        if currentService == .youtubeMusic, hasPageLeftSong { bringSongBack(at: 0) }
         endAdvert()
         pendingAutoPlay = true
         cuePauseGuardUntil = .distantPast
@@ -1430,7 +1432,28 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         if isOnSongPage, !streamPostLoadPending {
             evaluate(currentService == .youtubeMusic ? youTube.playScript : ServiceAdapters.adapter(for: currentService).playScript)
         }
-        scheduleImmediateStatePoll()
+        reportTransport()
+    }
+
+    /// The deck's song is over, and YouTube Music went on to one of its own. The app is told that the deck has stopped.
+    private func pageLeftSong(_ videoID: String) {
+        hasPageLeftSong = true
+        let signature = "over|\(videoID)"
+        guard signature != lastPlaybackSignature else { return }
+        lastPlaybackSignature = signature
+        ipcClient?.send(.playbackState(
+            deck: deck, isPlaying: false, currentTime: youtubeLastDuration, duration: youtubeLastDuration,
+            playbackRate: desiredPlaybackRate ?? 1, title: "", artist: "", artworkURL: nil,
+            videoID: videoID, service: .youtubeMusic
+        ))
+    }
+
+    /// The deck is wanted again after that: its own song is opened once more, at the speed the deck has.
+    private func bringSongBack(at seconds: Double) {
+        guard let videoID = youtubeExpectedVideoID else { return }
+        let rate = desiredPlaybackRate
+        handle(.loadYouTube(videoID: videoID, url: "", autoPlay: false, startSeconds: seconds))
+        desiredPlaybackRate = rate
     }
 
     private func enforceCuePausedState() {
@@ -1464,16 +1487,23 @@ final class DeckAgentController: NSObject, WKNavigationDelegate, WKUIDelegate, N
         } else {
             evaluate(ServiceAdapters.adapter(for: currentService).pauseScript)
         }
-        scheduleImmediateStatePoll()
+        reportTransport()
     }
 
-    private func scheduleImmediateStatePoll() {
+    private func scheduleImmediateStatePoll(after milliseconds: Int = 80) {
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(80))
+            try? await Task.sleep(for: .milliseconds(milliseconds))
             guard let self else { return }
             self.lastPlaybackSignature = ""
             self.pollPlaybackState()
         }
+    }
+
+    /// What became of Play or Pause is told soon, and once more later: for the first 0.45 s the app shows what its button
+    /// asked for, whatever the page says, and a deck that stopped in that time has nothing new to say.
+    private func reportTransport() {
+        scheduleImmediateStatePoll()
+        scheduleImmediateStatePoll(after: 600)
     }
 
     private func evaluate(_ script: String) {

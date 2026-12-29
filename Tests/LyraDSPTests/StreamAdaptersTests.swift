@@ -387,7 +387,7 @@ final class StreamAdaptersTests: XCTestCase {
             let adapter = ServiceAdapters.adapter(for: service)
             let scripts = ["play": adapter.playScript, "pause": adapter.pauseScript, "seek": adapter.seekScript(seconds: 60),
                            "metadata": adapter.metadataScript, "signed in": adapter.signedInScript, "self-test": adapter.selfTestScript,
-                           "tracker": ServiceAdapterJS.mediaTracker]
+                           "tracker": ServiceAdapterJS.mediaTracker, "end": YouTubeAdapter().endHoldScript]
             for (name, script) in scripts {
                 let context = try XCTUnwrap(JSContext())
                 var failure: String?
@@ -409,6 +409,32 @@ final class StreamAdaptersTests: XCTestCase {
             context.evaluateScript(YouTubeAdapter().seekScript(seconds: place))
             XCTAssertEqual(context.evaluateScript("song.currentTime")?.toDouble(), place)
         }
+    }
+
+    /// The timer never fires here. In a page nobody sees it comes about once a second, so until 2026-12-28 a song often ran
+    /// past its end, and YouTube Music put on one of its own. Every run of the script has to be a look.
+    func testAYouTubeSongIsHeldRightBeforeItsEnd() throws {
+        let context = try XCTUnwrap(JSContext())
+        context.evaluateScript("""
+        var window = {}, timers = 0, setInterval = () => { timers += 1; };
+        var song = { currentTime: 0, duration: 177, playbackRate: 1, paused: false, pause() { this.paused = true; } };
+        var isAdvert = false, player = { classList: { contains: (name) => isAdvert && name === 'ad-showing' } };
+        var document = { querySelector: () => song, getElementById: () => player };
+        """)
+        func isHeld(at time: Double) -> Bool? {
+            context.evaluateScript("song.paused = false; song.currentTime = \(time);")
+            context.evaluateScript(YouTubeAdapter().endHoldScript)
+            return context.evaluateScript("song.paused")?.toBool()
+        }
+        XCTAssertEqual(isHeld(at: 60), false)
+        XCTAssertEqual(isHeld(at: 176.6), false)
+        XCTAssertEqual(isHeld(at: 176.75), true)
+        XCTAssertEqual(isHeld(at: 176.95), true)
+        context.evaluateScript("song.playbackRate = 1.5")
+        XCTAssertEqual(isHeld(at: 176.6), true, "a faster song gets there sooner")
+        context.evaluateScript("isAdvert = true")
+        XCTAssertEqual(isHeld(at: 176.95), false, "after an advert that is held, the song would never start")
+        XCTAssertEqual(context.evaluateScript("timers")?.toInt32(), 1)
     }
 
     // MARK: Helpers

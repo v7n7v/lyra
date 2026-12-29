@@ -1027,6 +1027,7 @@ public final class StudioViewModel: ObservableObject {
             statusMessage = ConsoleWords.deckIsEmpty(deck)
             return
         }
+        if !state.isPlaying { goBackIfOver(deck) }
         if state.isLocalMode {
             let player = engine.localPlayer(for: deck)
             player.isPlaying = !player.isPlaying
@@ -1050,6 +1051,13 @@ public final class StudioViewModel: ObservableObject {
         }
         noteWaitingPlace(deck, at: position(deck).current)
         reportTutorial(deckState(deck).isPlaying ? .played : .paused, deck: deck)
+    }
+
+    /// Play on a song that is over plays it again, from where a loaded song starts.
+    private func goBackIfOver(_ deck: DeckID) {
+        let place = position(deck)
+        guard SongEnd.isReached(at: place.current, of: place.duration) else { return }
+        seek(deck, to: min(settings.defaultStartOffsetSeconds, max(0, place.duration - 1)))
     }
 
     public func seek(_ deck: DeckID, to seconds: Double) {
