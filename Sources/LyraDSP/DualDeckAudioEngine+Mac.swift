@@ -56,8 +56,21 @@ public extension DualDeckAudioEngine {
         processTaps?.capture(for: deck).isRunning ?? false
     }
 
+    /// A deck has heard its web player at least once in this run, so macOS lets Lyra capture audio.
+    var hasHeardStream: Bool {
+        guard let processTaps else { return false }
+        return DeckID.allCases.contains { processTaps.capture(for: $0).hasHeardSound }
+    }
+
     func detachProcessTap(deck: DeckID) {
         processTaps?.detach(deck: deck)
+    }
+
+    /// Seconds a web player's clock runs behind its own sound: it says what the speakers play, so it lags by the
+    /// delay of the output device (a quarter of a second on Bluetooth headphones). Part of `captureLatencySeconds`.
+    var playerLeadSeconds: Double {
+        get { processTaps?.playerLeadSeconds ?? 0 }
+        set { processTaps?.playerLeadSeconds = newValue.isFinite ? newValue : 0 }
     }
 }
 
@@ -69,6 +82,7 @@ final class ProcessTapPair: DeckTapSource, @unchecked Sendable {
     private let lock = NSLock()
     private var tappedObjectsA: [AudioObjectID] = []
     private var tappedObjectsB: [AudioObjectID] = []
+    private var lead = 0.0
 
     init(ringA: SPSCRingBuffer, ringB: SPSCRingBuffer) {
         captureA = ProcessTapCapture(deck: .a, ringBuffer: ringA)
@@ -124,11 +138,16 @@ final class ProcessTapPair: DeckTapSource, @unchecked Sendable {
         captureB.stop()
     }
 
+    var playerLeadSeconds: Double {
+        get { lock.withLock { lead } }
+        set { lock.withLock { lead = newValue } }
+    }
+
     /// The process tap delivers the helper's audio one IO buffer after WebKit hands it to the HAL. Estimated at one
-    /// 512-frame buffer at 48 kHz; not yet measured end to end (the Windows in-page path was: windows-port-plan.md).
+    /// 512-frame buffer at 48 kHz.
     static let upstreamLatencyEstimateSeconds = 512.0 / 48_000.0
 
     func upstreamLatencySeconds(_ deck: DeckID) -> Double {
-        Self.upstreamLatencyEstimateSeconds
+        Self.upstreamLatencyEstimateSeconds - playerLeadSeconds
     }
 }

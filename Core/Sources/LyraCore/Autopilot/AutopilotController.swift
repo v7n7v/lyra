@@ -70,6 +70,20 @@ public final class AutopilotController: ObservableObject {
     /// Progress of a running one-shot Mix now (`mixLoadedNow`); nil when none runs. `phase` stays `.off`.
     @Published public private(set) var mixNowPhase: AutopilotPhase?
 
+    /// Where the coming song is first heard in the planned or running mix: its own seconds there, and the beats of the
+    /// mix that have gone by then. The song often starts a few silent beats earlier, so it may wait before this place.
+    /// nil without a plan.
+    public var plannedEntry: (seconds: Double, beat: Double)? {
+        (active?.plan ?? prep?.plan).map { ($0.mixPoint.incomingSeconds, $0.layout.audibleEntryBeat) }
+    }
+
+    /// How far before its place the song on `deck` stands, ready for the mix: the silent beats it starts early, in its own
+    /// seconds. 0 while it is not ready.
+    public func runUpSeconds(on deck: DeckID) -> Double {
+        guard let l = loaded, l.deck == deck, let entry = l.entry else { return 0 }
+        return max(0, entry - l.startAt)
+    }
+
     public weak var host: AutopilotDeckHost?
     public weak var analysis: AutopilotAnalysisProviding?
     public let queue: QueueModel
@@ -114,6 +128,8 @@ public final class AutopilotController: ObservableObject {
     /// A load that has not returned after this long is abandoned and the item skipped (R10).
     /// (Longer than the host's own 25 s wait for a deck whose helper has to switch streaming service.)
     public var loadTimeoutSeconds: Double = 30
+    /// The same for a song from a streaming site. A host that lets the adverts before it run out needs longer.
+    public var streamLoadTimeoutSeconds: Double = 30
     /// Phase-lock trim limits: wider while the incoming deck is inaudible (review decision).
     public var inaudibleLockTrim: Double = 0.03
     public var audibleLockTrim: Double = 0.006
@@ -155,7 +171,7 @@ public final class AutopilotController: ObservableObject {
     private var skipRequested = false
     /// Identifies the load in flight; a load that times out is orphaned by clearing it.
     private var loadToken: UUID?
-    private var loadingItem: QueueItem?
+    private var loadingItem: (item: QueueItem, deck: DeckID)?
     private var loadStartedAt = 0.0
 
     // Analyses obtained through `analysis.analyze` (when the provider has no cached copy).
@@ -579,6 +595,8 @@ public final class AutopilotController: ObservableObject {
         var itemID: UUID
         var deck: DeckID
         var startAt: Double
+        /// Where it is first heard, once it stands ready at `startAt`.
+        var entry: Double?
     }
 
     private struct Active {
@@ -732,7 +750,7 @@ public final class AutopilotController: ObservableObject {
     private func userPick(on deck: DeckID, host: AutopilotDeckHost) -> QueueItem? {
         // While the Autopilot is loading a deck itself, what that deck reports is its own load, not a pick
         // (unless it is reloading the pick itself, cued at the mix point).
-        let reloadingPick = loading && loadingItem != nil && loadingItem?.id == userPickItem?.item.id
+        let reloadingPick = loading && loadingItem != nil && loadingItem?.item.id == userPickItem?.item.id
         guard reloadingPick || (!loading && !firstLoading), host.isLoaded(deck), !host.isPlaying(deck),
               let item = host.loadedItem(deck),
               item.trackID != consumedDeckTracks[deck] else {
@@ -794,10 +812,19 @@ public final class AutopilotController: ObservableObject {
         loadFirst(next, on: deck, host: host, now: now)
     }
 
+    /// `item` did not come on, so the set goes on without it. That it still stands on `deck` does not make it the user's pick.
+    private func giveUp(_ item: QueueItem, on deck: DeckID) {
+        consumedDeckTracks[deck] = item.trackID
+        if userPickItem?.item.id == item.id { userPickItem = nil }
+        failedAttempts[item.id, default: 0] += 1
+        markPlayed(item.id)
+    }
+
     /// R10: a load that never returns must not freeze the set. Orphan it, skip the item, move on.
     private func abandonStuckLoad(now: Double) {
-        guard loadToken != nil, now - loadStartedAt > loadTimeoutSeconds else { return }
-        let item = loadingItem
+        let stuck = loadingItem
+        guard loadToken != nil,
+              now - loadStartedAt > (stuck?.item.source.isLocal == false ? streamLoadTimeoutSeconds : loadTimeoutSeconds) else { return }
         loadToken = nil
         loadingItem = nil
         loading = false
@@ -805,10 +832,9 @@ public final class AutopilotController: ObservableObject {
         loaded = nil
         prep = nil
         setSummary(nil)
-        if let item {
-            failedAttempts[item.id, default: 0] += 1
-            markPlayed(item.id)
-            recover("loading \(item.title) timed out: skipping", now: now)
+        if let stuck {
+            giveUp(stuck.item, on: stuck.deck)
+            recover("loading \(stuck.item.title) timed out: skipping", now: now)
         }
     }
 
@@ -850,7 +876,7 @@ public final class AutopilotController: ObservableObject {
         let gen = generation
         let token = UUID()
         loadToken = token
-        loadingItem = item
+        loadingItem = (item, deck)
         loadStartedAt = now
         publish(.preparing(nextTitle: item.title), now: now)
         spawn { me in
@@ -869,8 +895,7 @@ public final class AutopilotController: ObservableObject {
             me.loadingItem = nil
             let t = Double(host.engineFrame) / max(1, host.sampleRate)
             guard ok else {
-                me.failedAttempts[item.id, default: 0] += 1
-                me.markPlayed(item.id)
+                me.giveUp(item, on: deck)
                 me.recover("could not load \(item.title): skipping", now: t)
                 return
             }
@@ -1004,12 +1029,15 @@ public final class AutopilotController: ObservableObject {
 
         // Inputs for the planner.
         let incLoadedHere = loaded?.itemID == next.id && loaded?.deck == idle
-        let incAnalysis = currentAnalysis(for: next, on: incLoadedHere ? idle : nil, host: host)
+        // The user's own song has its place before it is loaded again for the mix.
+        let incStandsHere = incLoadedHere || (userPickItem?.deck == idle && userPickItem?.item.id == next.id)
+        let incAnalysis = Self.entering(currentAnalysis(for: next, on: incLoadedHere ? idle : nil, host: host),
+                                        at: incStandsHere ? host.chosenStart(idle) : nil)
         let bothLocal = item.source.isLocal && next.source.isLocal
         // Without knowledge of one side near the end, plan a grid-less fallback (tempo kept for FX timing).
         let strip = emergencyWindow && !(analysisKnown(item) && analysisKnown(next))
         let planOut = strip ? Self.gridless(outAnalysis) : outAnalysis
-        let planInc: TrackAnalysis? = strip ? nil : incAnalysis
+        let planInc: TrackAnalysis? = strip ? Self.mixPointsOnly(incAnalysis) : incAnalysis
         let key = makeKey(out: item, inc: next, outA: planOut, incA: planInc,
                           rate: rate, outDuration: outDuration, bothLocal: bothLocal, strip: strip, skip: skipRequested)
 
@@ -1018,7 +1046,7 @@ public final class AutopilotController: ObservableObject {
             let plan = makePlan(out: item, inc: next, outA: planOut, incA: planInc,
                                 outDuration: outDuration, incDuration: next.durationSeconds ?? incAnalysis?.durationSeconds ?? 0,
                                 rate: rate, bothLocal: bothLocal)
-            let spb = 60.0 / max(1, planOut?.grid?.bpm ?? 120)
+            let spb = 60.0 / max(1, planOut?.grid?.bpm(around: plan.outgoingEntrySeconds) ?? 120)
             var p = Prep(outgoing: deck, incoming: idle, outgoingItem: item, incomingItem: next, plan: plan, key: key,
                          outgoingAnalysis: planOut, incomingAnalysis: planInc,
                          skip: skipRequested, trackSecondsPerBeat: spb, settingsKey: settingsKey())
@@ -1079,9 +1107,12 @@ public final class AutopilotController: ObservableObject {
         if shouldLoad, !loading {
             if let l = loaded, l.itemID == next.id, l.deck == idle {
                 let wanted = loadStartSeconds(p)
-                if abs(wanted - l.startAt) > 0.001 {
-                    host.recue(idle, to: wanted)   // not a user seek: a pre-scan on the deck carries on
+                if !host.isBeingMoved(idle) {
+                    if abs(wanted - l.startAt) > 0.001 || standsElsewhere(idle, than: wanted, host: host) {
+                        host.recue(idle, to: wanted)   // not a user seek: a pre-scan on the deck carries on
+                    }
                     loaded?.startAt = wanted
+                    loaded?.entry = p.plan.mixPoint.incomingSeconds
                 }
                 applyTrim(host, deck: idle, analysis: incAnalysis)
             } else {
@@ -1090,7 +1121,7 @@ public final class AutopilotController: ObservableObject {
         }
 
         let isLoaded = loaded?.itemID == next.id && loaded?.deck == idle && !loading
-        if isLoaded, holdOffUntil <= now, geometry.toActivation <= trigger {
+        if isLoaded, holdOffUntil <= now, geometry.toActivation <= trigger, !host.isBeingMoved(idle) {
             // The previous transition is still gliding this deck back to native tempo. A rate that changes
             // after arming would drift the beat grid under the blend, so freeze it where it is first
             // (cancelling with no transition running only stops the glide) and arm on a later tick.
@@ -1113,6 +1144,14 @@ public final class AutopilotController: ObservableObject {
         }
     }
 
+    /// A file comes in from where it stands, so the user may have left it anywhere but there. (A stream is put on its place
+    /// when it starts.)
+    private func standsElsewhere(_ deck: DeckID, than seconds: Double, host: AutopilotDeckHost) -> Bool {
+        guard host.isLocal(deck), !host.isPlaying(deck) else { return false }
+        let at = host.position(deck)
+        return abs(at.current - (at.duration > 0 ? min(seconds, at.duration) : seconds)) > 0.02
+    }
+
     /// Wall seconds before activation inside which a plan is no longer rebuilt just because the analysis moved.
     private static let analysisFreezeSeconds: Double = 15
 
@@ -1120,13 +1159,15 @@ public final class AutopilotController: ObservableObject {
     /// Close to the mix, rebuilding the plan for that would retime it, and a skip retimed inside its lead
     /// jumps to the next phrase, again and again. Keep the plan when only the analysis numbers changed
     /// (same tracks, settings and mode, analysis neither appearing nor disappearing) and the mix is near.
-    /// Beat alignment at arm time comes from the live beat, so the frozen plan stays accurate.
+    /// Beat alignment at arm time comes from the live beat, so the frozen plan stays accurate. A mix place the user moved
+    /// is no jitter: it counts at once.
     private func keepPlanDespiteAnalysisJitter(newKey: PlanKey, deck: DeckID, positionSeconds: Double,
                                                rate: Double, sampleRate: Double) -> Bool {
         guard let p = prep, p.outgoing == deck else { return false }
         var old = p.key
         guard old.out.present == newKey.out.present, old.out.source == newKey.out.source,
-              old.inc.present == newKey.inc.present, old.inc.source == newKey.inc.source else { return false }
+              old.inc.present == newKey.inc.present, old.inc.source == newKey.inc.source,
+              old.out.mixOut10ms == newKey.out.mixOut10ms, old.inc.mixIn10ms == newKey.inc.mixIn10ms else { return false }
         old.out = newKey.out
         old.inc = newKey.inc
         guard old == newKey else { return false }
@@ -1508,6 +1549,19 @@ public final class AutopilotController: ObservableObject {
         return result
     }
 
+    /// Where the user wants the mix to leave the one song and to start the other; nil where Lyra chooses.
+    nonisolated private static func mixPlaces(_ outgoing: TrackAnalysis?, _ incoming: TrackAnalysis?) -> [Double?] {
+        [outgoing?.songRange?.mixOutSeconds, incoming?.songRange?.mixInSeconds]
+    }
+
+    /// What is known about the waiting song, entered where the user put it, if they did.
+    nonisolated static func entering(_ a: TrackAnalysis?, at seconds: Double?) -> TrackAnalysis? {
+        guard let seconds else { return a }
+        var result = a ?? TrackAnalysis(source: .manual, durationSeconds: 0)
+        result.songRange = SongRange(mixInSeconds: seconds, mixOutSeconds: a?.songRange?.mixOutSeconds)
+        return result
+    }
+
     /// An incoming track's knowledge reduced to the user's mix points, for the grid-less re-plans (retime
     /// fallback, streaming spinback): nothing else is trusted, but a mix-in the user set still applies.
     /// nil when the user set none.
@@ -1610,10 +1664,11 @@ public final class AutopilotController: ObservableObject {
                                       reason: "fallback: too little of the outgoing track left", features: plan.choice.features)
         let act = activationBeat(of: recipe)
         let start = earliestTrackSeconds - act * secondsPerBeat
+        let entry = max(0, plan.mixPoint.incomingSeconds)   // the user's own place; else the song's beginning (no grids here)
         return TransitionPlan(choice: choice, layout: layout,
-                              mixPoint: .nonBeatmatched(outgoingSeconds: start, incomingSeconds: 0), recipe: recipe,
+                              mixPoint: .nonBeatmatched(outgoingSeconds: start, incomingSeconds: entry), recipe: recipe,
                               outgoingStartBeat: nil, outgoingStartSeconds: start, outgoingEntrySeconds: start,
-                              incomingStartSeconds: 0,
+                              incomingStartSeconds: entry,
                               issues: RecipeValidator.validate(recipe, outgoingBPM: nil, incomingBPM: nil),
                               warnings: plan.warnings + ["Cut on the one: the outgoing track is about to end"])
     }
@@ -1626,11 +1681,12 @@ public final class AutopilotController: ObservableObject {
         let gen = generation
         let token = UUID()
         loadToken = token
-        loadingItem = p.incomingItem
+        loadingItem = (p.incomingItem, p.incoming)
         loadStartedAt = now
         let item = p.incomingItem
         let deck = p.incoming
         let startAt = loadStartSeconds(p)
+        let entry = p.plan.mixPoint.incomingSeconds
         publish(.preparing(nextTitle: item.title), now: now)
         spawn { me in
             if host.isPlaying(deck) { host.setPlaying(deck, false) }
@@ -1643,17 +1699,12 @@ public final class AutopilotController: ObservableObject {
             if ok {
                 // The user's own pick, reloaded at the mix point, stays the user's pick.
                 if me.userPickItem?.item.id != item.id { me.consumedDeckTracks[deck] = item.trackID }
-                me.loaded = LoadedIncoming(itemID: item.id, deck: deck, startAt: startAt)
+                me.loaded = LoadedIncoming(itemID: item.id, deck: deck, startAt: startAt, entry: entry)
                 me.appliedTrim[deck] = nil
                 me.applyTrim(host, deck: deck, analysis: me.currentAnalysis(for: item, on: deck, host: host))
             } else {
-                // Skip this item, try the next one (R10). A user pick that failed to reload is given up.
-                if me.userPickItem?.item.id == item.id {
-                    me.consumedDeckTracks[deck] = item.trackID
-                    me.userPickItem = nil
-                }
-                me.failedAttempts[item.id, default: 0] += 1
-                me.markPlayed(item.id)
+                // Skip this item, try the next one (R10).
+                me.giveUp(item, on: deck)
                 me.prep = nil
                 me.setSummary(nil)
                 me.skipRequested = me.skipRequested && me.queueAccess.nextUnplayed() != nil
@@ -1695,7 +1746,8 @@ public final class AutopilotController: ObservableObject {
             outgoing: p.outgoing, incoming: p.incoming, outgoingItem: p.outgoingItem, incomingItem: p.incomingItem,
             plan: p.plan, startFrame: startFrame, framesPerBeat: framesPerBeat,
             activationBeat: Self.activationBeat(of: p.plan.recipe), settingsKey: p.settingsKey,
-            outgoingGridBPM: p.outgoingAnalysis?.grid?.bpm, incomingGridBPM: p.incomingAnalysis?.grid?.bpm,
+            outgoingGridBPM: p.outgoingAnalysis?.grid?.bpm(around: p.plan.outgoingEntrySeconds),
+            incomingGridBPM: p.incomingAnalysis?.grid?.bpm(around: p.plan.mixPoint.incomingSeconds),
             outgoingAnalysis: p.outgoingAnalysis, incomingAnalysis: p.incomingAnalysis,
             incomingStartAt: loaded?.startAt ?? p.plan.incomingStartSeconds, streamIncoming: streamIncoming)
         a.noOverlap = Self.isNoOverlapPair(p.outgoingItem, p.incomingItem)
@@ -1747,6 +1799,17 @@ public final class AutopilotController: ObservableObject {
                 return
             }
             if a.settingsKey != settingsKey() {
+                cancelArmed(a, host: host)
+                return
+            }
+            // Also about where the mix is to be.
+            let incoming = Self.entering(currentAnalysis(for: a.incomingItem, on: a.incoming, host: host), at: host.chosenStart(a.incoming))
+            let places = Self.mixPlaces(currentAnalysis(for: a.outgoingItem, on: a.outgoing, host: host), incoming)
+            if places != Self.mixPlaces(a.outgoingAnalysis, a.incomingAnalysis), !host.isPlaying(a.incoming) {
+                cancelArmed(a, host: host)
+                return
+            }
+            if standsElsewhere(a.incoming, than: a.incomingStartAt, host: host) {   // the user has hold of it, or put it back
                 cancelArmed(a, host: host)
                 return
             }
@@ -1866,7 +1929,7 @@ public final class AutopilotController: ObservableObject {
         if host.isLocal(deck) { return gridPhase(host, deck: deck, analysis: a) }
         guard let live = host.liveBeat(deck), live.confidence >= 0.5, live.bpm > 0 else { return nil }
         if let grid = a?.grid, grid.bpm > 0 {
-            let expected = grid.bpm * max(0.1, host.playbackRate(deck))
+            let expected = grid.bpm(around: host.position(deck).current) * max(0.1, host.playbackRate(deck))
             guard abs(live.bpm / expected - 1) <= 0.03 else { return nil }
         }
         let sr = max(1, host.sampleRate)
@@ -1967,12 +2030,12 @@ public final class AutopilotController: ObservableObject {
         host.setPlaying(a.incoming, false)
         resumeOutgoingPausedByUs(a, host: host)
         finalizeCancel(outgoing: a.outgoing, started: started, normalize: true)
-        let attempts = failedAttempts[a.incomingItem.id, default: 0] + 1
-        failedAttempts[a.incomingItem.id] = attempts
         var reason = "stream stalled: retrying \(a.incomingItem.title)"
-        if attempts >= 2 {
-            markPlayed(a.incomingItem.id)
+        if failedAttempts[a.incomingItem.id, default: 0] >= 1 {
+            giveUp(a.incomingItem, on: a.incoming)
             reason = "stream stalled: skipping \(a.incomingItem.title)"
+        } else {
+            failedAttempts[a.incomingItem.id] = 1
         }
         active = nil
         prep = nil

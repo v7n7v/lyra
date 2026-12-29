@@ -481,6 +481,64 @@ final class MixNowControllerTests: XCTestCase {
         XCTAssertEqual(rig.host.armRecords.count, 2)
     }
 
+    /// Mix now brings the waiting song in where the user put it, known to Lyra or not. Untouched, it starts on its first phrase.
+    func testMixNowStartsTheSongWhereTheUserPutIt() async throws {
+        let beat = 60.0 / 126
+        for known in [true, false] {
+            for place in [nil, 0.31 + 96 * beat] {
+                let rig = Rig(settings: settings())
+                _ = setUp(rig, withAnalysis: known)
+                if let place {
+                    rig.host.decks[.b]?.position = place
+                    rig.host.chosenStarts[.b] = place
+                }
+                XCTAssertTrue(start(rig).started)
+                let started = await rig.run(timeout: 60) { !rig.host.incomingStartPositions.isEmpty }
+                XCTAssertTrue(started)
+                let position = try XCTUnwrap(rig.host.incomingStartPositions.first?.position)
+                guard let place else {
+                    XCTAssertLessThan(position, 16, "known \(known)")
+                    continue
+                }
+                XCTAssertTrue((-0.01...8.01).contains((place - position) / beat), "known \(known): \(position), not \(place)")
+            }
+        }
+    }
+
+    func testASongMovedDuringTheCountdownOfMixNowComesInAtItsNewPlace() async throws {
+        let rig = Rig(settings: settings())
+        _ = setUp(rig)
+        XCTAssertTrue(start(rig).started)
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        XCTAssertTrue(rig.host.incomingStartPositions.isEmpty, "the song still waits")
+        let beat = 60.0 / 126
+        let place = 0.31 + 96 * beat
+        rig.host.decks[.b]?.position = place
+        rig.host.chosenStarts[.b] = place
+        let started = await rig.run(timeout: 60) { !rig.host.incomingStartPositions.isEmpty }
+        XCTAssertTrue(started)
+        let position = try XCTUnwrap(rig.host.incomingStartPositions.first?.position)
+        XCTAssertTrue((-0.01...8.01).contains((place - position) / beat), "\(position), not \(place)")
+        XCTAssertEqual(try XCTUnwrap(rig.controller.plannedEntry).seconds, place, accuracy: 0.01)
+    }
+
+    func testMixNowInTheLastSecondsStillStartsTheSongWhereTheUserPutIt() async throws {
+        for place in [nil, 42.0] {
+            let rig = Rig(settings: settings())
+            _ = setUp(rig, position: 196.5)   // 3.5 s are left of a 200 s song
+            if let place {
+                rig.host.decks[.b]?.position = place
+                rig.host.chosenStarts[.b] = place
+            }
+            XCTAssertTrue(start(rig).started)
+            let started = await rig.run(timeout: 20) { !rig.host.incomingStartPositions.isEmpty }
+            XCTAssertTrue(started)
+            XCTAssertEqual(rig.host.armRecords.last?.recipe.kind, .quickCut)
+            XCTAssertEqual(try XCTUnwrap(rig.host.incomingStartPositions.first?.position), place ?? 0, accuracy: 0.05)
+        }
+    }
+
     func testMixNowHonorsTheSelectedStyle() async throws {
         for (style, expected) in [(TransitionStyle.crossfade, TransitionKind.crossfade), (.cut, .quickCut), (.classic, .eqBlend)] {
             let rig = Rig(settings: settings(style))

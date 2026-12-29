@@ -1,38 +1,9 @@
 import SwiftUI
 import LyraCore
 
-// The small pieces the AI DJ setup panel shares (status LED, connection line, section title). The top-bar key that
-// lived here is now the header's `HeaderAIDJKey` (U2, Views/Header/TopBarControls.swift), which opens the same setup
-// panel; the start card moved into the setup panel (AIDJSetupPanel, AIDJ/Setup/).
+// The small pieces the AI DJ setup panel shares (connection line, section title).
 
-/// A small round status LED (the console's HardwareLED lens): lit in its colour inside the lens only, or dark when off.
-struct AIDJStatusLED: View {
-    let color: Color
-    let lit: Bool
-    var size: CGFloat = 8
-
-    var body: some View {
-        HardwareLED(color: color, isOn: lit, width: size, height: size)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-
-    static func color(for status: AIDJConnectionStatus) -> Color {
-        switch status {
-        case .ready: return StudioPalette.ledGreen
-        case .checking: return StudioPalette.ledAmber
-        case .failed: return StudioPalette.ledRed
-        case .notConfigured: return StudioPalette.ledGreen
-        }
-    }
-
-    static func isLit(_ status: AIDJConnectionStatus) -> Bool {
-        if case .notConfigured = status { return false }
-        return true
-    }
-}
-
-/// The setup's connection line: an LED and what it means, with Retry / Open Settings when something is wrong.
+/// The setup's connection line: a dot and what it means, with Retry / Open Settings when something is wrong.
 struct AIDJConnectionLine: View {
     @ObservedObject var viewModel: StudioViewModel
     let openSettings: () -> Void
@@ -40,12 +11,12 @@ struct AIDJConnectionLine: View {
     var body: some View {
         let status = viewModel.aiDJConnection
         HStack(alignment: .center, spacing: 9) {
-            AIDJStatusLED(color: AIDJStatusLED.color(for: status), lit: AIDJStatusLED.isLit(status), size: 9)
+            StatusDot(color: Self.color(status), isOn: status != .notConfigured, size: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Self.headline(status, active: false))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(status.isReady ? StudioPalette.ledGreen : Color.white.opacity(0.88))
-                if let detail = Self.detail(status) {
+                    .foregroundStyle(status.isReady ? StudioPalette.green : Color.white.opacity(0.88))
+                if let detail = Self.detail(status, picksSongs: viewModel.aiDJSetup.source == .pickForMe) {
                     Text(detail)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.58))
@@ -70,6 +41,14 @@ struct AIDJConnectionLine: View {
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.045)))
     }
 
+    private static func color(_ status: AIDJConnectionStatus) -> Color {
+        switch status {
+        case .ready, .notConfigured: return StudioPalette.green
+        case .checking: return StudioPalette.amber
+        case .failed: return StudioPalette.red
+        }
+    }
+
     static func headline(_ status: AIDJConnectionStatus, active: Bool) -> String {
         if active { return "Playing a set" }
         switch status {
@@ -80,12 +59,14 @@ struct AIDJConnectionLine: View {
         }
     }
 
-    static func detail(_ status: AIDJConnectionStatus) -> String? {
+    static func detail(_ status: AIDJConnectionStatus, picksSongs: Bool) -> String? {
         switch status {
-        case .ready(_, let model): return model.isEmpty ? "The AI DJ will choose each transition." : "Model: \(model). The AI DJ will choose each transition."
+        case .ready(_, let model): return "The AI chooses the songs and the way of mixing." + (model.isEmpty ? "" : " Model: \(model).")
         case .checking: return nil
-        case .failed(let message): return message + " The AI DJ still works from the playbook and the ranking."
-        case .notConfigured: return "Works from the playbook and the ranking. Add an AI key in Settings ▸ AI DJ for smarter picks and mixes."
+        case .failed(let message): return message + " The AI DJ still mixes, without the AI."
+        case .notConfigured:
+            return picksSongs ? "Without one it can only pick songs you have played in Lyra before. With a key it finds new ones."
+                              : "The AI DJ works without one. With a key an AI also chooses the songs and the mixes."
         }
     }
 }
@@ -96,9 +77,7 @@ struct AIDJSectionTitle: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
-            .textCase(.uppercase)
-            .tracking(0.6)
-            .foregroundStyle(Color.white.opacity(0.45))
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.9))
     }
 }

@@ -215,31 +215,30 @@ final class StreamAdaptersTests: XCTestCase {
     func testEveryAdapterScriptParses() throws {
         let adapters: [any ServiceAdapter] = [AppleMusicAdapter(), SpotifyAdapter()]
         for adapter in adapters {
-            for script in [adapter.playScript, adapter.pauseScript, adapter.metadataScript, adapter.signedInScript, adapter.selfTestScript] {
+            for script in [adapter.playScript, adapter.pauseScript, adapter.metadataScript, adapter.signedInScript, adapter.signedOutScript,
+                           adapter.selfTestScript] {
                 try assertParses(script, "\(adapter.service)")
             }
         }
     }
 
     func testLibraryScriptsExistAndParse() throws {
-        XCTAssertNil(ServicePageScripts.libraryScript(for: .youtubeMusic), "YouTube Music keeps its script in LibraryDrawerView")
-        for service in [StreamingService.appleMusic, .spotify] {
-            let script = try XCTUnwrap(ServicePageScripts.libraryScript(for: service))
+        for service in StreamingService.allCases {
+            let script = ServicePageScripts.libraryScript(for: service)
             XCTAssertTrue(script.contains("window.webkit.messageHandlers.lyra.postMessage"))
             for action in ["'load'", "'queueItems'", "'dragStart'", "'dragEnd'"] {
                 XCTAssertTrue(script.contains("action: " + action), "\(service) script must post \(action)")
             }
-            XCTAssertTrue(script.contains("window.__lyraQueuePlaylist"))
+            XCTAssertTrue(script.contains(service == .youtubeMusic ? "window.__lyraQueuePage" : "window.__lyraQueuePlaylist"))
             XCTAssertTrue(script.contains("MutationObserver"))
-            XCTAssertTrue(script.contains("'+Queue'"))
-            XCTAssertTrue(script.contains("trackID"))
-            XCTAssertTrue(script.contains(service == .spotify ? "open.spotify.com" : "music.apple.com"))
+            XCTAssertTrue(script.contains(service == .youtubeMusic ? "videoID" : "trackID"))
+            XCTAssertTrue(script.contains(service.playerOrigins[0]))
             XCTAssertFalse(script.contains("fetch("), "no network requests")
             XCTAssertFalse(script.contains("XMLHttpRequest"))
             try assertParses(script, "\(service)")
         }
-        XCTAssertTrue(try XCTUnwrap(ServicePageScripts.libraryScript(for: .spotify)).contains("tracklist-row"))
-        XCTAssertTrue(try XCTUnwrap(ServicePageScripts.libraryScript(for: .appleMusic)).contains("songs-list-row"))
+        XCTAssertTrue(ServicePageScripts.libraryScript(for: .spotify).contains("tracklist-row"))
+        XCTAssertTrue(ServicePageScripts.libraryScript(for: .appleMusic).contains("songs-list-row"))
     }
 
     // MARK: Query scripts against fake pages
@@ -260,6 +259,19 @@ final class StreamAdaptersTests: XCTestCase {
         let text = try XCTUnwrap(value.toString())
         let data = Data(text.utf8)
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// Only a page that says so counts as signed out: one that is still opening, or that changed, does not.
+    func testAMissingSignInIsToldApartFromAPageThatChanged() throws {
+        let logIn = "document.querySelector = q => q.includes('login-button') ? {} : null;"
+        XCTAssertEqual(try evaluate(SpotifyAdapter().signedOutScript, setup: logIn).toString(), "signed-out")
+        XCTAssertEqual(try evaluate(SpotifyAdapter().signedOutScript, setup: "").toString(), "")
+        for (authorized, code) in [("false", "preview"), ("true", ""), ("undefined", "")] {
+            let kit = "window.MusicKit = { getInstance: () => ({ isAuthorized: \(authorized) }) };"
+            XCTAssertEqual(try evaluate(AppleMusicAdapter().signedOutScript, setup: kit).toString(), code, authorized)
+        }
+        XCTAssertEqual(try evaluate(AppleMusicAdapter().signedOutScript, setup: "").toString(), "")
+        XCTAssertEqual(try evaluate(ServiceAdapters.adapter(for: .youtubeMusic).signedOutScript, setup: "").toString(), "", "plays without a sign-in")
     }
 
     func testAppleMusicMetadataPrefersMediaSessionThenMusicKit() throws {
@@ -364,6 +376,65 @@ final class StreamAdaptersTests: XCTestCase {
         XCTAssertTrue(try signedIn("/user-widget/"))
         XCTAssertFalse(try signedIn("/login-button/"))
         XCTAssertFalse(try signedIn("/nothing-matches-this-zzz/"))
+    }
+
+    // MARK: Every script, every time
+
+    /// A deck runs the same scripts on the same page again and again. What a script declares outside a function stays
+    /// there, and declaring it a second time is an error: until 2026-12-27 only the first jump in a YouTube song worked.
+    func testEveryScriptWorksASecondTime() throws {
+        for service in StreamingService.allCases {
+            let adapter = ServiceAdapters.adapter(for: service)
+            let scripts = ["play": adapter.playScript, "pause": adapter.pauseScript, "seek": adapter.seekScript(seconds: 60),
+                           "metadata": adapter.metadataScript, "signed in": adapter.signedInScript, "self-test": adapter.selfTestScript,
+                           "tracker": ServiceAdapterJS.mediaTracker, "end": YouTubeAdapter().endHoldScript]
+            for (name, script) in scripts {
+                let context = try XCTUnwrap(JSContext())
+                var failure: String?
+                context.exceptionHandler = { _, exception in failure = exception?.toString() }
+                for _ in 0..<2 {
+                    failure = nil
+                    context.evaluateScript(script)
+                    // There is no page here, so a script may stumble over what it looks for, but never over itself.
+                    XCTAssertFalse(failure?.contains("SyntaxError") ?? false, "\(service.displayName), \(name): \(failure ?? "")")
+                }
+            }
+        }
+    }
+
+    func testAYouTubeDeckCanBeMovedAgainAndAgain() throws {
+        let context = try XCTUnwrap(JSContext())
+        context.evaluateScript("var song = { currentTime: 0 }; var document = { querySelector: () => song };")
+        for place in [60.0, 120, 30] {
+            context.evaluateScript(YouTubeAdapter().seekScript(seconds: place))
+            XCTAssertEqual(context.evaluateScript("song.currentTime")?.toDouble(), place)
+        }
+    }
+
+    /// The timer never fires here. In a page nobody sees it comes about once a second, so until 2026-12-28 a song often ran
+    /// past its end, and YouTube Music put on one of its own. Every run of the script has to be a look.
+    func testAYouTubeSongIsHeldRightBeforeItsEnd() throws {
+        let context = try XCTUnwrap(JSContext())
+        context.evaluateScript("""
+        var window = {}, timers = 0, setInterval = () => { timers += 1; };
+        var song = { currentTime: 0, duration: 177, playbackRate: 1, paused: false, pause() { this.paused = true; } };
+        var isAdvert = false, player = { classList: { contains: (name) => isAdvert && name === 'ad-showing' } };
+        var document = { querySelector: () => song, getElementById: () => player };
+        """)
+        func isHeld(at time: Double) -> Bool? {
+            context.evaluateScript("song.paused = false; song.currentTime = \(time);")
+            context.evaluateScript(YouTubeAdapter().endHoldScript)
+            return context.evaluateScript("song.paused")?.toBool()
+        }
+        XCTAssertEqual(isHeld(at: 60), false)
+        XCTAssertEqual(isHeld(at: 176.6), false)
+        XCTAssertEqual(isHeld(at: 176.75), true)
+        XCTAssertEqual(isHeld(at: 176.95), true)
+        context.evaluateScript("song.playbackRate = 1.5")
+        XCTAssertEqual(isHeld(at: 176.6), true, "a faster song gets there sooner")
+        context.evaluateScript("isAdvert = true")
+        XCTAssertEqual(isHeld(at: 176.95), false, "after an advert that is held, the song would never start")
+        XCTAssertEqual(context.evaluateScript("timers")?.toInt32(), 1)
     }
 
     // MARK: Helpers

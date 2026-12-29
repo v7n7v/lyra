@@ -32,7 +32,9 @@ public final class WaveformLibraryModel: ObservableObject {
     /// Full-resolution waveforms learned from streams (Application Support/Lyra/LearnedWaveforms).
     let learned = LearnedWaveformStore(directory: LearnedWaveformStore.defaultDirectory)
 
-    let learners: [DeckID: WaveformStreamLearner] = [.a: WaveformStreamLearner(), .b: WaveformStreamLearner()]
+    /// Each deck's growing waveform. A song that is also being read ahead has one learner, shared by the decks that
+    /// hold it and the silent player (StudioViewModel+StreamScan.swift): one is replaced, never emptied, at a new song.
+    var learners: [DeckID: WaveformStreamLearner] = [.a: WaveformStreamLearner(), .b: WaveformStreamLearner()]
     /// A full-resolution learned waveform read ahead of the first playback tick, with the track it belongs to.
     var preloaded: [DeckID: (trackID: String, waveform: WaveformData)] = [:]
     var lastDrainAt: [DeckID: Date] = [:]
@@ -87,7 +89,7 @@ extension StudioViewModel {
         waveforms.preloadTasks[deck]?.cancel()
         waveforms.preloadTasks[deck] = nil
         waveforms.generation[deck, default: 0] += 1
-        _ = waveforms.learner(for: deck).finish()
+        waveforms.learners[deck] = WaveformStreamLearner()
         waveforms.preloaded[deck] = nil
         waveforms.preloadFinished[deck] = nil
         waveforms.lastDrainAt[deck] = nil
@@ -106,6 +108,7 @@ extension StudioViewModel {
     /// and is learned again (by the pre-scan or by playing it).
     func restoreLearnedWaveformBuffer(for deck: DeckID, saved: [WaveformSlice]?) {
         guard let trackID = deckState(deck).track?.id, !trackID.isEmpty, !deckState(deck).isLocalMode else { return }
+        if joinStreamScan(deck, trackID: trackID) { return }
         let generation = waveforms.generation[deck] ?? 0
         let store = waveforms.learned
         let queue = waveforms.storeQueue
@@ -166,8 +169,10 @@ extension StudioViewModel {
         let playheadTime: Double
         let duration: Double
         let columnRate: Double
+        // What was heard last is not what the page's clock says now (`captureLatencySeconds`).
+        let latency = engine.captureLatencySeconds(for: deck)
         if let scan = preScanLearningClock(deck) {
-            playheadTime = scan.songTime
+            playheadTime = scan.songTime - latency * scan.rate
             duration = scan.duration
             columnRate = scan.rate / max(0.25, scan.timeScale)
         } else if preScanOwnsDeck(deck) {
@@ -178,9 +183,9 @@ extension StudioViewModel {
             return
         } else {
             let (reportedTime, reportedDuration) = telemetry.playhead(for: deck)
-            playheadTime = learningPlayheadTime(deck: deck, reported: reportedTime)
-            duration = reportedDuration
             columnRate = telemetry.playbackRate(for: deck)
+            playheadTime = learningPlayheadTime(deck: deck, reported: reportedTime) - latency * columnRate
+            duration = reportedDuration
         }
         guard duration > StreamLearningRules.minimumDurationSeconds, playheadTime >= 0,
               let track = deckState(deck).track, !track.id.isEmpty, !deckState(deck).isLocalMode else {
@@ -236,8 +241,9 @@ extension StudioViewModel {
     /// from the display gain and made the song look learned, so the pre-scan skipped it.
     /// Returns nil while the stored waveform is still being read in the background (the caller skips the tick).
     private func beginLearningIfNeeded(deck: DeckID, trackID: String, duration: Double) -> WaveformStreamLearner? {
-        let learner = waveforms.learner(for: deck)
+        var learner = waveforms.learner(for: deck)
         if learner.activeTrackID == trackID { return learner }
+        if joinStreamScan(deck, trackID: trackID) { return waveforms.learner(for: deck) }
         var existing: WaveformData?
         if let early = waveforms.preloaded[deck], early.trackID == trackID {
             existing = early.waveform
@@ -248,9 +254,13 @@ extension StudioViewModel {
         } else {
             existing = waveforms.learned.waveform(forTrackID: trackID)   // no read was started for this load
         }
-        if learner.activeTrackID != nil { _ = learner.finish() }
+        if learner.activeTrackID != nil {
+            learner = WaveformStreamLearner()
+            waveforms.learners[deck] = learner
+        }
         waveforms.columnCursors[deck] = nil
         learner.begin(trackID: trackID, duration: duration, existing: existing)
+        if existing != nil, let scan = streamScan.index.record(for: trackID) { learner.keepScanned(scan.spans) }
         if existing != nil {
             modifyDeck(deck) { $0.waveform = learner.current }
         }

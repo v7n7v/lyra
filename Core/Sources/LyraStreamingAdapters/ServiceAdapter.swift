@@ -40,9 +40,17 @@ public protocol ServiceAdapter: Sendable {
     /// Returns `true` when the page shows a signed-in user.
     var signedInScript: String { get }
 
+    /// Returns what the page does for someone who is not signed in, or "" when it doesn't say that nobody is: "signed-out"
+    /// (it plays nothing) or "preview" (only the start of a song). `signedInScript` also says no while a page is still opening.
+    var signedOutScript: String { get }
+
     /// Returns a JSON object string `{ ok: Bool, code: String, detail: String }`: can the adapter find
     /// what it needs (player API or media element, metadata)? `code` is stable, e.g. "no-media", "no-player-api".
     var selfTestScript: String { get }
+}
+
+public extension ServiceAdapter {
+    var signedOutScript: String { "''" }   // plays whole songs without a sign-in
 }
 
 /// Helpers for writing adapter scripts safely.

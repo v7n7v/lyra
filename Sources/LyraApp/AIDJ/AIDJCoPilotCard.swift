@@ -9,24 +9,24 @@ struct AIDJCoPilotCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                AIDJSectionTitle("Next up: your call")
+                AIDJSectionTitle("The next song: you decide")
                 Spacer()
                 if let seconds = session.coPilotCountdown {
                     FlatTag(text: "\(seconds) s", tint: StudioPalette.amber)
                         .help(session.coPilotTimeout == .playAIPick
                               ? "When this reaches 0 the AI's top pick plays"
-                              : "When this reaches 0 your own queue plays")
+                              : "When this reaches 0 your own list plays")
                 }
             }
             if let seconds = session.coPilotCountdown {
                 Text(session.coPilotTimeout == .playAIPick
                      ? "No answer in \(seconds) s: the AI's top pick plays."
-                     : "No answer in \(seconds) s: your queue plays.")
+                     : "No answer in \(seconds) s: your own list plays.")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.white.opacity(0.55))
             }
             if session.proposals.isEmpty {
-                Text("Looking for the next songs...")
+                Text("Looking for the next songs…")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.white.opacity(0.45))
             } else {
@@ -55,22 +55,22 @@ struct AIDJCoPilotCard: View {
                 .foregroundStyle(Color.white.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
             if let t = p.transitionNote, !t.isEmpty {
-                Text("Transition: \(t)")
+                Text("Mix: \(t)")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 2) {
                 Button { session.approve(p.id) } label: {
-                    Label("Approve", systemImage: "checkmark")
+                    Label("Play it", systemImage: "checkmark")
                         .font(.system(size: 11.5, weight: .medium)).padding(.horizontal, 8).frame(height: 24)
                 }
                 .buttonStyle(FlatButtonStyle(prominent: true))
-                .help("Queue this song")
-                FlatTextButton(title: "Swap", symbol: "arrow.triangle.2.circlepath", help: "See three other songs") {
+                .help("Play this song next")
+                FlatTextButton(title: "Show others", help: "Shows three other songs to choose from") {
                     session.requestSwap(p.id)
                 }
-                FlatTextButton(title: "Remove", symbol: "xmark", help: "Drop this song and pick another") {
+                FlatTextButton(title: "Not this one", help: "Drops this song. The AI DJ finds another one") {
                     session.remove(p.id)
                 }
             }
@@ -80,7 +80,7 @@ struct AIDJCoPilotCard: View {
 
     private var swapOptions: some View {
         VStack(alignment: .leading, spacing: 3) {
-            AIDJSectionTitle("Swap for")
+            AIDJSectionTitle("Play instead")
             ForEach(session.swapOptions) { option in
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 0) {

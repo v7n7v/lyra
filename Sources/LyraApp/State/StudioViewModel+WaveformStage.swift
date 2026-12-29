@@ -78,17 +78,16 @@ extension StudioViewModel {
 
     // MARK: Mix windows
 
-    /// Starts following the Autopilot's phase so the lanes can shade the planned transition. Called once by the stage.
+    /// Starts following the AI DJ and Mix now so the lanes can mark the mix they plan. Called once by the stage.
     func startWaveformStageObservers() {
         guard !waveformStage.isObserving else { return }
         waveformStage.isObserving = true
         autopilot.$phase
-            .combineLatest(autopilot.$planSummary)
-            .sink { [weak self] phase, summary in
-                MainActor.assumeIsolated { self?.refreshStageMixWindows(phase: phase, summary: summary) }
+            .combineLatest(autopilot.$mixNowPhase, autopilot.$planSummary)
+            .sink { [weak self] phase, mixNow, summary in
+                MainActor.assumeIsolated { self?.refreshStageMixWindows(phase: mixNow ?? phase, summary: summary) }
             }
             .store(in: &waveformStage.cancellables)
-        refreshStageMixWindows(phase: autopilot.phase, summary: autopilot.planSummary)
     }
 
     /// The deck that is leaving: the only one playing, else the Autopilot's outgoing deck.
@@ -97,7 +96,13 @@ extension StudioViewModel {
         return playing.count == 1 ? playing[0] : autopilotOutgoingDeck
     }
 
-    func refreshStageMixWindows(phase: AutopilotPhase, summary: String?) {
+    /// Whether `deck` holds the song that the next mix brings in. After a mix it still holds the one that has just ended,
+    /// until the AI DJ loads the next.
+    private func holdsNextSong(_ deck: DeckID) -> Bool {
+        !autopilotIsEnabled || autopilotNextTrackID == deckState(deck).track?.id
+    }
+
+    private func refreshStageMixWindows(phase: AutopilotPhase, summary: String?) {
         var snapshots: [DeckID: MixDeckSnapshot] = [:]
         for deck in DeckID.allCases {
             let state = deckState(deck)
@@ -107,9 +112,14 @@ extension StudioViewModel {
             snapshots[deck] = MixDeckSnapshot(position: pos.current, rate: telemetry.playbackRate(for: deck), bpm: bpm,
                                               duration: max(pos.duration, state.duration), isPlaying: state.isPlaying)
         }
-        let fresh = MixWindowPlanner.planWindows(phase: phase, summary: summary, outgoing: stageOutgoingDeck,
-                                                 decks: snapshots, fallbackBeats: autopilot.settings.preferredLengthBeats)
-        let stable = MixWindowPlanner.stabilised(fresh, previous: waveformStage.planWindows)
+        let outgoing = stageOutgoingDeck
+        let incoming: DeckID = outgoing == .a ? .b : .a
+        var fresh = MixWindowPlanner.planWindows(phase: phase, summary: summary, outgoing: outgoing, decks: snapshots,
+                                                 fallbackBeats: autopilot.settings.preferredLengthBeats, entry: autopilot.plannedEntry)
+        if !holdsNextSong(incoming) { fresh[incoming] = nil }
+        var stable = MixWindowPlanner.stabilised(fresh, previous: waveformStage.planWindows)
+        // Unlike the countdown, the place where a song comes in is exact, so a small change of it counts too.
+        if let start = fresh[incoming]?.startSeconds, stable[incoming]?.startSeconds != start { stable[incoming] = fresh[incoming] }
         if stable != waveformStage.planWindows { waveformStage.planWindows = stable }
     }
 }

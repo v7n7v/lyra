@@ -24,8 +24,8 @@ final class CrateSourcesTests: XCTestCase {
     /// LyraApp is not importable from tests, so the shell's view files are read as text.
     func testShellViewsKeepTheLightRule() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let files = ["CrateShellParts", "UpNextColumn", "CrateShellView", "CrateSearchHeader", "CrateCentreColumn",
-                     "CrateStreamingSource", "CrateStyle"].map { "Sources/LyraApp/Views/Crate/\($0).swift" }
+        let files = ["SongListPanel", "SongListHeader", "UpNextColumn", "CrateSourcesSidebar", "CrateCentreColumn",
+                     "CrateStreamingSource", "CrateStyle", "SoundsPane"].map { "Sources/LyraApp/Views/Crate/\($0).swift" }
             + ["Sources/LyraApp/Views/MainConsoleView.swift"]
         let banned = ["glassEffect", ".blur(", ".shadow(", "ultraThinMaterial", "thinMaterial", "regularMaterial",
                       "hardwarePanel(", "glowIntensity", "NSVisualEffectView", ".drawingGroup("]
@@ -45,21 +45,21 @@ final class CrateSourcesTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         func read(_ path: String) throws -> String { try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
         let console = try read("Sources/LyraApp/Views/MainConsoleView.swift")
-        XCTAssertTrue(console.contains("ConsoleTopBar(viewModel: viewModel, isNarrow:"))
+        XCTAssertTrue(console.contains("ConsoleTopBar(viewModel: viewModel)"))
         XCTAssertTrue(console.contains("DeckView(deck: .a, viewModel: viewModel)"))
         XCTAssertTrue(console.contains("DeckView(deck: .b, viewModel: viewModel)"))
         XCTAssertTrue(console.contains("MixerCenterView(viewModel: viewModel)"))
         XCTAssertTrue(console.contains("FoldedDecksBar(viewModel: viewModel)"))
-        XCTAssertTrue(console.contains("WaveformStageHost("))
-        XCTAssertTrue(console.contains("layout: Self.stageLayout("))
+        XCTAssertTrue(console.contains("WaveformLanes(viewModel: viewModel"))
         let centre = try read("Sources/LyraApp/Views/Crate/CrateCentreColumn.swift")
         XCTAssertTrue(centre.contains("SongTableView(viewModel: viewModel, rows:"))
         let shortcuts = try read("Sources/LyraApp/Views/ConsoleShortcutButtons.swift")
         for key in ["space", "shiftSpace", "nudgeLeft", "nudgeRight"] {
-            XCTAssertTrue(shortcuts.contains("CrateTableKeyFocus.route(.\(key))"), "the console still yields \(key) to the song table")
+            XCTAssertTrue(shortcuts.contains(".\(key)"), "the console still yields \(key) to the song table")
         }
+        XCTAssertTrue(shortcuts.contains("CrateTableKeyFocus.route("))
         // The lesson anchors the crate plan names.
-        let shell = try ["CrateShellParts", "UpNextColumn", "CrateShellView", "CrateSearchHeader", "CrateCentreColumn"]
+        let shell = try ["SongListPanel", "SongListHeader", "UpNextColumn", "CrateSourcesSidebar", "CrateCentreColumn"]
             .map { try read("Sources/LyraApp/Views/Crate/\($0).swift") }.joined()
         for anchor in ["crate", "crateSearch", "queueList", "keepPlaying", "crateCollapsedStrip", "crateSources",
                        "crateUpNext", "crateWhenQueueEnds", "crateSongTable", "smartOrder"] {

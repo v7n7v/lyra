@@ -126,6 +126,7 @@ extension AutopilotUserPickTests { func test0WindowsDiscoveryAnchor() async thro
 extension CandidateRankerTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension CrateStoreTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension MixNowControllerTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension OneConsoleLessonsTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension QueueModelTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension StreamLearningRulesTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension TempoModeControllerTests { func test0WindowsDiscoveryAnchor() async throws {} }

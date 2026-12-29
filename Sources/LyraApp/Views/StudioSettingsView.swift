@@ -2,423 +2,144 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-private enum StudioSettingsTab: String, CaseIterable, Identifiable {
-    case general = "General"
-    /// Was "Autopilot": the AI DJ's mixing setup (the same options the AI DJ key's setup panel edits).
-    case mixing = "AI DJ Mixing"
-    case fxBank = "20-FX Studio Bank"
-    case aiDJ = "AI DJ"
-
-    var id: String { rawValue }
+enum SettingsTab: Hashable {
+    case general, aiDJ
 }
 
-/// Studio Settings sheet (`660 × 540pt`).
+extension StudioViewModel {
+    /// Opens Settings on `tab`.
+    func openSettings(_ tab: SettingsTab = .general) {
+        settingsTab = tab
+        showSettings = true
+    }
+}
+
+/// Settings (⌘,). Only what has no better place: how the AI DJ picks and mixes is in its setup (the sliders on the AI DJ
+/// key), and a deck's effects are picked on the deck.
 @MainActor
-public struct StudioSettingsView: View {
-    @ObservedObject public var viewModel: StudioViewModel
+struct StudioSettingsView: View {
+    @ObservedObject var viewModel: StudioViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var tab: SettingsTab
 
-    @State private var selectedTab: StudioSettingsTab = .general
-    @State private var selectedSlotIndex: Int = 0
-
-    public init(viewModel: StudioViewModel) {
+    init(viewModel: StudioViewModel) {
         self.viewModel = viewModel
+        _tab = State(initialValue: viewModel.settingsTab)
     }
 
-    private var theme: StudioColorTheme { viewModel.colorTheme }
     private var settings: StudioSettings { viewModel.settings }
 
-    public var body: some View {
+    var body: some View {
         VStack(spacing: 14) {
-            headerBar
-
-            Picker("Settings Section", selection: $selectedTab) {
-                ForEach(StudioSettingsTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            Group {
-                switch selectedTab {
-                case .general: generalTab
-                case .mixing: mixingTab
-                case .fxBank: fxBankTab
-                case .aiDJ: AIDJSettingsView(viewModel: viewModel)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .padding(18)
-        .frame(width: 660, height: 540)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.06, green: 0.07, blue: 0.09),
-                    Color(red: 0.09, green: 0.10, blue: 0.13)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
-    }
-
-    // MARK: - Header
-
-    private var headerBar: some View {
-        HStack {
-            Label("Studio Settings", systemImage: "gearshape.fill")
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-            Spacer()
-            Button("Done") {
-                dismiss()
-            }
-            .font(.system(size: 12.5, weight: .semibold))
-            .padding(.horizontal, 16)
-            .frame(height: 32)
-            .hardwarePill(tint: theme.deckA.opacity(0.22), interactive: true)
-            .buttonStyle(.plain)
-            .keyboardShortcut(.defaultAction)
-        }
-    }
-
-    // MARK: - Tab 1: General (interface mode, playback and cue)
-
-    private var generalTab: some View {
-        ScrollView {
-            generalContent
-                .padding(.trailing, 4)
-        }
-        .scrollIndicators(.automatic)
-    }
-
-    private var generalContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Interface")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("Lite: put on music and Lyra mixes it. Advanced: the full console with decks, EQ, FX and cues. Switching never stops the music.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                InterfaceModeSwitch(viewModel: viewModel, height: 30)
-                    .frame(width: 176)
-            }
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Default Start Position")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("Tracks cue cleanly to this timestamp on load instead of 00:00.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(Self.formatMMSS(settings.defaultStartOffsetSeconds))
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .hardwarePill(tint: theme.deckA.opacity(0.18), interactive: false)
-                }
-
-                Slider(
-                    value: Binding(
-                        get: { settings.defaultStartOffsetSeconds },
-                        set: { val in viewModel.updateSettings { $0.defaultStartOffsetSeconds = val } }
-                    ),
-                    in: 0...60,
-                    step: 0.5
-                )
-                .tint(theme.deckA)
-
-                HStack(spacing: 8) {
-                    Text("Quick Presets")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach([0.0, 4.0, 7.0, 12.0, 16.0, 30.0], id: \.self) { preset in
-                        let isSelected = abs(settings.defaultStartOffsetSeconds - preset) < 0.1
-                        Button("\(Int(preset))s") {
-                            viewModel.updateSettings { $0.defaultStartOffsetSeconds = preset }
-                        }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 11)
-                        .frame(height: 28)
-                        .hardwarePill(tint: isSelected ? theme.deckA.opacity(0.26) : nil, interactive: true)
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            Toggle(isOn: Binding(
-                get: { !settings.autoPlayOnLoad },
-                set: { stayPaused in viewModel.updateSettings { $0.autoPlayOnLoad = !stayPaused } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Stay Paused on Track Load (Wait for Play)")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("When enabled, loading from Library, Search, or Drag-and-Drop cues the track silently until you press Play.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            Toggle(isOn: Binding(
-                get: { settings.scanUpcomingStreams },
-                set: { on in viewModel.updateSettings { $0.scanUpcomingStreams = on } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Scan upcoming streams (silent)")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("A streaming song waiting on a deck that isn't on air is played once at double speed into Lyra's analysis only, never to the speakers, so its waveform, beat grid and key are ready before you mix it. Touching that deck stops the scan.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(.switch)
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            Toggle(isOn: Binding(
-                get: { settings.platterShowsAlbumArt },
-                set: { show in viewModel.updateSettings { $0.platterShowsAlbumArt = show } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Show Album Art on Platter")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Off keeps a clean black vinyl. You can also right-click a platter to switch.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            // M7: what the deck SYNC key matches (also on the SYNC key's right-click menu).
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Deck SYNC")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("Tempo only matches the speed. Tempo + beat also moves the deck so its beats land on the other deck's. Auto does both for local files and tempo only when a deck is a stream (a stream can't be nudged as cleanly). Beat matching needs both decks playing with a confident beat grid.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HardwareSegmented(
-                    selection: Binding(
-                        get: { settings.syncMode },
-                        set: { viewModel.setSyncMode($0) }
-                    ),
-                    options: [
-                        (value: SyncMode.tempo, label: "Tempo only"),
-                        (value: SyncMode.tempoAndBeat, label: "Tempo + beat"),
-                        (value: SyncMode.auto, label: "Auto")
-                    ],
-                    ledColor: StudioPalette.ledBlue,
-                    height: 30
-                )
-            }
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            // Overhaul (U1): the crossfader curve moved off the mixer (right-click the crossfader also opens it).
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Crossfader curve")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("How the two decks blend as you move the crossfader. You can also right-click the crossfader on the mixer.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                let current = viewModel.userCrossfaderCurve
+            HStack(spacing: 14) {
+                Text("Settings").font(.system(size: 18, weight: .semibold, design: .rounded))
                 FlatTabGroup {
-                    ForEach(CrossfaderCurve.allCases, id: \.self) { curve in
-                        FlatTab(title: curve.rawValue, isOn: curve == current) { viewModel.setUserCrossfaderCurve(curve) }
-                    }
+                    FlatTab(title: "General", isOn: tab == .general) { tab = .general }
+                    FlatTab(title: "AI DJ", isOn: tab == .aiDJ) { tab = .aiDJ }
                 }
-                AIDJSetupCaption(CrossfaderCurveEntry.caption(for: current))
+                Spacer()
+                FlatTextButton(title: "Done", prominent: true) { dismiss() }
+                    .keyboardShortcut(.defaultAction)
             }
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            // Overhaul (U4): waveform style (RGB default, Simple, 3-band), default zoom, bar numbers, mix window.
-            WaveformSettingsSection(viewModel: viewModel)
-
-            // Credits: the Learn Lyra sample songs (flat text, no panel).
-            HStack(spacing: 6) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text("Sample songs: Tricks & Traps, CC0 (opengameart.org)")
-                    .font(.system(size: 11))
-                if let url = URL(string: "https://opengameart.org/content/free-rhythm-game-music-pack-1") {
-                    Link("Source", destination: url)
-                        .font(.system(size: 11, weight: .semibold))
-                }
+            switch tab {
+            case .general: general
+            case .aiDJ: AIDJSettingsView(viewModel: viewModel)
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-
         }
+        .padding([.horizontal, .top], 18)
+        // Tall enough that the next card shows under the fold: there is no scroll bar to say that there is more.
+        .frame(width: 620, height: 700, alignment: .top)
+        .background(HardwareSurface.panel)
+        .sheetAllowsQuitting()
+        .preferredColorScheme(.dark)
     }
 
-    // MARK: - Tab 2: AI DJ Mixing
-
-    /// The AI DJ's mixing setup (it was the Autopilot tab): When the queue ends, Style, Blend length, Tempo handling and
-    /// the energy arc are the same settings the AI DJ key's setup panel edits (stored in the Autopilot settings, so
-    /// nothing is lost); Skip silence lives only here.
-    private var mixingTab: some View {
+    private var general: some View {
         ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-            AIDJQueueEndSection(viewModel: viewModel, merge: viewModel.aiDJMerge)
-                .padding(14)
-                .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            AIDJMixingSection(viewModel: viewModel)
-                .padding(14)
-                .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            Toggle(isOn: Binding(
-                get: { settings.autopilot.skipSilence },
-                set: { on in viewModel.updateAutopilotSettings { $0.skipSilence = on } }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Skip silence and mix out of dead air")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("The AI DJ ignores silent starts and ends of songs when it picks where to mix.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            VStack(alignment: .leading, spacing: 12) {
+                loading
+                streaming
+                WaveformSettingsSection(viewModel: viewModel)
+                mixing
+                credit
             }
-            .toggleStyle(.switch)
-            .padding(14)
-            .hardwarePanel(tint: nil, cornerRadius: 18, glowIntensity: 0.06)
-
-            Text("What to play (My queue or Pick for me) is in the AI DJ setup: click the sliders icon on the mixer's AI DJ key, or the AI DJ key in the top bar.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
+            .padding(.bottom, 18)
         }
-        .padding(.trailing, 4)
-        }
-        .scrollIndicators(.automatic)
+        .scrollIndicators(.never)
     }
 
-    // MARK: - Tab 3: 20-FX Studio Bank
+    // MARK: Sections
 
-    private var fxBankTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                ForEach(0..<4, id: \.self) { index in
-                    let mode = settings.favoriteFXSlots.indices.contains(index)
-                        ? settings.favoriteFXSlots[index]
-                        : DeckFXMode.defaultFavoriteSlots[index]
-                    let isSelected = selectedSlotIndex == index
-                    Button {
-                        selectedSlotIndex = index
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("SLOT \(index + 1)")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Image(systemName: mode.symbolName)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(isSelected ? theme.deckA : .primary)
-                            }
-                            Text(mode.rawValue)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .hardwarePanel(
-                            tint: isSelected ? theme.deckA.opacity(0.24) : nil,
-                            cornerRadius: 14,
-                            glowIntensity: isSelected ? 0.14 : 0.04
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(isSelected ? theme.deckA.opacity(0.75) : .clear, lineWidth: 1.2)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
+    private var loading: some View {
+        let choice = SongStartChoice(settings)
+        return SettingsSection("Start a song when you load it") {
+            SettingsChoice(options: SongStartChoice.allCases, selection: choice, name: \.title, caption: choice.caption) { choice in
+                viewModel.updateSettings { choice.apply(to: &$0) }
             }
-
-            Text("Click any effect below to assign it to Slot \(selectedSlotIndex + 1):")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(DeckFXCategory.allCases, id: \.self) { category in
-                        let items = DeckFXMode.allCases.filter { $0.category == category }
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(category.rawValue.uppercased())
-                                .font(.system(size: 10, weight: .bold))
-                                .tracking(0.8)
-                                .foregroundStyle(.secondary)
-
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 8)], spacing: 8) {
-                                ForEach(items) { mode in
-                                    let assignedSlot = settings.favoriteFXSlots.firstIndex(of: mode)
-                                    let inActiveSlot = assignedSlot == selectedSlotIndex
-                                    Button {
-                                        viewModel.setFXSlot(index: selectedSlotIndex, mode: mode)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: mode.symbolName)
-                                                .font(.system(size: 11, weight: .semibold))
-                                            Text(mode.rawValue)
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                                .lineLimit(1)
-                                            Spacer(minLength: 2)
-                                            if let assignedSlot {
-                                                Text("\(assignedSlot + 1)")
-                                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 1)
-                                                    .background(Capsule().fill(Color.white.opacity(0.18)))
-                                            }
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .frame(height: 34)
-                                        .hardwarePill(
-                                            tint: inActiveSlot ? theme.deckA.opacity(0.24) : (assignedSlot != nil ? Color.white.opacity(0.10) : nil),
-                                            interactive: true
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.trailing, 4)
+            HStack(spacing: 12) {
+                Text("Start at")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.8))
+                    .frame(width: 84, alignment: .leading)
+                // Half seconds, without the slider's `step`: that would draw 120 tick marks.
+                Slider(value: Binding(get: { settings.defaultStartOffsetSeconds },
+                                      set: { seconds in viewModel.updateSettings { $0.defaultStartOffsetSeconds = (seconds * 2).rounded() / 2 } }),
+                       in: 0...60)
+                    .controlSize(.small)
+                    .accessibilityLabel("Start songs this many seconds in")
+                Text(settings.defaultStartOffsetSeconds == 0
+                     ? "The beginning" : String(format: "%.1f seconds in", settings.defaultStartOffsetSeconds))
+                    .font(.system(size: 12.5))
+                    .monospacedDigit()
+                    .frame(width: 112, alignment: .trailing)
             }
         }
     }
 
-    private static func formatMMSS(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        return String(format: "%02d:%02d", total / 60, total % 60)
+    private var streaming: some View {
+        SettingsSection("Streaming songs") {
+            SettingsToggle(title: "Read songs ahead",
+                           detail: "Before you need a song, Lyra plays it once by itself, silently and faster, so its whole waveform, beat and key are ready. This uses more data, and the song can show up an extra time in your listening history.",
+                           isOn: Binding(get: { settings.scanUpcomingStreams },
+                                         set: { on in viewModel.updateSettings { $0.scanUpcomingStreams = on } }))
+        }
+    }
+
+    private var mixing: some View {
+        let curve = viewModel.userCrossfaderCurve
+        return SettingsSection("Mixing") {
+            SettingsChoice(label: ConsoleWords.matchSpeed, options: [SyncMode.auto, .tempo, .tempoAndBeat], selection: settings.syncMode,
+                           name: Self.syncName, caption: Self.syncCaption(settings.syncMode)) { viewModel.setSyncMode($0) }
+            SettingsChoice(label: "Crossfader", options: CrossfaderCurve.allCases, selection: curve, name: \.rawValue,
+                           caption: CrossfaderCurveEntry.caption(for: curve)) { viewModel.setUserCrossfaderCurve($0) }
+        }
+    }
+
+    private static func syncName(_ mode: SyncMode) -> String {
+        switch mode {
+        case .auto: return "Automatic"
+        case .tempo: return "Speed"
+        case .tempoAndBeat: return "Speed and beat"
+        }
+    }
+
+    private static func syncCaption(_ mode: SyncMode) -> String {
+        switch mode {
+        case .auto: return "Speed and beat for your own files, speed only for streaming songs."
+        case .tempo: return "Plays the song at the other deck's speed."
+        case .tempoAndBeat: return "Plays the song at the other deck's speed and puts the beats on top of each other."
+        }
+    }
+
+    private var credit: some View {
+        HStack(spacing: 6) {
+            Text("Sample songs: Tricks & Traps, CC0 (opengameart.org)")
+            if let url = URL(string: "https://opengameart.org/content/free-rhythm-game-music-pack-1") {
+                Link("Source", destination: url)
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
     }
 }

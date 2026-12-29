@@ -55,6 +55,8 @@ final class FakeHost: AutopilotDeckHost {
     var decks: [DeckID: Deck] = [.a: Deck(), .b: Deck()]
     var log: [String] = []
     var failingLoads: Set<String> = []
+    /// A song that does not come on stays on its deck, as in the app.
+    var failedLoadsStay = false
     var loadLatencyFrames: UInt64 = 0
     var pendingLoads: [(due: UInt64, resume: CheckedContinuation<Void, Never>)] = []
     var armRecords: [ArmRecord] = []
@@ -62,6 +64,8 @@ final class FakeHost: AutopilotDeckHost {
     /// Position of the incoming deck at the frame the scheduler started it.
     var incomingStartPositions: [(frame: UInt64, position: Double)] = []
     var rejectStart = false
+    var chosenStarts: [DeckID: Double] = [:]
+    var movedDecks: Set<DeckID> = []
     /// Streaming decks' true beat grid (native bpm, first beat) used to synthesise live estimates,
     /// plus an offset (beats) that makes the stream deliberately early or late.
     var streamGrids: [DeckID: (bpm: Double, first: Double)] = [:]
@@ -168,7 +172,10 @@ final class FakeHost: AutopilotDeckHost {
         if loadLatencyFrames > 0 {
             await withCheckedContinuation { c in pendingLoads.append((frame + loadLatencyFrames, c)) }
         }
-        if failingLoads.contains(item.trackID) { return false }
+        if failingLoads.contains(item.trackID) {
+            if failedLoadsStay { decks[deck] = Deck(item: item, isLocal: item.source.isLocal, position: seconds) }
+            return false
+        }
         decks[deck] = Deck(item: item, isLocal: item.source.isLocal, position: seconds,
                            duration: item.durationSeconds ?? 0, playing: autoPlay)
         return true
@@ -188,6 +195,8 @@ final class FakeHost: AutopilotDeckHost {
     /// Decks whose live analysis is provisional (a silent pre-scan learning them).
     var provisionalDecks: Set<DeckID> = []
     func analysisIsProvisional(_ deck: DeckID) -> Bool { provisionalDecks.contains(deck) }
+    func chosenStart(_ deck: DeckID) -> Double? { chosenStarts[deck] }
+    func isBeingMoved(_ deck: DeckID) -> Bool { movedDecks.contains(deck) }
     func recue(_ deck: DeckID, to seconds: Double) {
         log.append("recue \(deck.rawValue) \(String(format: "%.3f", seconds))")
         let duration = decks[deck]?.duration ?? 0
@@ -551,6 +560,27 @@ final class AutopilotControllerTests: XCTestCase {
         _ = a
     }
 
+    /// A song from a streaming site that does not come on still stands on its deck. That is not the user's pick: it is not
+    /// tried again, nor "played" in silence.
+    func testASongThatDidNotComeOnIsNotTakenForTheUsersPick() async throws {
+        for isFirst in [true, false] {
+            let rig = Rig()
+            rig.host.failedLoadsStay = true
+            let own = isFirst ? nil : rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+            let broken = rig.add("Broken", local: false)
+            let next = rig.add("Charlie", analysis: makeAnalysis(bpm: 128, key: "9A", firstPhrase: 32))
+            rig.host.failingLoads = [broken.trackID]
+            await rig.startAndPlayFirst()
+            if own != nil { rig.host.decks[.a]?.position = 140 }
+            let done = await rig.run(timeout: 90) {
+                DeckID.allCases.contains { rig.host.isPlaying($0) && rig.host.decks[$0]?.item?.id == next.id }
+            }
+            XCTAssertTrue(done, "the song after it plays (log: \(rig.host.log.suffix(6)))")
+            XCTAssertEqual(rig.host.log.filter { $0.hasPrefix("load Broken") }.count, 1)
+            XCTAssertTrue(rig.fakeQueue.played.contains(broken.id))
+        }
+    }
+
     func testEndOfQueueWaitsForTracksAndResumesWhenOneIsAdded() async throws {
         let rig = Rig()
         let a = rig.add("Alpha", duration: 60, analysis: makeAnalysis(bpm: 128, duration: 60))
@@ -706,6 +736,130 @@ final class AutopilotControllerTests: XCTestCase {
         let phrase = 32 * 60.0 / 107
         XCTAssertLessThan(positionAtStart - skipPosition, phrase + 12,
                           "it mixes at the nearest phrase after the skip, not several phrases later")
+    }
+
+    /// The start of the mix dragged to another bar a few seconds before the mix: that mix moves there. The plan holds
+    /// still that late only for an analysis that wobbles.
+    func testAMixPlaceMovedJustBeforeTheMixCounts() async throws {
+        let rig = Rig()
+        let (a, b) = localPair(rig)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        func secondsToMix() -> Double? {
+            if case .playing(let seconds) = rig.controller.phase { return seconds }
+            return nil
+        }
+        let close = await rig.run(timeout: 60) { (secondsToMix() ?? .infinity) <= 8 }
+        XCTAssertTrue(close)
+        let planned = rig.host.positionAt(.a) + (try XCTUnwrap(secondsToMix()))
+        let bar = 4 * 60.0 / 128
+        let wanted = planned + 2 * bar
+        rig.provider.cache[a.trackID]?.songRange = SongRange(mixOutSeconds: wanted)
+        // The next song came in on its first phrase, at beat 32. It is to come in 24 beats sooner.
+        let waiting = rig.host.positionAt(.b), sooner = 24 * 60.0 / 126
+        rig.provider.cache[b.trackID]?.songRange = SongRange(mixInSeconds: 0.31 + 8 * 60.0 / 126)
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        let arm = try XCTUnwrap(rig.host.armRecords.first)
+        let start = arm.positionOutgoing + Double(Int64(arm.startFrame) - Int64(arm.frame)) / 48000
+        XCTAssertEqual(start, wanted, accuracy: 0.11, "it leaves the song where the user put the edge")
+        XCTAssertEqual(rig.host.positionAt(.b), waiting - sooner, accuracy: 0.05, "and the next song starts at its new place")
+    }
+
+    /// Even once the mix is armed, as long as neither song has begun with it.
+    func testAMixPlaceMovedAfterArmingCounts() async throws {
+        let rig = Rig()
+        let (a, _) = localPair(rig)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        func start(_ arm: FakeHost.ArmRecord) -> Double {
+            arm.positionOutgoing + Double(Int64(arm.startFrame) - Int64(arm.frame)) / 48000
+        }
+        let wanted = start(try XCTUnwrap(rig.host.armRecords.first)) + 2 * 4 * 60.0 / 128
+        rig.provider.cache[a.trackID]?.songRange = SongRange(mixOutSeconds: wanted)
+        let rearmed = await rig.run(timeout: 60) { rig.host.armRecords.count == 2 }
+        XCTAssertTrue(rearmed)
+        XCTAssertEqual(start(try XCTUnwrap(rig.host.armRecords.last)), wanted, accuracy: 0.11)
+        let finished = await rig.run(timeout: 200) { rig.host.log.contains("scheduler finished") }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(rig.host.armRecords.count, 2, "taken back once, not again and again")
+        XCTAssertEqual(rig.host.beat0Records.count, 1)
+    }
+
+    /// The user moved the song that waits: the mix brings it in there, not on its first phrase.
+    func testAWaitingSongThatWasMovedComesInAtItsNewPlace() async throws {
+        let rig = Rig()
+        _ = localPair(rig)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let waits = await rig.run(timeout: 60) { rig.host.isLoaded(.b) }
+        XCTAssertTrue(waits)
+        let beat = 60.0 / 126
+        rig.host.decks[.b]?.position = 0.31 + 64 * beat
+        rig.host.chosenStarts[.b] = 0.31 + 64 * beat
+        let started = await rig.run(timeout: 60) { !rig.host.incomingStartPositions.isEmpty }
+        XCTAssertTrue(started)
+        let start = try XCTUnwrap(rig.host.incomingStartPositions.first?.position)
+        let runUp = 64 - (start - 0.31) / beat
+        XCTAssertEqual(runUp, runUp.rounded(), accuracy: 0.01, "it starts on the beat")
+        XCTAssertTrue((-0.01...8.01).contains(runUp), "there, or a silent run-up of two bars before it: \(runUp)")
+        XCTAssertEqual(try XCTUnwrap(rig.controller.plannedEntry).seconds, 0.31 + 64 * beat, accuracy: 0.01, "it is heard there")
+        rig.controller.stop()
+        XCTAssertNil(rig.controller.plannedEntry)
+    }
+
+    /// A file comes in from where it stands. The user may put it back on its place, or leave it so close to its end that it
+    /// starts at its beginning: the plan stays the same, and the song goes back to its start.
+    func testAWaitingFileIsPutOnItsStartWhereverTheUserLeavesIt() async throws {
+        let rig = Rig()
+        _ = localPair(rig)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let waits = await rig.run(timeout: 60) { rig.host.isLoaded(.b) }
+        XCTAssertTrue(waits)
+        let beginning = rig.host.positionAt(.b)
+        rig.host.decks[.b]?.position = 185
+        await rig.step()
+        XCTAssertEqual(rig.host.positionAt(.b), beginning, accuracy: 0.001, "too close to the end is no place")
+
+        let place = 0.31 + 64 * 60.0 / 126
+        rig.host.decks[.b]?.position = place
+        rig.host.chosenStarts[.b] = place
+        await rig.step()
+        let start = rig.host.positionAt(.b)
+        XCTAssertEqual(rig.controller.runUpSeconds(on: .b), place - start, accuracy: 0.001)
+        XCTAssertGreaterThan(place - start, 1, "a silent run-up")
+        XCTAssertEqual(rig.controller.runUpSeconds(on: .a), 0)
+        rig.host.decks[.b]?.position = place
+        await rig.step()
+        XCTAssertEqual(rig.host.positionAt(.b), start, accuracy: 0.001)
+
+        let armed = await rig.run(timeout: 60) { !rig.host.armRecords.isEmpty }
+        XCTAssertTrue(armed)
+        rig.host.decks[.b]?.position = place
+        let started = await rig.run(timeout: 60) { !rig.host.incomingStartPositions.isEmpty }
+        XCTAssertTrue(started)
+        XCTAssertEqual(try XCTUnwrap(rig.host.incomingStartPositions.first?.position), start, accuracy: 0.001)
+    }
+
+    func testNoMixStartsIntoASongTheUserHasHoldOf() async throws {
+        let rig = Rig()
+        _ = localPair(rig)
+        await rig.startAndPlayFirst()
+        rig.host.decks[.a]?.position = 140
+        let waits = await rig.run(timeout: 60) { rig.host.isLoaded(.b) }
+        XCTAssertTrue(waits)
+        rig.host.movedDecks = [.b]
+        rig.host.decks[.b]?.position = 77
+        let armed = await rig.run(timeout: 30) { !rig.host.armRecords.isEmpty }
+        XCTAssertFalse(armed)
+        XCTAssertEqual(rig.host.positionAt(.b), 77, "it is not taken from their hand")
+        rig.host.movedDecks = []
+        let started = await rig.run(timeout: 30) { !rig.host.incomingStartPositions.isEmpty }
+        XCTAssertTrue(started, "then the mix goes ahead (log: \(rig.host.log.suffix(6)))")
+        XCTAssertLessThan(try XCTUnwrap(rig.host.incomingStartPositions.first?.position), 20)
     }
 
     /// The output device was reset (a monitor waking) and the engine clock paused: an armed transition is
@@ -1042,6 +1196,24 @@ final class AutopilotControllerTests: XCTestCase {
         XCTAssertTrue(skipped, "the hung load is given up on (phase \(rig.controller.phase))")
         XCTAssertTrue(sawTimeout)
         XCTAssertTrue(rig.host.isPlaying(.a), "the outgoing keeps playing meanwhile")
+    }
+
+    /// A stream may open with adverts of half a minute, and the deck lets them run out: the host decides how long that may take.
+    func testAStreamMayTakeAsLongAsItsHostSays() async throws {
+        for limit in [30.0, 80.0] {
+            let rig = Rig()
+            rig.controller.streamLoadTimeoutSeconds = limit
+            rig.add("Alpha", duration: 400, analysis: makeAnalysis(bpm: 128, key: "8A", duration: 400))
+            let stream = rig.add("Stream", local: false, analysis: makeAnalysis(bpm: 128, key: "8A"))
+            await rig.startAndPlayFirst()
+            rig.host.loadLatencyFrames = UInt64(45 * 48000)
+            rig.host.decks[.a]?.position = 250
+            let isDecided = await rig.run(timeout: 140, step: 0.25) {
+                rig.host.isLoaded(.b) || rig.fakeQueue.played.contains(stream.id)
+            }
+            XCTAssertTrue(isDecided)
+            XCTAssertEqual(rig.host.isLoaded(.b), limit > 45, "limit \(limit): \(rig.controller.phase)")
+        }
     }
 
     func testSkipDoesNothingWhileNothingIsPlaying() async throws {
@@ -1626,6 +1798,22 @@ final class AutopilotUserPickTests: XCTestCase {
         XCTAssertEqual(rig.host.decks[.b]?.item?.trackID, mine.trackID)
         XCTAssertFalse(rig.fakeQueue.played.contains(b.id))
         XCTAssertEqual(rig.controller.nextItem?.id, b.id, "then the queue continues")
+    }
+
+    /// The set loads the user's stream again, ready for the mix. The place they gave it counts all the same.
+    func testAStreamingSongTheUserMovedComesInAtItsPlace() async throws {
+        let rig = Rig()
+        rig.add("Alpha", analysis: makeAnalysis(bpm: 128, key: "8A"))
+        await rig.startAndPlayFirst()
+        rig.host.put(QueueItem(source: .youtube(videoID: "userSong001"), title: "Mine", artist: "Me", durationSeconds: 200), on: .b, position: 60)
+        rig.host.chosenStarts[.b] = 60
+        rig.host.decks[.a]?.position = 140
+        let loaded = await rig.run(timeout: 60) { rig.host.log.contains { $0.hasPrefix("load Mine on B") } }
+        XCTAssertTrue(loaded)
+        XCTAssertTrue((55...60).contains(rig.host.positionAt(.b)), "\(rig.host.positionAt(.b))")
+        let plays = await rig.run(timeout: 90) { rig.host.isPlaying(.b) }
+        XCTAssertTrue(plays)
+        XCTAssertEqual(try XCTUnwrap(rig.controller.plannedEntry).seconds, 60, accuracy: 0.01)
     }
 
     func testStartingIgnoringLoadedTracksPlaysTheQueueFirst() async {

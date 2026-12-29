@@ -6,9 +6,10 @@ import Foundation
 public enum StreamLearningRules {
     /// A drain after a gap longer than this holds audio from before a pause or a stall: it is dropped.
     public static let staleGapSeconds: Double = 0.75
-    /// Playback rates further than this from 1 would put the columns at the wrong song time: nothing is learned.
-    public static let maximumRateError: Double = 0.03
-    /// True when `rate` is close enough to 1 to learn at (a hair of slack: 1.03 - 1 is 0.030000000000000027 in floating point).
+    /// A song is learned at any tempo a deck plays it (`ColumnCursor` stretches what was heard). Further than this from
+    /// 1 its bass would be drawn as mids or the other way round: nothing is learned.
+    public static let maximumRateError: Double = 0.5
+    /// True when `rate` is close enough to 1 to learn at (a hair of slack for floating point).
     public static func rateIsLearnable(_ rate: Double) -> Bool {
         rate.isFinite && abs(rate - 1) <= maximumRateError + 1e-9
     }

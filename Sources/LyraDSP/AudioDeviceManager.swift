@@ -98,6 +98,35 @@ public enum AudioDeviceManager {
         return deviceID
     }
 
+    /// The output the system plays through now: what it is, how fast it runs, and how long a sound takes from an app
+    /// to the ear (a quarter of a second on Bluetooth headphones, a few milliseconds on wired ones).
+    public struct OutputTiming: Equatable, Sendable {
+        public var uid: String
+        public var sampleRate: Double
+        public var latencySeconds: Double
+    }
+
+    public static func defaultOutputTiming() -> OutputTiming? {
+        defaultOutputDeviceID().flatMap(outputTiming(of:))
+    }
+
+    public static func outputTiming(of device: AudioDeviceID) -> OutputTiming? {
+        guard let rate = float64Property(device, kAudioDevicePropertyNominalSampleRate), rate > 0 else { return nil }
+        let output = kAudioObjectPropertyScopeOutput
+        var frames = Double(uint32Property(device, kAudioDevicePropertyLatency, scope: output) ?? 0)
+            + Double(uint32Property(device, kAudioDevicePropertySafetyOffset, scope: output) ?? 0)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: output,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var stream = AudioStreamID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioStreamID>.size)
+        // Only the first stream is asked for: the others of a device have the same delay.
+        if AudioObjectGetPropertyData(device, &address, 0, nil, &size, &stream) == noErr, stream != kAudioObjectUnknown {
+            frames += Double(uint32Property(stream, kAudioStreamPropertyLatency) ?? 0)
+        }
+        return OutputTiming(uid: stringProperty(device, kAudioDevicePropertyDeviceUID) ?? "\(device)", sampleRate: rate,
+                            latencySeconds: frames / rate)
+    }
+
     // MARK: - Audio process objects
 
     /// Maps PIDs to their CoreAudio Process `AudioObjectID`s.
@@ -254,10 +283,11 @@ public enum AudioDeviceManager {
         return value
     }
 
-    private static func uint32Property(_ objectID: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+    private static func uint32Property(_ objectID: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                       scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
         var address = AudioObjectPropertyAddress(
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
         var value: UInt32 = 0

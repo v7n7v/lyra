@@ -1,0 +1,312 @@
+import SwiftUI
+import AppKit
+import Combine
+import UniformTypeIdentifiers
+import LyraCore
+import LyraDSP
+
+// Where the songs come from: the sidebar of the bigger list. (Under the decks the same sources are a menu in the list's
+// top row, `SongListHeader`.)
+
+extension StudioViewModel {
+    /// The track ID loaded on each deck (what lights a row's A or B key).
+    func crateDeckTrackIDs() -> [DeckID: String] {
+        var ids: [DeckID: String] = [:]
+        for deck in DeckID.allCases { if let id = deckState(deck).track?.id { ids[deck] = id } }
+        return ids
+    }
+
+    /// Asks for audio files or folders and adds them to the list.
+    func chooseMusicToAdd() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
+        if panel.runModal() == .OK { addLocalFiles(panel.urls) }
+    }
+}
+
+// MARK: - Sources sidebar
+
+/// Songs (all, Up next, History, AI DJ picks), My music (files, sounds, crates, folders) and Streaming. The selected source
+/// has a green dot. Crates: new, rename, delete, drop songs on them.
+@MainActor
+struct CrateSourcesSidebar: View {
+    let viewModel: StudioViewModel
+    @ObservedObject private var shell: CrateShellModel
+    @ObservedObject private var results: CrateResultsModel
+    @ObservedObject private var crates: CrateStore
+
+    @State private var renaming: UUID?
+    @State private var creating = false
+    @State private var draftName = ""
+    @State private var crateToDelete: Crate?
+    @FocusState private var nameFocused: Bool
+
+    init(viewModel: StudioViewModel) {
+        self.viewModel = viewModel
+        self.shell = viewModel.crateShell
+        self.results = viewModel.crateShell.results
+        self.crates = viewModel.trackLibrary.crates
+    }
+
+    private var sections: [CrateSidebarSection] {
+        ConsoleWords.sources(CrateSidebarBuilder.sections(crates: crates.crates, folders: results.folders,
+                                                          counts: results.counts, enabledServices: CrateLayoutStore.sites,
+                                                          includesSounds: true))
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(sections) { section in
+                    sectionHeader(section)
+                    ForEach(section.rows) { row in
+                        if case .crate(let id) = row.source, renaming == id {
+                            nameField(prompt: "Playlist name") { commitRename(id) }
+                        } else {
+                            SidebarRow(row: row, isSelected: shell.source == row.source,
+                                       dropTarget: dropHandler(for: row.source)) {
+                                viewModel.selectCrateSource(row.source)
+                            }
+                            .contextMenu { contextMenu(for: row) }
+                        }
+                    }
+                    if section.kind == .myMusic { newCrateRow }
+                }
+            }
+            .padding(.vertical, 2)
+            .padding(.trailing, 8)
+        }
+        .tutorialAnchor(.crateSources)
+        .tutorialAnchor(.crateTabs)
+        .confirmationDialog("Delete this playlist?", isPresented: Binding(
+            get: { crateToDelete != nil }, set: { if !$0 { crateToDelete = nil } }), presenting: crateToDelete) { crate in
+            Button("Delete \"\(crate.name)\"", role: .destructive) {
+                if shell.source == .crate(crate.id) { viewModel.selectCrateSource(.library) }
+                crates.delete(crate.id)
+            }
+        } message: { crate in
+            Text("Only the list goes. Its songs stay where they are.")
+        }
+    }
+
+    // MARK: Headers and rows
+
+    @ViewBuilder
+    private func sectionHeader(_ section: CrateSidebarSection) -> some View {
+        HStack {
+            CrateStyle.caption(section.title)
+            Spacer()
+            if section.kind == .myMusic {
+                Menu {
+                    Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
+                    Button("New Playlist…") { beginCreating() }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .frame(width: 24, height: 20)
+                        .contentShape(Rectangle())
+                        .keyPlate(radius: KeyLook.smallRadius)
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Add music or make a playlist")
+                .accessibilityLabel("Add music or make a playlist")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, section.kind == .find ? 2 : 14)
+        .padding(.bottom, 4)
+        .frame(height: section.kind == .find ? 22 : 38, alignment: .bottom)
+    }
+
+    private var newCrateRow: some View {
+        Group {
+            if creating {
+                nameField(prompt: "New playlist") { commitCreate() }
+            } else {
+                Button { beginCreating() } label: {
+                    HStack(spacing: 8) {
+                        Spacer().frame(width: 6)
+                        Text("+ New playlist")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(CrateStyle.tertiaryText)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Make your own list of songs")
+                .onDrop(of: CrateDragItem.types, isTargeted: nil) { providers in
+                    // A song dropped on "+ New playlist" makes one and goes into it.
+                    CrateDragItem.read(providers) { drag in
+                        _ = viewModel.createCrate(named: "New playlist", adding: [drag])
+                    }
+                }
+            }
+        }
+    }
+
+    private func nameField(prompt: String, onSubmit: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Spacer().frame(width: 6)
+            TextField(prompt, text: $draftName)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .focused($nameFocused)
+                .onSubmit(onSubmit)
+                .onExitCommand { cancelNaming() }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(CrateStyle.fieldFill))
+        .onAppear {
+            nameFocused = true
+            CrateSearchFocus.isNaming = true
+        }
+        .onDisappear { CrateSearchFocus.isNaming = false }
+        // Esc (a hidden key equivalent fires before the field's own handler) asks the field to cancel, not the crate.
+        .onReceive(CrateSearchFocus.cancelNamingRequests) { cancelNaming() }
+        // Clicking elsewhere keeps what was typed (the commits ignore a second call).
+        .onChange(of: nameFocused) { _, focused in if !focused { onSubmit() } }
+    }
+
+    @ViewBuilder
+    private func contextMenu(for row: CrateSidebarRow) -> some View {
+        switch row.source {
+        case .crate(let id):
+            Button("Rename…") {
+                draftName = crates.crate(withID: id)?.name ?? ""
+                renaming = id
+            }
+            Button("Add All to Up Next") { queueAll(of: id) }
+                .disabled((crates.crate(withID: id)?.tracks.isEmpty) ?? true)
+            Button(shell.arrangingCrate == id ? "Done Arranging" : "Arrange Songs") {
+                viewModel.selectCrateSource(.crate(id))
+                shell.arrangingCrate = shell.arrangingCrate == id ? nil : id
+            }
+            Divider()
+            Button("Delete Playlist…", role: .destructive) { crateToDelete = crates.crate(withID: id) }
+        case .library:
+            Button("Add Files or a Folder…") { viewModel.chooseMusicToAdd() }
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: Actions
+
+    private func beginCreating() {
+        draftName = ""
+        renaming = nil
+        creating = true
+    }
+
+    private func commitCreate() {
+        guard creating else { return }
+        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        creating = false
+        guard crates.canCreate else {
+            viewModel.statusMessage = "Lyra can't keep more playlists. Delete one first"
+            return
+        }
+        let crate = crates.create(name: name.isEmpty ? "New playlist" : name)
+        draftName = ""
+        viewModel.selectCrateSource(.crate(crate.id))
+    }
+
+    private func commitRename(_ id: UUID) {
+        guard renaming == id else { return }
+        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        renaming = nil
+        if !name.isEmpty { crates.rename(id, to: name) }
+        draftName = ""
+    }
+
+    private func cancelNaming() {
+        creating = false
+        renaming = nil
+        draftName = ""
+    }
+
+    private func queueAll(of id: UUID) {
+        guard let crate = crates.crate(withID: id) else { return }
+        let items = crate.tracks.map { CrateTrackDrag(source: $0.source, title: $0.title, artist: $0.artist,
+                                                      durationSeconds: $0.durationSeconds, artworkURL: $0.artworkURL).queueItem }
+            .filter { CrateStore.isValid($0.source) }
+        QueueIntake.add(items, from: crate.name, to: viewModel)
+    }
+
+    /// Dropping a song on a crate row adds it to that crate.
+    private func dropHandler(for source: CrateSource) -> (([NSItemProvider]) -> Bool)? {
+        guard case .crate(let id) = source else { return nil }
+        return { providers in
+            CrateDragItem.read(providers) { drag in viewModel.addToCrate([drag], crate: id) }
+        }
+    }
+}
+
+/// One sidebar row: a green dot on the chosen one, the title, the count.
+private struct SidebarRow: View {
+    let row: CrateSidebarRow
+    let isSelected: Bool
+    let dropTarget: (([NSItemProvider]) -> Bool)?
+    let action: () -> Void
+    @State private var hovering = false
+    @State private var dropTargeted = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(isSelected ? StudioPalette.green : Color.clear)
+                    .frame(width: 6, height: 6)
+                Text(row.title)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? CrateStyle.primaryText : CrateStyle.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let count = row.count {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(CrateStyle.tertiaryText)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(dropTargeted ? Color.white.opacity(0.14)
+                          : (isSelected ? CrateStyle.rowSelected : (hovering ? CrateStyle.rowHover : Color.clear)))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(row.count.map { "\(row.title), \($0) songs" } ?? row.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .modifier(OptionalDrop(handler: dropTarget, targeted: $dropTargeted))
+    }
+}
+
+/// `.onDrop` only on rows that take songs.
+private struct OptionalDrop: ViewModifier {
+    let handler: (([NSItemProvider]) -> Bool)?
+    @Binding var targeted: Bool
+
+    func body(content: Content) -> some View {
+        if let handler {
+            content.onDrop(of: CrateDragItem.types, isTargeted: $targeted, perform: handler)
+        } else {
+            content
+        }
+    }
+}

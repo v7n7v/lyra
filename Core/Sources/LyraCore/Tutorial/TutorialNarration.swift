@@ -77,15 +77,17 @@ public enum TutorialNarration {
         return result
     }
 
-    /// Whitespace-collapsed, trimmed text (what the ID is computed from).
+    /// Whitespace-collapsed, trimmed text.
     public static func normalized(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
-    /// Stable file ID: FNV-1a 64-bit of the normalized text, as 16 hex digits.
+    /// Stable file ID: FNV-1a 64-bit of the normalized text, as 16 hex digits. "Color" and "colour" sound the same and
+    /// share a recording.
     public static func id(for text: String) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in normalized(text).utf8 {
+        let sound = normalized(text).replacingOccurrences(of: "olor", with: "olour").replacingOccurrences(of: "gray", with: "grey")
+        for byte in sound.utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x0000_0100_0000_01b3
         }

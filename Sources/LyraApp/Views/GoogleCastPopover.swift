@@ -25,7 +25,7 @@ public struct GoogleCastPopover: View {
             if case .error(let message) = castManager.state {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(StudioPalette.crimson)
+                    .foregroundStyle(StudioPalette.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider().opacity(0.35)
@@ -44,7 +44,7 @@ public struct GoogleCastPopover: View {
         }
         .padding(16)
         .frame(width: 340)
-        .hardwarePanel(tint: nil, cornerRadius: 20, glowIntensity: 0.08)
+        .background(HardwareSurface.panel)
         .onAppear {
             if castManager.devices.isEmpty {
                 castManager.startDiscovery()
@@ -56,156 +56,60 @@ public struct GoogleCastPopover: View {
 
     private var headerSection: some View {
         HStack(spacing: 10) {
-            Label("Cast to Google Home", systemImage: "tv.and.hifispeaker.fill")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-
-            Spacer()
-
-            statusPill
-
-            Button {
-                castManager.startDiscovery()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Cast to a speaker or TV").font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 6) {
+                    StatusDot(color: status.color ?? .clear, isOn: status.color != nil)
+                    Text(status.text)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .lineLimit(1)
+                }
             }
-            .buttonStyle(.plain)
-            .hardwarePill(tint: nil, interactive: true)
-            .help("Refresh Google Cast devices")
+            Spacer(minLength: 8)
+            FlatIconButton(symbol: "arrow.clockwise", help: "Look for speakers again") { castManager.startDiscovery() }
         }
     }
 
-    @ViewBuilder
-    private var statusPill: some View {
+    private var status: (text: String, color: Color?) {
         switch castManager.state {
-        case .idle:
-            Text("Idle")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .hardwarePill(tint: nil, interactive: false)
-        case .discovering:
-            Text("Scanning Wi-Fi…")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .hardwarePill(tint: viewModel.colorTheme.deckA.opacity(0.16), interactive: false)
-        case .connecting(let name):
-            Text("Connecting \(name)…")
-                .font(.system(size: 10.5, weight: .semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .hardwarePill(tint: StudioPalette.amber.opacity(0.22), interactive: false)
-        case .casting(let name):
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(StudioPalette.emerald)
-                    .frame(width: 6, height: 6)
-                Text("Casting to \(name)")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .hardwarePill(tint: StudioPalette.emerald.opacity(0.22), interactive: false)
-        case .error:
-            Text("Cast failed")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(StudioPalette.crimson)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .hardwarePill(tint: StudioPalette.crimson.opacity(0.18), interactive: false)
+        case .idle: return ("Not casting", nil)
+        case .discovering: return ("Looking for speakers…", nil)
+        case .connecting(let name): return ("Connecting \(name)…", StudioPalette.amber)
+        case .casting(let name): return ("Casting to \(name)", StudioPalette.green)
+        case .error: return ("Did not work", StudioPalette.red)
         }
     }
 
-    // MARK: - Mute Mac Speakers
+    // MARK: - Settings
 
     private var speakerMuteRow: some View {
-        Toggle(isOn: $castManager.muteLocalSpeakersWhileCasting) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Mute Mac speakers while casting")
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text("Prevents room echo against Google Home.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .toggleStyle(.switch)
+        SettingsToggle(title: "Mute Mac speakers while casting", detail: "So you do not hear the music twice.",
+                       isOn: $castManager.muteLocalSpeakersWhileCasting)
     }
 
     private var turboLowLatencyRow: some View {
-        let isTurbo = viewModel.castManager.lowLatencyTurboMode
-        return Toggle(isOn: Binding(
-            get: { viewModel.castManager.lowLatencyTurboMode },
-            set: { viewModel.castManager.lowLatencyTurboMode = $0 }
-        )) {
-            HStack(spacing: 8) {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(isTurbo ? StudioPalette.ledGreen : .secondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill((isTurbo ? StudioPalette.ledGreen : Color.white).opacity(isTurbo ? 0.18 : 0.06))
-                    )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Turbo Low-Latency Mode (<1s)")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Minimizes LAN buffer & catches up receiver to live edge")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .toggleStyle(.switch)
-        .tint(StudioPalette.ledGreen)
-        .padding(.horizontal, 11)
-        .padding(.top, 9)
-        .padding(.bottom, 12)
-        .hardware3DKeycap(
-            ledColor: StudioPalette.ledGreen,
-            isActive: isTurbo,
-            cornerRadius: 12
-        )
+        SettingsToggle(title: "Shorter delay", detail: "The speaker follows within about a second. Turn it off if the sound breaks up.",
+                       isOn: $castManager.lowLatencyTurboMode)
     }
 
     private var snapToLiveEdgeButton: some View {
         Button {
             viewModel.castManager.resyncLiveEdge()
-            viewModel.statusMessage = "Snapping Cast stream to live edge…"
+            viewModel.statusMessage = "Catching the speaker up…"
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "scope")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(StudioPalette.ledBlue)
-                Text("Snap to Live Edge")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
+                KeyLine(title: "Catch up now", symbol: "forward.end.fill")
                 Spacer()
-                Text("RESYNC")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(StudioPalette.ledBlue.opacity(0.9))
+                Text("Skips the delay")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 11)
-            .frame(maxWidth: .infinity)
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
         }
-        .buttonStyle(Hardware3DButtonStyle())
-        .hardware3DKeycap(
-            ledColor: StudioPalette.ledBlue,
-            isActive: true,
-            cornerRadius: 11
-        )
-        .help("Flush LAN audio buffer and catch up receiver to the live edge")
+        .buttonStyle(KeyButtonStyle())
+        .help("Skips what the speaker still has to play, so it is on time again")
     }
 
     // MARK: - Discovered Devices
@@ -214,22 +118,13 @@ public struct GoogleCastPopover: View {
     private var deviceListSection: some View {
         if castManager.devices.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("No Google Cast devices discovered yet.")
+                Text("No speakers found yet.")
                     .font(.system(size: 12.5, weight: .semibold))
-                Text("Make sure your Mac and Google Home / Chromecast are on the same Wi-Fi network and Local Network access is allowed.")
+                Text("Your Mac and the speaker or TV must be on the same Wi-Fi, and macOS must allow Lyra to use your local network.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    castManager.startDiscovery()
-                } label: {
-                    Label("Scan Again", systemImage: "dot.radiowaves.left.and.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                }
-                .buttonStyle(.plain)
-                .hardwarePill(tint: viewModel.colorTheme.deckA.opacity(0.18), interactive: true)
+                FlatTextButton(title: "Look again", symbol: "dot.radiowaves.left.and.right", prominent: true) { castManager.startDiscovery() }
             }
         } else {
             VStack(spacing: 8) {
@@ -238,7 +133,7 @@ public struct GoogleCastPopover: View {
                     HStack(spacing: 10) {
                         Image(systemName: iconName(for: device.model))
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(isActive ? StudioPalette.emerald : .primary)
+                            .foregroundStyle(isActive ? StudioPalette.green : .primary)
                             .frame(width: 24)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -262,7 +157,8 @@ public struct GoogleCastPopover: View {
 
                         Spacer(minLength: 4)
 
-                        Button {
+                        FlatIconButton(symbol: renamingDeviceID == device.id ? "checkmark" : "pencil",
+                                       help: renamingDeviceID == device.id ? "Save name" : "Give it another name in Lyra") {
                             if renamingDeviceID == device.id {
                                 commitRename(device)
                             } else {
@@ -270,15 +166,9 @@ public struct GoogleCastPopover: View {
                                 renamingDeviceID = device.id
                                 renameFieldFocused = true
                             }
-                        } label: {
-                            Image(systemName: renamingDeviceID == device.id ? "checkmark" : "pencil")
-                                .font(.system(size: 11, weight: .semibold))
-                                .frame(width: 26, height: 26)
                         }
-                        .buttonStyle(.plain)
-                        .help(renamingDeviceID == device.id ? "Save name" : "Rename this device in Lyra")
 
-                        Button {
+                        FlatTextButton(title: isActive ? "Disconnect" : "Cast") {
                             if isActive {
                                 castManager.stopCasting()
                             } else {
@@ -286,17 +176,7 @@ public struct GoogleCastPopover: View {
                                 // the stream), so a fixed title is never stale.
                                 castManager.startCasting(to: device, trackTitle: "Lyra Live Mix")
                             }
-                        } label: {
-                            Text(isActive ? "Disconnect" : "Cast")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .padding(.horizontal, 12)
-                                .frame(height: 30)
                         }
-                        .buttonStyle(.plain)
-                        .hardwarePill(
-                            tint: isActive ? StudioPalette.crimson.opacity(0.24) : viewModel.colorTheme.deckA.opacity(0.20),
-                            interactive: true
-                        )
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
@@ -326,14 +206,12 @@ public struct GoogleCastPopover: View {
         Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(urlString, forType: .string)
-            viewModel.statusMessage = "Copied LAN Cast stream URL"
+            viewModel.statusMessage = "Copied the address of the live mix"
         } label: {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(StudioPalette.emerald)
-                    .frame(width: 7, height: 7)
+                StatusDot(color: StudioPalette.green)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Live LAN Stream Active")
+                    Text("The live mix on your network")
                         .font(.system(size: 11, weight: .semibold))
                     Text(urlString)
                         .font(.system(size: 9.5, design: .monospaced))
@@ -347,13 +225,9 @@ public struct GoogleCastPopover: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-            )
         }
-        .buttonStyle(.plain)
-        .help("Copy live WAV stream URL")
+        .buttonStyle(KeyButtonStyle(fill: .soft))
+        .help("Copy this address. Any player on your network can open it.")
     }
 
     private func iconName(for model: String) -> String {

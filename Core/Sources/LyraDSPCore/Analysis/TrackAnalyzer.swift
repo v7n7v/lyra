@@ -17,10 +17,12 @@ public enum TrackAnalyzer {
     ///   - interleaved: stereo samples, `L R L R ...`, at least `frameCount * 2` long.
     ///   - frameCount: number of stereo frames.
     ///   - sampleRate: sample rate of `interleaved` (any rate; the analyzers adapt).
+    ///   - bandwidth: highest frequency (Hz) the recording holds, when that is less than the sample rate allows.
     /// - Returns: an `.offline` analysis stamped with `TrackAnalysis.currentVersion`.
     ///   Fields the analyzers cannot determine (no stable beat, too short for a key)
     ///   are `nil`; the analysis itself is always returned.
-    public static func analyze(interleaved: [Float], frameCount: Int, sampleRate: Double) -> TrackAnalysis {
+    public static func analyze(interleaved: [Float], frameCount: Int, sampleRate: Double,
+                               bandwidth: Double = .infinity) -> TrackAnalysis {
         let frames = max(0, min(frameCount, interleaved.count / 2))
         guard frames > 0, sampleRate > 0, sampleRate.isFinite else {
             return TrackAnalysis(source: .offline, durationSeconds: 0)
@@ -39,7 +41,7 @@ public enum TrackAnalyzer {
                     results.set(phrases: PhraseDetector.detect(mono: mono, sampleRate: sampleRate, grid: grid))
                 }
             case 1:
-                results.set(energy: EnergyAnalyzer.analyze(mono: mono, sampleRate: sampleRate, grid: grid))
+                results.set(energy: EnergyAnalyzer.analyze(mono: mono, sampleRate: sampleRate, grid: grid, bandwidth: bandwidth))
             case 2:
                 results.set(key: KeyDetector.detect(mono: mono, sampleRate: sampleRate))
             default:

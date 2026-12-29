@@ -349,7 +349,10 @@ extension StudioViewModel {
     /// `trackLibrary.streamingStatus`. A cancelled call returns [] and leaves the status alone.
     public func searchStreamingTracks(_ text: String, limit: Int) async -> [TrackSearchResult] {
         let library = trackLibrary
-        let query = StreamingCrateSearch.cleanQuery(text)
+        // A pasted link: its video is looked up by ID, and is listed even when YouTube Music doesn't find it.
+        let link = YouTubeLink.videoID(in: text)
+        let query = link ?? StreamingCrateSearch.cleanQuery(text)
+        let memoKey = link.map { "link:" + $0 } ?? query.lowercased()
         guard !query.isEmpty, limit > 0 else {
             library.streamingGeneration += 1
             library.streamingStatus = .idle
@@ -358,7 +361,7 @@ extension StudioViewModel {
         library.streamingGeneration += 1
         let generation = library.streamingGeneration
 
-        let memo = library.streamingMemo[query.lowercased()]
+        let memo = library.streamingMemo[memoKey]
         var found: [TrackRecord]
         if let memo, Date().timeIntervalSince(memo.at) < 300 {
             found = memo.records
@@ -376,16 +379,16 @@ extension StudioViewModel {
                 library.streamingStatus = .idle
                 return []
             }
-            if outcome.unavailable && outcome.records.isEmpty {
+            if outcome.unavailable && outcome.records.isEmpty && link == nil {
                 library.streamingStatus = .unavailable
                 return []
             }
-            found = outcome.records
+            found = link.map { [YouTubeLink.song($0, among: outcome.records)] } ?? outcome.records
             if library.streamingMemo.count >= 12,
                let oldest = library.streamingMemo.min(by: { $0.value.at < $1.value.at })?.key {
                 library.streamingMemo[oldest] = nil
             }
-            library.streamingMemo[query.lowercased()] = (Date(), found)
+            library.streamingMemo[memoKey] = (Date(), found)
         }
         if generation != library.streamingGeneration { return [] }
 
@@ -420,8 +423,8 @@ extension StudioViewModel {
         }
         guard !urls.isEmpty, let analyzer = trackLibrary.importAnalyzer else { return }
         analyzer.analyzeAgain(urls)
-        statusMessage = urls.count == 1 ? "Analysing again: \(urls[0].deletingPathExtension().lastPathComponent)"
-                                        : "Analysing \(urls.count) songs again"
+        statusMessage = urls.count == 1 ? "Measuring again: \(urls[0].deletingPathExtension().lastPathComponent)"
+                                        : "Measuring \(urls.count) songs again"
     }
 
     /// The song `deck` plays (or the on-air deck when nil), as MixFit sees it. Nil when that deck has nothing loaded
@@ -455,16 +458,16 @@ extension StudioViewModel {
         let item = track.queueItem
         guard CrateStore.isValid(item.source) else { return }
         if queue.isUpcoming(trackID: item.trackID) {
-            statusMessage = "Already in the queue"
+            statusMessage = "Already in Up next"
             return
         }
         guard queue.items.count < QueueIntake.maxQueueSize else {
-            statusMessage = "The queue is full"
+            statusMessage = "Up next is full"
             return
         }
         queue.insert([item], at: index ?? queue.items.count)
         reportTutorial(.queued)
-        statusMessage = "Queued \(item.title)"
+        statusMessage = "Up next: \(item.title)"
     }
 
     /// Plays a crate song next (⇧Return): it goes in front of everything still waiting. A song that is already
@@ -479,7 +482,7 @@ extension StudioViewModel {
             return
         }
         guard queue.items.count < QueueIntake.maxQueueSize else {
-            statusMessage = "The queue is full"
+            statusMessage = "Up next is full"
             return
         }
         queue.insert([item], at: target)
@@ -532,19 +535,6 @@ extension StudioViewModel {
         var played = Set<String>()
         for item in queue.items where queue.isPlayed(item.id) { played.insert(item.trackID) }
         return SongTableContext(loadedDecks: loaded, playedTrackIDs: played, now: now)
-    }
-
-    /// What changes the table's rows besides the index: the songs on the decks, what was played, and the playing
-    /// song's tempo, key and energy. `CrateListRefreshPolicy` rebuilds at once for the first three and waits for the
-    /// tempo to settle for the last.
-    public func crateListSignature() -> CrateListSignature {
-        var hasher = Hasher()
-        for deck in DeckID.allCases {
-            hasher.combine(deckState(deck).track?.id)
-        }
-        hasher.combine(queue.items.reduce(0) { $0 + (queue.isPlayed($1.id) ? 1 : 0) })
-        hasher.combine(history.first?.id)
-        return CrateListSignature(structure: hasher.finalize(), reference: mixFitReference(for: nil))
     }
 }
 

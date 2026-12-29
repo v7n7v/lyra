@@ -309,6 +309,16 @@ public struct SpotifyAdapter: ServiceAdapter {
         """
     }
 
+    /// Without a sign-in Spotify shows its "Log in" button and plays nothing.
+    public var signedOutScript: String {
+        """
+        (() => {
+          \(Self.prelude)
+          return q('[data-testid="login-button"], [data-testid="signup-button"]') ? 'signed-out' : '';
+        })()
+        """
+    }
+
     /// `{ ok, code, detail }` with stable codes: `ok`, `no-media` (no tracked media element),
     /// `no-controls` (no now-playing bar / progress bar to drive), `no-metadata` (no title anywhere).
     public var selfTestScript: String {

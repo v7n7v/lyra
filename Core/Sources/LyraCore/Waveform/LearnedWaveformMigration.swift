@@ -163,6 +163,8 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
     private var trackID: String?
     private var bytes: [UInt8] = []
     private var filled: [Bool] = []
+    /// Columns a silent scan measured. They sit exactly where they belong, so playing the song never replaces them.
+    private var scanned: [Bool] = []
     private var duration: Double = 0
     private var changed = false          // something was learned since `begin`
     private var stale = true             // `cache` no longer matches `bytes`
@@ -174,6 +176,13 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
     private var dirty: Range<Int>?
     /// The column count changed (begin, a grown stream): the next build is a full one.
     private var structureChanged = true
+    /// Sound heard just past the end of the song as announced, by column. A deck's clock runs on for a moment after a
+    /// song has ended, so it counts only once there is sound too far past the end for that (`longerAfterColumns`).
+    private var beyond: [Int: [UInt8]] = [:]
+    /// The song goes on past its announced end, or was announced without a length: it grows with what is heard.
+    private var isLonger = false
+    /// Sound three seconds past the end means a longer song.
+    static let longerAfterColumns = Int(WaveformData.columnsPerSecond * 3)
 
     public init() {}
 
@@ -219,8 +228,15 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
                     for k in 0..<WaveformData.bytesPerColumn { bytes[i * WaveformData.bytesPerColumn + k] = level.bytes[o + k] }
                 }
             }
-            self.duration = max(self.duration, existing.duration)
+            let excess = bytes.count / WaveformData.bytesPerColumn - wanted
+            if wanted > 0, excess > Int(WaveformData.columnsPerSecond), soundPast(wanted) <= Self.longerAfterColumns {
+                bytes.removeLast(bytes.count - wanted * WaveformData.bytesPerColumn)   // stored too long, with nothing at its end
+            } else {
+                self.duration = max(self.duration, existing.duration)
+            }
         }
+        beyond = [:]
+        isLonger = wanted == 0
         let columns = max(wanted, bytes.count / WaveformData.bytesPerColumn)
         if bytes.count < columns * WaveformData.bytesPerColumn {
             bytes.append(contentsOf: repeatElement(0, count: columns * WaveformData.bytesPerColumn - bytes.count))
@@ -229,6 +245,49 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
             let o = index * WaveformData.bytesPerColumn
             return bytes[o..<(o + WaveformData.bytesPerColumn)].contains { $0 != 0 }
         }
+        scanned = [Bool](repeating: false, count: columns)
+    }
+
+    /// Columns with sound from column `index` on.
+    private func soundPast(_ index: Int) -> Int {
+        let stride = WaveformData.bytesPerColumn
+        return (index..<max(index, bytes.count / stride)).reduce(0) { $0 + (bytes[$1 * stride + 6] > 0 ? 1 : 0) }
+    }
+
+    /// Stretches of `existing` (see `begin`) that a silent scan measured: they stay as they are.
+    public func keepScanned(_ spans: SongSpans) {
+        guard trackID != nil else { return }
+        for span in spans.spans {
+            let first = max(0, Int((span.start * WaveformData.columnsPerSecond).rounded(.up)))
+            let end = min(scanned.count, Int((span.end * WaveformData.columnsPerSecond).rounded(.down)))
+            for index in first..<max(first, end) where filled[index] { scanned[index] = true }
+        }
+    }
+
+    /// Columns a silent scan measured (`WaveformColumn.bytes` order), the first at column `first`. They replace what a
+    /// played deck learned there, now and later.
+    public func overlay(_ columns: [UInt8], first: Int) {
+        let stride = WaveformData.bytesPerColumn
+        let count = columns.count / stride
+        guard trackID != nil, count > 0, first >= 0, first + count <= WaveformData.maximumColumns else { return }
+        if first + count > filled.count { grow(to: first + count) }
+        bytes.replaceSubrange((first * stride)..<((first + count) * stride), with: columns[0..<(count * stride)])
+        for index in first..<(first + count) {
+            filled[index] = true
+            scanned[index] = true
+        }
+        changed = true
+        stale = true
+        dirty = dirty.map { min($0.lowerBound, first)..<max($0.upperBound, first + count) } ?? first..<(first + count)
+    }
+
+    private func grow(to columns: Int) {
+        guard columns > filled.count else { return }
+        let more = columns - filled.count
+        bytes.append(contentsOf: repeatElement(0, count: more * WaveformData.bytesPerColumn))
+        filled.append(contentsOf: repeatElement(false, count: more))
+        scanned.append(contentsOf: repeatElement(false, count: more))
+        structureChanged = true
     }
 
     public func record(columns: [WaveformColumn], startingAt seconds: Double) {
@@ -237,28 +296,36 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
         for (k, column) in columns.enumerated() {
             let index = first + k
             guard index >= 0, index < WaveformData.maximumColumns else { continue }
-            if index >= filled.count {
-                // A stream longer than announced (or announced late): grow.
-                let grown = min(WaveformData.maximumColumns, max(index + 1, filled.count + filled.count / 8 + 150))
-                bytes.append(contentsOf: repeatElement(0, count: (grown - filled.count) * WaveformData.bytesPerColumn))
-                filled.append(contentsOf: repeatElement(false, count: grown - filled.count))
-                structureChanged = true
+            if index >= filled.count, !isLonger {
+                guard column != .silent else { continue }
+                beyond[index] = column.bytes
+                guard index >= filled.count + Self.longerAfterColumns else { continue }
+                isLonger = true
+                for (index, bytes) in beyond.sorted(by: { $0.key < $1.key }) { hear(bytes, at: index) }
+                beyond = [:]
+                continue
             }
-            // Silence is what an unheard column already is, and it never replaces one that was heard.
-            if column == .silent { continue }
-            let incoming = column.bytes
-            let o = index * WaveformData.bytesPerColumn
-            var differs = !filled[index]
-            for b in 0..<WaveformData.bytesPerColumn where bytes[o + b] != incoming[b] {
-                bytes[o + b] = incoming[b]
-                differs = true
-            }
-            filled[index] = true
-            if differs {
-                changed = true
-                stale = true
-                dirty = dirty.map { min($0.lowerBound, index)..<max($0.upperBound, index + 1) } ?? index..<(index + 1)
-            }
+            hear(column.bytes, at: index)
+        }
+    }
+
+    private func hear(_ incoming: [UInt8], at index: Int) {
+        if index >= filled.count {
+            grow(to: min(WaveformData.maximumColumns, max(index + 1, filled.count + filled.count / 8 + 150)))
+        }
+        // Silence is what an unheard column already is, and it never replaces one that was heard.
+        if scanned[index] || !incoming.contains(where: { $0 != 0 }) { return }
+        let o = index * WaveformData.bytesPerColumn
+        var differs = !filled[index]
+        for b in 0..<WaveformData.bytesPerColumn where bytes[o + b] != incoming[b] {
+            bytes[o + b] = incoming[b]
+            differs = true
+        }
+        filled[index] = true
+        if differs {
+            changed = true
+            stale = true
+            dirty = dirty.map { min($0.lowerBound, index)..<max($0.upperBound, index + 1) } ?? index..<(index + 1)
         }
     }
 
@@ -267,9 +334,11 @@ public final class WaveformStreamLearner: WaveformStreamLearning {
             trackID = nil
             bytes = []
             filled = []
+            scanned = []
             mips = []
             dirty = nil
             structureChanged = true
+            beyond = [:]
             cache = nil
             stale = true
             changed = false

@@ -24,7 +24,6 @@ enum DeckDrop {
                 Task { @MainActor in
                     if url.isFileURL {
                         viewModel.loadLocalFile(deck: deck, url: url)
-                        viewModel.noteDeckTouched(deck, kind: .load)
                     } else {
                         _ = viewModel.handleDroppedURLOrText(deck: deck, text: url.absoluteString)
                     }
@@ -50,7 +49,6 @@ enum DeckDrop {
                 Task { @MainActor in
                     if let url = URL(string: text), url.isFileURL {
                         viewModel.loadLocalFile(deck: deck, url: url)
-                        viewModel.noteDeckTouched(deck, kind: .load)
                     } else {
                         _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
                     }
@@ -79,7 +77,6 @@ enum DeckDrop {
     static func handleText(_ text: String, on deck: DeckID, viewModel: StudioViewModel) {
         if let drag = CrateTrackDrag(dragText: text) {
             viewModel.loadCrateTrack(drag, on: deck)
-            viewModel.noteDeckTouched(deck, kind: .load)
         } else {
             _ = viewModel.handleDroppedURLOrText(deck: deck, text: text)
         }

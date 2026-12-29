@@ -282,7 +282,7 @@ public enum ProcessTree {
     /// Deck helper processes (current or legacy names) owned by this user whose
     /// parent is gone (re-parented to launchd), i.e. left behind by a crash.
     public static func orphanedDeckHelpers() -> [Int32] {
-        let names: Set<String> = ["LyraAgentA", "LyraAgentB", "GlassDeckAgentA", "GlassDeckAgentB"]
+        let names: Set<String> = ["LyraAgentA", "LyraAgentB", "LyraAgentScan", "GlassDeckAgentA", "GlassDeckAgentB"]
         let uid = getuid()
         return allPIDs().filter { pid in
             var info = proc_bsdinfo()

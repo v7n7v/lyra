@@ -1051,10 +1051,11 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         return tapSource.captureStatus(deck)
     }
 
-    /// Real-time seconds between the player's reported position and the moment the live analysers hear that audio:
-    /// the capture path upstream of the tap ring (`DeckTapSource.upstreamLatencySeconds`) plus the drift-compensated
-    /// reader's steady backlog. Song time at an analysed frame is the playhead minus this times the playback rate
-    /// (at a 2x pre-scan the same delay is twice as much song). 0 for a local deck (no capture path).
+    /// Real-time seconds between the player's reported position and the moment the mixer and the live analysers hear
+    /// that audio: the capture path upstream of the tap ring (`DeckTapSource.upstreamLatencySeconds`) plus the
+    /// drift-compensated reader's steady backlog. Song time at an analysed frame is the playhead minus this times the
+    /// playback rate (at a 2x pre-scan the same delay is twice as much song). Negative when the player's clock runs
+    /// further behind its own sound than that. 0 for a local deck (no capture path).
     public func captureLatencySeconds(for deck: DeckID) -> Double {
         stateLock.lock()
         let isLocal = deck == .a ? deckAIsLocal : deckBIsLocal
@@ -1063,7 +1064,7 @@ public final class DualDeckAudioEngine: @unchecked Sendable {
         let upstream = tapSource?.upstreamLatencySeconds(deck) ?? 0
         let reader = deck == .a ? tapReaderA : tapReaderB
         let backlog = Double(reader.targetFillFrames) / Self.sampleRate
-        let total = max(0, upstream) + backlog
+        let total = upstream + backlog
         return total.isFinite ? total : 0
     }
 

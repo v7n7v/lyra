@@ -1,15 +1,12 @@
 import SwiftUI
 import LyraCore
 
-// Overhaul ownership: U1 (wave 2). The AI DJ setup panel (plan §3 Controls): What to play (My queue / Pick for me:
-// genre, vibe, length, era, mode), Mixing (style, blend length, tempo handling, glide, energy), When the queue ends
-// (keep going / stop) and the connection line. Opened by the header's AI DJ key (U2) and by the mixer's AI DJ key as
-// popover content. While the AI DJ runs, a second tab holds the live panel (energy curve, notes, co-pilot card), which
-// the live strip's "Panel" button opens.
-// FROZEN: `AIDJSetupPanel(viewModel:dismiss:)` (the `initialTab` parameter has a default, so that call still compiles).
+// The AI DJ's options, as three questions: what should it play, how long should a mix last, what happens when your songs
+// run out. The rest (the way of mixing, the songs' speed, the energy) is folded under "More about mixing". The Options
+// button beside the AI DJ key opens it. While the AI DJ runs, a first tab shows what it is doing.
 //
-// Flat controls only; the one light is the status LED. Edits apply as you make them (they are stored settings), and the
-// footer button starts or ends the AI DJ from this setup, the same session the mixer's key drives.
+// Edits apply as you make them (they are stored settings), and the
+// button at the top starts or stops the AI DJ, like the key.
 
 struct AIDJSetupPanel: View {
     enum Tab: Hashable {
@@ -22,6 +19,8 @@ struct AIDJSetupPanel: View {
     @ObservedObject var merge: AIDJMergeState
     let dismiss: () -> Void
     @State private var tab: Tab
+    /// The scrolling part's own height: the popover grows with what is unfolded.
+    @State private var bodyHeight: CGFloat = 320
 
     init(viewModel: StudioViewModel, dismiss: @escaping () -> Void, initialTab: Tab = .setup) {
         self.viewModel = viewModel
@@ -44,8 +43,8 @@ struct AIDJSetupPanel: View {
 
             if session.isActive {
                 FlatTabGroup {
-                    FlatTab(title: "Setup", isOn: tab == .setup) { tab = .setup }
-                    FlatTab(title: "Live", isOn: tab == .live) { tab = .live }
+                    FlatTab(title: "Now", isOn: tab == .live) { tab = .live }
+                    FlatTab(title: "Options", isOn: tab == .setup) { tab = .setup }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
@@ -53,31 +52,40 @@ struct AIDJSetupPanel: View {
 
             separator
 
-            ScrollView {
-                Group {
-                    if tab == .live && session.isActive {
-                        AIDJPanelView(viewModel: viewModel, session: session, showsTitle: false, inset: 0)
-                    } else {
-                        setupBody
+            ScrollViewReader { scroller in
+                ScrollView {
+                    Group {
+                        if tab == .live && session.isActive {
+                            AIDJPanelView(viewModel: viewModel, session: session, merge: viewModel.aiDJMerge, showsTitle: false, inset: 0)
+                        } else {
+                            setupBody { unfolded in
+                                guard unfolded else { return }
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(60))   // laid out by then
+                                    scroller.scrollTo(Self.bodyID, anchor: .bottom)
+                                }
+                            }
+                        }
                     }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(Self.bodyID)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollIndicators(.automatic)
+                .frame(height: min(max(bodyHeight, 80), Self.maxBodyHeight))
             }
-            .scrollIndicators(.automatic)
-            .frame(maxHeight: Self.maxBodyHeight)
 
             separator
 
             AIDJConnectionLine(viewModel: viewModel) {
                 dismiss()
-                viewModel.showSettings = true
+                viewModel.openSettings(.aiDJ)
             }
             .padding(12)
         }
         .frame(width: Self.width)
-        .background(StudioPalette.obsidian)
-        .tutorialAnchor(.aiDJSetup)
+        .background(HardwareSurface.panel)
         .onChange(of: session.isActive) { _, active in if !active { tab = .setup } }
         .task { viewModel.checkAIDJConnection() }
     }
@@ -88,22 +96,22 @@ struct AIDJSetupPanel: View {
 
     // MARK: Header
 
-    private var display: AIDJKeyDisplay { viewModel.mixerAIDJKeyDisplay }
+    private var display: AIDJKeyDisplay { viewModel.aiDJKeyDisplay }
 
     private var header: some View {
-        let display = display
+        let display = display, light = viewModel.aiDJLight
         return HStack(alignment: .center, spacing: 10) {
-            AIDJStatusLED(color: AIDJKeyLook.color(display.tone), lit: display.tone != .off, size: 10)
+            StatusDot(color: AIDJKeyLook.color(light), isOn: light != .off, size: 9)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
                 Text("AI DJ")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
-                Text(display.detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(display.isOn ? AIDJKeyLook.color(display.tone) : Color.white.opacity(0.55))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Text(display.isOn ? viewModel.aiDJNow : ConsoleWords.aiDJSummary(viewModel.aiDJSetup))
+                    .font(.system(size: 12))
+                    .foregroundStyle(light == .off || light == .green ? Color.white.opacity(0.62) : AIDJKeyLook.color(light))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             primaryAction
@@ -120,39 +128,40 @@ struct AIDJSetupPanel: View {
                 viewModel.setAIDJ(on: true)
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isOn ? "stop.fill" : "play.fill").font(.system(size: 10.5, weight: .semibold))
-                Text(AIDJSetupPanelModel.primaryActionTitle(isOn: isOn)).font(.system(size: 12.5, weight: .semibold))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
+            KeyLine(title: ConsoleWords.aiDJKey(isOn: isOn), symbol: isOn ? "stop.fill" : "play.fill")
+                .padding(.horizontal, 14)
+                .frame(height: 28)
         }
-        .buttonStyle(FlatButtonStyle(isOn: false, prominent: !isOn))
-        .help(isOn ? "Turn the AI DJ off. The songs on the decks keep playing." : "Start the AI DJ from this setup")
+        .buttonStyle(FlatButtonStyle(prominent: !isOn))
+        .hint(ConsoleHints.aiDJ(isOn: isOn, picksSongs: viewModel.aiDJSetup.source == .pickForMe))
     }
 
     // MARK: Setup
 
-    private var setupBody: some View {
-        VStack(alignment: .leading, spacing: 20) {
+    private static let bodyID = "body"
+
+    private func setupBody(moreUnfolded: @escaping (Bool) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
             AIDJWhatToPlaySection(viewModel: viewModel)
-            if let note = AIDJSetupPanelModel.runningNote(isOn: viewModel.isAIDJOn, source: viewModel.aiDJSetup.source) {
-                AIDJSetupCaption(note)
+            if viewModel.isAIDJOn, viewModel.aiDJSetup.source == .pickForMe {
+                AIDJSetupCaption("The kind of music and the choices under it count from the next start.")
             }
-            AIDJMixingSection(viewModel: viewModel)
+            AIDJMixLengthSection(viewModel: viewModel)
             AIDJQueueEndSection(viewModel: viewModel, merge: merge, session: session)
+            AIDJMoreMixingSection(viewModel: viewModel, unfolded: moreUnfolded)
         }
     }
 }
 
-/// The light colours of an AI DJ key's tone, shared by the mixer key, the header key and the panel.
+/// The colours of the AI DJ's state: `color` for a dot or a line of text, `fill` for its key in the top bar.
 enum AIDJKeyLook {
     static func color(_ tone: AIDJKeyDisplay.Tone) -> Color {
         switch tone {
-        case .off: return StudioPalette.ledGreen
-        case .green: return StudioPalette.ledGreen
-        case .amber: return StudioPalette.ledAmber
-        case .red: return StudioPalette.ledRed
+        case .off, .green: return StudioPalette.green
+        case .amber: return StudioPalette.amber
+        case .red: return StudioPalette.red
         }
     }
+
+    static func fill(_ tone: AIDJKeyDisplay.Tone) -> Color { tone == .red ? KeyLook.red : color(tone) }
 }

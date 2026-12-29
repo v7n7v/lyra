@@ -4,18 +4,11 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). The view-model side of the crate shell (crate plan §3): the three heights, the
-// selected source, the search text and filter chips, ⌘K.
-// FROZEN (consumed by U3 folded decks, U4 stage, U6 table, L1): `CrateShellModel` (`source`, `searchText`, `filters`,
-// `sort`), `crateBrowseState` (get / set), `openCrateSearch()`, `collapseCrate()`.
-//
-// The three heights stay stored in today's two flags (`isLibraryExpanded` = browse, `showFullLibrarySheet` = full):
-// the menu commands and the lessons write them directly, so they keep working. The state the console SHOWS is
-// `CrateBrowseRules.effectiveState` (Browse becomes Full on a short window); the request itself is never rewritten.
+// The song list's state: which songs it shows, the search text and the filters, and its size. The list is always on
+// screen, under the decks; the bigger list (`isListBig`) folds the decks into one line.
 
-/// Runs `body` with animations off (`disablesAnimations`: nothing below animates, not even the transitions). Used for
-/// the changes that must be a clean cut: Browse <-> Full and the Up next fold / unfold. The song table (an
-/// NSTableView) and the stage below must never be laid out frame by frame.
+/// Runs `body` with animations off. A change of the list's size or of Up next is a clean cut: the song table (an
+/// NSTableView) and the lanes must never be laid out frame by frame.
 @MainActor
 func withoutCrateAnimation(_ body: () -> Void) {
     var transaction = Transaction()
@@ -23,18 +16,7 @@ func withoutCrateAnimation(_ body: () -> Void) {
     withTransaction(transaction, body)
 }
 
-/// Runs `body` for the collapsed <-> open swap (opening, closing, Cmd+L / Cmd+K / Cmd+F, Esc, the chevrons). The
-/// transaction carries NO animation but does not set `disablesAnimations`, so the region swap in MainConsoleView still
-/// animates its own insert / remove transitions (opacity and a small scale: layer transforms on the render server, no
-/// relayout), while nothing laid out (the stage height, the region frame, the table) is animated frame by frame.
-@MainActor
-func withCrateRegionSwap(_ body: () -> Void) {
-    var transaction = Transaction()
-    transaction.animation = nil
-    withTransaction(transaction, body)
-}
-
-/// Crate shell state (U5 adds members here, never in StudioViewModel.swift).
+/// The song list's selection and search. Views observe this, never the whole view model.
 @MainActor
 public final class CrateShellModel: ObservableObject {
     @Published public var source: CrateSource = .searchEverything
@@ -42,23 +24,15 @@ public final class CrateShellModel: ObservableObject {
     @Published public var filters = TrackFilters()
     @Published public var sort = TrackSort()
 
-    // Additive (U5).
-
     /// The user clicked a column header: the table keeps `sort` until the source changes. Until then a crate, History or
     /// Up next list keeps its own order and the other lists sort by best fit.
     @Published public internal(set) var sortIsUserChosen = false
     /// ⌘K / ⌘F asked for the cursor in the search field; the field takes it and clears the flag.
     @Published public var searchFocusRequested = false
-    /// The user folded Up next into its rail (the rail is also automatic on narrow windows).
+    /// The user folded Up next into its rail (a low list or a narrow window does so by itself).
     @Published public var upNextFolded = false
     /// The crate whose songs are being rearranged in the centre column (nil: the table).
     @Published public var arrangingCrate: UUID?
-    /// Set by the crate's own Full button, so the "Sign-In Studio" menu command (which toggles the same flag from
-    /// outside) can be told apart from it.
-    var fullRequestedFromShell = false
-    /// The collapsed Advanced console has room for the docked crate under the decks (`CrateShellLayout.dockFits`):
-    /// ⌘K shows the docked crate instead of folding the decks. Kept current by the console, false once it is gone.
-    var dockFits = false
 
     /// Results, counts and the streaming half of the one search (see `CrateResultsModel`). A separate store, so typing
     /// refreshes the table and the result line, not every view that reads the shell.
@@ -70,10 +44,6 @@ public final class CrateShellModel: ObservableObject {
     private var cachedTabChanges: AnyPublisher<LibraryTab, Never>?
     private var cachedSettingsChanges: AnyPublisher<Void, Never>?
     private var cachedThemeChanges: AnyPublisher<Void, Never>?
-    private var cachedQueueChanges: AnyPublisher<Void, Never>?
-    private var cachedLibraryCount: AnyPublisher<Int, Never>?
-    private var cachedEnabledServices: AnyPublisher<[StreamingService], Never>?
-    private var cachedSetActive: AnyPublisher<Bool, Never>?
 
     /// Shared change publishers for views that re-read on a change (`onReceive` in a view body must not build a new
     /// publisher on every redraw; the console redraws at the deck publish rate). Each drops the replayed first value.
@@ -96,38 +66,6 @@ public final class CrateShellModel: ObservableObject {
         let shared = viewModel.$colorTheme.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
         cachedThemeChanges = shared
         return shared
-    }
-
-    func queueChanges(for viewModel: StudioViewModel) -> AnyPublisher<Void, Never> {
-        if let cachedQueueChanges { return cachedQueueChanges }
-        let shared = viewModel.queue.$items.dropFirst().map { _ in () }.share().eraseToAnyPublisher()
-        cachedQueueChanges = shared
-        return shared
-    }
-
-    /// Whether an AI DJ set is active (replays the current value, then only changes): the docked crate leaves room for
-    /// the live strip.
-    func aiDJSetActiveChanges(for viewModel: StudioViewModel) -> AnyPublisher<Bool, Never> {
-        if let cachedSetActive { return cachedSetActive }
-        let publisher = viewModel.aiDJSession.$phase.map { $0 != .off }.removeDuplicates().eraseToAnyPublisher()
-        cachedSetActive = publisher
-        return publisher
-    }
-
-    /// The local library's song count (replays the current value to a new subscriber, then only changes).
-    func libraryCountChanges(for viewModel: StudioViewModel) -> AnyPublisher<Int, Never> {
-        if let cachedLibraryCount { return cachedLibraryCount }
-        let publisher = viewModel.$localLibraryFiles.map(\.count).removeDuplicates().eraseToAnyPublisher()
-        cachedLibraryCount = publisher
-        return publisher
-    }
-
-    /// The enabled streaming services (replays the current value, then only changes).
-    func enabledServicesChanges(for viewModel: StudioViewModel) -> AnyPublisher<[StreamingService], Never> {
-        if let cachedEnabledServices { return cachedEnabledServices }
-        let publisher = viewModel.$settings.map(\.enabledServices).removeDuplicates().eraseToAnyPublisher()
-        cachedEnabledServices = publisher
-        return publisher
     }
 
     /// The shared "fit inputs changed" publisher (see `StudioViewModel.crateFitInputs`).
@@ -154,82 +92,28 @@ public final class CrateShellModel: ObservableObject {
 }
 
 extension StudioViewModel {
-    /// Collapsed / Browse / Full (the stored request; see `CrateShellLayout` for what is shown).
-    public var crateBrowseState: CrateBrowseState {
-        get {
-            if showFullLibrarySheet { return .full }
-            return isLibraryExpanded ? .browse : .collapsed
-        }
-        set {
-            switch newValue {
-            case .collapsed:
-                showFullLibrarySheet = false
-                isLibraryExpanded = false
-            case .browse:
-                showFullLibrarySheet = false
-                isLibraryExpanded = true
-            case .full:
-                showFullLibrarySheet = true
-            }
-        }
+    /// The bigger list, or back to the decks above it.
+    public func setListBig(_ big: Bool) {
+        guard isListBig != big else { return }
+        withoutCrateAnimation { isListBig = big }
     }
 
-    /// ⌘K / ⌘F: the cursor in the search field, on Search everything. A collapsed console with room under the decks
-    /// shows the docked crate (again, if the list was hidden); otherwise the crate opens in Browse.
+    /// ⌘K and ⌘F: the cursor in the search field. A streaming site has its own search; this one looks through your songs
+    /// and YouTube Music.
     public func openCrateSearch() {
-        if crateBrowseState == .collapsed {
-            if crateShell.dockFits {
-                if crateListHidden { updateSettings { $0.crateListHidden = false } }
-            } else {
-                crateBrowseState = .browse
-            }
-        }
         if crateShell.source.streamingService != nil { selectCrateSource(.searchEverything) }
         crateShell.searchFocusRequested = true
     }
 
-    /// Esc: collapses the crate (to the docked crate where it fits, else the strip).
-    public func collapseCrate() {
-        crateBrowseState = .collapsed
-    }
-
-    /// The user hid the crate's list (stored): the collapsed console keeps the strip even where the docked crate fits.
-    public var crateListHidden: Bool { settings.crateListHidden }
-
-    /// "Hide list": only the decks. The docked crate goes back to the strip; Browse and Full collapse to the decks.
-    /// Remembered, so a tall window keeps the strip until "Show list".
-    public func hideCrateList() {
-        withCrateRegionSwap {
-            if !crateListHidden { updateSettings { $0.crateListHidden = true } }
-            if crateBrowseState != .collapsed { crateBrowseState = .collapsed }
-        }
-    }
-
-    /// "Show list" (the strip's control, its Up next button): the docked crate when it fits under the decks
-    /// (`canDock`), else Browse. `source` chooses a source first.
-    public func showCrateList(_ source: CrateSource? = nil, canDock: Bool) {
-        withCrateRegionSwap {
-            if crateListHidden { updateSettings { $0.crateListHidden = false } }
-            if let source { pickCrateSource(source) }
-            if crateBrowseState == .collapsed, !canDock { crateBrowseState = .browse }
-        }
-    }
-
-    /// Chooses a sidebar source. Opens the crate when it is collapsed to the strip (the docked crate is already
-    /// open). The streaming sources and the three lists the old tabs showed also set `selectedLibraryTab`, which the
-    /// sign-in flows and the lessons still read.
+    /// Chooses what the list shows. A streaming site is a whole web page, so it opens in the bigger list.
     public func selectCrateSource(_ source: CrateSource) {
         pickCrateSource(source)
-        // Decided from the layout data and the stored flags, not from the docked crate having appeared: ⌘K shows the
-        // list again and picks Search everything in the same turn, before the docked crate is on screen.
-        if CrateShellLayout.pickingASourceOpensBrowse(requested: crateBrowseState, dockFits: crateShell.dockFits,
-                                                      listHidden: crateListHidden) {
-            crateBrowseState = .browse
-        }
+        if source.streamingService != nil { setListBig(true) }
     }
 
     private func pickCrateSource(_ source: CrateSource) {
         crateShell.select(source)
+        // The streaming sites and the lists the old tabs showed also set the tab the sign-in flows still read.
         if let tab = Self.libraryTab(for: source), selectedLibraryTab != tab { selectedLibraryTab = tab }
     }
 
@@ -244,7 +128,7 @@ extension StudioViewModel {
         }
     }
 
-    /// The source a legacy tab write means (the menu's "Show Queue", the lessons, "Add a service").
+    /// The source a legacy tab write means (the menu's "Show Queue", the lessons).
     static func crateSource(for tab: LibraryTab) -> CrateSource {
         switch tab {
         case .youtubeMusic: return .streaming(.youtubeMusic)
@@ -257,19 +141,10 @@ extension StudioViewModel {
 
     /// A write to `selectedLibraryTab` from outside the crate: the shell follows it.
     func crateShellFollowsLibraryTab(_ tab: LibraryTab) {
+        guard Self.libraryTab(for: crateShell.source) != tab else { return }
         let wanted = Self.crateSource(for: tab)
-        if Self.libraryTab(for: crateShell.source) != tab { crateShell.select(wanted) }
-    }
-
-    /// Opens or changes the crate's height. A switch between Browse and Full is a plain cut (the table must not resize
-    /// frame by frame); opening from or closing to the collapsed strip keeps the fold's own transition.
-    func setCrateHeight(_ state: CrateBrowseState) {
-        if state == .full { crateShell.fullRequestedFromShell = true }
-        if crateBrowseState == .collapsed || state == .collapsed {
-            withCrateRegionSwap { crateBrowseState = state }
-        } else {
-            withoutCrateAnimation { crateBrowseState = state }
-        }
+        crateShell.select(wanted)
+        if wanted.streamingService != nil { setListBig(true) }
     }
 
     /// The deck a song loaded from the crate lands on: the one that is not playing (never the live deck), the empty
@@ -293,7 +168,6 @@ extension StudioViewModel {
     var crateTabChanges: AnyPublisher<LibraryTab, Never> { crateShell.tabChanges(for: self) }
     var crateSettingsChanges: AnyPublisher<Void, Never> { crateShell.settingsChanges(for: self) }
     var crateThemeChanges: AnyPublisher<Void, Never> { crateShell.themeChanges(for: self) }
-    var crateQueueChanges: AnyPublisher<Void, Never> { crateShell.queueChanges(for: self) }
 
     /// Builds the fit-inputs publisher (`CrateShellModel` keeps the one shared instance).
     func makeCrateFitInputs() -> AnyPublisher<Void, Never> {

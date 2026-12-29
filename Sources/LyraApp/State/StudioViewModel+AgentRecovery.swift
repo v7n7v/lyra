@@ -110,7 +110,7 @@ extension StudioViewModel {
         if hadStreamingTrack { agentRecovery.needsReloadNotice.insert(deck) }
 
         if agentRecovery.lostDecks.insert(deck).inserted {
-            statusMessage = "Deck \(deck.rawValue) player stopped unexpectedly — restarting it"
+            statusMessage = "Deck \(deck.rawValue)'s player stopped by itself. Starting it again"
         }
     }
 
@@ -122,6 +122,6 @@ extension StudioViewModel {
         guard agentRecovery.needsReloadNotice.remove(deck) != nil else { return }
         let state = deckState(deck)
         guard !state.isLocalMode, state.track != nil else { return }
-        statusMessage = "Deck \(deck.rawValue) player restarted: load the track again"
+        statusMessage = "Deck \(deck.rawValue)'s player is back. Load the song again"
     }
 }

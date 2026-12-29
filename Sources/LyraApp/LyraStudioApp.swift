@@ -41,9 +41,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG || LYRA_DEV_HOOKS
     private var snapshotTimer: Timer?
+    private var unseenTimer: Timer?
 
-    /// Debug-only hook: LYRA_SNAPSHOT_DIR=<dir> writes a PNG of the main window
-    /// every 2 s (self-rendered, so no Screen Recording permission needed).
+    func applicationWillFinishLaunching(_ notification: Notification) { stayOutOfSightIfRequested() }
+
+    /// LYRA_QA_UNSEEN=1 keeps a test run out of the way of whoever works at this Mac: no Dock icon, and windows that can't
+    /// be seen or clicked. Pictures of them and made-up events work as usual.
+    private func stayOutOfSightIfRequested() {
+        guard ProcessInfo.processInfo.environment["LYRA_QA_UNSEEN"] == "1" else { return }
+        NSApp.setActivationPolicy(.accessory)
+        let timer = Timer(timeInterval: 0.02, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                for window in NSApp.windows where window.alphaValue > 0.01 {
+                    window.alphaValue = 0.005
+                    window.ignoresMouseEvents = true
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        unseenTimer = timer
+    }
+
+    /// Debug-only hook: LYRA_SNAPSHOT_DIR=<dir> writes a PNG of the main window every 2 s, and one of each sheet or
+    /// popover over it (self-rendered, so no Screen Recording permission needed).
     private func startSnapshotHookIfRequested() {
         // LYRA_WINDOW_SIZE=<w>x<h> sizes the main window (layout QA at small sizes).
         if let size = ProcessInfo.processInfo.environment["LYRA_WINDOW_SIZE"]?.split(separator: "x").compactMap({ Double($0) }),
@@ -59,17 +79,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard let dir = ProcessInfo.processInfo.environment["LYRA_SNAPSHOT_DIR"] else { return }
+        ConsoleQAHooks.keepMoving()
         var index = 0
         snapshotTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
             MainActor.assumeIsolated {
-                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 && $0.contentView != nil }),
-                      let view = window.contentView?.superview ?? window.contentView,
-                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-                view.cacheDisplay(in: view.bounds, to: rep)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(String(format: "snap-%03d.png", index)))
-                    index += 1
+                let windows = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && $0.contentView != nil }
+                for (offset, window) in windows.enumerated() {
+                    guard let view = window.contentView?.superview ?? window.contentView,
+                          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    ConsoleQAHooks.catchUp(view)
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    let name = String(format: "snap-%03d", index) + (offset == 0 ? ".png" : "-over\(offset).png")
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
                 }
+                if !windows.isEmpty { index += 1 }
             }
         }
     }
@@ -93,192 +116,99 @@ struct LyraStudioApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                // One engine, two consoles: the mode changes only what is on screen.
-                switch viewModel.settings.interfaceMode {
-                case .lite:
-                    LiteConsoleView(viewModel: viewModel)
-                case .advanced:
-                    MainConsoleView(viewModel: viewModel)
-                }
-
-                // Fresh install only: choose a console before anything else (no dismiss without choosing).
-                if viewModel.needsInterfaceModeChoice {
-                    InterfaceModeChoiceView(viewModel: viewModel)
-                        .transition(.opacity)
-                        .zIndex(100)
-                }
-
-                // Learn Lyra: the one-time tour offer after the first-launch choice.
+                MainConsoleView(viewModel: viewModel)
+                // Learn Lyra: the tour, offered once on a new install.
                 TutorialTourOfferHost(viewModel: viewModel)
-                    .zIndex(101)
             }
-            // The Learn Lyra lesson list (a sheet) lives here, above both consoles.
+            // The Learn Lyra lesson list (a sheet) lives here, above the console.
             .tutorialPicker(viewModel: viewModel)
-            .animation(.easeOut(duration: 0.2), value: viewModel.needsInterfaceModeChoice)
-            .frame(minWidth: 1320, minHeight: 820)
             .preferredColorScheme(.dark)
-                // Compact switches by itself on short windows (the header's ⋯ menu shows and overrides it).
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    viewModel.windowHeightChanged(Double(height))
-                }
-                .onAppear {
-                    appDelegate.viewModel = viewModel
-                    viewModel.start()
-                    viewModel.startHeaderStatus()
-                }
+            .onAppear {
+                appDelegate.viewModel = viewModel
+                viewModel.start()
+                viewModel.startHeaderStatus()
+                viewModel.welcomeIfNew()
+            }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1520, height: 940)
-        .commands {
-            CommandGroup(replacing: .appSettings) {
-                Button("Studio Settings…") {
-                    viewModel.showSettings = true
-                }
+        .commands { ConsoleCommands(viewModel: viewModel) }
+    }
+}
+
+// MARK: - Menus
+
+/// The menu bar. Everything that has a ⌘ key is here, so it can be found; the plain keys (Space, the crossfader, Esc, the
+/// sound pads) belong to the console itself (`ConsoleShortcutButtons`).
+private struct ConsoleCommands: Commands {
+    @ObservedObject var viewModel: StudioViewModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { viewModel.openSettings() }
                 .keyboardShortcut(ConsoleKeyTable.settings.keyEquivalent, modifiers: [.command])
-            }
-            // Help menu: Learn Lyra. Lyra has no help book, so these replace the empty default item.
-            CommandGroup(replacing: .help) {
-                Button("Learn Lyra…") { TutorialEntry.openPicker(viewModel) }
-                    .disabled(viewModel.needsInterfaceModeChoice)
-                Button("Watch the Tour") { TutorialEntry.startTour(viewModel) }
-                    .disabled(viewModel.needsInterfaceModeChoice)
-            }
-            // View menu: Lite | Advanced (⌘1 / ⌘2 are unused by every other command). Switching never stops the music.
-            CommandGroup(after: .toolbar) {
-                Divider()
-                Toggle("Lite Mode", isOn: Binding(
-                    get: { viewModel.settings.interfaceMode == .lite },
-                    set: { if $0 { viewModel.setInterfaceMode(.lite) } }
-                ))
-                .keyboardShortcut(ConsoleKeyTable.liteMode.keyEquivalent, modifiers: [.command])
-                .disabled(viewModel.needsInterfaceModeChoice)
-                Toggle("Advanced Mode", isOn: Binding(
-                    get: { viewModel.settings.interfaceMode == .advanced },
-                    set: { if $0 { viewModel.setInterfaceMode(.advanced) } }
-                ))
-                .keyboardShortcut(ConsoleKeyTable.advancedMode.keyEquivalent, modifiers: [.command])
-                .disabled(viewModel.needsInterfaceModeChoice)
-            }
-            CommandMenu("Deck A") {
-                Button("Play / Pause Deck A") { viewModel.togglePlayPause(.a) }
-                Button("Cue Return Deck A") { viewModel.cueReturn(.a) }
-                    .disabled(!viewModel.isActionAllowed(.cueReturn))
-                Button("Tap BPM Deck A") { viewModel.tapBPM(.a) }
-                    .disabled(!viewModel.isActionAllowed(.tapBPM))
-                Button("Set Mix-In Here (Deck A)") { viewModel.setMixPointHere(.a, .mixIn) }
-                    .disabled(!viewModel.isActionAllowed(.hotCue))
-                Button("Set Mix-Out Here (Deck A)") { viewModel.setMixPointHere(.a, .mixOut) }
-                    .disabled(!viewModel.isActionAllowed(.hotCue))
-                Button("Clear Mix Points (Deck A)") { viewModel.clearMixPoints(.a) }
-                    .disabled(!viewModel.isActionAllowed(.hotCue))
-                Divider()
-                Button("Show / Hide Deck A Agent") { viewModel.toggleAgentWindow(.a) }
-            }
-            CommandMenu("Deck B") {
-                Button("Play / Pause Deck B") { viewModel.togglePlayPause(.b) }
-                Button("Cue Return Deck B") { viewModel.cueReturn(.b) }
-                    .disabled(!viewModel.isActionAllowed(.cueReturn))
-                Button("Tap BPM Deck B") { viewModel.tapBPM(.b) }
-                    .disabled(!viewModel.isActionAllowed(.tapBPM))
-                Button("Set Mix-In Here (Deck B)") { viewModel.setMixPointHere(.b, .mixIn) }
-                    .disabled(!viewModel.isActionAllowed(.hotCue))
-                Button("Set Mix-Out Here (Deck B)") { viewModel.setMixPointHere(.b, .mixOut) }
-                    .disabled(!viewModel.isActionAllowed(.hotCue))
-                Button("Clear Mix Points (Deck B)") { viewModel.clearMixPoints(.b) }
-                    .disabled(!viewModel.isActionAllowed(.hotCue))
-                Divider()
-                Button("Show / Hide Deck B Agent") { viewModel.toggleAgentWindow(.b) }
-            }
-            CommandMenu("Autopilot") {
-                Button(viewModel.autopilotIsEnabled ? "Stop Autopilot" : "Start Autopilot") {
-                    viewModel.toggleAutopilot()
-                }
-                .keyboardShortcut(ConsoleKeyTable.autopilot.keyEquivalent, modifiers: [.command, .shift])
-                Button("Skip to Next Transition") { viewModel.skipAutopilot() }
-                    .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
-                    .disabled(!viewModel.autopilotIsEnabled)
-                Divider()
-                Picker("Style", selection: Binding(
-                    get: { viewModel.settings.autopilot.style },
-                    set: { style in viewModel.updateAutopilotSettings { $0.style = style } }
-                )) {
-                    Text("Classic").tag(TransitionStyle.classic)
-                    Text("Variety").tag(TransitionStyle.variety)
-                    Text("Smart").tag(TransitionStyle.smart)
-                    Text("Crossfade").tag(TransitionStyle.crossfade)
-                    Text("Cut").tag(TransitionStyle.cut)
-                }
-                Picker("Transition Length", selection: Binding(
-                    get: { DeckControlMath.snappedBlendLength(viewModel.settings.autopilot.preferredLengthBeats) },
-                    set: { beats in viewModel.updateAutopilotSettings { $0.preferredLengthBeats = beats } }
-                )) {
-                    Text("2 Bars (8 Beats)").tag(8.0)
-                    Text("4 Bars (16 Beats)").tag(16.0)
-                    Text("8 Bars (32 Beats)").tag(32.0)
-                    Text("16 Bars (64 Beats)").tag(64.0)
-                }
-                Picker("Tempo Mode", selection: Binding(
-                    get: { viewModel.settings.autopilot.tempoMode },
-                    set: { mode in viewModel.updateAutopilotSettings { $0.tempoMode = mode } }
-                )) {
-                    Text("Hold Tempo").tag(AutopilotTempoMode.holdNative)
-                    Text("Sync").tag(AutopilotTempoMode.sync)
-                    Text("Sync, Then Glide Back").tag(AutopilotTempoMode.syncThenGlide)
-                }
-                Picker("Energy Arc", selection: Binding(
-                    get: { viewModel.settings.autopilot.arc },
-                    set: { arc in viewModel.updateAutopilotSettings { $0.arc = arc } }
-                )) {
-                    Text("Steady").tag(EnergyArc.steady)
-                    Text("Build").tag(EnergyArc.build)
-                    Text("Peak, Then Cool").tag(EnergyArc.peakThenCool)
-                }
-                Divider()
-                Button("Show Queue") {
-                    viewModel.selectedLibraryTab = .queue
-                    viewModel.isLibraryExpanded = true
-                }
-                Button("Smart Order Queue") {
-                    Task { @MainActor in
-                        await viewModel.queue.smartOrder(using: viewModel.analysisService, arc: viewModel.settings.autopilot.arc)
-                    }
-                }
-            }
-            CommandMenu("Mixer") {
-                Button("Nudge Crossfader Left") { viewModel.nudgeCrossfader(delta: -0.08) }
-                Button("Nudge Crossfader Right") { viewModel.nudgeCrossfader(delta: 0.08) }
-                Button("Mix Now") { viewModel.mixNow() }
-                    .disabled(!viewModel.mixNowAvailable)
-                Picker("Sync Mode", selection: Binding(
-                    get: { viewModel.settings.syncMode },
-                    set: { viewModel.setSyncMode($0) }
-                )) {
-                    Text("Tempo Only").tag(SyncMode.tempo)
-                    Text("Tempo + Beat").tag(SyncMode.tempoAndBeat)
-                    Text("Auto (Beat for Files, Tempo for Streams)").tag(SyncMode.auto)
-                }
-                Divider()
-                Button(viewModel.isRecording ? "Stop Recording" : "Record Mix") {
-                    viewModel.toggleRecording()
-                }
-                Button(viewModel.isLibraryExpanded ? "Hide Library" : "Show Library") {
-                    viewModel.isLibraryExpanded.toggle()
-                }
-                Button("YouTube Music Sign-In Studio") {
-                    viewModel.selectedLibraryTab = .youtubeMusic
-                    viewModel.showFullLibrarySheet.toggle()
-                }
-                Button("Cycle Color Theme") {
-                    viewModel.cycleColorTheme()
-                }
-                Divider()
-                Button("Bass Drop (Deck A)") { viewModel.triggerBassDrop(.a) }
-                    .disabled(!viewModel.isActionAllowed(.stunt))
-                Button("Echo Freeze (Deck A)") { viewModel.triggerEchoFreeze(.a) }
-                    .disabled(!viewModel.isActionAllowed(.stunt))
-                Button("Vinyl Brake (Deck A)") { viewModel.triggerVinylBrake(.a) }
-                    .disabled(!viewModel.isActionAllowed(.stunt))
-            }
         }
+        // In place of New Window: a second window would show the same decks twice.
+        CommandGroup(replacing: .newItem) {
+            Button("Add Music…") { viewModel.chooseMusicToAdd() }
+                .keyboardShortcut("o", modifiers: [.command])
+            Button(viewModel.isRecording ? "Stop Recording" : "Record the Mix") { viewModel.toggleRecording() }
+                .keyboardShortcut(ConsoleKeyTable.recording.keyEquivalent, modifiers: [.command])
+        }
+        CommandGroup(replacing: .help) {
+            Button("Learn Lyra…") { TutorialEntry.openPicker(viewModel) }
+            Button("Watch the Tour") { TutorialEntry.startTour(viewModel) }
+            Divider()
+            // For when a streaming site needs a look: a sign-in, a notice, a song it refuses to play.
+            Toggle("Show Deck A\u{2019}s Web Page", isOn: webPage(.a))
+            Toggle("Show Deck B\u{2019}s Web Page", isOn: webPage(.b))
+        }
+        CommandMenu("Songs") {
+            Button("Search Songs") { viewModel.openCrateSearch() }
+                .keyboardShortcut(ConsoleKeyTable.crateFind.keyEquivalent, modifiers: [.command])
+            Button(viewModel.isListBig ? "Show Decks" : "Bigger List") { viewModel.setListBig(!viewModel.isListBig) }
+                .keyboardShortcut(ConsoleKeyTable.library.keyEquivalent, modifiers: [.command])
+            Divider()
+            Button("Put Up Next in a Good Order") { Task { await viewModel.putUpNextInOrder() } }
+                .disabled(viewModel.queue.upcoming.count < 2)
+            Divider()
+            Button("Open YouTube Music") { viewModel.selectCrateSource(.streaming(.youtubeMusic)) }
+        }
+        CommandMenu("Deck A") { deckItems(.a) }
+        CommandMenu("Deck B") { deckItems(.b) }
+        CommandMenu("Mix") {
+            Button(viewModel.isAutoTransitioning ? "Stop the Mix" : "Mix Now") { viewModel.pressMixNow() }
+                .keyboardShortcut(ConsoleKeyTable.mixNow.keyEquivalent, modifiers: [.command, .shift])
+                .disabled(!viewModel.mixNowAvailable && !viewModel.isAutoTransitioning)
+            Button("Move the Crossfader to A") { viewModel.nudgeCrossfader(delta: -0.08) }
+            Button("Move the Crossfader to B") { viewModel.nudgeCrossfader(delta: 0.08) }
+            Divider()
+            Button(ConsoleWords.aiDJKey(isOn: viewModel.aiDJKeyDisplay.isOn)) { viewModel.toggleAIDJ() }
+                .keyboardShortcut(ConsoleKeyTable.autopilot.keyEquivalent, modifiers: [.command, .shift])
+            Button("Skip to the Next Song") { viewModel.skipAIDJ() }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+                .disabled(!viewModel.aiDJKeyDisplay.isOn)
+            Divider()
+            Button("Next Color Theme") { viewModel.cycleColorTheme() }
+        }
+    }
+
+    @ViewBuilder
+    private func deckItems(_ deck: DeckID) -> some View {
+        Button("Play / Pause") { viewModel.togglePlayPause(deck) }
+        Button("Back to Spot 1") { viewModel.cueReturn(deck) }
+        Button("Tap the Beat") { viewModel.tapBPM(deck) }
+        Divider()
+        Button("Drop") { viewModel.triggerBassDrop(deck) }
+        Button("Echo") { viewModel.triggerEchoFreeze(deck) }
+        Button("Brake") { viewModel.triggerVinylBrake(deck) }
+        Divider()
+        Button(ConsoleWords.MixPlace.start.menuTitle) { viewModel.setMixPointHere(deck, .mixIn) }
+        Button(ConsoleWords.MixPlace.leave.menuTitle) { viewModel.setMixPointHere(deck, .mixOut) }
+        Button(ConsoleWords.MixPlace.automatic.menuTitle) { viewModel.clearMixPoints(deck) }
+    }
+
+    private func webPage(_ deck: DeckID) -> Binding<Bool> {
+        Binding(get: { viewModel.deckState(deck).isShowingAgentWindow }, set: { _ in viewModel.toggleAgentWindow(deck) })
     }
 }

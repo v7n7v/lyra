@@ -221,13 +221,18 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         guard let estimate = liveEstimateSource(deck),
               let position = trackPositionProvider?(deck),
               let grid = liveGrid(from: estimate, deck: deck, trackSeconds: position) else { return cached }
+        if let cached, cached.source == .offline { return vouching(grid, for: cached) }
 
         // A stored grid at least as confident (an offline grid, or a better live one) wins, except a stored
         // *live* grid whose tempo the tracker now confidently contradicts: the tracker only reports that
         // confidence once its tempo is locked and stable, so the stored one was a wrong early reading.
+        // The same goes for one whose beats lie elsewhere (read before the output's delay was known).
         let contradictsStoredLive = cached?.source == .live
             && grid.confidence >= Self.storeLiveGridConfidence
-            && cached?.grid.map { abs(grid.bpm / $0.bpm - 1) > Self.liveTempoContradiction } == true
+            && cached?.grid.map {
+                abs(grid.bpm / $0.bpm - 1) > Self.liveTempoContradiction
+                    || Self.beatDistance(grid, $0, at: position) > Self.liveBeatContradiction
+            } == true
         if let existing = cached?.grid, existing.confidence >= grid.confidence, !contradictsStoredLive { return cached }
 
         var merged = cached ?? TrackAnalysis(source: .live,
@@ -245,6 +250,55 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         }
         return merged
     }
+
+    /// A live reading and a stored live grid further apart than this (seconds) mean other beats.
+    nonisolated static let liveBeatContradiction: Double = 0.06
+
+    /// Seconds between the beats of two grids around `position`.
+    nonisolated static func beatDistance(_ a: BeatGrid, _ b: BeatGrid, at position: Double) -> Double {
+        guard a.bpm > 0, b.bpm > 0 else { return 0 }
+        let beats = a.beatIndex(at: position) - b.beatIndex(at: position)
+        return abs(beats - beats.rounded()) * 60 / a.bpm
+    }
+
+    /// Keeps what a silent scan measured from a whole streamed song. It counts like the analysis of a file.
+    public func adoptScan(_ analysis: TrackAnalysis, trackID: String, title: String, artist: String) {
+        guard !trackID.isEmpty else { return }
+        var kept = analysis
+        kept.source = .offline
+        memoryCache[trackID] = kept
+        cueStore.setAnalysis(trackID: trackID, title: title, artist: artist, analysis: kept)
+    }
+
+    /// Takes back what `adoptScan` kept: the scan heard another recording than the deck plays.
+    public func forgetScan(trackID: String) {
+        memoryCache[trackID] = nil
+        cueStore.forgetSound(trackID: trackID)
+    }
+
+    /// What a live reading adds to the analysis of a whole song: nothing while that one is sure of its beats. When it
+    /// is not, a confident live reading of the same tempo vouches for it (and its bars and phrases stay); one of
+    /// another tempo is handed out in its place, but never stored over it.
+    private func vouching(_ grid: BeatGrid, for whole: TrackAnalysis) -> TrackAnalysis {
+        guard let own = whole.grid, own.bpm > 0 else {
+            guard grid.confidence >= Self.storeLiveGridConfidence else { return whole }
+            var merged = whole
+            merged.grid = grid
+            return merged
+        }
+        guard own.confidence < BeatGrid.minimumConfidenceForBeatmatch, grid.confidence >= Self.storeLiveGridConfidence else { return whole }
+        var merged = whole
+        if abs(grid.bpm / own.bpm - 1) <= Self.sameTempo {
+            merged.grid?.confidence = grid.confidence
+        } else {
+            merged.grid = grid
+            merged.phrases = nil
+        }
+        return merged
+    }
+
+    /// Relative tempo difference within which a live reading and the whole song's analysis mean the same beats.
+    nonisolated static let sameTempo: Double = 0.01
 
     /// Records loudness measured while a streaming track played (M6), so the next time it is loaded the
     /// autopilot's trim can match it. Merges into the stored analysis (creating a `.live` one when none),
@@ -291,8 +345,8 @@ public final class AnalysisService: AutopilotAnalysisProviding {
         let current = liveFrameSource(deck)
         let framesAgo = current >= phase.frame ? Double(current - phase.frame) : -Double(phase.frame - current)
         // The tracker heard the estimate's frame `captureLatency` after the player reported that moment, so the song
-        // time at it lies that much further back (twice as much song at a 2x pre-scan).
-        let latency = max(0, captureLatency(deck))
+        // time at it lies that much further back (twice as much song at a 2x pre-scan), or ahead when it is negative.
+        let latency = captureLatency(deck)
         let secondsAtEstimate = trackSeconds - (framesAgo / engineSampleRate + (latency.isFinite ? latency : 0)) * rate
         let someBeat = secondsAtEstimate - fraction * secondsPerBeat
         var first = someBeat - (someBeat / secondsPerBeat).rounded(.down) * secondsPerBeat

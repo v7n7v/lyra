@@ -22,10 +22,14 @@ struct WaveformDataBox: Equatable {
 /// Everything one lane draws, as plain data.
 struct StageLaneInput: Equatable {
     var deck: DeckID = .a
+    /// A song is on the deck. Without one the lane shows only its playhead.
+    var hasSong = true
     var waveform = WaveformDataBox()
     var style: WaveformStyle = .rgb
     /// The Simple style's colour and the playhead triangle: the deck colour.
     var tint: WaveformRGB = .deckA
+    /// Both decks play, or Mix now is about to begin: a planned mix can't be moved any more.
+    var isMixOn = false
     /// Seconds of song time across the lane.
     var visibleSongSeconds: Double = 16
     var duration: Double = 0
@@ -51,8 +55,10 @@ struct StageLaneInput: Equatable {
         WaveformLanePresentation(hasWaveform: hasUsableWaveform, isStream: isStream, isLocal: isLocal,
                                  isPlaying: isPlaying, tapActive: tapActive)
     }
-    var showsLiveFallback: Bool { presentation.showsLiveFallback }
+    var showsLiveFallback: Bool { hasSong && presentation.showsLiveFallback }
     var showsMarkings: Bool { presentation.showsMarkings }
+    /// The old live lane draws its own playhead.
+    var showsPlayhead: Bool { !hasSong || showsMarkings }
 }
 
 /// Everything the lane view can ask the app to do. Closures only; the view holds no view model.
@@ -91,7 +97,7 @@ struct StageOverviewInput: Equatable {
     var unknownPlaceholder = false
 }
 
-/// Shared colours (sRGB). Light stays inside the LED lens and the lit legend: nothing here glows.
+/// Shared colours (sRGB).
 enum StageColors {
     static func cg(white: CGFloat, alpha: CGFloat) -> CGColor { NSColor(white: white, alpha: alpha).cgColor }
 

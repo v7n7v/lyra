@@ -149,6 +149,13 @@ public enum WaveformStageMath {
                        showsLanes: true)
     }
 
+    /// Two lanes and nothing else: the Mac's console draws the whole-song overviews in the decks instead. The console
+    /// decides the lane's height (`OneConsoleLayout`).
+    public static func lanesOnlyMetrics(laneHeight: Double, laneGap: Double = OneConsoleLayout.laneGap) -> Metrics {
+        let lane = laneHeight.isFinite ? max(0, laneHeight) : 0
+        return Metrics(laneHeight: lane, overviewHeight: 0, laneGap: laneGap, sectionGap: 0, overviewGap: 0, showsLanes: true)
+    }
+
     /// Heights for each layout. Standard is about what the old two-row stage took (headers and scrubbers are gone,
     /// the lanes take the height); expanded is the tall version for roomy windows; overviews-only is the crate's
     /// Full height. Below 920 pt the collapsed console draws `compactMetrics` instead.

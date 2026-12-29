@@ -12,7 +12,7 @@ struct KeychainError: Error, CustomStringConvertible {
 }
 
 final class KeychainStore: AISecretStore, @unchecked Sendable {
-    static let service = "com.glassdeck.studio.ai"
+    static let service = LyraPaths.isDevelopmentApp ? "com.glassdeck.studio.dev.ai" : "com.glassdeck.studio.ai"
     init() {}
 
     private func baseQuery(_ account: AISecretAccount) -> [String: Any] {

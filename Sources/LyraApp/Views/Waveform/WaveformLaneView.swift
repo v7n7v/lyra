@@ -9,68 +9,57 @@ import LyraDSP
 // rows; the overview is the whole song with its markings below. The separate header and scrubber rows of the old lane are
 // gone. See docs/plans/overhaul-ownership.md.
 
-/// The in-lane label: "A · Flying Temple · 128.0 BPM · 8B", in the deck colour, top right.
+/// The in-lane label: "A  Flying Temple" in the deck's colour, and in plain words what is still missing ("Reading ahead
+/// 45%"). It sits top left, over what has already played: the music that is coming stays clear.
 struct StageLaneLabel: View {
     let deckLetter: String
     let title: String
-    let bpm: String?
-    let key: String?
     let status: String?
     let accent: Color
-    let hasTrack: Bool
-    /// Short lanes (the compact stage): a smaller, lower label that leaves most of the lane to the waveform.
-    var dense: Bool = false
+    let hasSong: Bool
 
-    /// The label's height and its inset from the lane's top-right corner.
-    var height: CGFloat { dense ? 12 : 16 }
-    var inset: CGFloat { dense ? 2 : 5 }
+    static let height: CGFloat = 17
+    static let inset: CGFloat = 5
 
     var body: some View {
-        HStack(spacing: 0) {
-            Text(summary)
-                .font(.system(size: dense ? 9 : 10.5, weight: .bold))
-                .foregroundStyle(accent.opacity(hasTrack ? 1 : 0.6))
+        HStack(spacing: 6) {
+            Text(deckLetter)
+                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .foregroundStyle(accent)
+            Text(hasSong ? (title.isEmpty ? "Untitled" : String(title.prefix(80))) : "No song")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(hasSong ? accent : Color.white.opacity(0.42))
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let status {
-                Text("  ·  " + status)
-                    .font(.system(size: dense ? 7.5 : 8.5, weight: .semibold))
-                    .tracking(0.5)
-                    .foregroundStyle(Color.white.opacity(0.45))
+                Text(status)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.62))
                     .lineLimit(1)
                     .fixedSize()
             }
         }
-        .padding(.horizontal, dense ? 5 : 7)
-        .frame(height: height)
-        .background(RoundedRectangle(cornerRadius: dense ? 4 : 5, style: .continuous).fill(Color.black.opacity(0.5)))
-        .frame(maxWidth: 440, alignment: .trailing)
+        .padding(.horizontal, 7)
+        .frame(height: Self.height)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black.opacity(0.55)))
+        .frame(maxWidth: 440, alignment: .leading)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility)
     }
 
-    private var summary: String {
-        guard hasTrack else { return "\(deckLetter) · No track loaded" }
-        var parts = [deckLetter, title.isEmpty ? "Untitled" : String(title.prefix(80))]
-        if let bpm { parts.append(bpm) }
-        if let key { parts.append(key) }
-        return parts.joined(separator: " · ")
-    }
-
     private var accessibility: String {
-        hasTrack ? "Deck \(deckLetter): \(title), \(bpm ?? "tempo unknown"), \(key.map { "key \($0)" } ?? "key unknown")"
-                 : "Deck \(deckLetter): no track loaded"
+        guard hasSong else { return "Deck \(deckLetter): no song" }
+        return "Deck \(deckLetter): \(title)" + (status.map { ", \($0)" } ?? "")
     }
 }
 
-/// What a lane needs beyond its plain-data input: the label, the old live lane for decks with no waveform yet, the drop.
+/// What a lane needs beyond its plain-data input: the label, the old live lane for decks with no waveform yet.
 struct StageLaneCardContent {
     var label: StageLaneLabel
     var fallbackHistory: [WaveformSlice]
     var fallbackOverview: LocalTrackOverview?
     var currentTime: Double
-    var expanded: Bool
 }
 
 @MainActor
@@ -86,7 +75,7 @@ struct StageLaneCard: View {
     private let corner: CGFloat = 10
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topLeading) {
             if input.showsLiveFallback {
                 // The full-resolution waveform is still being made (a local file) or never will be (a stream playing
                 // without the tap): the previous live lane keeps the deck readable. A stream that is simply not
@@ -94,14 +83,14 @@ struct StageLaneCard: View {
                 SmoothWaveformRepresentable(
                     deck: input.deck, telemetry: telemetry, fallbackHistory: content.fallbackHistory,
                     overview: content.fallbackOverview, currentTime: content.currentTime, duration: input.duration,
-                    isPlaying: input.isPlaying, expandedMode: content.expanded
+                    isPlaying: input.isPlaying, expandedMode: false
                 )
                 .opacity(0.9)
             }
             StageLaneRepresentable(input: input, telemetry: telemetry, actions: actions)
             content.label
-                .padding(.top, content.label.inset)
-                .padding(.trailing, content.label.inset + 2)
+                .padding(.top, StageLaneLabel.inset)
+                .padding(.leading, StageLaneLabel.inset + 2)
         }
         .background(StageColors.laneBackground)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))

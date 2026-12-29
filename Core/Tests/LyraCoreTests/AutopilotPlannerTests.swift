@@ -1141,4 +1141,31 @@ final class AutopilotPlannerTests: XCTestCase {
         XCTAssertTrue([.quickCut, .echoOut].contains(blind.recipe.kind))
         XCTAssertTrue(blind.issues.isEmpty)
     }
+
+    // MARK: - Songs that drift
+
+    /// `bpm` in the beginning, `end` at the end, over 640 beats.
+    private func driftingGrid(from bpm: Double, to end: Double) -> BeatGrid {
+        var beats = [0.2]
+        for beat in 0..<640 { beats.append(beats[beat] + 60 / (bpm + (end - bpm) * Double(beat) / 640)) }
+        return BeatGrid(bpm: 640 * 60 / (beats[640] - beats[0]), firstBeatSeconds: 0.2, confidence: 0.9, beatTimes: beats)
+    }
+
+    func testTheTempoOfASongThatDriftsDependsOnThePlace() {
+        let grid = driftingGrid(from: 120, to: 128)
+        XCTAssertEqual(grid.bpm(around: -5), 120.2, accuracy: 0.1)
+        XCTAssertEqual(grid.bpm(around: grid.beatTimes![320]), 124, accuracy: 0.1)
+        XCTAssertEqual(grid.bpm(around: 10_000), 127.8, accuracy: 0.1)
+        XCTAssertEqual(BeatGrid(bpm: 124, firstBeatSeconds: 0.2, confidence: 0.9).bpm(around: 60), 124)
+    }
+
+    func testABlendMatchesTheTempoWhereItHappens() {
+        var out = analysis(bpm: 124, duration: 308)
+        out.grid = driftingGrid(from: 120, to: 128)
+        let plan = TransitionSelector.plan(from: track("o", duration: 308, out), to: track("i", analysis(bpm: 126)), style: .classic)
+        XCTAssertTrue(plan.recipe.requiresBeatMatch)
+        let there = out.grid!.bpm(around: plan.outgoingEntrySeconds)
+        XCTAssertGreaterThan(there, 126, "its end is faster than the average")
+        XCTAssertEqual(plan.recipe.tempo.incomingRate, there / 126, accuracy: 1e-6)
+    }
 }

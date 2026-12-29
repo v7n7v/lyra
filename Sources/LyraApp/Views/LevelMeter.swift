@@ -7,7 +7,6 @@ public struct LevelMeter: View {
     public let leftLevel: Float
     public let rightLevel: Float
     public var segmentCount: Int = 18
-    public var accentColor: Color = StudioPalette.amber
     public var isHorizontal: Bool = false
     public var telemetry: TelemetryStore? = nil
 
@@ -15,14 +14,12 @@ public struct LevelMeter: View {
         leftLevel: Float = 0,
         rightLevel: Float = 0,
         segmentCount: Int = 18,
-        accentColor: Color = StudioPalette.amber,
         isHorizontal: Bool = false,
         telemetry: TelemetryStore? = nil
     ) {
         self.leftLevel = leftLevel
         self.rightLevel = rightLevel
         self.segmentCount = max(segmentCount, 1)
-        self.accentColor = accentColor
         self.isHorizontal = isHorizontal
         self.telemetry = telemetry
     }
@@ -70,13 +67,15 @@ private struct HardwareVUMeterRepresentable: NSViewRepresentable {
     }
 }
 
-/// Layer-based LED ladder meter. Segments are pre-built `CALayer`s; each frame
+/// A ladder of small segments. They are pre-built `CALayer`s; each frame
 /// only toggles the colours of segments whose lit state changed, so steady
 /// playback costs a handful of property writes instead of a full CPU redraw.
 @MainActor
-private final class HardwareVUMeterNSView: NSView {
+final class HardwareVUMeterNSView: NSView {
     private var fallbackLeft: Float = 0
     private var fallbackRight: Float = 0
+    private var wantedSegmentCount: Int = 18
+    /// The segments drawn: `wantedSegmentCount`, or as many as fit.
     private var segmentCount: Int = 18
     private var isHorizontal: Bool = false
     private weak var telemetry: TelemetryStore?
@@ -94,19 +93,19 @@ private final class HardwareVUMeterNSView: NSView {
     private static let idleFrameRate = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
 
     private let troughLayer = CALayer()
-    /// The panel's light catching the lower-right lip of the recess the meter sits in.
-    private let troughLipLayer = CALayer()
-    private let troughShadeLayer = CAGradientLayer()
     private var segments: [[CALayer]] = [[], []]
     private var layoutKey = ""
 
-    private struct LEDColor { let lit: CGColor; let off: CGColor }
-    private let green = LEDColor(lit: NSColor(srgbRed: 0.20, green: 1.0, blue: 0.55, alpha: 1).cgColor,
-                                 off: NSColor(srgbRed: 0.08, green: 0.30, blue: 0.18, alpha: 0.55).cgColor)
-    private let amber = LEDColor(lit: NSColor(srgbRed: 1.0, green: 0.70, blue: 0.20, alpha: 1).cgColor,
-                                 off: NSColor(srgbRed: 0.32, green: 0.20, blue: 0.06, alpha: 0.55).cgColor)
-    private let red = LEDColor(lit: NSColor(srgbRed: 1.0, green: 0.26, blue: 0.30, alpha: 1).cgColor,
-                               off: NSColor(srgbRed: 0.34, green: 0.07, blue: 0.09, alpha: 0.55).cgColor)
+    private struct SegmentColor {
+        let lit, off: CGColor
+        init(_ color: Color) {
+            lit = NSColor(color).cgColor
+            off = NSColor(color).withAlphaComponent(0.13).cgColor
+        }
+    }
+    private let green = SegmentColor(StudioPalette.green)
+    private let amber = SegmentColor(StudioPalette.amber)
+    private let red = SegmentColor(StudioPalette.red)
     private let peakColor = NSColor(white: 1.0, alpha: 0.92).cgColor
 
     override var isFlipped: Bool { true }
@@ -126,15 +125,8 @@ private final class HardwareVUMeterNSView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         guard let root = layer else { return }
-        troughLayer.backgroundColor = NSColor(srgbRed: 0.02, green: 0.022, blue: 0.028, alpha: 0.92).cgColor
-        troughLayer.borderColor = NSColor.black.withAlphaComponent(0.85).cgColor
-        troughLayer.borderWidth = 0.75
-        troughLipLayer.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        root.addSublayer(troughLipLayer)
-        troughShadeLayer.colors = [NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
-        troughShadeLayer.locations = [0, 0.35]
+        troughLayer.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
         root.addSublayer(troughLayer)
-        root.addSublayer(troughShadeLayer)
     }
 
     override func viewDidMoveToWindow() {
@@ -161,7 +153,7 @@ private final class HardwareVUMeterNSView: NSView {
     func configure(leftLevel: Float, rightLevel: Float, segmentCount: Int, isHorizontal: Bool, telemetry: TelemetryStore?) {
         fallbackLeft = leftLevel
         fallbackRight = rightLevel
-        self.segmentCount = max(segmentCount, 1)
+        wantedSegmentCount = max(segmentCount, 1)
         self.isHorizontal = isHorizontal
         self.telemetry = telemetry
         ensureDisplayLink()
@@ -181,27 +173,21 @@ private final class HardwareVUMeterNSView: NSView {
     private func rebuildIfNeeded() {
         let w = bounds.width, h = bounds.height
         guard w > 4, h > 4 else { return }
+        // Never more segments than fit: a small meter would draw them past its own frame.
+        segmentCount = min(wantedSegmentCount, isHorizontal ? wantedSegmentCount : Self.fittingSegments(height: h))
         let key = "\(Int(w))x\(Int(h))|\(segmentCount)|\(isHorizontal)"
         guard key != layoutKey else { return }
         layoutKey = key
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let corner = min(6.0, min(w, h) * 0.35)
         troughLayer.frame = bounds
-        troughLayer.cornerRadius = corner
-        troughLipLayer.frame = bounds.offsetBy(dx: 0.5, dy: 0.5)
-        troughLipLayer.cornerRadius = corner
-        troughShadeLayer.frame = bounds
-        troughShadeLayer.cornerRadius = corner
-        troughShadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
-        troughShadeLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        troughLayer.cornerRadius = min(4, min(w, h) * 0.35)
 
         for ch in 0..<2 {
             segments[ch].forEach { $0.removeFromSuperlayer() }
             segments[ch] = (0..<segmentCount).map { idx in
                 let seg = CALayer()
-                // Light stays inside the segment: no shadow layer of any kind (no bloom, no halo).
                 seg.actions = ["backgroundColor": NSNull(), "frame": NSNull(),
                                "position": NSNull(), "bounds": NSNull()]
                 seg.frame = segmentRect(channel: ch, index: idx, w: w, h: h)
@@ -216,6 +202,14 @@ private final class HardwareVUMeterNSView: NSView {
         CATransaction.commit()
     }
 
+    private static let segmentGap: CGFloat = 1.8
+    private static let segmentMinimum: CGFloat = 1.5
+    private static func verticalPadding(height h: CGFloat) -> CGFloat { min(6, h * 0.14) }
+
+    private static func fittingSegments(height h: CGFloat) -> Int {
+        max(1, Int((h - 2 * verticalPadding(height: h) + segmentGap) / (segmentMinimum + segmentGap)))
+    }
+
     private func segmentRect(channel ch: Int, index idx: Int, w: CGFloat, h: CGFloat) -> CGRect {
         if isHorizontal {
             let padX: CGFloat = 5, padY: CGFloat = 3, gap: CGFloat = 2.0, segGap: CGFloat = 1.75
@@ -223,20 +217,27 @@ private final class HardwareVUMeterNSView: NSView {
             let segW = max(1.5, (w - padX * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
             return CGRect(x: padX + CGFloat(idx) * (segW + segGap), y: padY + CGFloat(ch) * (rowH + gap), width: segW, height: rowH)
         } else {
-            let padX: CGFloat = 5, padY: CGFloat = 6, gap: CGFloat = 3.0, segGap: CGFloat = 1.8
+            let padX: CGFloat = 5, padY = Self.verticalPadding(height: h), gap: CGFloat = 3.0, segGap = Self.segmentGap
             let colW = max(2, (w - padX * 2 - gap) * 0.5)
-            let segH = max(1.5, (h - padY * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
+            let segH = max(Self.segmentMinimum, (h - padY * 2 - segGap * CGFloat(segmentCount - 1)) / CGFloat(segmentCount))
             let inverted = (segmentCount - 1) - idx
             return CGRect(x: padX + CGFloat(ch) * (colW + gap), y: padY + CGFloat(inverted) * (segH + segGap), width: colW, height: segH)
         }
     }
 
-    private func palette(forIndex idx: Int) -> LEDColor {
+    private func palette(forIndex idx: Int) -> SegmentColor {
         let frac = Double(idx) / Double(segmentCount)
         return frac < 0.68 ? green : (frac < 0.88 ? amber : red)
     }
 
-    @objc private func onDisplayLink(_ link: CADisplayLink) {
+    @objc private func onDisplayLink(_ link: CADisplayLink) { step(link) }
+
+    #if DEBUG || LYRA_DEV_HOOKS
+    /// For the pictures of the test hooks: the display link stands still while the display sleeps.
+    func catchUp() { step(nil) }
+    #endif
+
+    private func step(_ link: CADisplayLink?) {
         let raw: [Float] = [
             min(max(telemetry?.masterPeakLeft ?? fallbackLeft, 0), 1.2),
             min(max(telemetry?.masterPeakRight ?? fallbackRight, 0), 1.2)
@@ -253,7 +254,7 @@ private final class HardwareVUMeterNSView: NSView {
             let p = Double(min(max(peakLevel[ch], 0), 1))
             newPeak[ch] = p > 0.03 ? min(segmentCount - 1, max(0, Int(p * Double(segmentCount)) - 1)) : -1
         }
-        updateIdleRate(link, silent: raw[0] <= 0 && raw[1] <= 0 && displayLevel == [0, 0] && peakLevel == [0, 0])
+        if let link { updateIdleRate(link, silent: raw[0] <= 0 && raw[1] <= 0 && displayLevel == [0, 0] && peakLevel == [0, 0]) }
         guard newLit != litCount || newPeak != peakIndex else { return }
 
         CATransaction.begin()
@@ -292,7 +293,7 @@ private final class HardwareVUMeterNSView: NSView {
         let seg = segments[ch][idx]
         let colors = palette(forIndex: idx)
         if active {
-            seg.backgroundColor = colors.lit   // lit segments stay crisp: no light into the neighbouring pixels
+            seg.backgroundColor = colors.lit
         } else if peak {
             seg.backgroundColor = peakColor
         } else {

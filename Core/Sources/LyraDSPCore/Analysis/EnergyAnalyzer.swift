@@ -28,8 +28,10 @@ import LyraCore
 /// Treat it as "a harmonic mid-range voice is probably present", good for avoiding vocal-on-vocal
 /// overlaps, not for transcription.
 public enum EnergyAnalyzer {
-    public static func analyze(mono: [Float], sampleRate: Double, grid: BeatGrid?) -> EnergyProfile {
-        compute(mono: mono, sampleRate: sampleRate, grid: grid).profile
+    /// `bandwidth` (Hz): nothing is recorded above it (a scan at 4x has no top octaves); the empty bins do not count
+    /// as calm ones.
+    public static func analyze(mono: [Float], sampleRate: Double, grid: BeatGrid?, bandwidth: Double = .infinity) -> EnergyProfile {
+        compute(mono: mono, sampleRate: sampleRate, grid: grid, bandwidth: bandwidth).profile
     }
 
     // MARK: - Detailed result (tests / calibration)
@@ -72,7 +74,7 @@ public enum EnergyAnalyzer {
 
     // MARK: - Analysis
 
-    static func compute(mono: [Float], sampleRate: Double, grid: BeatGrid?) -> Result {
+    static func compute(mono: [Float], sampleRate: Double, grid: BeatGrid?, bandwidth: Double = .infinity) -> Result {
         let useBars = grid.map { $0.bpm >= 40 && $0.bpm <= 250 && $0.secondsPerBeat > 0 } ?? false
         let empty = Result(profile: EnergyProfile(score: 1, curve: [], vocalPresence: [], curveIsPerBar: useBars), curveP75: 0)
         guard sampleRate >= 8000, sampleRate.isFinite, mono.count >= fftSize,
@@ -88,7 +90,7 @@ public enum EnergyAnalyzer {
         let kTotalLo = max(1, Int((20.0 / binHz).rounded(.up)))
         let kLowHi = max(kTotalLo + 1, Int((150.0 / binHz).rounded(.down)))
         let kFluxLo = max(1, Int((40.0 / binHz).rounded(.up)))
-        let kFluxHi = min(half - 2, Int((16000.0 / binHz).rounded(.down)))
+        let kFluxHi = min(half - 2, Int((min(16000.0, bandwidth) / binHz).rounded(.down)))
         let kBandLo = max(3, Int((300.0 / binHz).rounded(.up)))
         let kBandHi = min(half - 4, Int((3400.0 / binHz).rounded(.down)))
         guard kFluxHi > kFluxLo + 8, kBandHi > kBandLo + 16 else { return empty }

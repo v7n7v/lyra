@@ -4,7 +4,7 @@ import LyraCore
 
 // Overhaul ownership: U6 (wave 2). The song table's measurements, colours and text styles in one place, so the
 // header, the rows and the cells agree to the pixel (crate plan §2 design rules, concept image `crate.png`).
-// LIGHT RULE: nothing here glows. Colour means something: deck blue / orange = on that deck; green / amber / grey =
+// Colour means something: deck blue / orange = on that deck; green / amber / grey =
 // fit; RGB = frequency (the mini waveforms). Rows are flat; the selected row is only slightly lighter.
 
 enum SongTableMetrics {
@@ -31,13 +31,13 @@ enum SongTableMetrics {
     /// In display order.
     static let columns: [ColumnSpec] = [
         ColumnSpec(column: .position, title: "#", width: 38, minWidth: 30, maxWidth: 54, alignment: .center, flexible: false),
-        ColumnSpec(column: .track, title: "TRACK", width: 260, minWidth: 190, maxWidth: 2000, alignment: .left, flexible: true),
+        ColumnSpec(column: .track, title: "SONG", width: 340, minWidth: 300, maxWidth: 2000, alignment: .left, flexible: true),
         ColumnSpec(column: .waveform, title: "WAVEFORM", width: 136, minWidth: 96, maxWidth: 260, alignment: .left, flexible: false),
         ColumnSpec(column: .bpm, title: "BPM", width: 72, minWidth: 62, maxWidth: 110, alignment: .right, flexible: false),
         ColumnSpec(column: .key, title: "KEY", width: 58, minWidth: 50, maxWidth: 90, alignment: .left, flexible: false),
         ColumnSpec(column: .time, title: "TIME", width: 54, minWidth: 46, maxWidth: 90, alignment: .right, flexible: false),
         ColumnSpec(column: .energy, title: "ENERGY", width: 66, minWidth: 58, maxWidth: 100, alignment: .left, flexible: false),
-        ColumnSpec(column: .source, title: "SRC", width: 46, minWidth: 38, maxWidth: 70, alignment: .left, flexible: false),
+        ColumnSpec(column: .source, title: "FROM", width: 66, minWidth: 56, maxWidth: 90, alignment: .left, flexible: false),
     ]
 
     static func spec(_ column: SongTableColumn) -> ColumnSpec {
@@ -57,15 +57,12 @@ enum SongTablePalette {
     static let segmentOff = NSColor(white: 1, alpha: 0.15)
     static let segmentOn = NSColor(white: 1, alpha: 0.80)
 
-    static let green = NSColor(StudioPalette.ledGreen)
-    static let amber = NSColor(StudioPalette.ledAmber)
+    static let green = NSColor(StudioPalette.green)
+    static let amber = NSColor(StudioPalette.amber)
     static let grey = NSColor(white: 1, alpha: 0.42)
-    /// The text of a fit difference (a little softer than the LED lens).
-    static let greenText = NSColor(StudioPalette.emerald)
-    static let amberText = NSColor(StudioPalette.amber)
 
     /// How much a played row is dimmed.
-    static let playedAlpha: CGFloat = 0.40
+    static let playedAlpha: CGFloat = 0.62
 
     static func deckColor(_ deck: DeckID, theme: StudioColorTheme) -> NSColor {
         NSColor(theme.accent(for: deck))
@@ -73,8 +70,8 @@ enum SongTablePalette {
 
     static func tempoTextColor(_ light: TempoFitLight) -> NSColor {
         switch light {
-        case .green: return greenText
-        case .amber: return amberText
+        case .green: return green
+        case .amber: return amber
         case .grey, .unknown: return tertiary
         }
     }
@@ -92,8 +89,6 @@ enum SongTableText {
     static let time: [NSAttributedString.Key: Any] = attributes(size: 11.5, weight: .regular, color: SongTablePalette.secondary,
                                                                digits: true, alignment: .right)
     static let source: [NSAttributedString.Key: Any] = attributes(size: 10, weight: .semibold, color: SongTablePalette.tertiary, kern: 0.5)
-    static let tag: [NSAttributedString.Key: Any] = attributes(size: 9.5, weight: .bold, color: SongTablePalette.primary,
-                                                              alignment: .center, kern: 0.4)
 
     static func delta(color: NSColor) -> [NSAttributedString.Key: Any] {
         attributes(size: 10.5, weight: .semibold, color: color, digits: true, alignment: .right)

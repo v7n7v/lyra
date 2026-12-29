@@ -2,81 +2,60 @@ import SwiftUI
 import LyraCore
 import LyraDSP
 
-// Overhaul U3 (plan C4). The deck's one effect key ("Echo Out · ½ beat · tap to switch on" with a chevron) and the
-// effect menu it opens: beat length, the four slots, the 20 effects and the XY pad. They replace the four slot keys,
-// the ½ ¾ 1 keys, the "20 FX" grid and the FX / XY Pad tabs. The key's main area switches the effect on and off (the
-// separate FX ON key is gone), its chevron zone opens the menu. The key is a hardware keycap (it is on the deck); the
-// menu is a plain list in flat controls. LIGHT RULE: no glow anywhere; the only light is the key's LED lens and the
-// backlit name.
+// The deck's one effect key ("Effect", "Echo Out · off", with an arrow) and the effect menu it opens: the 20 effects, how
+// strong the effect is and how long it lasts, and the touch pad. The key's main area switches the effect on and off, its
+// arrow opens the menu; a click on an effect there plays it at once.
 
 // MARK: - The key
 
-/// One keycap with two zones: the main area switches the effect on and off (its LED lens shows which), and a chevron
-/// zone on the right edge (a hairline divider between) opens the effect menu. Pressing either zone sinks the key.
+/// One key with two halves: the main area switches the effect on and off (the whole key is blue while it is on), the arrow
+/// at the right opens the effect menu.
 @MainActor
 struct DeckEffectKey: View {
     let deck: DeckID
     @ObservedObject var viewModel: StudioViewModel
     @Binding var isMenuOpen: Bool
-    var isCompact: Bool
+    var height = KeyLook.drawerKeyHeight
     /// Which tab the menu opens on (the lessons open the XY pad directly).
     @Binding var menuTab: DeckEffectMenu.Tab
 
-    /// The chevron zone's width.
-    static let chevronZoneWidth: CGFloat = 32
-
     private var params: DeckChannelParams { viewModel.deckState(deck).params }
     private var isOn: Bool { params.fxEnabled }
-    private var text: DeckEffectKeyText {
-        DeckEffectKeyText.make(mode: params.fxMode, beatFraction: params.fxBeatFraction, isOn: isOn)
-    }
 
     var body: some View {
         HStack(spacing: 0) {
             Button { viewModel.toggleDeckEffect(deck) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(text.title)
-                        .font(.system(size: isCompact ? 14 : 15, weight: .bold, design: .rounded))
-                        .ledLegend(StudioPalette.ledBlue, isOn: isOn, offColor: Color.white.opacity(0.95))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Text(text.detail)
-                        .font(.system(size: isCompact ? 10 : 10.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.58))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                KeyLines(title: "Effect", detail: ConsoleWords.effect(params.fxMode, isOn: isOn), alignment: .leading)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .help(text.toggleHelp)
-            .accessibilityLabel("Effect on/off")
-            .accessibilityValue(text.stateSummary)
+            .buttonStyle(KeyHalfStyle())
+            .hint(ConsoleHints.effect(params.fxMode, isOn: isOn))
+            .accessibilityLabel("Effect, deck \(deck.rawValue)")
+            .accessibilityValue(ConsoleWords.effect(params.fxMode, isOn: isOn))
 
             Rectangle()
-                .fill(Color.white.opacity(0.14))
+                .fill(.secondary)
+                .opacity(0.3)
                 .frame(width: 1)
-                .padding(.vertical, 11)
+                .padding(.vertical, 9)
                 .allowsHitTesting(false)
 
             Button { isMenuOpen.toggle() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(isMenuOpen ? 0.95 : 0.6))
-                    .frame(width: Self.chevronZoneWidth)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32)
                     .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(Hardware3DButtonStyle())
-            .help(DeckEffectKeyText.menuHelp)
+            .buttonStyle(KeyHalfStyle())
+            .hint(ConsoleHints.effectMenu)
             .accessibilityLabel("Effect menu")
-            .accessibilityHint("Beat length, your 4 slots, all 20 effects and the XY pad")
         }
-        .offset(y: -3)
-        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
-        .hardwareKeycap(led: StudioPalette.ledBlue, pose: isOn ? .latched : .rest)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .clipShape(RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous))
+        .keyPlate(color: KeyLook.blue, isOn: isOn, reactsToPointer: false)
         .popover(isPresented: $isMenuOpen, arrowEdge: .top) {
             DeckEffectMenu(deck: deck, viewModel: viewModel, tab: $menuTab, onDismiss: { isMenuOpen = false })
         }
@@ -90,7 +69,7 @@ struct DeckEffectKey: View {
 struct DeckEffectMenu: View {
     enum Tab: String, CaseIterable, Identifiable {
         case effects = "Effects"
-        case xyPad = "XY Pad"
+        case xyPad = "Touch pad"
         var id: String { rawValue }
     }
 
@@ -99,11 +78,10 @@ struct DeckEffectMenu: View {
     @Binding var tab: Tab
     let onDismiss: () -> Void
 
-    /// The slot a tap in the bank assigns to.
-    @State private var targetSlot: Int = 0
+    /// The effect under the pointer: the line at the bottom says what it sounds like.
+    @State private var explained: DeckFXMode?
 
     private var params: DeckChannelParams { viewModel.deckState(deck).params }
-    private var slots: [DeckFXMode] { viewModel.deckEffectSlots }
     private var accent: Color { viewModel.colorTheme.accent(for: deck) }
     private var secondary: Color { viewModel.colorTheme.secondary(for: deck) }
 
@@ -117,17 +95,7 @@ struct DeckEffectMenu: View {
         }
         .padding(14)
         .frame(width: 452)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(HardwareSurface.panelMid)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
-                }
-        )
-        .onAppear {
-            targetSlot = DeckEffectBank.targetSlot(current: params.fxMode, slots: slots, previous: targetSlot)
-        }
+        .background(HardwareSurface.panel)
     }
 
     // MARK: Header
@@ -135,7 +103,7 @@ struct DeckEffectMenu: View {
     private var header: some View {
         HStack(spacing: 10) {
             Circle().fill(accent).frame(width: 7, height: 7)
-            Text("Effects · Deck \(deck.rawValue)")
+            Text("Effects on Deck \(deck.rawValue)")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.95))
             Spacer(minLength: 8)
@@ -148,105 +116,75 @@ struct DeckEffectMenu: View {
         }
     }
 
-    // MARK: Effects tab (beat length, slots, the bank)
+    // MARK: Effects tab
 
     private var effectsTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                sectionLabel("BEAT")
-                FlatTabGroup {
-                    ForEach(DeckBeatFraction.options, id: \.self) { option in
-                        FlatTab(
-                            title: DeckBeatFraction.symbol(for: option),
-                            isOn: DeckBeatFraction.nearestOption(to: params.fxBeatFraction) == option
-                        ) { viewModel.setDeckBeatFraction(deck, option) }
-                        .help("Effect length: \(DeckBeatFraction.label(for: option))")
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                sectionLabel("YOUR 4 SLOTS")
-                HStack(spacing: 4) {
-                    ForEach(0..<DeckEffectBank.slotCount, id: \.self) { index in
-                        slotChip(index)
-                    }
-                }
-            }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(DeckEffectBank.sections(slots: slots, current: params.fxMode)) { section in
-                        VStack(alignment: .leading, spacing: 4) {
-                            sectionLabel(section.category.rawValue.uppercased())
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 4)], spacing: 4) {
-                                ForEach(section.entries) { entry in
-                                    bankButton(entry)
-                                }
-                            }
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(DeckFXCategory.allCases, id: \.self) { category in
+                    VStack(alignment: .leading, spacing: 4) {
+                        sectionLabel(ConsoleWords.effectGroup(category))
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 3), spacing: 5) {
+                            ForEach(DeckFXMode.allCases.filter { $0.category == category }) { mode in effectButton(mode) }
                         }
                     }
                 }
             }
-            .frame(height: 262)
 
-            Text("Tap an effect to use it; it is stored in slot \(targetSlot + 1). Tap a slot to pick the one to change.")
-                .font(.system(size: 10.5))
-                .foregroundStyle(Color.white.opacity(0.45))
-                .fixedSize(horizontal: false, vertical: true)
+            Text(ConsoleHints.effectMeaning(explained ?? params.fxMode))
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 10) {
+                sectionLabel("Strength")
+                HardwareLinearFader(kind: .level(NSColor(KeyLook.blue)), value: params.fxWet, range: 0...1, defaultValue: 0.35) { amount, isFinal in
+                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.fxWet = amount }
+                }
+                .frame(height: 22)
+                .accessibilityLabel("Effect strength")
+                .accessibilityValue("\(Int((params.fxWet * 100).rounded())) percent")
+                Text("\(Int((params.fxWet * 100).rounded()))%")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.8))
+                    .frame(width: 40, alignment: .trailing)
+            }
+
+            HStack(spacing: 10) {
+                sectionLabel("Length in beats")
+                FlatTabGroup {
+                    ForEach(DeckBeatFraction.options, id: \.self) { option in
+                        FlatTab(title: DeckBeatFraction.symbol(for: option),
+                                isOn: DeckBeatFraction.nearestOption(to: params.fxBeatFraction) == option) {
+                            viewModel.setDeckBeatFraction(deck, option)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         }
     }
 
-    private func slotChip(_ index: Int) -> some View {
-        let mode = slots[index]
-        let isTarget = targetSlot == index
-        return Button {
-            targetSlot = index
-            viewModel.pressDeckEffectSlot(deck, slot: index)
-        } label: {
-            HStack(spacing: 6) {
-                Text("\(index + 1)")
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isTarget ? accent : Color.white.opacity(0.45))
+    /// Blue while you hear it. A click plays it, another click switches it off.
+    private func effectButton(_ mode: DeckFXMode) -> some View {
+        let isChosen = params.fxMode == mode, isOn = isChosen && params.fxEnabled
+        return Button { viewModel.playDeckEffect(deck, mode: mode) } label: {
+            HStack(spacing: 7) {
                 Image(systemName: mode.symbolName)
                     .font(.system(size: 11, weight: .semibold))
-                Text(mode.shortName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
-        }
-        .buttonStyle(FlatButtonStyle(isOn: isTarget))
-        .help("Slot \(index + 1): \(mode.rawValue). Click to use it and to change this slot.")
-    }
-
-    private func bankButton(_ entry: DeckEffectBankEntry) -> some View {
-        Button {
-            viewModel.chooseDeckEffect(deck, mode: entry.mode, assigningToSlot: targetSlot)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: entry.mode.symbolName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(entry.isCurrent ? accent : Color.white.opacity(0.7))
                     .frame(width: 15)
-                Text(entry.mode.rawValue)
-                    .font(.system(size: 11.5, weight: entry.isCurrent ? .semibold : .medium))
+                Text(mode.rawValue)
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                if let slot = entry.slotIndex {
-                    Text("\(slot + 1)")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.4))
-                }
             }
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
         }
-        .buttonStyle(FlatButtonStyle(isOn: entry.isCurrent))
-        .help(entry.slotIndex.map { "\(entry.mode.rawValue) (in slot \($0 + 1))" } ?? entry.mode.rawValue)
+        .buttonStyle(KeyButtonStyle(color: isOn ? KeyLook.blue : nil, isOn: isChosen))
+        .onHover { inside in if inside { explained = mode } else if explained == mode { explained = nil } }
+        .help(ConsoleHints.effectMeaning(mode))
+        .accessibilityValue(isOn ? "on" : "off")
     }
 
     // MARK: XY pad tab
@@ -254,38 +192,28 @@ struct DeckEffectMenu: View {
     private var xyPadTab: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                sectionLabel("EFFECT")
+                sectionLabel("Effect")
                 Menu {
                     ForEach(DeckFXCategory.allCases, id: \.self) { category in
-                        Section(category.rawValue) {
+                        Section(ConsoleWords.effectGroup(category)) {
                             ForEach(DeckFXMode.allCases.filter { $0.category == category }, id: \.self) { mode in
-                                Button {
-                                    viewModel.chooseDeckEffect(deck, mode: mode, assigningToSlot: nil)
-                                } label: {
+                                Button { viewModel.setDeckEffect(deck, mode: mode) } label: {
                                     Label(mode.rawValue, systemImage: mode.symbolName)
                                 }
                             }
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(params.fxMode.rawValue)
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .bold))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .flatChrome()
+                    FlatMenuLabel(title: params.fxMode.rawValue)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 Spacer(minLength: 0)
-                Text("Filter ◂ ▸ · Wet ▴ ▾")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color.white.opacity(0.45))
+                Text("Drag in the square and listen")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.6))
             }
 
             PrismXYPadTelemetryHost(
@@ -311,7 +239,6 @@ struct DeckEffectMenu: View {
                         p.fxWet = newWet
                         p.fxEnabled = enabled
                     }
-                    if isFinal { viewModel.noteDeckTouched(deck, kind: .effect) }
                 }
             )
             .frame(height: 250)
@@ -320,9 +247,8 @@ struct DeckEffectMenu: View {
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-            .tracking(0.8)
-            .foregroundStyle(Color.white.opacity(0.42))
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.6))
     }
 }
 

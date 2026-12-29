@@ -185,6 +185,8 @@ public enum FlatControlStyle {
     public static let textButtonFontSize = 11.5
     public static let textButtonHorizontalPadding = 8.0
     public static let tintDotSize = 6.0
+    /// The small arrow after a menu's title.
+    public static let menuArrowSize = 8.0
 
     public static let tagFontSize = 10.5
     public static let tagLabelWhite = 0.78

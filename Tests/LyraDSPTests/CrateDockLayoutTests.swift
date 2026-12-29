@@ -145,52 +145,63 @@ final class CrateDockLayoutTests: XCTestCase {
     }
 }
 
-/// The views keep the docked crate's rules (LyraApp is not importable from tests, so the sources are read as text).
-final class CrateDockViewSourceTests: XCTestCase {
+/// The one console's views keep its layout rules (LyraApp is not importable from tests, so the sources are read as text).
+final class OneConsoleViewSourceTests: XCTestCase {
     private func source(_ relativePath: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         return try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
     }
 
-    func testShowAndHideListAreTheSameMirroredControl() throws {
-        let parts = try source("Sources/LyraApp/Views/Crate/CrateShellParts.swift")
-        XCTAssertTrue(parts.contains("CrateListToggleButton(isListShown: false"), "the strip's Show list")
-        XCTAssertTrue(parts.contains(#""Hide list" : "Show list""#))
-        XCTAssertTrue(parts.contains(#""chevron.down" : "chevron.up""#))
-        let header = try source("Sources/LyraApp/Views/Crate/CrateSearchHeader.swift")
-        XCTAssertTrue(header.contains("CrateListToggleButton(isListShown: true) { viewModel.hideCrateList() }"))
-        XCTAssertTrue(header.contains(#"title: "Expand""#))
+    /// The song list is always there: under the decks, or bigger with the decks folded. No state of the window hides it.
+    func testTheSongListIsAlwaysOnScreen() throws {
+        let console = try source("Sources/LyraApp/Views/MainConsoleView.swift")
+        let list = try XCTUnwrap(console.range(of: "SongListPanel(viewModel: viewModel, layout: layout"))
+        let ifs = console[..<list.lowerBound].components(separatedBy: "if layout.isListBig {").count - 1
+        XCTAssertEqual(ifs, 1, "only the deck row depends on the bigger list")
+        XCTAssertTrue(console.contains("FoldedDecksBar(viewModel: viewModel)"))
+        XCTAssertFalse(console.contains("crateListHidden"))
+        XCTAssertFalse(console.contains("interfaceMode"), "one console, not two")
     }
 
-    // The decks' height is measured in the compact stage's branch too, so the layout decision never falls back to the
-    // 596 pt budget there.
-    func testBothCollapsedBranchesMeasureTheDeckRow() throws {
+    /// The decks keep their own height and are measured once; the list and the lanes give the room.
+    func testTheDecksAreMeasuredAndNeverSqueezed() throws {
         let console = try source("Sources/LyraApp/Views/MainConsoleView.swift")
-        let compact = try XCTUnwrap(console.range(of: "if layout.stage == .compact {"))
-        let branch = String(console[compact.lowerBound...].prefix(700))
-        XCTAssertTrue(branch.contains("decks: {"))
-        XCTAssertTrue(branch.contains("measuredDeckRow"), "the compact branch reports the deck row's height")
-        XCTAssertFalse(branch.contains("                deckRow\n"), "no unmeasured deck row in the compact branch")
-        XCTAssertEqual(console.components(separatedBy: "deckRowHeight = Double($0)").count - 1, 1,
-                       "one measurement, shared by both branches")
+        let row = try XCTUnwrap(console.range(of: "deckRow\n"))
+        let after = String(console[row.lowerBound...].prefix(420))
+        XCTAssertTrue(after.contains(".fixedSize(horizontal: false, vertical: true)"))
+        XCTAssertEqual(console.components(separatedBy: "deckRowHeight = Double($0)").count - 1, 1, "one measurement")
+        XCTAssertTrue(console.contains("OneConsoleLayout.make("), "the heights come from the tested rule")
     }
 
-    func testTheDockedCrateKeepsTheLessonAnchorsAndTheFullDecks() throws {
-        let console = try source("Sources/LyraApp/Views/MainConsoleView.swift")
-        let docked = try XCTUnwrap(console.range(of: "private func dockedCrate"))
-        let body = String(console[docked.lowerBound...].prefix(400))
-        XCTAssertTrue(body.contains("CrateShellView("), "the docked crate reuses the crate shell")
-        XCTAssertTrue(body.contains(".tutorialAnchor(.crateCollapsedStrip)"))
-        let branch = try XCTUnwrap(console.range(of: "DockedConsoleLayout {"))
-        let region = String(console[branch.lowerBound...].prefix(700))
-        XCTAssertTrue(region.contains(".fixedSize(horizontal: false, vertical: true)"),
-                      "the decks are never squeezed by the docked crate")
-        XCTAssertTrue(region.contains("if layout.showsDockedCrate {"))
-        XCTAssertFalse(console.contains("withAnimation("))
-        // The strip keeps its own anchors.
-        let parts = try source("Sources/LyraApp/Views/Crate/CrateShellParts.swift")
-        XCTAssertTrue(parts.contains(".tutorialAnchor(.crateCollapsedStrip)"))
+    /// The bigger list and the console under the decks are one view, so the songs and the scroll position stay.
+    func testTheSameListIsUsedInBothSizes() throws {
+        let views = try source("Sources/LyraApp/Views/MainConsoleView.swift")
+        XCTAssertEqual(views.components(separatedBy: "SongListPanel(").count - 1, 1)
+        let header = try source("Sources/LyraApp/Views/Crate/SongListHeader.swift")
+        XCTAssertTrue(header.contains(".tutorialAnchor(.crateCollapsedStrip)"), "the Bigger list button keeps its anchor")
+    }
+
+    /// The mixing engine writes its reasons in its own words. Each one has a plain sentence on this console.
+    func testEveryReasonOfTheMixingEngineHasAPlainSentence() throws {
+        let engine = try source("Core/Sources/LyraCore/Autopilot/AutopilotController.swift")
+        let pattern = try NSRegularExpression(
+            pattern: #"(?:recover|failOneShot)\("([^"]+)"|recovering\(reason: "([^"]+)"|reason = "([^"]+)"|abort\w+\([^\n]*reason: "([^"]+)""#)
+        let title = try NSRegularExpression(pattern: #"\\\([A-Za-z.]+\)"#)
+        var reasons: Set<String> = []
+        for match in pattern.matches(in: engine, range: NSRange(engine.startIndex..., in: engine)) {
+            for group in 1..<match.numberOfRanges {
+                guard let range = Range(match.range(at: group), in: engine) else { continue }
+                let text = String(engine[range])
+                reasons.insert(title.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "Ascend"))
+            }
+        }
+        XCTAssertGreaterThan(reasons.count, 12, "the pattern no longer finds them")
+        for reason in reasons {
+            let isPlain = ConsoleWords.aiDJHiccup(reason) != ConsoleWords.sentence(reason)
+                || ConsoleWords.mixStopped(reason) != "The mix stopped: \(reason)"
+            XCTAssertTrue(isPlain, "no plain words for: \(reason)")
+        }
     }
 }
 

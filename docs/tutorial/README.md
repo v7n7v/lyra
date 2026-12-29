@@ -1,18 +1,14 @@
 # Learn Lyra
 
-Learn Lyra is a hands-on tutorial that is built into the app. For every feature it tells you what the control does, shows you on the real console with free sample songs, and lets you try it yourself. This guide is the same tutorial, written down with a picture for each step.
+Learn Lyra is a hands-on tutorial that is built into the app. Every card says what a control does, shows you on the real console with free sample songs, and lets you try it yourself. This guide is the same tutorial, written down with a picture for each card.
 
-**How to open it:** press the Learn button at the top of Lyra, or choose Help ▸ Learn Lyra. Pick a lesson, or choose Watch the tour to see every step play by itself, hands-free. Press Esc to leave at any time.
+**How to open it:** press Help at the top right. Pick a lesson, or choose Watch the tour: Lyra then plays the first three lessons by itself. Press Esc to leave at any time.
 
-Each step has up to three parts: the explanation, Show me (Lyra performs it for you, with captions) and Try it (you do it, and the card notices).
+A card has up to three parts: the explanation, Show me (Lyra does it for you, with captions) and Try it (you do it, and the card notices).
 
-# Both consoles
+## Your first song
 
-These lessons work the same on Lite and Advanced.
-
-## Welcome to Lyra
-
-What Lyra is, the two consoles and where to find help. About 2 minutes.
+What is where, playing a song, and letting Lyra DJ. About 2 minutes.
 
 1. **Welcome to Lyra**
 
@@ -22,333 +18,189 @@ What Lyra is, the two consoles and where to find help. About 2 minutes.
 
    Show me: Lyra is a DJ app: it plays and mixes songs → The lessons use free sample songs, not your music
 
-2. **Two consoles, one switch**
+2. **Everything on one screen**
 
-   Lite is the simple console: two songs, a crossfader and Autopilot. Advanced is the full DJ console. Switch here any time; the music keeps playing.
+   The waveforms are at the top. Below them are Deck A, the mixer and Deck B, and your songs are always at the bottom.
 
-   ![Two consoles, one switch](images/welcome--two-consoles.jpg)
+   ![Everything on one screen](images/welcome--layout.jpg)
 
-   Show me: Lite on the left: simple and calm → Advanced on the right: every DJ control
+   Show me: Each song is drawn as a scrolling waveform → Deck A plays one song → Deck B plays another → The crossfader blends between the decks → Your songs are always here
 
-3. **Learn is always here**
+3. **Play a song**
 
-   Press Learn to pick a lesson, repeat one, or watch the whole tour. Press Esc to leave the tutorial at any moment.
+   Every song in the list has an A key and a B key. Press A and the song plays on Deck A. That is all it takes.
 
-   ![Learn is always here](images/welcome--learn-button.jpg)
+   ![Play a song](images/welcome--play-a-song.jpg)
 
-   Show me: Learn opens the lesson list any time → Esc leaves the tutorial and keeps the music going
+   Try it: Press A on any song in the list
 
-4. **Master volume**
+   Show me: Pressing A on Lost Utopia → It plays on Deck A at once → Volume sets how loud everything is
 
-   This slider sets how loud everything is. Turn it down now if the samples sound too loud. Double-click it to go back to the default.
+4. **Or let Lyra DJ**
 
-   ![Master volume](images/welcome--volume.jpg)
+   Add songs to Up next with their + key and press Start AI DJ at the top. Lyra plays them and mixes each into the next. Press the key again to stop; the songs on the decks keep playing.
 
-   Show me: Master volume controls the loudness of the whole mix
+   ![Or let Lyra DJ](images/welcome--ai-dj.jpg)
 
-5. **Settings**
+   Show me: One press, and Lyra is the DJ → This line says what it does next
 
-   Settings holds your preferences: how songs load, Deck SYNC, Autopilot defaults and the effect bank. Open it any time to change them.
+5. **Lyra explains itself**
 
-   ![Settings](images/welcome--settings.jpg)
+   Point at any button and the line at the top says what it does. Help, at the top right, has every lesson. Press Esc to leave the tutorial at any moment.
 
-   Show me: Settings: loading, Deck SYNC, Autopilot and effects
+   ![Lyra explains itself](images/welcome--learn-button.jpg)
 
-## Your music
+   Show me: Point at a button, and this line explains it → Help has every lesson → Esc leaves the tutorial and keeps the music going
 
-The crate: streaming tabs, Local Files, History and loading a song onto a deck. About 4 minutes.
+## Find music
 
-1. **The crate**
+One search, your files and streaming sites, and what the lights say. About 2 minutes.
 
-   The crate is the drawer at the bottom that holds all your music. Click its arrow to open it or close it.
+1. **Find a song with ⌘K**
 
-   ![The crate](images/your-music--crate.jpg)
+   Press ⌘K, or click the search field, and type. One search looks through all your songs and YouTube Music.
 
-   Try it: Close the crate, then open it again
+   ![Find a song with ⌘K](images/your-music--search.jpg)
 
-   Show me: The crate holds all your music → Click the arrow to close it → And again to open it
+   Try it: Press ⌘K and type a song name
 
-2. **Four tabs**
+   Show me: Typing a few letters finds the song → Flying Temple is in the results → Clear the field to see every song again
 
-   Streaming shows your music services. Local Files lists songs on your Mac. History remembers what you played, and Queue is your play order.
+2. **The next song waits**
 
-   ![Four tabs](images/your-music--tabs.jpg)
+   The first song starts at once. While it plays, a song you put on the other deck waits there until you mix it in. You can also drag a song onto a deck.
 
-   Try it: Click a different tab
+   ![The next song waits](images/your-music--next-song.jpg)
 
-   Show me: Streaming: your music services → Local Files: songs on your Mac → History: songs you already played → Queue: what plays next
+   Try it: Press B on any song in the list
 
-3. **Streaming and signing in**
+   Show me: Playing Deck A → Pressing B on Ascend → Mix now blends into it when you are ready
 
-   Streaming tabs show services like YouTube Music, Spotify and Apple Music. You sign in yourself, inside the tab; Lyra never signs in for you.
+3. **Will it mix well?**
 
-   ![Streaming and signing in](images/your-music--streaming.jpg)
+   Each row shows tempo and key. The small lights say how well a song mixes with the one playing: green fits, amber is close, gray does not fit. Tempo is green within 2 percent.
 
-   Show me: This menu picks the service for the tab → Switch between your library and search → Show one tab or two side by side
+   ![Will it mix well?](images/your-music--fit.jpg)
 
-4. **Local Files**
+   Show me: The lights compare each song with Deck A → Green fits, amber is close, gray does not fit
 
-   Local Files lists the songs on your Mac; the five sample songs are already here. Use Add Files, or drop audio onto the list. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.
+4. **Where songs come from**
 
-   ![Local Files](images/your-music--local-files.jpg)
+   The menu beside the search picks which songs you see: all of them, Up next, History, the files on this Mac, a streaming site or a playlist of your own.
 
-   Show me: Add Files, or drop songs onto this list
+   ![Where songs come from](images/your-music--sources.jpg)
 
-5. **Load a song onto a deck**
+   Try it: Pick something else in the menu
 
-   Each song has a Deck A and a Deck B button. Press one to load the song there.
+   Show me: History: songs you already played → Up next: what plays next → Files on this Mac: your own music
 
-   ![Load a song onto a deck](images/your-music--load.jpg)
+5. **Add your own music**
 
-   Try it: Press Deck A or Deck B on any song in the list
+   Drop audio files or a folder onto the list, or press ⌘O to choose them. Lyra reads MP3, WAV, FLAC, M4A, AIFF and AAC.
 
-   Show me: Loading Starting Over onto Deck A → And Flying Temple onto Deck B
+   ![Add your own music](images/your-music--local-files.jpg)
 
-6. **History**
+   Show me: Add files, or drop songs onto this list
 
-   History lists songs you played, newest first. You can load any of them again with the same deck buttons.
+6. **Streaming sites**
 
-   ![History](images/your-music--history.jpg)
+   YouTube Music, Spotify and Apple Music are in the same menu. You sign in yourself, inside the page. The songs there have the same A, B and + keys as your list.
 
-   Show me: Everything you played is listed here → Deck A or Deck B on a row plays it again
+   ![Streaming sites](images/your-music--streaming.jpg)
 
-# Lite console
+   Show me: Each streaming site is a source of its own → The one search also finds YouTube Music songs
 
-The simple console: two songs, a crossfader and Autopilot.
+7. **A bigger list**
+
+   Press ⌘L to see more songs. The decks fold into one line, the waveforms stay on top and the music keeps playing. Press ⌘L again to go back.
+
+   ![A bigger list](images/your-music--bigger-list.jpg)
+
+   Try it: Press ⌘L, or click Bigger list
+
+   Show me: Click Bigger list, or press ⌘L → The decks are in this one line now → ⌘L again brings the decks back
 
 ## Let Lyra DJ
 
-Queue a few songs and let Autopilot mix them for you. About 4 minutes.
+Watch the AI DJ mix two songs, set it up, and mix with one press yourself. About 2 minutes.
 
-1. **Meet Autopilot**
+1. **Watch a real mix**
 
-   Autopilot plays your queue and blends from one song into the next, like a DJ would. You only choose the songs.
+   The song on Deck A is nearly over. Press Start AI DJ and Lyra mixes it into the next song, within about half a minute. Skip, beside the key, mixes sooner.
 
-   ![Meet Autopilot](images/lite-autopilot--meet.jpg)
+   ![Watch a real mix](images/adv-autopilot--watch.jpg)
 
-   Show me: Autopilot plays and mixes your queue for you → Start and Stop live on this panel
+   Try it: Press Start AI DJ at the top
 
-2. **Add songs to the queue**
+   Show me: Adding a song to follow, then turning on the AI DJ → This line counts down to the mix → The mix has begun: Deck B takes over → The AI DJ is off; the music keeps playing
 
-   The queue is your playlist. Press the add-to-queue button (a list with a plus) on a song in Local Files, and Autopilot plays the queue in order.
+2. **What it plays, how it mixes**
 
-   ![Add songs to the queue](images/lite-autopilot--queue.jpg)
+   Options, beside the key, asks three questions: what to play, how long a mix lasts, and what to do when your songs run out. The rest is under More about mixing.
 
-   Try it: Press the add-to-queue button (a list with a plus)
+   ![What it plays, how it mixes](images/adv-autopilot--setup.jpg)
 
-   Show me: Adding three sample songs to the queue → They will play in this order → Your turn: add a song from Local Files
+   Try it: Open Options and pick how long a mix should last
 
-3. **Keep playing**
+   Show me: Click Options, beside the key → Three questions; you can leave them as they are
 
-   When the queue runs out, Keep playing adds songs from your History and Local Files, so the music never stops. Switch it off if you want silence at the end.
+3. **Mix now**
 
-   ![Keep playing](images/lite-autopilot--keep-playing.jpg)
+   Mix now blends into the next song by itself. The button counts down to the right beat, then shows how far the mix is. Press it again to stop.
 
-   Try it: Click Keep playing
-
-   Show me: Keep playing: when it is on, the music never runs dry → Switch it off if you want silence at the end
-
-4. **Press Start**
-
-   The song on Deck A is near its end. Press Start and Autopilot mixes into the next song in your queue.
-
-   ![Press Start](images/lite-autopilot--start.jpg)
-
-   Try it: Press Start on the Autopilot panel
-
-   Show me: Adding one more song to follow → Starting Autopilot near the end of a song → Lyra gets the next song ready → Now it blends: the crossfader slides by itself
-
-5. **Stop any time**
-
-   Stop ends the automatic mixing, but the song playing now keeps playing. Press Start again whenever you like.
-
-   ![Stop any time](images/lite-autopilot--stop.jpg)
-
-   Try it: Press Stop on the Autopilot panel
-
-   Show me: Stopping Autopilot → The song keeps playing until you pause it
-
-## Mix now and transition styles
-
-Blend into the next song on demand, and choose how it sounds. About 5 minutes.
-
-1. **Mix now**
-
-   Mix now blends into the song waiting on the other deck right away. Play one deck, load the other, then press it.
-
-   ![Mix now](images/lite-mix-now--mix-now.jpg)
+   ![Mix now](images/adv-autopilot--mix-now.jpg)
 
    Try it: Press Mix now
 
-   Show me: Deck A is playing, Deck B is loaded → Pressing Mix now → The button shows how far the mix has gone
+   Show me: Pressing Mix now → The button shows the progress of the mix
 
-2. **Transition styles**
+4. **Why streaming songs cut**
 
-   The style decides how songs blend. Auto lets Lyra choose, Smooth blends over many beats, Crossfade is a plain fade, and Cut jumps on the beat.
+   Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so the AI DJ cuts between them. Local files and YouTube Music can blend.
 
-   ![Transition styles](images/lite-mix-now--styles.jpg)
+   ![Why streaming songs cut](images/adv-autopilot--streaming-cuts.jpg)
 
-   Try it: Click a different style
+   Show me: Two Spotify songs in a row: the AI DJ can only cut → A local song and a Spotify song can still blend
 
-   Show me: Auto: Lyra picks the best blend → Smooth: a long blend that matches the beats → Crossfade: a plain fade → Cut: a quick jump on the beat
+## Up next
 
-3. **Hear a Crossfade**
+Line songs up, put them in a good order and keep one in its place. About 1 minute.
 
-   Crossfade turns one song down while the other turns up. It does not match the beats, so it suits any two songs.
+1. **Line songs up**
 
-   ![Hear a Crossfade](images/lite-mix-now--crossfade.jpg)
+   Up next holds the songs that will play, in order. Press a song's + key, or Return, to add it. Drag to reorder, and press Delete to remove one.
 
-   Show me: Style: Crossfade. Mixing now → One song fades out as the other fades in
+   ![Line songs up](images/adv-set-list--queue.jpg)
 
-4. **Hear a Cut**
+   Try it: Press the + key on a song to add it to Up next
 
-   Cut is the quickest: the new song takes over on a beat, with no fade at all. It is great for a sudden change.
+   Show me: Adding three sample songs to Up next → They will play in this order → Your turn: add a song with its + key
 
-   ![Hear a Cut](images/lite-mix-now--cut.jpg)
+2. **Put it in a good order**
 
-   Show me: Style: Cut. Mixing now → The new song took over in one jump
+   Edit, above Up next, puts the songs in a good order by tempo, key and energy. The energy can stay steady, build up, or peak and then cool down.
 
-5. **Why streaming songs cut**
+   ![Put it in a good order](images/adv-set-list--good-order.jpg)
 
-   Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so Lyra cuts between them. Local files and YouTube Music can blend.
+   Try it: Open Edit and choose Put in a Good Order
 
-   ![Why streaming songs cut](images/lite-mix-now--streaming-cuts.jpg)
+   Show me: Choosing Put in a Good Order → The songs now flow into each other
 
-   Show me: Two Spotify songs in a row: Lyra can only cut → Local songs can always blend
+3. **Keep a song in its place**
 
-## Fix a wrong tempo
+   Point at a song in Up next and press its pin. A pinned song stays where it is when the list is put in order.
 
-When a song's BPM reads half or double, set it right with one key. About 3 minutes.
+   ![Keep a song in its place](images/adv-set-list--pin.jpg)
 
-1. **Read the tempo**
+   Show me: A pinned song keeps its place
 
-   BPM means beats per minute: the speed of the song. Lyra measures it for you, but it hears Glory Days at half speed. It reads about 92, and the song really runs at 184.
+## The decks
 
-   ![Read the tempo](images/lite-tempo-fix--reading.jpg)
-
-   Show me: Lyra reads Glory Days at about 92 BPM → The song really runs at 184, twice as fast
-
-2. **Double it with ×2**
-
-   When Lyra reads a song at half its real speed, press ×2. Glory Days goes from 92 to 184. Lyra remembers the fix for that song.
-
-   ![Double it with ×2](images/lite-tempo-fix--double.jpg)
-
-   Try it: Press ×2 next to Deck A's BPM
-
-   Show me: Pressing ×2: 92 becomes 184 BPM → The music is the same, only the reading changed → Pressing the lit key again goes back to 92
-
-3. **Halve it with /2**
-
-   Some songs are read at double their real speed. Press /2 to halve the reading. Pressing a lit key again undoes it.
-
-   ![Halve it with /2](images/lite-tempo-fix--half.jpg)
-
-   Show me: /2 halves the reading, for songs read too fast → ×2 doubles it, for songs read too slow
-
-4. **Why it matters**
-
-   Autopilot uses this number to line songs up. A right reading means cleaner blends.
-
-   ![Why it matters](images/lite-tempo-fix--why.jpg)
-
-   Show me: Autopilot lines up songs using this number → A right reading means a smoother blend
-
-## The crossfader
-
-Slide between two songs by hand. About 3 minutes.
-
-1. **What it does**
-
-   The crossfader sets how much of each deck you hear. Far left is Deck A only, the middle is both, and far right is Deck B only.
-
-   ![What it does](images/lite-crossfader--what.jpg)
-
-   Show me: Left: only Deck A. Middle: both. Right: only Deck B
-
-2. **Start both songs**
-
-   Both decks can play at once. With the crossfader on the left you only hear Deck A.
-
-   ![Start both songs](images/lite-crossfader--play-both.jpg)
-
-   Try it: Press play on a deck
-
-   Show me: Both songs play, but you hear only Deck A
-
-3. **Slide from A to B**
-
-   Drag the crossfader slowly to the right. Deck A fades out while Deck B fades in.
-
-   ![Slide from A to B](images/lite-crossfader--slide.jpg)
-
-   Try it: Drag the crossfader to the right
-
-   Show me: Sliding right: Deck B comes in → Only Deck B now → And back to Deck A
-
-4. **Autopilot does it for you**
-
-   During a blend, Autopilot moves the crossfader by itself. You can still grab it any time.
-
-   ![Autopilot does it for you](images/lite-crossfader--autopilot.jpg)
-
-   Show me: Watch the crossfader during a blend → It slides to Deck B by itself → Pausing the music to finish
-
-# Advanced console
-
-The full DJ console: decks, mixer, effects and more.
-
-## Tour of the Advanced console
-
-A quick look at the decks, the mixer, the waveforms, Autopilot and the crate. About 3 minutes.
-
-1. **Two decks**
-
-   Each deck plays one song. It has a platter, a tempo slider, hot cue pads and a BPM readout. Deck A is on the left, Deck B on the right.
-
-   ![Two decks](images/adv-tour--decks.jpg)
-
-   Show me: Deck A plays one song → Deck B plays another
-
-2. **The waveform stage**
-
-   The waveforms show each song as a picture of its sound, with the beats marked. They scroll as the songs play, so you can see what is coming.
-
-   ![The waveform stage](images/adv-tour--stage.jpg)
-
-   Show me: Each song is drawn as a scrolling waveform
-
-3. **The mixer**
-
-   The mixer sits between the decks. It has tone controls, faders and a crossfader, which decide what you hear.
-
-   ![The mixer](images/adv-tour--mixer.jpg)
-
-   Show me: Tone controls shape each deck's sound → The crossfader blends between the decks
-
-4. **Autopilot and Mix now**
-
-   This strip is Autopilot, which can mix your queue by itself. Mix now blends into the next song when you press it.
-
-   ![Autopilot and Mix now](images/adv-tour--autopilot.jpg)
-
-   Show me: Autopilot mixes the queue for you → Mix now blends into the next song
-
-5. **The crate**
-
-   The crate holds your music and your queue. Load songs onto the decks from here.
-
-   ![The crate](images/adv-tour--crate.jpg)
-
-   Show me: Your music and your queue live in the crate
-
-## Decks
-
-Play, tempo, Sync, tempo fixes and tap tempo. About 6 minutes.
+Play, jump inside a song, match two tempos and correct a tempo. About 2 minutes.
 
 1. **Play and pause**
 
-   Press the play button to start a song and press it again to pause. The four numbered pads next to it are hot cues, which you meet in a later lesson.
+   Press the play button to start a song and press it again to pause. The space bar does the same for Deck A, and Shift with the space bar for Deck B.
 
    ![Play and pause](images/adv-decks--play.jpg)
 
@@ -356,131 +208,73 @@ Play, tempo, Sync, tempo fixes and tap tempo. About 6 minutes.
 
    Show me: Playing Deck A → Pausing it again
 
-2. **The platter**
+2. **Jump inside a song**
 
-   The platter turns while the song plays. Drag it to scrub through the song, or give it a small push to nudge the beat. Right-click it for the platter style.
+   The small waveform on each deck is the whole song. Click it to jump to that spot, or drag the platter to move bit by bit. The last 30 seconds are marked in magenta.
 
-   ![The platter](images/adv-decks--platter.jpg)
+   ![Jump inside a song](images/adv-decks--jump.jpg)
 
-   Show me: The platter turns with the music
+   Show me: The whole song, in the same colors → Click it to jump to that spot → The last 30 seconds are marked in magenta
 
-3. **The tempo slider**
+3. **Match the speed**
 
-   The slider speeds a song up or slows it down. Double-click it to go back to normal speed.
+   Match speed makes this deck as fast as the other one, so the beats line up. DJs call it sync. Here Deck A plays the slower song, so press it on Deck A.
 
-   ![The tempo slider](images/adv-decks--slider.jpg)
+   ![Match the speed](images/adv-decks--sync.jpg)
 
-   Show me: Up speeds the song up, down slows it down
+   Try it: Press Match speed on Deck A
 
-4. **Read the BPM**
+   Show me: Deck A plays the slower song → Pressing Match speed on Deck A → Now both play at one speed, and the beats match
 
-   BPM means beats per minute: how fast a song is. Starting Over reads 122 and Flying Temple reads 128.
+4. **The song's tempo**
 
-   ![Read the BPM](images/adv-decks--bpm.jpg)
+   BPM means beats per minute: how fast a song is. Click the number to change the song's speed, correct the reading, or tap the beat yourself.
 
-   Show me: Deck A: Starting Over, about 122 BPM → Deck B: Flying Temple, about 128 BPM
+   ![The song's tempo](images/adv-decks--tempo.jpg)
 
-5. **Sync two songs**
+   Try it: Click the BPM, then press +0.1 or −0.1
 
-   SYNC makes this deck match the other deck's speed, so the beats line up. Deck A is at 122 and Deck B at 128, so press SYNC on Deck A.
+   Show me: Nudge: a tiny change to the reading → Tap tempo: eight taps on the beat → Undo changes puts the reading back
 
-   ![Sync two songs](images/adv-decks--sync.jpg)
+5. **Fix a half or double reading**
 
-   Try it: Press SYNC on Deck A
-
-   Show me: Deck A runs at 122 and Deck B at 128 → Pressing SYNC on Deck A → Deck A now runs at 128 and the beats match
-
-6. **Fix a half or double reading**
-
-   Sometimes Lyra reads a song at half or double its real speed. The /2 and ×2 keys fix the reading, and Lyra remembers it for that song.
+   Sometimes Lyra reads a song at half or double its real speed. Hold the BPM number down and pick half or double time to fix it. Lyra remembers the fix for that song.
 
    ![Fix a half or double reading](images/adv-decks--tempo-fix.jpg)
 
-   Try it: Press /2 or ×2 on Deck A
+   Try it: Hold Deck A's BPM and pick half or double time
 
-   Show me: Lyra hears Glory Days at half speed: about 92 BPM → Pressing ×2: the reading becomes 184 → Pressing it again goes back to 92
-
-7. **Nudge, round and tap**
-
-   Click the BPM readout to nudge it a little, round it to a whole number, or tap the beat yourself. Tap tempo means you tap along and Lyra measures your taps.
-
-   ![Nudge, round and tap](images/adv-decks--nudge-tap.jpg)
-
-   Try it: Click the BPM and nudge it
-
-   Show me: Nudge: a tiny change to the reading → Round: a whole number → Tap tempo: eight taps on the beat → Reset puts the reading back
-
-## Hot cues and mix points
-
-Bookmark spots in a song and tell Autopilot where to mix. About 5 minutes.
-
-1. **Set a hot cue**
-
-   A hot cue is a bookmark in a song. While the song plays, press an empty numbered pad to save that spot.
-
-   ![Set a hot cue](images/adv-cues--set-cue.jpg)
-
-   Try it: Press an empty pad on Deck A
-
-   Show me: Playing Flying Temple → Pressing pad 1 saves this spot
-
-2. **Jump to a hot cue**
-
-   Press a lit pad and the song jumps straight back to that spot. It works while the song plays, too.
-
-   ![Jump to a hot cue](images/adv-cues--jump-cue.jpg)
-
-   Try it: Press a lit pad on Deck A
-
-   Show me: Pad 1 remembers 0:30 → We are far past the cue now → Pressing pad 1 jumps right back
-
-3. **Mix points**
-
-   A mix-in point is where a song should start to come in. A mix-out point is where it should start to leave. Autopilot follows both.
-
-   ![Mix points](images/adv-cues--mix-points.jpg)
-
-   Try it: Open the mix point menu and set a mix-in
-
-   Show me: Setting the mix-in here, at 0:12 → Setting the mix-out near the end → Both points are saved with the song
-
-4. **Autopilot follows them**
-
-   With a mix-out set, Autopilot starts blending at that spot. Watch it take over close to the mix-out point.
-
-   ![Autopilot follows them](images/adv-cues--autopilot-obeys.jpg)
-
-   Try it: Press AUTO on the Autopilot strip
-
-   Show me: Mix-out is set at 0:40; Autopilot is starting → Autopilot is getting the next song ready → It blends in around the mix-out point
+   Show me: Lyra hears Glory Days at half speed: about 92 BPM → Double time: now it reads 184 → Picking Detected tempo goes back to 92
 
 ## The mixer
 
-Faders, tone controls, the bass swap, the filter and the crossfader. About 8 minutes.
+The crossfader, the volume faders, bass and treble, and the filter. About 2 minutes.
 
-1. **Channel faders**
+1. **The crossfader**
+
+   The crossfader blends the two decks. Far left is Deck A only, the middle is both, and far right is Deck B only.
+
+   ![The crossfader](images/adv-mixer--crossfader.jpg)
+
+   Try it: Drag the crossfader
+
+   Show me: Left: only Deck A → Sliding to Deck B → Right: only Deck B
+
+2. **Volume faders**
 
    Each deck has its own volume fader. Slide it down to fade that deck out, and up to bring it back.
 
-   ![Channel faders](images/adv-mixer--faders.jpg)
+   ![Volume faders](images/adv-mixer--faders.jpg)
 
-   Try it: Move a channel fader
+   Try it: Move a volume fader
 
    Show me: Deck A at full volume → Sliding the fader down fades the deck out → And up brings it back
 
-2. **Trim**
+3. **Bass, mid and treble**
 
-   Trim sets how loud a song enters the mixer. Use it to match a quiet song to a loud one before you touch the faders.
+   The Bass and treble key opens three tone knobs for each deck. Turn one down to take that part of the sound away, or press Cut below it to do it at once.
 
-   ![Trim](images/adv-mixer--trim.jpg)
-
-   Show me: Trim evens out quiet and loud songs
-
-3. **Tone controls (EQ)**
-
-   EQ means three tone knobs: LOW (bass), MID and HI (treble). Turning one down removes that part of the sound; the middle position is flat.
-
-   ![Tone controls (EQ)](images/adv-mixer--eq.jpg)
+   ![Bass, mid and treble](images/adv-mixer--eq.jpg)
 
    Try it: Turn any tone knob
 
@@ -492,7 +286,7 @@ Faders, tone controls, the bass swap, the filter and the crossfader. About 8 min
 
    ![The bass swap](images/adv-mixer--bass-swap.jpg)
 
-   Try it: Turn Deck B's LOW knob down
+   Try it: Turn Deck B's Bass knob down
 
    Show me: Deck B starts with its bass turned down → Both songs play, only Deck A has bass → The swap: Deck A's bass out → Deck B's bass in → Now Deck A fades away
 
@@ -506,221 +300,153 @@ Faders, tone controls, the bass swap, the filter and the crossfader. About 8 min
 
    Show me: Left: the highs fade and the song turns muffled → Back to the middle: the filter is off → Right: the bass fades and the song turns thin
 
-6. **The crossfader**
+## Effects and sounds
 
-   The crossfader blends the two decks. Far left is Deck A only, the middle is both, and far right is Deck B only.
+The drawer in each deck: saved spots, one-press moves, effects and sounds. About 2 minutes.
 
-   ![The crossfader](images/adv-mixer--crossfader.jpg)
+1. **The drawer in each deck**
 
-   Try it: Drag the crossfader
+   The Effects and sounds key in each deck opens a drawer with everything for playing with a song. Close it again and the console stays calm.
 
-   Show me: Left: only Deck A → Sliding to Deck B → Right: only Deck B
+   ![The drawer in each deck](images/adv-effects--drawer.jpg)
 
-7. **The crossfader curve**
+   Show me: Four pads: saved spots or sounds → Drop, Echo and Brake: one-press tricks → The effect, and beside it Speed and Loudness
 
-   The curve sets how the crossfader mixes. Blend is smooth, Power keeps the loudness even, and Cut jumps from one deck to the other.
+2. **Saved spots**
 
-   ![The crossfader curve](images/adv-mixer--curve.jpg)
+   Press an empty Spot pad while the song plays and it remembers that place. Press it again to jump back there. DJs call this a cue point.
 
-   Try it: Pick a different curve
+   ![Saved spots](images/adv-effects--cue-points.jpg)
 
-   Show me: The curve menu picks how the crossfader mixes → Sliding to Deck B with the curve you have now → Blend is smooth, Power is even, Cut jumps
+   Try it: Press an empty Spot pad on Deck A
 
-## Effects
+   Show me: Playing Flying Temple → Pressing pad 1 saves this spot → We are far past that spot now → Pressing pad 1 jumps right back
 
-The effects rack, how much effect you hear, the XY pad and one-tap stunts. About 5 minutes.
+3. **One-press moves**
 
-1. **The effects rack**
+   Moves are one-press tricks that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song.
 
-   Each deck has four effect slots. Press one to pick an effect, then press FX ON to hear it. Right-click a slot to swap in any of the 20 effects.
+   ![One-press moves](images/adv-effects--moves.jpg)
 
-   ![The effects rack](images/adv-effects--rack.jpg)
-
-   Try it: Pick an effect slot on Deck A, then press FX ON
-
-   Show me: Picking the first slot, then FX ON → Turning the effect off again
-
-2. **How much effect**
-
-   The WET knob sets how much effect you hear. At zero you hear only the song; turn it up for more.
-
-   ![How much effect](images/adv-effects--wet.jpg)
-
-   Try it: Turn the WET knob on Deck A
-
-   Show me: A little effect → A lot of effect → And none
-
-3. **The XY pad**
-
-   Press XY Pad above the effects to swap the rack for the pad. Drag left and right to sweep the filter, and up and down for more or less effect.
-
-   ![The XY pad](images/adv-effects--xy-pad.jpg)
-
-   Show me: Press XY Pad to show the pad → Left and right sweep the filter → Up and down change the amount of effect
-
-4. **One-tap stunts**
-
-   Stunts are one-tap moves that undo themselves. Drop cuts the bass and slams it back, Echo floats the sound on an echo, and Brake stops the song like a turntable.
-
-   ![One-tap stunts](images/adv-effects--stunts.jpg)
-
-   Try it: Press a stunt
+   Try it: Press Drop, Echo or Brake
 
    Show me: Drop: the bass leaves, then slams back → Echo: the sound floats on an echo → Brake: the song slows to a stop
 
-## Autopilot, advanced
+4. **The Effect key**
 
-Blend length, tempo mode, styles, Mix now, and why streaming songs cut. About 8 minutes.
+   Click the Effect key to switch the deck's effect on or off; it is blue while it is on. Its arrow opens all 20 effects: click one to hear it, click it again to stop it.
 
-1. **The Autopilot strip**
+   ![The Effect key](images/adv-effects--effect.jpg)
 
-   Press AUTO and Autopilot plays your queue, mixing from song to song. Press it again to stop. Its readout counts down to the next mix.
+   Try it: Click the Effect key on Deck A
 
-   ![The Autopilot strip](images/adv-autopilot--strip.jpg)
+   Show me: Choosing an effect, then switching it on → Turning the effect off again
 
-   Show me: AUTO turns Autopilot on and off → The readout counts down to the next mix
+5. **The touch pad**
 
-2. **Blend length in bars**
+   Click the arrow on the Effect key and pick Touch pad. Drag left and right to sweep the filter, and up and down for more or less effect.
 
-   A bar is four beats. A blend of 2 bars is quick and 16 bars is long and slow. Lyra may shorten a blend if the songs do not suit it.
+   ![The touch pad](images/adv-effects--xy-pad.jpg)
 
-   ![Blend length in bars](images/adv-autopilot--bars.jpg)
+   Show me: The arrow on the Effect key opens the touch pad → Left and right sweep the filter → Up and down change the amount of effect
 
-   Try it: Pick a different blend length
+6. **Horns, sirens and risers**
 
-   Show me: 2 bars: a quick blend → 4 bars → 8 bars: the usual choice → 16 bars: long and slow
+   Press Sounds above the pads and they play sounds instead of saved spots. The keys Z X C V play them for Deck A. Click an empty pad to choose its sound.
 
-3. **Tempo mode**
+   ![Horns, sirens and risers](images/adv-effects--sounds.jpg)
 
-   Songs often differ in speed. Hold never changes it, Sync matches the new song and stays there, and Glide matches it, then eases back to the song's own speed.
+   Show me: Sounds is chosen now: each pad plays one → Saved spots brings your spots back
 
-   ![Tempo mode](images/adv-autopilot--tempo-mode.jpg)
+## Reading the waveforms
 
-   Try it: Pick a different tempo mode
+What the colors mean, beats and bars, and where the next mix happens. About 3 minutes.
 
-   Show me: Hold: never change a song's speed → Sync: match the new song and stay there → Glide: match, then ease back
+1. **Color is the sound**
 
-4. **Transition style**
+   Color shows the sound: red is bass, green the middle, blue the highs, and white means everything at once. Height is loudness.
 
-   The style menu picks the kind of blend. Smart chooses for each pair, Classic is a smooth EQ blend, Crossfade is a plain fade and Cut is a hard cut.
+   ![Color is the sound](images/adv-waveforms--colors.jpg)
 
-   ![Transition style](images/adv-autopilot--style.jpg)
+   Show me: Red is bass, green the middle, blue the highs → White is everything at once, like a big hit → Taller means louder
 
-   Try it: Choose a different style
+2. **Two lanes, one time scale**
 
-   Show me: Smart: Lyra picks by key, tempo and energy → Classic: a smooth blend over many beats → Crossfade, then Cut
+   Deck A is the top lane and Deck B the bottom one, on one shared time scale with the playhead fixed in the middle. When both songs play at one speed, their beats line up in a column.
 
-5. **Watch a real blend**
+   ![Two lanes, one time scale](images/adv-waveforms--lanes.jpg)
 
-   The song on Deck A is near its end. Press AUTO and Autopilot mixes into the next song in your queue, within about half a minute.
+   Show me: Deck A on top, Deck B below → Pressing Match speed on Deck B → Now the beats line up across both lanes
 
-   ![Watch a real blend](images/adv-autopilot--watch.jpg)
+3. **Beats, bars and phrases**
 
-   Try it: Press AUTO on the Autopilot strip
+   Thin lines are beats and taller lines are bars, with bar numbers. A stronger line marks a phrase of 8 or 16 bars. Hover a lane to read the time and the bar under the pointer.
 
-   Show me: Adding a song to follow, then pressing AUTO → The readout counts down to the mix → The mix has begun: Deck B takes over → Autopilot is stopped; the music keeps playing
+   ![Beats, bars and phrases](images/adv-waveforms--bars.jpg)
 
-6. **Mix now**
+   Show me: Thin lines are beats → Taller lines are bars, with their numbers → A stronger line marks a phrase
 
-   Mix now blends into the next song immediately. While it works, the button counts the mix, for example Mixing 40%.
+4. **Zoom**
 
-   ![Mix now](images/adv-autopilot--mix-now.jpg)
+   Scroll or pinch on the lanes to zoom through 2, 4, 8 or 16 bars; both lanes zoom together. Double-click a lane to go back to the default.
 
-   Try it: Press Mix now
+   ![Zoom](images/adv-waveforms--zoom.jpg)
 
-   Show me: Pressing Mix now → The button shows the progress of the mix
+   Try it: Scroll on a lane to zoom
 
-7. **Why streaming songs cut**
+   Show me: 2 bars: a close-up → 16 bars: the big picture → Back to 8 bars
 
-   Spotify and Apple Music let only one song play at a time per account. Two songs from the same one cannot overlap, so Autopilot cuts between them. Local files and YouTube Music can blend.
+5. **Songs from YouTube Music**
 
-   ![Why streaming songs cut](images/adv-autopilot--streaming-cuts.jpg)
+   Lyra plays a YouTube Music song silently ahead of you, so its whole waveform is there early. The lane says Reading ahead, with a percentage, until it is done.
 
-   Show me: Two Spotify songs in a row: Autopilot can only cut → A local song and a Spotify song can still blend
+   ![Songs from YouTube Music](images/adv-waveforms--read-ahead.jpg)
 
-## Set list
+   Show me: Songs on the decks are read first, then Up next → It takes about a minute for most songs
 
-Order your queue with Smart Order, pin songs and look back at History. About 4 minutes.
+6. **Where the mix happens**
 
-1. **Your set list**
+   When the AI DJ plans a mix, a shaded window appears on both lanes. Drag its edge to move the mix, or right-click a deck's song strip to choose where mixes start and leave that song.
 
-   Your set list is the Queue tab: the songs that will play, in order. Add songs with the add-to-queue button in Local Files, drag to reorder, or press Delete to remove one.
+   ![Where the mix happens](images/adv-waveforms--mix-window.jpg)
 
-   ![Your set list](images/adv-set-list--queue.jpg)
+   Show me: The shaded window is where the mix will happen → The tag says how long the mix is
 
-   Try it: Press the add-to-queue button (a list with a plus)
+## Recording and speakers
 
-   Show me: Adding three sample songs to the set list → They will play in this order → Your turn: add a song from Local Files
-
-2. **Smart Order**
-
-   Smart Order reorders the songs that have not played yet, by tempo, key and energy, so they flow together. Pinned songs keep their place.
-
-   ![Smart Order](images/adv-set-list--smart-order.jpg)
-
-   Try it: Press Smart Order
-
-   Show me: Pressing Smart Order → The unplayed songs are now in a smoother order
-
-3. **The energy arc**
-
-   The arc is the shape of your set's energy. Steady stays level, Build rises, and Peak then cool climbs and winds down. Smart Order aims for it.
-
-   ![The energy arc](images/adv-set-list--energy-arc.jpg)
-
-   Show me: Steady, Build, or Peak then cool
-
-4. **Pin a song**
-
-   Press the pin on a song to hold its slot. Smart Order moves the other songs around it and never moves a pinned one.
-
-   ![Pin a song](images/adv-set-list--pin.jpg)
-
-   Show me: A pinned song keeps its place
-
-5. **Remove Played and History**
-
-   Remove Played clears songs that already played from the list. They stay in History, so you can load them again.
-
-   ![Remove Played and History](images/adv-set-list--tidy-history.jpg)
-
-   Show me: Remove Played tidies the set list → Played songs are remembered in History → Back to the set list
-
-## Recording, outputs and headphones
-
-Record your mix, choose where the sound goes and preview with headphones. About 4 minutes.
+Record your mix, choose where it plays, and listen ahead in headphones. About 1 minute.
 
 1. **Record your mix**
 
-   Record saves everything you hear to a file. Press it again to stop. Spotify and Apple Music songs cannot be recorded.
+   Choose Record the mix in the More menu, or press ⌘R. A red key at the top shows that it records; click it to stop and save. Spotify and Apple Music songs cannot be recorded.
 
    ![Record your mix](images/adv-outputs--record.jpg)
 
-   Show me: Record saves your mix; press again to stop
+   Show me: Record the mix is in this menu
 
-2. **Outputs and routing**
+2. **Speakers and headphones**
 
-   Audio routing picks where sound goes. The main output is for the speakers in the room. A second output can go to your headphones.
+   Speakers and headphones, in the More menu, picks where the mix plays. Give your headphones an output of their own there and you can listen ahead. Cast sends the mix to a speaker or TV.
 
-   ![Outputs and routing](images/adv-outputs--routing.jpg)
+   ![Speakers and headphones](images/adv-outputs--speakers.jpg)
 
-   Show me: Routing: main speakers and headphones
+   Show me: The same menu has Speakers and headphones
 
-3. **Headphone cue**
+3. **Listen ahead**
 
-   CUE sends one deck to your headphones, so you can preview a song before the room hears it. It appears only when a headphone output is chosen.
+   When headphones have an output, each side of the mixer has a headphones key. Press it to hear that deck in your headphones before the room does.
 
-   ![Headphone cue](images/adv-outputs--headphones.jpg)
+   ![Listen ahead](images/adv-outputs--headphones.jpg)
 
-   Show me: CUE previews a deck in your headphones
+   Show me: Only you hear that deck
 
-4. **MIDI controllers**
+4. **DJ controllers**
 
-   A MIDI controller is a hardware box of knobs and buttons. Open Audio routing, click a control in the MIDI list, then move the knob on your controller to link them.
+   Plug in a DJ controller and open Speakers and headphones. Click a control in the DJ controller list, then move the knob you want for it.
 
-   ![MIDI controllers](images/adv-outputs--midi.jpg)
+   ![DJ controllers](images/adv-outputs--midi.jpg)
 
-   Show me: Audio routing: link a controller's knobs and buttons
+   Show me: Choose what each knob does
 
 # Credits
 

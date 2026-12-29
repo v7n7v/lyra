@@ -327,8 +327,8 @@ public enum TransitionSelector {
             let outGrid = outgoing.grid!
             startBeat = Double(outBeat) - drop
             startSeconds = outGrid.time(ofBeat: Double(outBeat) - drop)
-            outBPM = outGrid.bpm * outgoingPlaybackRate
-            inBPM = incoming.grid!.bpm
+            outBPM = outGrid.bpm(around: outSeconds) * outgoingPlaybackRate
+            inBPM = incoming.grid!.bpm(around: mix.incomingSeconds)
             // Hold native: no track changes tempo (the selector only blends pairs already within a hair).
             if isBlend(choice.kind), constraints.tempoMode != .holdNative, let o = outBPM, let i = inBPM, i > 0 { rate = o / i }
         case .nonBeatmatched(let outSeconds, _):

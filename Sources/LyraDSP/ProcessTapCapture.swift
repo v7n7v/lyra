@@ -1,6 +1,7 @@
 import Foundation
 import CoreAudio
 import LyraCore
+import Synchronization
 
 /// Real-time capture of a deck helper's process tree via a macOS CoreAudio
 /// Process Tap.
@@ -30,6 +31,7 @@ public final class ProcessTapCapture: @unchecked Sendable {
     private var ioProcID: AudioDeviceIOProcID?
     private var running = false
     private var pids: [Int32] = []
+    private let heard = HeardFlag()
 
     public var isRunning: Bool {
         stateLock.lock()
@@ -42,6 +44,12 @@ public final class ProcessTapCapture: @unchecked Sendable {
         defer { stateLock.unlock() }
         return pids
     }
+
+    /// Something other than silence has come through since the app started: macOS lets Lyra hear its players.
+    public var hasHeardSound: Bool { heard.isSet.load(ordering: .relaxed) }
+
+    /// Set once by the audio thread.
+    private final class HeardFlag: Sendable { let isSet = Atomic<Bool>(false) }
 
     public init(deck: DeckID, ringBuffer: SPSCRingBuffer) {
         self.deck = deck
@@ -113,9 +121,13 @@ public final class ProcessTapCapture: @unchecked Sendable {
                 let ring = ringBuffer
                 let scratchBase = scratch.baseAddress
                 let scratchFrames = scratchFrameCapacity
+                let heard = heard
                 var newIOProcID: AudioDeviceIOProcID?
                 status = AudioDeviceCreateIOProcIDWithBlock(&newIOProcID, newAggregateID, nil) {
                     _, inInputData, _, _, _ in
+                    if !heard.isSet.load(ordering: .relaxed), Self.isSounding(inInputData) {
+                        heard.isSet.store(true, ordering: .relaxed)
+                    }
                     Self.writeInterleaved(
                         from: inInputData,
                         ring: ring,
@@ -178,6 +190,15 @@ public final class ProcessTapCapture: @unchecked Sendable {
     }
 
     // MARK: - IOProc conversion (real-time, no allocation)
+
+    /// True when the first channel buffer holds anything but digital silence.
+    private static func isSounding(_ inputData: UnsafePointer<AudioBufferList>) -> Bool {
+        let buffer = inputData.pointee.mBuffers
+        guard let data = buffer.mData else { return false }
+        let samples = data.assumingMemoryBound(to: Float.self)
+        for i in 0..<(Int(buffer.mDataByteSize) / MemoryLayout<Float>.size) where samples[i] != 0 { return true }
+        return false
+    }
 
     /// Converts one HAL input buffer list to interleaved stereo Float32 and
     /// writes it into `ring`. Handles interleaved (`mNumberBuffers == 1`)

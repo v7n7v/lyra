@@ -2,61 +2,9 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import LyraCore
-import LyraStyle
 
 // Overhaul FROZEN contracts, app side (C0). Nobody edits this file during the waves.
-// Implemented by: E5 (keycap poses and metrics, in Theme/HardwareKeycap.swift). Consumed by: U1, U2, U3, U6
-// (keycaps), U4 / U5 / U6 (crate drags), U5 / U6 (song table keys). See docs/plans/overhaul-ownership.md.
-
-// MARK: - Hardware keycaps (C5)
-
-/// The physical state of a keycap (plan §5 "States"). Light still lives only in the LED and the lit legend.
-public enum KeycapPose: Sendable, Equatable {
-    /// Full wall height.
-    case rest
-    /// An on/off key that is on: the face sits about 4 pt lower and the LED is on.
-    case latched
-    /// Momentary press: fully sunk, inner shadow, face slightly darker.
-    case pressed
-}
-
-/// Keycap construction sizes. The visible wall must not grow the layout (plan §8): the wall is drawn inside the
-/// key's frame.
-public struct KeycapMetrics: Sendable, Equatable {
-    public var cornerRadius: CGFloat
-    /// Wall height at rest.
-    public var wallHeight: CGFloat
-    /// How far a latched face drops.
-    public var latchedDrop: CGFloat
-
-    public init(cornerRadius: CGFloat, wallHeight: CGFloat, latchedDrop: CGFloat) {
-        self.cornerRadius = cornerRadius
-        self.wallHeight = wallHeight
-        self.latchedDrop = latchedDrop
-    }
-
-    /// Deck, mixer and header keys.
-    public static let standard = KeycapMetrics(style: .standard)
-    /// Small keys (mixer menus, row keycaps A / B / + in the song table).
-    public static let small = KeycapMetrics(style: .small)
-
-    /// The metrics from LyraStyle's numbers (shared with the Windows app).
-    public init(style: KeycapMetricsStyle) {
-        self.init(cornerRadius: CGFloat(style.cornerRadius), wallHeight: CGFloat(style.wallHeight),
-                  latchedDrop: CGFloat(style.latchedDrop))
-    }
-}
-
-// MARK: - Waveform stage layout (U4 implements, U5 chooses)
-
-/// How the stage is laid out. `overviewsOnly` is the crate's Full height on small screens; `compact` is the collapsed
-/// console on a short window (the lanes sized to the height the stage is given, `WaveformStageMath.compactMetrics`).
-public enum WaveformStageLayout: Sendable, Equatable {
-    case standard
-    case expanded
-    case overviewsOnly
-    case compact
-}
+// Consumed by: U4 / U5 / U6 (crate drags), U5 / U6 (song table keys). See docs/plans/overhaul-ownership.md.
 
 // MARK: - Song table keys (U6 conforms; U5's console shortcuts yield to it)
 

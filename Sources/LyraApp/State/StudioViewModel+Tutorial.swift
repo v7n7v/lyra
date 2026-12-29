@@ -36,10 +36,14 @@ struct TutorialSettingsSnapshot {
     var tempoMode: AutopilotTempoMode
     var continueWhenQueueEnds: Bool
     var curve: CrossfaderCurve
-    var mode: InterfaceMode
     /// The lanes' zoom (nil = the default from Settings) and the crate's search text.
     var zoom: WaveformZoom?
     var searchText: String
+    /// The drawers that were open, whether the bigger list was open, and what the list showed.
+    var openDrawers: Set<DeckID>
+    var toneWasOpen: Bool
+    var listWasBig: Bool
+    var source: CrateSource
 }
 
 /// Everything the performer remembers between calls. One instance per view model (a single stored property).
@@ -55,7 +59,6 @@ final class TutorialRuntime {
     var cancellables = Set<AnyCancellable>()
 
     var snapshot: TutorialSettingsSnapshot?
-    var modeChangedByTutorial = false
     /// Whether the AI DJ was on when the lesson started, and whether the tutorial switched it since: the
     /// restore puts the learner's own state back (on or off), and only if a lesson touched it.
     var autopilotWasOn = false
@@ -63,6 +66,15 @@ final class TutorialRuntime {
     /// source (which may be Pick for me).
     var autopilotWasQueueRun = false
     var autopilotTouchedByTutorial = false
+    /// A demo picked another source for the song list, and the songs demos added to Up next.
+    var sourceTouchedByTutorial = false
+    /// The drawers a card opened, and the lesson it belongs to.
+    var openedDrawers: Set<DeckID> = []
+    var openedToneDrawer = false
+    var shownLesson: String?
+    /// What Deck A's pads were before the card about sounds switched them.
+    var padModeBefore: PadMode?
+    var queuedByTutorial: Set<UUID> = []
     /// The learner's queue as it was before a lesson cleared it (put back when the lesson ends).
     var queueBackup: (items: [QueueItem], played: [UUID])?
     /// A lesson typed into the crate's search field, or zoomed the lanes: put back when the lesson ends.
@@ -201,13 +213,6 @@ extension StudioViewModel {
         if old.continueWhenQueueEnds != new.continueWhenQueueEnds { tutorial.receive(TutorialSignal(.keepPlayingChanged)) }
     }
 
-    /// The learner switched console themselves: a later restore must not undo it.
-    func tutorialNoteModeChanged() {
-        let runtime = tutorialRuntime
-        guard runtime.listening, runtime.performing == 0 else { return }
-        runtime.modeChangedByTutorial = false
-        tutorial.receive(TutorialSignal(.modeChanged))
-    }
 }
 
 // MARK: - Observers and settings safety
@@ -222,17 +227,15 @@ extension StudioViewModel {
                 MainActor.assumeIsolated { self?.tutorialStateChanged(to: state) }
             }
             .store(in: &runtime.cancellables)
-        // The crate opened: either open height counts (Browse, or Full from the menu).
-        $isLibraryExpanded
-            .combineLatest($showFullLibrarySheet)
-            .map { $0 || $1 }
+        // The bigger list opened.
+        $isListBig
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] open in
                 MainActor.assumeIsolated { if open { self?.reportTutorial(.crateOpened) } }
             }
             .store(in: &runtime.cancellables)
-        // A source picked in the crate (a sidebar row, the Lite source menu, or a legacy tab write the shell follows).
+        // Another source picked for the song list.
         crateShell.$source
             .dropFirst()
             .removeDuplicates()
@@ -262,25 +265,77 @@ extension StudioViewModel {
                 MainActor.assumeIsolated { self?.reportTutorial(.waveformZoomed) }
             }
             .store(in: &runtime.cancellables)
-        // The open crate folds the decks into one line and hides the mixer: a step that points at a deck or mixer
-        // control closes the crate first, so the spotlight has something to land on.
+        // What a step points at must be on screen: the bigger list hides the decks and the mixer, a closed drawer hides its
+        // pads and keys, and Up next can be folded away.
         tutorial.$spotlight
             .removeDuplicates()
             .sink { [weak self] anchor in
-                MainActor.assumeIsolated {
-                    guard let self, let anchor, anchor.needsDecksVisible, self.crateBrowseState != .collapsed else { return }
-                    withCrateRegionSwap { self.crateBrowseState = .collapsed }
-                }
+                MainActor.assumeIsolated { if let anchor { self?.showForTutorial(anchor) } }
             }
             .store(in: &runtime.cancellables)
     }
 
-    /// Opens the crate (Browse) for a lesson and waits for it to lay out. A crate that is already open, in Browse or
-    /// Full, stays as it is. (The crate always has room now: a short window shows Full instead of a sheet.)
-    func openCrateForTutorial(gen: Int) async {
-        guard crateBrowseState == .collapsed else { return }
-        withCrateRegionSwap { crateBrowseState = .browse }
-        _ = await tutorialSleep(0.45, gen: gen)     // the crate lays out and the decks fold
+    private func showForTutorial(_ anchor: TutorialAnchor) {
+        if anchor.needsDecksVisible { setListBig(false) }
+        let runtime = tutorialRuntime
+        // One drawer at a time: what an earlier card opened closes when this one needs another.
+        if anchor.drawerDeck != nil || anchor.isInToneDrawer {
+            closeDrawersOpenedByLesson(except: anchor.drawerDeck, keepsTone: anchor.isInToneDrawer)
+        }
+        if let deck = anchor.drawerDeck, !console.openDrawers.contains(deck) {
+            setDeckDrawer(deck, open: true, remember: false)
+            runtime.openedDrawers.insert(deck)
+        }
+        if anchor.isInToneDrawer, !console.isToneOpen {
+            setToneDrawer(open: true, remember: false)
+            runtime.openedToneDrawer = true
+        }
+        if anchor.isInUpNext, crateShell.upNextFolded { crateShell.upNextFolded = false }
+    }
+
+    private func closeDrawersOpenedByLesson(except deck: DeckID? = nil, keepsTone: Bool = false) {
+        let runtime = tutorialRuntime
+        for opened in runtime.openedDrawers where opened != deck { setDeckDrawer(opened, open: false, remember: false) }
+        runtime.openedDrawers.formIntersection(deck.map { [$0] } ?? [])
+        if runtime.openedToneDrawer, !keepsTone {
+            setToneDrawer(open: false, remember: false)
+            runtime.openedToneDrawer = false
+        }
+    }
+
+    /// A card came up: a new lesson starts with the drawers closed, and the card about sounds has them on the pads.
+    private func cardOpened(_ step: TutorialStep, lessonID: String) {
+        let runtime = tutorialRuntime
+        if runtime.shownLesson != lessonID {
+            runtime.shownLesson = lessonID
+            closeDrawersOpenedByLesson()
+            if let anchor = step.anchor { showForTutorial(anchor) }
+        }
+        if step.id == "sounds" {
+            guard runtime.padModeBefore == nil, padMode(.a) != .sounds else { return }
+            runtime.padModeBefore = padMode(.a)
+            setPadMode(.a, .sounds)
+        } else {
+            putPadsBack()
+        }
+    }
+
+    /// Opens the AI DJ's options for a demo, and closes what the demo opened.
+    private func showAIDJOptions(_ shows: Bool) {
+        if tutorialShowsAIDJOptions != shows { tutorialShowsAIDJOptions = shows }
+    }
+
+    private func putPadsBack() {
+        guard let mode = tutorialRuntime.padModeBefore else { return }
+        tutorialRuntime.padModeBefore = nil
+        setPadMode(.a, mode)
+    }
+
+    /// Opens the bigger list for a lesson and waits for it to lay out.
+    func openBigListForTutorial(gen: Int) async {
+        guard !isListBig else { return }
+        setListBig(true)
+        _ = await tutorialSleep(0.3, gen: gen)
     }
 
     private func tutorialStateChanged(to state: TutorialState) {
@@ -293,6 +348,11 @@ extension StudioViewModel {
                 runtime.autopilotWasOn = isAIDJOn
                 runtime.autopilotWasQueueRun = isAIDJOn && aiDJSession.isActive && aiDJSession.isQueueDriven
                 runtime.autopilotTouchedByTutorial = false
+            }
+            if case .running(let lessonID, let index, let demoPlaying, _, _) = state,
+               let steps = tutorial.lessons.first(where: { $0.id == lessonID })?.steps, steps.indices.contains(index) {
+                cardOpened(steps[index], lessonID: lessonID)
+                showAIDJOptions(demoPlaying && steps[index].anchor == .aiDJSetup)
             }
         } else if let snapshot = runtime.snapshot {
             runtime.snapshot = nil
@@ -308,14 +368,16 @@ extension StudioViewModel {
             tempoMode: autopilotSettings.tempoMode,
             continueWhenQueueEnds: autopilotSettings.continueWhenQueueEnds,
             curve: userCrossfaderCurve,
-            mode: settings.interfaceMode,
             zoom: waveformStage.zoom,
-            searchText: crateShell.searchText
+            searchText: crateShell.searchText,
+            openDrawers: console.openDrawers,
+            toneWasOpen: console.isToneOpen,
+            listWasBig: isListBig,
+            source: crateShell.source
         )
     }
 
-    /// Puts back what the lesson changed: the AI DJ options, the crossfader curve, the console (only when the
-    /// tutorial switched it), the lanes' zoom, the search text, the queue it cleared, and the AI DJ itself when the
+    /// Puts back what the lesson changed: the AI DJ options, the crossfader curve, the lanes' zoom, the search text, the queue it cleared, and the AI DJ itself when the
     /// tutorial turned it on or off.
     private func restoreAfterTutorial(_ snapshot: TutorialSettingsSnapshot) {
         let runtime = tutorialRuntime
@@ -340,11 +402,6 @@ extension StudioViewModel {
             $0.continueWhenQueueEnds = snapshot.continueWhenQueueEnds
         }
         if userCrossfaderCurve != snapshot.curve { setUserCrossfaderCurve(snapshot.curve) }
-        if runtime.modeChangedByTutorial, settings.interfaceMode != snapshot.mode {
-            setInterfaceMode(snapshot.mode)
-            tutorial.console = snapshot.mode
-        }
-        runtime.modeChangedByTutorial = false
         if runtime.zoomTouchedByTutorial {
             runtime.zoomTouchedByTutorial = false
             setWaveformZoom(snapshot.zoom)
@@ -355,6 +412,23 @@ extension StudioViewModel {
             crateShell.searchText = snapshot.searchText
         }
         tutorialXYPadDecks = []
+        showAIDJOptions(false)
+        for deck in DeckID.allCases where console.openDrawers.contains(deck) != snapshot.openDrawers.contains(deck) {
+            setDeckDrawer(deck, open: snapshot.openDrawers.contains(deck), remember: false)
+        }
+        if console.isToneOpen != snapshot.toneWasOpen { setToneDrawer(open: snapshot.toneWasOpen, remember: false) }
+        runtime.openedDrawers = []
+        runtime.openedToneDrawer = false
+        runtime.shownLesson = nil
+        putPadsBack()
+        if isListBig != snapshot.listWasBig { setListBig(snapshot.listWasBig) }
+        if crateShell.source != snapshot.source, runtime.sourceTouchedByTutorial { selectCrateSource(snapshot.source) }
+        runtime.sourceTouchedByTutorial = false
+        // The songs a demo lined up go again; what the learner added stays.
+        if !runtime.queuedByTutorial.isEmpty {
+            queue.remove(ids: runtime.queuedByTutorial)
+            runtime.queuedByTutorial = []
+        }
         if let backup = runtime.queueBackup {
             runtime.queueBackup = nil
             queue.clear()
@@ -393,7 +467,7 @@ extension StudioViewModel: TutorialActionPerformer {
         case .glideChannelFader(let deck, _, _):
             return tutorialDeckLoaded(deck)
         case .glideEQ(let deck, _, _, _), .glideFilter(let deck, _, _):
-            return tutorialDeckLoaded(deck) && isActionAllowed(.eqFilter)
+            return tutorialDeckLoaded(deck)
 
         case .setTempoMultiplier(let deck, _), .nudgeBPM(let deck, _), .roundBPM(let deck), .resetBPM(let deck):
             // These write per-track tempo memory (CueStore), so they only ever touch the sample tracks.
@@ -401,39 +475,39 @@ extension StudioViewModel: TutorialActionPerformer {
         case .sync(let deck):
             return tutorialDeckLoaded(deck) && tutorialDeckLoaded(deck == .a ? .b : .a)
         case .tapTempo(let deck, _):
-            return tutorialDeckLoaded(deck) && tutorialSample(onDeck: deck) != nil && isActionAllowed(.tapBPM)
+            return tutorialDeckLoaded(deck) && tutorialSample(onDeck: deck) != nil
 
         case .setHotCue(let deck, let slot), .clearHotCue(let deck, let slot):
             return Self.tutorialHotCueSlots.contains(slot) && tutorialSample(onDeck: deck) != nil
-                && isActionAllowed(.hotCue)
         case .triggerHotCue(let deck, let slot):
             return Self.tutorialHotCueSlots.contains(slot) && deckState(deck).hotCues[slot] != nil
-                && isActionAllowed(.hotCue)
         case .setMixPointHere(let deck, _), .clearMixPoints(let deck):
             return tutorialSample(onDeck: deck) != nil
 
         case .selectFX(let deck, let slot):
-            return tutorialDeckLoaded(deck) && Self.tutorialFXSlots.contains(slot) && isActionAllowed(.effects)
+            return tutorialDeckLoaded(deck) && Self.tutorialFXSlots.contains(slot)
         case .showXYPad:
-            return isActionAllowed(.effects)
+            return true
         case .glideFXWet(let deck, _, _):
-            return tutorialDeckLoaded(deck) && isActionAllowed(.effects)
+            return tutorialDeckLoaded(deck)
         case .stunt(let deck, _):
-            return tutorialDeckLoaded(deck) && isActionAllowed(.stunt)
+            return tutorialDeckLoaded(deck)
 
         case .setAutopilot, .setAIDJ:
-            return isActionAllowed(.autopilot)
+            return true
         case .mixNow:
-            return isActionAllowed(.mixNow) && mixNowAvailable
+            return mixNowAvailable
         case .setLiteStyle, .setTransitionBars, .setTempoMode, .setKeepPlaying:
             return true
         case .smartOrder:
             return queue.upcoming.count >= 2
 
-        case .setInterfaceMode, .setCrateOpen, .selectCrateTab, .searchCrate:
+        case .setInterfaceMode:
+            return false    // the Mac has one console
+        case .setCrateOpen, .selectCrateTab, .searchCrate:
             return true
         case .setWaveformZoom(let bars):
-            return interfaceMode == .advanced && WaveformZoom(rawValue: bars) != nil
+            return WaveformZoom(rawValue: bars) != nil
         case .wait, .spotlight, .caption:
             return true
         }
@@ -606,37 +680,37 @@ extension StudioViewModel: TutorialActionPerformer {
                 }
             }
             if !tutorialCancelled(gen) {
-                statusMessage = "Smart Order applied (\(QueuePanelView.arcName(arc)))"
+                statusMessage = "Up next is in a good order now"
             }
 
         // Console and crate
-        case .setInterfaceMode(let mode):
-            if settings.interfaceMode != mode {
-                runtime.modeChangedByTutorial = true
-                setInterfaceMode(mode)
-            }
-            tutorial.console = mode
+        case .setInterfaceMode:
+            break
         case .setCrateOpen(let open):
             if open {
-                await openCrateForTutorial(gen: gen)
-            } else if crateBrowseState != .collapsed {
-                withCrateRegionSwap { crateBrowseState = .collapsed }
+                await openBigListForTutorial(gen: gen)
+            } else if isListBig {
+                setListBig(false)
                 _ = await tutorialSleep(0.3, gen: gen)
             }
         case .selectCrateTab(let tab):
-            // The tab names are the old ones; each is a source of the one crate now.
+            // The tab names are the old ones; each is a source of the one list now.
+            runtime.sourceTouchedByTutorial = true
             switch tab {
             case .streaming: selectCrateSource(.streaming(crateShell.source.streamingService ?? .youtubeMusic))
             case .localFiles: selectCrateSource(.library)
             case .history: selectCrateSource(.history)
             case .queue: selectCrateSource(.upNext)
             }
-            await openCrateForTutorial(gen: gen)
+            _ = await tutorialSleep(0.3, gen: gen)
         case .searchCrate(let text):
+            // The search that looks everywhere belongs to "All songs".
+            if crateShell.source != .searchEverything {
+                runtime.sourceTouchedByTutorial = true
+                selectCrateSource(.searchEverything)
+            }
             // Short, plain text from the catalog; capped anyway.
             let clipped = String(text.prefix(60))
-            await openCrateForTutorial(gen: gen)
-            guard !tutorialCancelled(gen) else { return }
             runtime.searchTouchedByTutorial = true
             runtime.lastTutorialSearch = clipped
             crateShell.searchText = clipped
@@ -735,7 +809,9 @@ extension StudioViewModel: TutorialActionPerformer {
         // A lesson's setup queues quietly: "Already in the queue" on the status line would read as a
         // comment on what the learner did.
         let status = statusMessage
+        let before = Set(queue.items.map(\.id))
         QueueIntake.add(items, to: self)
+        tutorialRuntime.queuedByTutorial.formUnion(queue.items.map(\.id).filter { !before.contains($0) })
         statusMessage = status
     }
 

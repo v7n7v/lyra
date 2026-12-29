@@ -40,7 +40,7 @@ extension AIDJDecisionLog: @retroactive AIDJSessionLogging {}
 
 private nonisolated(unsafe) var aiDJAppStateKey: UInt8 = 0
 
-/// Whether the AI provider answers. Drives the AI DJ keycap's LED and the start card's connection line.
+/// Whether the AI provider answers. Drives the color of the AI DJ's key and the options' connection line.
 enum AIDJConnectionStatus: Equatable {
     /// No key saved (and the provider needs one): the AI DJ runs on the ranking alone.
     case notConfigured
@@ -301,7 +301,7 @@ extension StudioViewModel: AIDJHost {
         session.start(source: .yourQueue)
         state.transitioning = false
         aiDJMerge.sessionSource = .yourQueue
-        statusMessage = "AI DJ on: mixing your queue"
+        statusMessage = ConsoleWords.aiDJStarted(hasSongs: !queue.items.isEmpty || DeckID.allCases.contains { isLoaded($0) })
         refreshAIDJKeyStatus()
     }
 
@@ -378,8 +378,8 @@ extension StudioViewModel: AIDJHost {
                 guard let self else { return }
                 guard self.autopilotIsEnabled, !self.aiDJState.setIsRunning else { return }
                 self.startQueueAIDJ()
-                self.statusMessage = failure.map { "\($0) The AI DJ keeps mixing your queue." }
-                    ?? "AI DJ set ended: still mixing your queue"
+                self.statusMessage = failure.map { "\($0) The AI DJ goes on with Up next." }
+                    ?? "The set has ended. The AI DJ goes on with Up next"
             }
         }
         refreshAIDJKeyStatus()

@@ -25,7 +25,7 @@ public final class TransitionVisualModel: ObservableObject {
 /// Reads the transition visual without making the parent view observe it (only this child redraws).
 struct TransitionVisualReader<Content: View>: View {
     @ObservedObject var model: TransitionVisualModel
-    let content: (TransitionVisualState?) -> Content
+    @ViewBuilder let content: (TransitionVisualState?) -> Content
 
     var body: some View { content(model.state) }
 }

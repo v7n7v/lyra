@@ -34,7 +34,9 @@ let package = Package(
             name: "LyraAgent",
             dependencies: [
                 .product(name: "LyraCore", package: "Core"),
-                .product(name: "LyraStreamingAdapters", package: "Core")
+                .product(name: "LyraDSPCore", package: "Core"),
+                .product(name: "LyraStreamingAdapters", package: "Core"),
+                "LyraDSP"
             ],
             path: "Sources/LyraAgent",
             linkerSettings: [

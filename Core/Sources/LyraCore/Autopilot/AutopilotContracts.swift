@@ -248,11 +248,19 @@ public protocol AutopilotDeckHost: AnyObject {
     /// True while the deck's live analysis is provisional (a silent pre-scan is still learning it at 2x): the
     /// controller then plans on the stored analysis and re-plans once when the provisional state ends. Default: false.
     func analysisIsProvisional(_ deck: DeckID) -> Bool
+    /// Where the user put the song that waits on `deck` (track seconds): the next mix brings it in there, this once.
+    /// nil when they left it alone. Default: nil.
+    func chosenStart(_ deck: DeckID) -> Double?
+    /// The user has hold of the song that waits on `deck` at this moment: it is not moved under their hand, and no mix is
+    /// started into it. Default: false.
+    func isBeingMoved(_ deck: DeckID) -> Bool
 }
 
 public extension AutopilotDeckHost {
     func recue(_ deck: DeckID, to seconds: Double) { seek(deck, to: seconds) }
     func analysisIsProvisional(_ deck: DeckID) -> Bool { false }
+    func chosenStart(_ deck: DeckID) -> Double? { nil }
+    func isBeingMoved(_ deck: DeckID) -> Bool { false }
 }
 
 /// Track knowledge for the autopilot.

@@ -33,6 +33,7 @@ extension StudioViewModel {
     func configureAutopilot() {
         let controller = autopilot
         controller.host = self
+        controller.streamLoadTimeoutSeconds = WaitingAdvert.patienceSeconds(isOnSong: true) + 5   // a load ends by itself before that
         controller.analysis = silenceTrimProvider
         // The output device was reset (e.g. a monitor waking): the engine restarted itself, and anything
         // the autopilot scheduled on the paused engine clock has to be planned again.
@@ -51,7 +52,7 @@ extension StudioViewModel {
             return MainActor.assumeIsolated {
                 let scan = self.preScanAnalysisClock(deck)
                 if scan.owned { return scan.clock?.songTime }
-                return self.isLoaded(deck) ? self.position(deck).current : nil
+                return self.isLoaded(deck) ? self.playerPosition(deck).current : nil
             }
         }
         // Live grids must be divided by the deck's current rate to land on the track timeline.
@@ -145,25 +146,25 @@ extension StudioViewModel {
     }
     #endif
 
-    /// AUTO keycap / ⌘⇧A: turns autopilot on or off.
+    /// Turns the mixing engine on or off (the AI DJ key goes through `toggleAIDJ`).
     public func toggleAutopilot() { toggleAutopilot(ignoringLoadedTracks: false) }
 
     func toggleAutopilot(ignoringLoadedTracks: Bool) {
         let controller = autopilot
         if controller.isEnabled {
             controller.stop()
-            statusMessage = "Autopilot off"
+            statusMessage = "AI DJ off"
             reportTutorial(.autopilotStopped)
         } else {
             controller.host = self
             controller.analysis = silenceTrimProvider
             controller.start(ignoringLoadedTracks: ignoringLoadedTracks)
-            statusMessage = "Autopilot on"
+            statusMessage = "AI DJ on"
             reportTutorial(.autopilotStarted)
         }
     }
 
-    /// Skip keycap: starts the next transition as soon as it is musically possible.
+    /// The Skip key: starts the next transition as soon as it is musically possible.
     public func skipAutopilot() {
         guard autopilot.isEnabled else { return }
         autopilot.skipToNext()
@@ -184,7 +185,7 @@ extension StudioViewModel {
         guard let track = deckState(deck).track, let item = equivalentQueueItem(for: track) else { return }
         guard !queue.items.contains(where: { $0.id == item.id }) else { return }
         queue.append([item])
-        statusMessage = "Queued: \(item.title)"
+        statusMessage = "Up next: \(item.title)"
         reportTutorial(.queued)
     }
 }
@@ -381,7 +382,18 @@ extension StudioViewModel: AutopilotDeckHost {
         return item
     }
 
+    /// Where the deck's song is as its audio reaches the mixer now. That is not what a web player's clock says: on
+    /// Bluetooth headphones the mixer is a quarter of a second ahead of it (`captureLatencySeconds`).
     public func position(_ deck: DeckID) -> (current: Double, duration: Double) {
+        var at = playerPosition(deck)
+        guard !deckState(deck).isLocalMode, deckState(deck).isPlaying else { return at }
+        at.current = max(0, at.current - engine.captureLatencySeconds(for: deck) * playbackRate(deck))
+        if at.duration > 0 { at.current = min(at.current, at.duration) }
+        return at
+    }
+
+    /// Where the deck's player says it is.
+    func playerPosition(_ deck: DeckID) -> (current: Double, duration: Double) {
         if deckState(deck).isLocalMode {
             let player = engine.localPlayer(for: deck)
             return (player.currentTime, player.duration)
@@ -420,7 +432,7 @@ extension StudioViewModel: AutopilotDeckHost {
     private func loadLocalForAutopilot(_ item: QueueItem, path: String, deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
         let url = URL(fileURLWithPath: path)
         guard FileManager.default.isReadableFile(atPath: path) else {
-            statusMessage = "Autopilot: can't read \(url.lastPathComponent)"
+            statusMessage = "The AI DJ can't open \(url.lastPathComponent)"
             return false
         }
         // resetDeckForLocalLoad also pauses a stream left on this deck, so it can't keep playing behind the local track.
@@ -437,39 +449,60 @@ extension StudioViewModel: AutopilotDeckHost {
         case .superseded:
             return false
         case .failed(let error):
-            statusMessage = "Autopilot: failed to load \(url.lastPathComponent): \(error.localizedDescription)"
+            statusMessage = "The AI DJ could not load \(url.lastPathComponent): \(error.localizedDescription)"
             return false
         }
     }
 
     private func loadYouTubeForAutopilot(_ item: QueueItem, videoID: String, deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
         guard Self.isValidYouTubeVideoID(videoID) else {
-            statusMessage = "Autopilot: skipped an invalid YouTube video ID"
+            statusMessage = "The AI DJ skipped \(item.title): its link does not work"
             return false
         }
         updateDeckParams(deck) { $0.trimDB = 0 }
-        loadYouTubeTrack(
-            deck: deck,
-            videoID: videoID,
-            title: item.title,
-            artist: item.artist,
-            artworkURL: item.artworkURL ?? "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
-            autoPlay: autoPlay,
-            startAt: startAt
-        )
+        keepingWaitingPlace(deck, of: item.trackID) {
+            loadYouTubeTrack(
+                deck: deck,
+                videoID: videoID,
+                title: item.title,
+                artist: item.artist,
+                artworkURL: item.artworkURL ?? "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg",
+                autoPlay: autoPlay,
+                startAt: startAt
+            )
+        }
         let generation = deckLoadGeneration[deck] ?? 0
 
-        // Wait (up to 15 s: a cold agent first has to load YouTube Music) until the agent
-        // reports this video with a known duration.
-        let deadline = CACurrentMediaTime() + 15
-        while CACurrentMediaTime() < deadline {
+        // Wait until the agent reports this video with a known duration: a cold agent first has to load YouTube Music,
+        // and without Premium the song stands behind an advert, which the deck lets run out in silence. A site that can't be
+        // reached is tried again all the time: a short gap in the connection costs no song.
+        let began = CACurrentMediaTime()
+        while CACurrentMediaTime() - began < WaitingAdvert.patienceSeconds(
+            isOnSong: deckAdapterStatus[deck]?.isTriedAgain ?? (agentReportedVideoID[deck] == videoID)) {
             guard deckLoadGeneration[deck] == generation else { return false }
             if agentReportedVideoID[deck] == videoID, telemetry.playhead(for: deck).duration > 0 { return true }
+            if deckAdapterStatus[deck]?.isOnlyThisSong == true || hasToGoOn(without: item, on: deck, waited: CACurrentMediaTime() - began) { break }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
-        statusMessage = "Autopilot: Deck \(deck.rawValue) did not report \(item.title) in time"
+        statusMessage = autopilotLoadFailure(item, deck: deck)
         return false
+    }
+
+    /// A site out of reach is tried again and again, but not until the music has stopped: a song from somewhere else in Up
+    /// next has to come on while the one on the other deck still plays. Without such a song there is nothing to go on to.
+    private func hasToGoOn(without item: QueueItem, on deck: DeckID, waited: Double) -> Bool {
+        guard deckAdapterStatus[deck]?.isTriedAgain == true,
+              queue.upcoming.contains(where: { $0.source.service != item.source.service }) else { return false }
+        let other: DeckID = deck == .a ? .b : .a
+        guard isPlaying(other) else { return waited > 15 }
+        let at = position(other)
+        return at.duration > 0 && (at.duration - at.current) / max(0.1, playbackRate(other)) < 40
+    }
+
+    /// Why a song did not come on: what its deck says, if it says anything.
+    private func autopilotLoadFailure(_ item: QueueItem, deck: DeckID) -> String {
+        deckAdapterStatus[deck].map { "\(item.title): \($0.text)" } ?? "\(item.title) did not load in time on deck \(deck.rawValue)"
     }
 
     /// Phase D: loads a track of a non-YouTube streaming service (Apple Music, Spotify, ...) on `deck`,
@@ -482,7 +515,7 @@ extension StudioViewModel: AutopilotDeckHost {
     private func loadStreamForAutopilot(_ item: QueueItem, service: StreamingService, trackID: String,
                                         deck: DeckID, startAt: Double, autoPlay: Bool) async -> Bool {
         guard service.isValidTrackID(trackID) else {
-            statusMessage = "Autopilot: skipped an invalid \(service.displayName) track ID"
+            statusMessage = "The AI DJ skipped \(item.title): its link does not work"
             return false
         }
         // Decide the patience before the load replaces the deck's track.
@@ -491,28 +524,32 @@ extension StudioViewModel: AutopilotDeckHost {
         let waitSeconds: Double = sameServiceAsBefore ? 15 : 25
 
         updateDeckParams(deck) { $0.trimDB = 0 }
-        loadStreamTrack(
-            deck: deck,
-            service: service,
-            trackID: trackID,
-            title: item.title,
-            artist: item.artist,
-            artworkURL: item.artworkURL,
-            autoPlay: autoPlay,
-            startAt: startAt
-        )
+        keepingWaitingPlace(deck, of: item.trackID) {
+            loadStreamTrack(
+                deck: deck,
+                service: service,
+                trackID: trackID,
+                title: item.title,
+                artist: item.artist,
+                artworkURL: item.artworkURL,
+                autoPlay: autoPlay,
+                startAt: startAt
+            )
+        }
         // Never accept the previous track's report: the new one must arrive after this load started.
         agentReportedVideoID[deck] = nil
         let generation = deckLoadGeneration[deck] ?? 0
 
-        let deadline = CACurrentMediaTime() + waitSeconds
-        while CACurrentMediaTime() < deadline {
+        let began = CACurrentMediaTime()
+        while CACurrentMediaTime() - began < (deckAdapterStatus[deck]?.isTriedAgain == true
+                                                  ? WaitingAdvert.patienceSeconds(isOnSong: true) : waitSeconds) {
             guard deckLoadGeneration[deck] == generation else { return false }   // superseded by another load
             if agentReportedVideoID[deck] == trackID, telemetry.playhead(for: deck).duration > 0 { return true }
+            if hasToGoOn(without: item, on: deck, waited: CACurrentMediaTime() - began) { break }
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return false }
         }
-        statusMessage = "Autopilot: Deck \(deck.rawValue) did not report \(item.title) in time"
+        statusMessage = autopilotLoadFailure(item, deck: deck)
         return false
     }
 
@@ -530,7 +567,10 @@ extension StudioViewModel: AutopilotDeckHost {
             if !(scanOwnsDeck && playing) { server(for: deck)?.send(playing ? .play : .pause) }
             if !playing { persistLearnedWaveformIfNeeded(for: deck) }
         }
-        if playing { updateCastMetadataIfActive(for: deck) }
+        if playing {
+            waitingPlaces[deck] = nil
+            updateCastMetadataIfActive(for: deck)
+        }
     }
 
     // `seek(_:to:)` is the existing transport method; it already satisfies the host requirement.
@@ -670,6 +710,7 @@ extension StudioViewModel: AutopilotDeckHost {
         var published = masterParams
         published.crossfader = final.crossfader
         masterParams = published
+        waitingPlaces.removeAll()
         endTransitionVisual()
         reportTutorial(.transitionFinished)
     }
@@ -696,10 +737,7 @@ extension StudioViewModel: AutopilotDeckHost {
         let (trackNow, _) = position(deck)
         let deckRate = max(0.1, playbackRate(deck))
         let secondsSinceBeat = Double(nowEngine - beatEngineFrameValue) / rate
-        // The tracker hears the stream `captureLatencySeconds` after the page reports it (the capture path and the
-        // reader's backlog), so the beat sits that much further back in song time.
-        let latency = engine.captureLatencySeconds(for: deck)
-        let trackSecondsAtBeat = trackNow - (secondsSinceBeat + latency) * deckRate
+        let trackSecondsAtBeat = trackNow - secondsSinceBeat * deckRate
 
         return AutopilotLiveBeat(
             bpm: liveBPMInUserTempoSpace(estimate.bpm, deck: deck),

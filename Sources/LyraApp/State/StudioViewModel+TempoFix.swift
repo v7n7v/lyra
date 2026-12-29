@@ -35,8 +35,8 @@ extension StudioViewModel {
         reportTutorial(.tempoFixChanged, deck: deck)
     }
 
-    /// The deck keycaps: `x2` (`doubling == true`) or `/2`. A correction, so pressing the lit key again, or
-    /// the opposite key while the other is lit, returns to the detected tempo (1).
+    /// Twice the tempo (`doubling == true`) or half of it. A correction, so choosing the same one again, or the
+    /// opposite one while the other is on, returns to the detected tempo (1).
     public func toggleTempoCorrection(_ deck: DeckID, doubling: Bool) {
         let target: Double = doubling ? 2 : 0.5
         let current = tempoMultiplier(for: deck)

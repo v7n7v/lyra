@@ -350,7 +350,7 @@ final class AIDJSessionTests: XCTestCase {
         await rig.start()
         XCTAssertEqual(rig.session.phase, .playing)
         XCTAssertEqual(rig.upcoming.count, 3)
-        XCTAssertTrue(rig.session.notes.contains { $0.kind == .fallback && $0.text.hasPrefix("Runs on the ranking only") })
+        XCTAssertTrue(rig.session.notes.contains { $0.kind == .fallback && $0.text.hasPrefix("Lyra picks the songs itself") })
     }
 
     // MARK: Budget wiring
@@ -790,7 +790,7 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertEqual(rig.session.phase, .playing)
         XCTAssertEqual(rig.upcoming.count, 3)
         XCTAssertTrue(rig.host.autopilot.isEnabled)
-        XCTAssertEqual(rig.session.notes.filter { $0.kind == .fallback }.map(\.text), ["AI unavailable: using the ranking."])
+        XCTAssertEqual(rig.session.notes.filter { $0.kind == .fallback }.map(\.text), ["The AI does not answer: Lyra picks the songs itself."])
         XCTAssertTrue(rig.log.decisions.contains { $0.kind == .fallback })
         // Another fallback plan does not repeat the note.
         await rig.playNext()
@@ -807,7 +807,7 @@ final class AIDJSessionTests: XCTestCase {
         XCTAssertEqual(rig.session.phase, .playing)
         XCTAssertEqual(rig.upcoming.count, 3, "the ranker alone filled the queue")
         XCTAssertEqual(rig.upcomingIDs, [rig.id(3), rig.id(4), rig.id(5)])
-        XCTAssertTrue(rig.session.notes.contains { $0.kind == .fallback && $0.text == "AI unavailable: using the ranking." })
+        XCTAssertTrue(rig.session.notes.contains { $0.kind == .fallback && $0.text == "The AI does not answer: Lyra picks the songs itself." })
         XCTAssertTrue(rig.host.autopilot.isEnabled)
 
         // The AI comes back.
@@ -827,7 +827,7 @@ final class AIDJSessionTests: XCTestCase {
             SetPlan(picks: context.ranked.prefix(context.picksWanted).map { SetPick(videoID: $0.candidate.videoID, reason: "ranking") }, isFallback: true)
         }
         await rig.playNext()
-        XCTAssertTrue(rig.session.notes.contains { $0.kind == .fallback && $0.text.hasPrefix("AI budget used up") })
+        XCTAssertTrue(rig.session.notes.contains { $0.kind == .fallback && $0.text.hasPrefix("This set's AI limit is used up") })
         XCTAssertEqual(rig.upcoming.count, 3)
     }
 

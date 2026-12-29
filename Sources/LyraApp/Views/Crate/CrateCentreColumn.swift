@@ -4,24 +4,21 @@ import UniformTypeIdentifiers
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). The crate's centre column (crate plan §3 "Songs (centre), a table"): the song table
-// (U6's `SongTableView`) for every source that lists songs, the streaming site for a streaming source, the crate's
-// header with its arrange list, and the quiet empty states.
+// The middle of the song list: the song table for every source that lists songs, the streaming site for a streaming
+// source, the sounds, a crate's own header with its arrange list, and what an empty list says.
 
 @MainActor
 struct CrateCentreColumn: View {
     let viewModel: StudioViewModel
     @ObservedObject var shell: CrateShellModel
     @ObservedObject var results: CrateResultsModel
-    let layout: CrateShellLayout
-    let windowWidth: Double
+    let columns: OneConsoleLayout.SongColumns
 
-    init(viewModel: StudioViewModel, layout: CrateShellLayout, windowWidth: Double) {
+    init(viewModel: StudioViewModel, columns: OneConsoleLayout.SongColumns) {
         self.viewModel = viewModel
         self.shell = viewModel.crateShell
         self.results = viewModel.crateShell.results
-        self.layout = layout
-        self.windowWidth = windowWidth
+        self.columns = columns
     }
 
     var body: some View {
@@ -59,21 +56,23 @@ struct CrateCentreColumn: View {
     }
 
     private var table: some View {
-        let columns = CrateShellLayout.tableColumns(centreWidth: layout.centreWidth(windowWidth: windowWidth))
-        return ZStack {
-            SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding,
-                          showsWaveform: columns.waveform, showsEnergy: columns.energy)
+        ZStack {
+            SongTableView(viewModel: viewModel, rows: results.rows, sort: sortBinding, columns: columns,
+                          showsPlayedTime: shell.source == .history, scrollResetKey: scrollResetKey)
                 .tutorialAnchor(.crateSongTable)
                 .tutorialAnchor(.localFiles)
                 .tutorialAnchor(.historyList)
             if results.hasRefreshed, results.rows.isEmpty {
-                CrateEmptyState(viewModel: viewModel, shell: shell)
+                CrateEmptyState(viewModel: viewModel, shell: shell, nothingFound: results.nothingFound)
                     .allowsHitTesting(true)
             }
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    /// Another list, search or filter starts at the top.
+    private var scrollResetKey: String { "\(shell.source.hashValue)|\(shell.searchText)|\(shell.filters.hashValue)" }
 
     /// The table's sort: the user's choice once made, else the source's own order or best fit.
     private var sortBinding: Binding<TrackSort> {
@@ -106,13 +105,20 @@ struct CrateCentreColumn: View {
 private struct CrateEmptyState: View {
     let viewModel: StudioViewModel
     @ObservedObject var shell: CrateShellModel
+    let nothingFound: ConsoleWords.NothingFound?
 
     var body: some View {
         let content = message
         VStack(spacing: 8) {
-            Image(systemName: content.symbol)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(CrateStyle.tertiaryText)
+            if nothingFound?.isSearching == true {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(height: 26)
+            } else {
+                Image(systemName: content.symbol)
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(CrateStyle.tertiaryText)
+            }
             Text(content.title)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(CrateStyle.secondaryText)
@@ -122,10 +128,12 @@ private struct CrateEmptyState: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
             if content.offersAdd {
-                FlatTextButton(title: "Add Music", symbol: "plus", help: "Add audio files or a folder") { addFiles() }
-                    .padding(.top, 4)
-            } else if !shell.filters.isEmpty {
-                FlatTextButton(title: "Clear Filters", help: "Show songs again") { shell.filters = TrackFilters() }
+                FlatTextButton(title: "Add music", symbol: "plus", isOn: true, help: "Add audio files or a folder") {
+                    viewModel.chooseMusicToAdd()
+                }
+                .padding(.top, 4)
+            } else if let button = nothingFound?.button {
+                FlatTextButton(title: button.title, isOn: button != .clearFilters) { press(button) }
                     .padding(.top, 4)
             }
         }
@@ -133,35 +141,31 @@ private struct CrateEmptyState: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
-    private var message: (symbol: String, title: String, detail: String, offersAdd: Bool) {
-        let searching = !shell.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if searching || !shell.filters.isEmpty {
-            return ("magnifyingglass", "No songs match", "Try fewer words, or remove a filter.", false)
-        }
-        switch shell.source {
-        case .library, .searchEverything, .folder:
-            return ("music.note.list", "No songs yet",
-                    "Add audio files or a folder, or drop them here (MP3, WAV, FLAC, M4A, AIFF, AAC).", true)
-        case .history:
-            return ("clock.arrow.circlepath", "Nothing played yet", "Songs you play on Deck A or B show up here.", false)
-        case .upNext:
-            return ("list.number", "Nothing queued", "Press Return on a song, or drag it onto Up next.", false)
-        case .aiDJPicks:
-            return ("wand.and.stars", "No AI DJ picks waiting", "Songs the AI DJ adds to the queue are listed here.", false)
-        case .crate:
-            return ("tray", "This crate is empty", "Drag songs onto it in the sidebar, or use Add to Crate on a song.", false)
-        case .streaming, .sounds:
-            return ("music.note", "", "", false)
+    private func press(_ button: ConsoleWords.NothingFound.Button) {
+        switch button {
+        case .tryAgain: shell.results.searchAgain()
+        case .clearFilters: shell.filters = TrackFilters()
+        case .searchAllSongs: viewModel.selectCrateSource(.searchEverything)
         }
     }
 
-    private func addFiles() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
-        if panel.runModal() == .OK { viewModel.addLocalFiles(panel.urls) }
+    private var message: (symbol: String, title: String, detail: String, offersAdd: Bool) {
+        if let nothingFound { return ("magnifyingglass", nothingFound.title, nothingFound.detail, false) }
+        switch shell.source {
+        case .library, .searchEverything, .folder:
+            return ("music.note.list", "No songs yet",
+                    "Type a song's name above to find it on YouTube Music, or drop your own audio files here.", true)
+        case .history:
+            return ("clock.arrow.circlepath", "Nothing played yet", "Songs you play show up here.", false)
+        case .upNext:
+            return ("list.number", "Nothing up next", "Press + on a song, or drag it onto Up next.", false)
+        case .aiDJPicks:
+            return ("wand.and.stars", "The AI DJ has not picked any songs yet", "Songs it adds to Up next are listed here.", false)
+        case .crate:
+            return ("music.note.list", "This playlist is empty", "Right-click a song and choose Add to a Playlist.", false)
+        case .streaming, .sounds:
+            return ("music.note", "", "", false)
+        }
     }
 }
 
@@ -185,7 +189,7 @@ private struct CrateHeaderBar: View {
     var body: some View {
         let crate = crates.crate(withID: crateID)
         HStack(spacing: 10) {
-            Text(crate?.name ?? "Crate")
+            Text(crate?.name ?? "Playlist")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(CrateStyle.primaryText)
                 .lineLimit(1)
@@ -199,7 +203,7 @@ private struct CrateHeaderBar: View {
                 shell.arrangingCrate = shell.arrangingCrate == crateID ? nil : crateID
             }
             .disabled((crate?.tracks.count ?? 0) < 2)
-            FlatTextButton(title: "Queue All", symbol: "text.badge.plus", help: "Add every song in this crate to Up next") {
+            FlatTextButton(title: "Add All to Up Next", symbol: "text.badge.plus", help: "Add every song in this playlist to Up next") {
                 guard let crate else { return }
                 let items = crate.tracks.map {
                     CrateTrackDrag(source: $0.source, title: $0.title, artist: $0.artist, durationSeconds: $0.durationSeconds,
@@ -252,7 +256,7 @@ private struct CrateArrangeList: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    FlatIconButton(symbol: "minus.circle", help: "Take this song out of the crate") {
+                    FlatIconButton(symbol: "minus.circle", help: "Take this song out of the playlist") {
                         crates.remove([ref.id], from: crateID)
                     }
                 }

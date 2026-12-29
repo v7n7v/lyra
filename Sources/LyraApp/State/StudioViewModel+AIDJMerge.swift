@@ -21,6 +21,12 @@ public final class AIDJMergeState: ObservableObject {
     @Published public internal(set) var lastGenreGuess: AIDJGenreGuess = .unknown
     /// What the key shows right now (refreshed at 2 Hz, published only when it changes).
     @Published public internal(set) var keyStatus: AIDJKeyStatus = .off
+    /// What the AI DJ does now, for the top line (refreshed with the key).
+    @Published public internal(set) var line = ""
+    /// The key's color, refreshed with the line.
+    @Published public internal(set) var light: AIDJKeyDisplay.Tone = .off
+    /// A mix is on its way, so there is nothing to skip. Refreshed with the line.
+    @Published public internal(set) var isMixing = false
     /// The running session's source (nil while off).
     @Published public internal(set) var sessionSource: AIDJSourceKind?
 
@@ -90,6 +96,14 @@ extension StudioViewModel {
     func refreshAIDJKeyStatus() {
         let status = aiDJKeyStatus
         if aiDJMerge.keyStatus != status { aiDJMerge.keyStatus = status }
+        let state = aiDJState
+        let session = state.setIsRunning ? state.session?.phase ?? .playing : .playing
+        let line = status.isOn ? ConsoleWords.aiDJLine(phase: autopilot.phase, session: session, next: autopilot.nextItem?.title) : ""
+        if aiDJMerge.line != line { aiDJMerge.line = line }
+        let light = status.isOn ? ConsoleWords.aiDJLight(phase: autopilot.phase, session: session) : .off
+        if aiDJMerge.light != light { aiDJMerge.light = light }
+        let isMixing = if case .transitioning = autopilot.phase { status.isOn } else { false }
+        if aiDJMerge.isMixing != isMixing { aiDJMerge.isMixing = isMixing }
     }
 
     /// Publishes whenever the setup could have changed (settings changes), for views that show it.

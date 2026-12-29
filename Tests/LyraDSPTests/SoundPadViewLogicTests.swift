@@ -83,7 +83,8 @@ final class SoundPadViewLogicTests: XCTestCase {
         XCTAssertTrue(ConsoleKeyTable.all.filter { !$0.usesCommand }.map(\.keyCode).sorted() == [33, 30, 36, 49, 53].sorted())
         // The views must build their shortcuts from the table, not retype the characters.
         let console = (try? source("Sources/LyraApp/Views/ConsoleShortcutButtons.swift")) ?? ""
-        XCTAssertTrue(console.contains("ConsoleKeyTable.playPause.keyEquivalent"))
+        XCTAssertTrue(console.contains("key(ConsoleKeyTable.playPause, table: .space)"))
+        XCTAssertTrue(console.contains(".keyboardShortcut(key.keyEquivalent, modifiers: modifiers)"))
         XCTAssertFalse(console.contains(".keyboardShortcut(\" \""))
     }
 
@@ -208,7 +209,7 @@ final class SoundPadViewLogicTests: XCTestCase {
         XCTAssertEqual(CrateSidebarBuilder.resolved(.sounds, crates: [], folders: [], enabledServices: [], includesSounds: true), .sounds)
         XCTAssertEqual(CrateSidebarBuilder.resolved(.library, crates: [], folders: [], enabledServices: [], includesSounds: false), .library)
         let source = (try? source("Sources/LyraApp/Views/Crate/CrateResultsModel.swift")) ?? ""
-        XCTAssertTrue(source.contains("includesSounds: viewModel.settings.interfaceMode == .advanced"))
+        XCTAssertTrue(source.contains("includesSounds: true"), "the Mac's one console has the sounds")
     }
 
     func testSidebarShowsSoundsOnlyWhereAsked() {
@@ -321,15 +322,13 @@ final class SoundPadViewLogicTests: XCTestCase {
         return try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
     }
 
-    func testDeckKeysAreKeycapsAndTheCrateIsFlat() throws {
+    func testEveryButtonIsOfTheOneFamily() throws {
         let pad = try source("Sources/LyraApp/Views/Deck/DeckSoundPad.swift")
-        XCTAssertTrue(pad.contains("hardwareKeycap("), "the sound pad is a keycap")
+        XCTAssertTrue(pad.contains(".keyPlate("), "the sound pad is a key like the others")
         XCTAssertTrue(pad.contains("DragGesture(minimumDistance: 0)"), "press fires, release releases")
-        XCTAssertTrue(pad.contains("ledLegend("))
-        XCTAssertTrue(pad.contains("HardwareSegmented"))
         let key = try source("Sources/LyraApp/Views/Deck/DeckEffectKey.swift")
-        XCTAssertTrue(key.contains("hardwareKeycap("))
-        XCTAssertTrue(key.contains("Effect on/off") && key.contains("Effect menu"))
+        XCTAssertTrue(key.contains(".keyPlate("))
+        XCTAssertTrue(key.contains("Effect, deck") && key.contains("Effect menu"), "one part switches it, the arrow has the others")
         let deck = try source("Sources/LyraApp/Views/DeckView.swift")
         XCTAssertFalse(deck.contains("FX ON") || deck.contains("FX OFF"), "the FX ON key is merged into the effect key")
         for path in ["Sources/LyraApp/Views/Crate/SoundsPane.swift", "Sources/LyraApp/Views/Deck/DeckSoundPad.swift",
@@ -340,8 +339,7 @@ final class SoundPadViewLogicTests: XCTestCase {
             }
         }
         let pane = try source("Sources/LyraApp/Views/Crate/SoundsPane.swift")
-        XCTAssertTrue(pane.contains("FlatTextButton") && pane.contains(".flatChrome()"))
-        XCTAssertFalse(pane.contains("hardwareKeycap") || pane.contains("Hardware3DButtonStyle"), "the crate has no keycaps")
+        XCTAssertTrue(pane.contains("FlatTextButton") && pane.contains("FlatMenuLabel"))
     }
 
     func testThePadViewsReleaseOnCancelAndFollowTheSoundThatArrives() throws {
@@ -369,14 +367,14 @@ final class SoundPadViewLogicTests: XCTestCase {
                       "the logic lives in LyraCore")
     }
 
-    func testKeyboardHostGuardsTextFieldsAndOnlyRunsInTheAdvancedConsole() throws {
+    func testKeyboardHostGuardsTextFieldsAndOnlyPlaysPadsThatAreOnScreen() throws {
         let keyboard = try source("Sources/LyraApp/Views/Deck/SoundPadKeyboard.swift")
         XCTAssertTrue(keyboard.contains("ConsoleShortcutButtons.isTypingInTextInput"))
         XCTAssertTrue(keyboard.contains(".keyUp"))
         let main = try source("Sources/LyraApp/Views/MainConsoleView.swift")
         XCTAssertTrue(main.contains("SoundPadKeyboardHost"))
-        let lite = try source("Sources/LyraApp/Views/LiteConsoleView.swift")
-        XCTAssertFalse(lite.contains("SoundPad") || lite.contains("padMode"), "the Lite console is unchanged")
+        XCTAssertTrue(keyboard.contains("viewModel.console.openDrawers.contains(deck)"),
+                      "a closed drawer hides the pads, so their keys are silent")
     }
 }
 

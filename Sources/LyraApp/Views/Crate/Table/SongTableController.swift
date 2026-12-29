@@ -62,10 +62,8 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private(set) var rows: [SongTableRow] = []
     private var indexByID: [String: Int] = [:]
     private var sort = TrackSort()
-    private var showsWaveform = true
-    private var showsEnergy = true
+    private var columns = OneConsoleLayout.SongColumns()
     private var showsPlayedTime = false
-    private var isCompact = false
     private var theme: StudioColorTheme = .prismNeon
     private var waveformStyle: WaveformStyle = .rgb
     private var hoverRow: Int?
@@ -80,8 +78,6 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     /// and move the keycaps); one look when it ends.
     private var isLiveScrolling = false
     var onSortChange: ((TrackSort) -> Void)?
-    /// Called when the number of rows changes (the container shows or hides its empty message).
-    var onRowCountChange: ((Int) -> Void)?
 
     private let services = SongTableServices.shared
 
@@ -111,6 +107,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.intercellSpacing = .zero
         table.style = .plain
         table.backgroundColor = .clear
+        table.cornerView = nil   // or a grey square sits over the scroller
         table.gridStyleMask = []
         table.selectionHighlightStyle = .none
         table.focusRingType = .none
@@ -141,6 +138,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             column.sortDescriptorPrototype = nil
             table.addTableColumn(column)
         }
+        applyColumnVisibility()
 
         let menu = NSMenu()
         menu.delegate = self
@@ -150,6 +148,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onKey = { [weak self] key, shift, command in self?.handleKey(key, shift: shift, hasCommandModifier: command) ?? false }
         table.onConsoleKey = { [weak self] key in self?.handleConsoleKey(key) }
         table.onHover = { [weak self] row in self?.setHover(row) }
+        table.onPointer = { [weak self] point in self?.explainKey(at: point) }
         table.onContextClick = { [weak self] row in self?.contextClick(row) }
 
         scrollView.documentView = table
@@ -168,13 +167,15 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func rebuildKeycaps() {
-        keycapHost.rootView = SongRowKeycaps(theme: theme, onTap: { [weak self] kind in self?.keycapTapped(kind) })
+        let song = keycapRow.flatMap { rows.indices.contains($0) ? rows[$0] : nil }
+        keycapHost.rootView = SongRowKeycaps(theme: theme, loadedOn: song?.loadedOn,
+                                             onTap: { [weak self] kind in self?.keycapTapped(kind) })
     }
 
     // MARK: Updates from SwiftUI
 
-    func update(viewModel: StudioViewModel, rows newRows: [SongTableRow], sort newSort: TrackSort, showsWaveform: Bool,
-                showsEnergy: Bool, showsPlayedTime: Bool, scrollResetKey: String) {
+    func update(viewModel: StudioViewModel, rows newRows: [SongTableRow], sort newSort: TrackSort,
+                columns newColumns: OneConsoleLayout.SongColumns, showsPlayedTime: Bool, scrollResetKey: String) {
         self.viewModel = viewModel
         let themeChanged = theme != viewModel.colorTheme
         theme = viewModel.colorTheme
@@ -183,9 +184,8 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let styleChanged = style != waveformStyle
         waveformStyle = style
 
-        let columnsChanged = showsWaveform != self.showsWaveform || showsEnergy != self.showsEnergy
-        self.showsWaveform = showsWaveform
-        self.showsEnergy = showsEnergy
+        let columnsChanged = columns != newColumns
+        columns = newColumns
         let playedTimeChanged = showsPlayedTime != self.showsPlayedTime
         self.showsPlayedTime = showsPlayedTime
         if columnsChanged { applyColumnVisibility() }
@@ -239,7 +239,6 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             table.selectRowIndexes(restored, byExtendingSelection: false)
         }
         scrollToTopIfPending()
-        onRowCountChange?(newRows.count)
         refreshKeycapRow()
         refreshHoverFromPointer()
     }
@@ -248,24 +247,13 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         for column in table.tableColumns {
             guard let kind = SongTableColumn(rawValue: column.identifier.rawValue) else { continue }
             switch kind {
-            case .waveform: column.isHidden = !showsWaveform || isCompact
-            case .energy: column.isHidden = !showsEnergy || isCompact
+            case .waveform: column.isHidden = !columns.waveform
+            case .energy: column.isHidden = !columns.energy
+            case .source: column.isHidden = !columns.source
             default: column.isHidden = false
             }
         }
         table.headerView?.needsDisplay = true
-    }
-
-    /// Narrow tables (the Lite crate, a squeezed Browse) drop the waveform and energy columns instead of cramping
-    /// the track.
-    func containerWidthChanged(_ width: CGFloat) {
-        // A little hysteresis, so a window dragged across the limit does not flicker.
-        let compact = isCompact ? width < 640 : width < 600
-        guard compact != isCompact, width > 0 else { return }
-        isCompact = compact
-        applyColumnVisibility()
-        // Not inside this layout pass.
-        DispatchQueue.main.async { [weak self] in self?.table.reloadData() }
     }
 
     private func updateHeaderIndicators() {
@@ -423,6 +411,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func attachKeycaps(to view: SongRowView) {
         keycapHost.removeFromSuperview()
+        rebuildKeycaps()   // this row's song may be on a deck
         view.addSubview(keycapHost)
         positionKeycaps()
     }
@@ -431,8 +420,22 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         guard keycapHost.superview != nil,
               let index = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == SongTableColumn.track.rawValue }) else { return }
         let columnRect = table.rect(ofColumn: index)
-        keycapHost.setFrameOrigin(NSPoint(x: columnRect.maxX - 10 - SongKeycapHost.width,
+        keycapHost.setFrameOrigin(NSPoint(x: columnRect.maxX - SongTrackCellView.keycapInset - SongKeycapHost.width,
                                           y: (SongTableMetrics.rowHeight - SongKeycapHost.height) / 2))
+    }
+
+    /// The top line says what the row key under the pointer does (the keys move from row to row, so they can't tell).
+    private func explainKey(at point: NSPoint?) {
+        let id = "song row key"
+        guard let point, let viewModel, let row = keycapHost.superview, let kind = keycapHost.kind(at: keycapHost.convert(point, from: table)),
+              row.window != nil else { return ConsoleHintModel.shared.leave(id) }
+        let text: String
+        switch kind {
+        case .loadA: text = ConsoleHints.rowKey(.a, startsAtOnce: viewModel.wouldStart(on: .a))
+        case .loadB: text = ConsoleHints.rowKey(.b, startsAtOnce: viewModel.wouldStart(on: .b))
+        case .queue: text = ConsoleHints.rowAdd
+        }
+        ConsoleHintModel.shared.enter(id, text)
     }
 
     private func keycapTapped(_ kind: SongKeycapKind) {
@@ -472,7 +475,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         case .inert:
             break
         case .collapse:
-            if previewingID != nil { stopPreview() } else { viewModel.collapseCrate() }
+            if previewingID != nil { stopPreview() } else { viewModel.setListBig(false) }
         case .load(let deck):
             // A deck holds one song: the first selected row.
             if let first = drags.first { load(first, on: deck) }
@@ -532,7 +535,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 menu.addItem(.separator())
                 continue
             }
-            let item = NSMenuItem(title: SongTableMenuModel.title(for: entry, count: menuDrags.count),
+            let item = NSMenuItem(title: ConsoleWords.songMenu(entry, count: menuDrags.count),
                                   action: entry == .addToCrate ? nil : #selector(menuChosen(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = SongMenuPayload(entry: entry)
@@ -551,7 +554,7 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             submenu.addItem(item)
         }
         if !submenu.items.isEmpty { submenu.addItem(.separator()) }
-        let new = NSMenuItem(title: "New Crate…", action: #selector(newCrateChosen(_:)), keyEquivalent: "")
+        let new = NSMenuItem(title: "New Playlist…", action: #selector(newCrateChosen(_:)), keyEquivalent: "")
         new.target = self
         submenu.addItem(new)
         return submenu
@@ -585,12 +588,12 @@ final class SongTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     @objc private func newCrateChosen(_ item: NSMenuItem) {
         guard !menuDrags.isEmpty else { return }
         let alert = NSAlert()
-        alert.messageText = "New Crate"
-        alert.informativeText = menuDrags.count == 1 ? "Name the crate. The song goes into it." : "Name the crate. The \(menuDrags.count) songs go into it."
+        alert.messageText = "New Playlist"
+        alert.informativeText = menuDrags.count == 1 ? "Give it a name. The song goes into it." : "Give it a name. The \(menuDrags.count) songs go into it."
         alert.addButton(withTitle: "Create")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.placeholderString = "Crate name"
+        field.placeholderString = "Playlist name"
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }

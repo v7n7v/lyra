@@ -49,16 +49,13 @@ public enum StudioPalette {
     public static let deckASoft = Color(PaletteStyle.deckASoft)
     public static let deckB = Color(PaletteStyle.deckB)
     public static let deckBSoft = Color(PaletteStyle.deckBSoft)
-    public static let amber = Color(PaletteStyle.amber)
-    public static let emerald = Color(PaletteStyle.emerald)
-    public static let crimson = Color(PaletteStyle.crimson)
-    public static let violet = Color(PaletteStyle.violet)
 
-    // Pronounced Mixxx-inspired hardware LED colors for tactile 3D controls.
-    public static let ledRed = Color(LEDColorStyle.red)
-    public static let ledGreen = Color(LEDColorStyle.green)
-    public static let ledBlue = Color(LEDColorStyle.blue)
-    public static let ledAmber = Color(LEDColorStyle.amber)
+    // The colours that say something: on or fine, chosen, changed, a problem. The keys are filled with the same ones.
+    public static let green = KeyLook.green
+    public static let blue = KeyLook.blue
+    public static let amber = KeyLook.amber
+    /// The red of a text or a mark on a dark panel (a key is filled with the darker `KeyLook.red`).
+    public static let red = Color(red: 0.95, green: 0.35, blue: 0.38)
 
     public static func accent(for deck: DeckID) -> Color {
         switch deck {
@@ -170,192 +167,39 @@ public struct StudioBackdrop: View {
     }
 }
 
-/// Physical keycap press. The button style only reports the pressed state (up the view tree, to the keycap
-/// built around the button by `hardware3DKeycap` / `hardwareKeycap`), which sinks the face and its legend
-/// together, with an inner shadow; the legend also dims a touch while the key bottoms out. Without a keycap
-/// around it, the legend still dims.
-public struct Hardware3DButtonStyle: ButtonStyle {
-    public init() {}
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? KeycapStyle.pressedLegendOpacity : 1.0)
-            .preference(key: KeycapPressedKey.self, value: configuration.isPressed)
-            .animation(.easeOut(duration: KeycapStyle.pressAnimationSeconds), value: configuration.isPressed)
-    }
-}
-
-/// Console hardware surface colours (anodized dark aluminium, matte rubber caps).
+/// The console's surfaces.
 public enum HardwareSurface {
-    public static let panelTop = Color(SurfaceStyle.panelTop)
-    public static let panelMid = Color(SurfaceStyle.panelMid)
-    public static let panelBottom = Color(SurfaceStyle.panelBottom)
-    public static let well = Color(SurfaceStyle.well)
-    public static let capTop = Color(SurfaceStyle.capTop)
-    public static let capMid = Color(SurfaceStyle.capMid)
-    public static let capBottom = Color(SurfaceStyle.capBottom)
+    public static let panel = Color(red: 0.090, green: 0.096, blue: 0.113)
     public static let recess = Color(SurfaceStyle.recess)
 }
 
-/// A real LED light pipe: dark tinted lens when off; when on, a bright lens with a white-hot core.
-/// The light stays inside the lens: no bloom past its edge and nothing cast onto the cap around it
-/// (the owner's rule, 2026-11-28: light must not spill into the nearby pixels of a button).
-public struct HardwareLED: View {
+/// A small dot that tells a state: filled with its colour, or gray.
+public struct StatusDot: View {
     public var color: Color
     public var isOn: Bool
-    public var width: CGFloat
-    public var height: CGFloat
+    public var size: CGFloat
 
-    public init(color: Color, isOn: Bool, width: CGFloat = CGFloat(LEDStyle.defaultWidth),
-                height: CGFloat = CGFloat(LEDStyle.defaultHeight)) {
+    public init(color: Color, isOn: Bool = true, size: CGFloat = 7) {
         self.color = color
         self.isOn = isOn
-        self.width = width
-        self.height = height
+        self.size = size
     }
 
     public var body: some View {
-        ZStack {
-            Capsule()
-                .fill(isOn
-                      ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(LEDStyle.onCoreWhite), color, color.opacity(LEDStyle.onBottomAlpha)], startPoint: .top, endPoint: .bottom))
-                      : AnyShapeStyle(LinearGradient(colors: [Color.black.opacity(LEDStyle.offTopBlack), color.opacity(LEDStyle.offBottomAlpha)], startPoint: .top, endPoint: .bottom)))
-                .overlay {
-                    Capsule().strokeBorder(isOn ? color.opacity(LEDStyle.onRimAlpha) : Color.white.opacity(LEDStyle.offRimWhite), lineWidth: LEDStyle.rimWidth)
-                }
-                .frame(width: width, height: height)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// Backlit legend: the label is tinted by the LED when on (no halo around the letters).
-private struct LEDLegendModifier: ViewModifier {
-    var color: Color
-    var isOn: Bool
-    var offColor: Color
-
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(isOn ? color : offColor)
-    }
-}
-
-/// Hardware replacement for segmented pickers: a row of mini keycaps where the
-/// selected key lights its LED and backlit legend.
-public struct HardwareSegmented<Value: Hashable>: View {
-    @Binding var selection: Value
-    var options: [(value: Value, label: String)]
-    var ledColor: Color
-    var height: CGFloat
-
-    public init(selection: Binding<Value>, options: [(value: Value, label: String)], ledColor: Color = StudioPalette.ledBlue, height: CGFloat = CGFloat(SegmentedStyle.height)) {
-        _selection = selection
-        self.options = options
-        self.ledColor = ledColor
-        self.height = height
-    }
-
-    public var body: some View {
-        HStack(spacing: SegmentedStyle.spacing) {
-            ForEach(options.indices, id: \.self) { index in
-                let option = options[index]
-                let isOn = option.value == selection
-                Button { selection = option.value } label: {
-                    Text(option.label)
-                        .font(.system(size: SegmentedStyle.fontSize, weight: .semibold))
-                        .ledLegend(ledColor, isOn: isOn, offColor: Color.white.opacity(SegmentedStyle.legendOffWhite))
-                        .lineLimit(1)
-                        .minimumScaleFactor(SegmentedStyle.minimumScale)
-                        .padding(.horizontal, SegmentedStyle.horizontalPadding)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: height)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: ledColor, isActive: isOn, cornerRadius: SegmentedStyle.cornerRadius)
-            }
-        }
-        .padding(.horizontal, SegmentedStyle.outerPadding)
+        Circle()
+            .fill(isOn ? color : Color.white.opacity(0.2))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
 public extension View {
-    /// Anodized aluminium console panel (opaque: no backdrop blur, so moving
-    /// content beneath or inside never forces the compositor to re-blur).
-    ///
-    /// - Parameter glowIntensity: ignored. Panels never glow (the light rule: light comes only from LEDs and
-    ///   stays inside them). The parameter stays so the existing call sites keep compiling.
-    func hardwarePanel(
-        tint: Color? = nil,
-        cornerRadius: CGFloat = CGFloat(PanelStyle.cornerRadius),
-        glowIntensity: Double = 0.24
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return self.background {
-            shape
-                .fill(LinearGradient(colors: [HardwareSurface.panelTop, HardwareSurface.panelMid, HardwareSurface.panelBottom], startPoint: .top, endPoint: .bottom))
-                .overlay {
-                    if let tint {
-                        shape.fill(LinearGradient(colors: [tint.opacity(PanelStyle.tintAlpha), .clear], startPoint: .top, endPoint: .center))
-                    }
-                }
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(colors: [Color.white.opacity(PanelStyle.rimTopWhite), Color.white.opacity(PanelStyle.rimMidWhite), Color.black.opacity(PanelStyle.rimBottomBlack)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: PanelStyle.rimWidth
-                    )
-                }
-                .shadow(color: Color.black.opacity(PanelStyle.shadowBlack), radius: PanelStyle.shadowRadius, y: PanelStyle.shadowOffsetY)
-                .allowsHitTesting(false)
-        }
-    }
-
-    /// Small capsule surface. Interactive pills are raised mini-keys; static
-    /// pills are recessed readout windows.
-    func hardwarePill(tint: Color? = nil, interactive: Bool = true) -> some View {
-        self.background {
-            ZStack {
-                if interactive {
-                    Capsule().fill(LinearGradient(colors: [HardwareSurface.capTop, HardwareSurface.capBottom], startPoint: .top, endPoint: .bottom))
-                    if let tint { Capsule().fill(tint.opacity(PanelStyle.pillTintAlpha)) }
-                    Capsule().strokeBorder(
-                        LinearGradient(colors: [Color.white.opacity(PanelStyle.pillRimTopWhite), Color.black.opacity(PanelStyle.pillRimBottomBlack)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: PanelStyle.pillRimWidth
-                    )
-                } else {
-                    Capsule().fill(HardwareSurface.recess)
-                    if let tint { Capsule().fill(tint.opacity(PanelStyle.readoutTintAlpha)) }
-                    Capsule().strokeBorder(
-                        LinearGradient(colors: [Color.black.opacity(PanelStyle.readoutRimTopBlack), Color.white.opacity(PanelStyle.readoutRimBottomWhite)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: PanelStyle.pillRimWidth
-                    )
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-
-    /// Physical keycap in a recessed well: a visible wall under the face, a top-left chamfer, embossed legend
-    /// and an LED light pipe. `isActive` latches the key (the face sits lower and the LED is on). The face never
-    /// floods with colour; only the LED lens and a lit legend change. The wall is drawn inside the frame, so the
-    /// key keeps its layout size. New code uses `hardwareKeycap(led:pose:metrics:)`.
-    func hardware3DKeycap(
-        ledColor: Color? = nil,
-        isActive: Bool = false,
-        cornerRadius: CGFloat = 12
-    ) -> some View {
-        modifier(HardwareKeycapBody(
-            led: ledColor,
-            ledOn: isActive,
-            pose: isActive ? .latched : .rest,
-            metrics: .legacy(cornerRadius: cornerRadius)
-        ))
-    }
-
-    /// Tints a button legend with its LED colour when on (backlit, with no halo around the letters).
-    func ledLegend(_ color: Color, isOn: Bool, offColor: Color = Color.white.opacity(LEDStyle.legendOffWhite)) -> some View {
-        modifier(LEDLegendModifier(color: color, isOn: isOn, offColor: offColor))
+    /// The panel a group of controls sits on: one flat tone and a hairline, opaque (no backdrop blur, so moving content
+    /// near it never makes the compositor blur again).
+    func consolePanel() -> some View {
+        let shape = RoundedRectangle(cornerRadius: KeyLook.panelRadius, style: .continuous)
+        return background { shape.fill(HardwareSurface.panel).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(Color.white.opacity(0.07), lineWidth: 1).allowsHitTesting(false) }
     }
 }
 

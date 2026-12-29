@@ -3,17 +3,19 @@ import Combine
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U5 (wave 2). Runs the one search for the open crate (crate plan §3 "Search"): the local index
+// Runs the one search for the song list: the local index
 // (`searchTracks(_:in:)`), YouTube Music appended as it arrives (`searchStreamingTracks`, debounced, stale calls
 // cancelled), the rows for the song table, the sidebar counts and the genre list for the filter menu.
 //
-// It only runs while the crate is open (`attach` / `detach`), refreshes after a short quiet (never per keystroke or per
+// It runs while the list is on screen (`attach` / `detach`), refreshes after a short quiet (never per keystroke or per
 // index write), and never touches a deck: the fit lights read `mixFitReference(for:)`.
 
 @MainActor
 final class CrateResultsModel: ObservableObject {
     @Published private(set) var rows: [SongTableRow] = []
     @Published private(set) var resultLine = ""
+    /// Why the list is empty, while a search or a filter is on (nil: the list itself has no songs).
+    @Published private(set) var nothingFound: ConsoleWords.NothingFound?
     @Published private(set) var counts = CrateSourceCounts()
     @Published private(set) var folders: [String] = []
     @Published private(set) var genres: [String] = []
@@ -58,8 +60,7 @@ final class CrateResultsModel: ObservableObject {
                    viewModel.queue.$items.map { _ in () },
                    viewModel.queue.$playedIDs.map { _ in () },
                    viewModel.$history.map { _ in () },
-                   viewModel.$localLibraryFiles.map { _ in () },
-                   viewModel.$settings.map(\.enabledServices).removeDuplicates().map { _ in () })
+                   viewModel.$localLibraryFiles.map { _ in () })
             .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
         background
             .sink { [weak self] in self?.refresh(includingFacts: true) }
@@ -77,21 +78,26 @@ final class CrateResultsModel: ObservableObject {
         viewModel = nil
     }
 
+    /// "Try again": asks YouTube Music once more for the text in the search field.
+    func searchAgain() {
+        streamingText = ""
+        refresh(includingFacts: false)
+    }
+
     // MARK: Refresh
 
     private func refresh(includingFacts: Bool) {
         guard let viewModel else { return }
         let shell = viewModel.crateShell
         let library = viewModel.trackLibrary
-        let enabled = viewModel.settings.enabledServices
 
         // Counts, folders and genres for the sidebar and the filter menu (not on every keystroke).
         if includingFacts { refreshFacts(viewModel) }
 
-        // A source that no longer exists (a deleted crate, a removed service) falls back to Search everything.
+        // A source that no longer exists (a deleted crate) falls back to Search everything.
         let resolved = CrateSidebarBuilder.resolved(shell.source, crates: library.crates.crates, folders: folders,
-                                                   enabledServices: enabled,
-                                                   includesSounds: viewModel.settings.interfaceMode == .advanced)
+                                                   enabledServices: CrateLayoutStore.sites,
+                                                   includesSounds: true)
         if resolved != shell.source { shell.select(resolved) }
         let source = resolved
 
@@ -101,6 +107,7 @@ final class CrateResultsModel: ObservableObject {
             rows = []
             hasRefreshed = true
             resultLine = ""
+            nothingFound = nil
             return
         }
 
@@ -114,7 +121,7 @@ final class CrateResultsModel: ObservableObject {
     }
 
     private func publishRows(source: CrateSource, asksStreaming: Bool, viewModel: StudioViewModel) {
-        let merged = CrateSearchRules.merged(local: localResults, streaming: asksStreaming ? streamingResults : [])
+        let merged = SongListOrder.keepingPlaces(local: localResults, found: asksStreaming ? streamingResults : [])
         let now = Date()
         let dims = CratePlayedRules.dimsPlayed(in: source)
         var onDeck: [String: DeckID] = [:]
@@ -128,8 +135,17 @@ final class CrateResultsModel: ObservableObject {
         }
         rows = built
         hasRefreshed = true
-        resultLine = CrateSearchRules.resultLine(count: built.count, streaming: viewModel.trackLibrary.streamingStatus,
-                                                 asksStreaming: asksStreaming)
+        let status = viewModel.trackLibrary.streamingStatus
+        resultLine = ConsoleWords.songCount(built.count, streaming: status, asksStreaming: asksStreaming)
+        let shell = viewModel.crateShell
+        // The first letter of a search of everything is not a search yet.
+        let shortest = source == .searchEverything ? CrateSearchRules.streamingMinimumLength : 1
+        let isNarrowed = !shell.filters.isEmpty
+            || shell.searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= shortest
+        nothingFound = built.isEmpty && isNarrowed
+            ? ConsoleWords.nothingFound(streaming: status, asksStreaming: asksStreaming, hasFilters: !shell.filters.isEmpty,
+                                        isAllSongs: source == .searchEverything)
+            : nil
     }
 
     // MARK: Sidebar facts

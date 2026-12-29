@@ -401,7 +401,7 @@ public final class TutorialSession: ObservableObject {
     /// The task that plays a whole tour.
     var tourTask: Task<Void, Never>?
     /// The lessons a running tour walks through, in order.
-    var tourLessons: [TutorialLesson] = []
+    public internal(set) var tourLessons: [TutorialLesson] = []
     /// Bumped whenever work is cancelled or a step is entered, so a stale task can never touch the state.
     var generation = 0
     /// True while a step's setup actions are being performed (learner signals the setup itself causes are ignored).
@@ -446,6 +446,8 @@ public final class TutorialSession: ObservableObject {
     public func start(lessonID: String) { startLesson(lessonID) }
     /// Plays every step of the console's lessons in order, running each demo, advancing on its own.
     public func startTour(for console: InterfaceMode) { startTourEngine(for: console) }
+    /// A tour of chosen lessons (the one console's tour is only the first three).
+    public func startTour(of lessons: [TutorialLesson]) { startTourEngine(of: lessons) }
     public func next() { goNext() }
     public func back() { goBack() }
     public func showMe() { playShowMe() }
@@ -458,6 +460,10 @@ public final class TutorialSession: ObservableObject {
         completedLessons = []
         defaults.removeObject(forKey: Self.progressKey)
     }
+
+    /// How many of this session's lessons are finished. Stored ids of lessons it does not have (another console's, or
+    /// ones that are gone) do not count.
+    public var finishedLessonCount: Int { lessons.reduce(0) { $0 + (completedLessons.contains($1.id) ? 1 : 0) } }
 
     func loadProgress() {
         if let ids = defaults.array(forKey: Self.progressKey) as? [String] {

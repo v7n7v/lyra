@@ -1,287 +1,272 @@
 import SwiftUI
 import AppKit
-import QuartzCore
 import LyraCore
 import LyraDSP
 
-// Overhaul ownership: U1 (wave 2). See docs/plans/overhaul-ownership.md.
-// FROZEN (called by MainConsoleView, U5): `MixerCenterView(viewModel:)`.
-//
-// The clean mixer (plan §4, clean-mixer image): per channel TRIM / FILTER, HI / MID / LOW and a fader; the level meter
-// between the faders; the crossfader (right-click for its curve); ONE AI DJ key with Skip; ONE moves row aimed at the
-// deck you last touched. The AUTO / Style / Bars / Glide / Steady row, the readout window, the curve keys and the
-// separate A/B key are gone: their options live in the AI DJ setup, the key's status line and the crossfader's menu.
-
-/// Hardware-style two-channel mixer (`412pt` wide, fixed height)
-/// with native 120Hz `CALayer` AppKit linear faders and haptic center detent crossfader.
+/// The mixer: how loud each deck is, the crossfader between them, and Mix now. The tone knobs (bass, voices, treble, filter)
+/// wait in a drawer like the decks' own. Its rows line up with the decks beside it: the faders with the songs, the
+/// crossfader with the Play keys, the drawer's key with theirs. The crossfader's curve is in its right-click menu and in
+/// Settings.
 @MainActor
 public struct MixerCenterView: View {
     @ObservedObject public var viewModel: StudioViewModel
+    @ObservedObject private var console: ConsoleModel
 
-    public init(viewModel: StudioViewModel) { self.viewModel = viewModel }
+    private static let knobSize: CGFloat = 38
+    private static let padding: CGFloat = 14
+    private static let rowHeight = KeyLook.deckKeyHeight
+    /// The height of a deck's song row.
+    private static let volumeHeight: CGFloat = 76
 
-    private var master: MasterMixerParams { viewModel.masterParams }
+    public init(viewModel: StudioViewModel) {
+        self.viewModel = viewModel
+        console = viewModel.console
+    }
+
     private var theme: StudioColorTheme { viewModel.colorTheme }
-    /// A separate headphone (cue) output is selected in Routing.
+    /// A separate headphone output is chosen (`SoundPanel`).
     private var hasHeadphoneOutput: Bool { viewModel.selectedCueDeviceID != nil }
 
-    /// Channel fader travel. With a headphone output the CUE key takes 48 pt of it, so the strip never grows.
-    private static let faderRegionHeight: CGFloat = 172
-    private var faderHeight: CGFloat { hasHeadphoneOutput ? Self.faderRegionHeight - 48 : Self.faderRegionHeight }
-
-    /// Using any control of a channel aims the moves row at that deck.
-    private func touched(_ deck: DeckID) { viewModel.noteDeckTouched(deck, kind: .mixerChannel) }
-
     public var body: some View {
-        VStack(spacing: 14) {
-            headerRow
-
-            // The meter sits beside the faders only (the space above it, between the knob columns, stays empty).
-            HStack(alignment: .bottom, spacing: 12) {
-                channelStrip(.a)
-                MixerVUSpineHost(telemetry: viewModel.telemetry, accentColor: theme.deckA, height: Self.faderRegionHeight)
-                channelStrip(.b)
+        VStack(spacing: 12) {
+            HStack(spacing: 24) {
+                volume(.a)
+                volume(.b)
             }
-
-            crossfaderSection
+            .frame(height: Self.volumeHeight)
+            HStack(spacing: 10) {
+                crossfader
+                mixNowKey
+            }
+            toneKey
+            if console.isToneOpen {
+                HStack(spacing: 24) {
+                    tone(.a)
+                    tone(.b)
+                }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity)
-        .clipped()
-        .hardwarePanel(tint: nil, cornerRadius: 26)
+        .padding(Self.padding)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .consolePanel()
     }
 
-    // MARK: - Top Channel Headers
+    // MARK: - How loud a deck is
 
-    private var headerRow: some View {
-        HStack(spacing: 12) {
-            channelBadge(.a)
-                .frame(maxWidth: .infinity)
-            Text("LEVELS")
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(.secondary)
-                .frame(width: 48)
-            channelBadge(.b)
-                .frame(maxWidth: .infinity)
-        }
-    }
-
-    private func channelBadge(_ deck: DeckID) -> some View {
-        let ledColor = deck == .a ? StudioPalette.ledBlue : StudioPalette.ledAmber
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(ledColor)
-                .frame(width: 6, height: 6)
-            Text("CH \(deck.rawValue)")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .hardwarePill(tint: ledColor.opacity(0.12), interactive: false)
-    }
-
-    // MARK: - Channel Strip
-
-    private func channelStrip(_ deck: DeckID) -> some View {
-        let state = viewModel.deckState(deck)
-        let p = state.params
-
+    private func volume(_ deck: DeckID) -> some View {
+        let p = viewModel.deckState(deck).params
         return VStack(spacing: 10) {
-            // Row 1: TRIM (Amber LED) + FILTER (Mixxx Emerald Green LED)
-            HStack(spacing: 16) {
-                HardwareKnob(
-                    title: "TRIM",
-                    value: binding(deck, get: { $0.trimDB }, set: { $0.trimDB = $1 }),
-                    range: -12...12, defaultValue: 0, isBipolar: true,
-                    accentColor: StudioPalette.ledAmber, size: 46,
-                    valueFormatter: { String(format: "%+.0f dB", $0) },
-                    onLiveValueChange: { newValue, isFinal in
-                        touched(deck)
-                        viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.trimDB = newValue }
-                    }
-                )
-                .tutorialAnchor(.mixerTrim(deck))
-                HardwareKnob(
-                    title: "FILTER",
-                    value: binding(deck, get: { $0.filter }, set: { $0.filter = $1 }),
-                    range: -1...1, defaultValue: 0, isBipolar: true,
-                    accentColor: StudioPalette.ledGreen, size: 46,
-                    onLiveValueChange: { newValue, isFinal in
-                        touched(deck)
-                        viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.filter = newValue }
-                    }
-                )
-                .tutorialAnchor(.mixerFilter(deck))
+            HStack(spacing: 7) {
+                StatusDot(color: theme.accent(for: deck), isOn: viewModel.deckState(deck).isPlaying && viewModel.isDeckOnAir(deck))
+                deckName(deck, "volume")
+                Spacer(minLength: 0)
+                if hasHeadphoneOutput { headphoneKey(deck, isOn: p.cueEnabled) }
             }
+            .frame(height: 22)
 
-            // Row 2: 3-Band Isolator EQ (HI Red, MID Blue, LOW Green) + Red Kill LEDs
-            HStack(spacing: 8) {
-                eqKnob(deck, title: "HI", get: { $0.eqHigh }, set: { $0.eqHigh = $1 },
-                       killed: p.killHigh, accent: StudioPalette.ledRed) {
-                    touched(deck)
-                    viewModel.updateDeckParams(deck) { $0.killHigh.toggle() }
-                }
-                eqKnob(deck, title: "MID", get: { $0.eqMid }, set: { $0.eqMid = $1 },
-                       killed: p.killMid, accent: StudioPalette.ledBlue) {
-                    touched(deck)
-                    viewModel.updateDeckParams(deck) { $0.killMid.toggle() }
-                }
-                eqKnob(deck, title: "LOW", get: { $0.eqLow }, set: { $0.eqLow = $1 },
-                       killed: p.killLow, accent: StudioPalette.ledGreen) {
-                    touched(deck)
-                    viewModel.updateDeckParams(deck) { $0.killLow.toggle() }
-                }
-            }
-            .tutorialAnchor(.mixerEQ(deck))
-
-            // Headphone CUE: only with a headphone output chosen in Routing. On a computer with one output
-            // (most setups) it would do nothing, so the channel fader takes its room instead.
-            if hasHeadphoneOutput {
-                Button {
-                    touched(deck)
-                    viewModel.updateDeckParams(deck) { $0.cueEnabled.toggle() }
-                } label: {
-                    Label("CUE", systemImage: "headphones")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(p.cueEnabled ? StudioPalette.ledAmber : .primary)
-                        .frame(width: 128, height: 38)
-                }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(ledColor: StudioPalette.ledAmber, isActive: p.cueEnabled, cornerRadius: 10)
-                .tutorialAnchor(.headphoneCue(deck))
-            }
-
-            // Native 120Hz CALayer Hardware Channel Fader (138pt tall, 0.0 ms drag latency)
             TransitionVisualReader(model: viewModel.transitionVisual) { visual in
                 HardwareLinearFader(
-                    orientation: .vertical,
+                    kind: .level(NSColor(theme.accent(for: deck))),
                     value: visual?.fader(deck) ?? p.channelFader,
                     range: 0...1,
                     defaultValue: 0.85,
-                    enableCenterDetent: false,
                     glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
-                ) { newValue, isFinal in
-                    touched(deck)
-                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.channelFader = newValue }
+                ) { value, isFinal in
+                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.channelFader = value }
                 }
             }
-            .frame(width: 44, height: faderHeight)
-            // The slot's tick scale (Mixxx-style); the fader draws none of its own.
-            .background { SlotTickScale(orientation: .vertical, majorEvery: 5, count: 11) }
+            .frame(height: 32)
+            .hint(ConsoleHints.deckVolume(deck))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Volume, deck \(deck.rawValue)")
+            .accessibilityValue("\(Int((p.channelFader * 100).rounded())) percent")
             .tutorialAnchor(.channelFader(deck))
-            .help("Channel Fader \(deck.rawValue) (double-click resets)")
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func eqKnob(
-        _ deck: DeckID, title: String,
-        get: @escaping (DeckChannelParams) -> Float,
-        set: @escaping (inout DeckChannelParams, Float) -> Void,
-        killed: Bool, accent: Color, onKill: @escaping () -> Void
-    ) -> some View {
-        HardwareKnob(
-            title: title,
-            value: binding(deck, get: get, set: set),
-            range: 0...2, defaultValue: 1.0, isBipolar: true,
-            accentColor: accent, size: 44,
-            isKilled: killed, onToggleKill: onKill,
-            onLiveValueChange: { newValue, isFinal in
-                touched(deck)
-                viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { set(&$0, newValue) }
+    /// "Deck A volume": the deck in its colour.
+    private func deckName(_ deck: DeckID, _ what: String? = nil) -> some View {
+        HStack(spacing: 4) {
+            Text("Deck \(deck.rawValue)")
+                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .foregroundStyle(theme.accent(for: deck))
+            if let what {
+                Text(what)
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.6))
             }
-        )
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 
-    private func binding(
-        _ deck: DeckID,
-        get: @escaping (DeckChannelParams) -> Float,
-        set: @escaping (inout DeckChannelParams, Float) -> Void
-    ) -> Binding<Float> {
-        Binding(
-            get: { get(viewModel.deckState(deck).params) },
-            set: { newValue in viewModel.updateDeckParams(deck) { set(&$0, newValue) } }
-        )
+    /// Hear this deck in the headphones. Only with a headphone output chosen: with one output it would do nothing.
+    private func headphoneKey(_ deck: DeckID, isOn: Bool) -> some View {
+        Button { viewModel.updateDeckParams(deck) { $0.cueEnabled.toggle() } } label: {
+            Image(systemName: "headphones")
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 34, height: 22)
+        }
+        .buttonStyle(KeyButtonStyle(color: KeyLook.amber, isOn: isOn, radius: KeyLook.smallRadius))
+        .hint(ConsoleHints.headphones(deck))
+        .accessibilityLabel("Headphones, deck \(deck.rawValue)")
+        .accessibilityValue(isOn ? "on" : "off")
+        .tutorialAnchor(.headphoneCue(deck))
     }
-    // MARK: - Crossfader, AI DJ and moves
 
-    /// Fixed footprint: crossfader 44 + AI DJ row 48 + moves row 42 + hint 12 + three 10 pt gaps = 176 pt. The curve row,
-    /// the Autopilot row and the readout window are gone, but the channel strips are 14 pt shorter and this section is
-    /// 18 pt taller than before, so the whole mixer card is about 4 pt taller than it was (the crate dock absorbs it).
-    private var crossfaderSection: some View {
-        VStack(spacing: 10) {
-            crossfader
+    // MARK: - Bass and treble
 
-            MixerAIDJRow(viewModel: viewModel, merge: viewModel.aiDJMerge)
-
-            MixerMovesRow(viewModel: viewModel, movesTarget: viewModel.movesTarget)
-
-            Text("Right-click the crossfader for curve · AI DJ setup holds style, length, tempo")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.38))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(height: 12)
+    private var toneKey: some View {
+        DrawerKey(title: ConsoleWords.bassAndTreble, isOpen: console.isToneOpen,
+                  note: ConsoleWords.toneChanged(on: viewModel.decksWithChangedTone), noteColor: StudioPalette.amber,
+                  hint: ConsoleHints.toneDrawer(isOpen: console.isToneOpen)) {
+            viewModel.setToneDrawer(open: !console.isToneOpen)
         }
     }
 
-    private var crossfader: some View {
-        HStack(spacing: 10) {
-            Text("A")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(StudioPalette.ledBlue)
-                .frame(width: 14)
-
-            TransitionVisualReader(model: viewModel.transitionVisual) { visual in
-                HardwareLinearFader(
-                    orientation: .horizontal,
-                    value: visual?.crossfader ?? master.crossfader,
-                    range: -1...1,
-                    defaultValue: 0,
-                    enableCenterDetent: true,
-                    glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
-                ) { newPosition, isFinal in
-                    viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = newPosition }
+    private func tone(_ deck: DeckID) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                deckName(deck)
+                Spacer(minLength: 0)
+                if viewModel.decksWithChangedTone.contains(deck) {
+                    FlatTextButton(title: "Reset") { viewModel.resetTone(deck) }
+                        .controlSize(.small)
+                        .hint(ConsoleHints.toneReset(deck))
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
-            // The slot's tick scale (Mixxx-style); the fader draws none of its own.
-            .background { SlotTickScale(orientation: .horizontal, majorEvery: 5, count: 11) }
-            // Right-click: the curve (Blend / Power / Cut). The curve is also in Settings.
-            .crossfaderCurveMenu(current: viewModel.userCrossfaderCurve) { curve in
-                viewModel.setUserCrossfaderCurve(curve)
-            }
+            .frame(height: 24)
 
-            Text("B")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(StudioPalette.ledAmber)
-                .frame(width: 14)
+            HStack(alignment: .top, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    toneControl(deck, .bass, value: \.eqLow, cut: \.killLow, color: StudioPalette.green)
+                    Spacer(minLength: 0)
+                    toneControl(deck, .mid, value: \.eqMid, cut: \.killMid, color: StudioPalette.blue)
+                    Spacer(minLength: 0)
+                    toneControl(deck, .treble, value: \.eqHigh, cut: \.killHigh, color: StudioPalette.amber)
+                }
+                .tutorialAnchor(.mixerEQ(deck))
+                Spacer(minLength: 0)
+                HardwareKnob(
+                    title: ConsoleHints.toneName(.filter),
+                    value: binding(deck, \.filter),
+                    range: -1...1, defaultValue: 0, isBipolar: true,
+                    accentColor: StudioPalette.green, size: Self.knobSize,
+                    valueFormatter: ConsoleWords.filter,
+                    onLiveValueChange: { value, isFinal in
+                        viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0.filter = value }
+                    }
+                )
+                .hint(ConsoleHints.tone(.filter), tooltip: false)
+                .tutorialAnchor(.mixerFilter(deck))
+            }
         }
-        .frame(height: 44)
-        .help(CrossfaderCurveEntry.crossfaderHelp(current: viewModel.userCrossfaderCurve))
+        .frame(maxWidth: .infinity)
+    }
+
+    /// A tone knob and, under it, the key that takes its sounds out completely.
+    private func toneControl(_ deck: DeckID, _ tone: ConsoleHints.Tone, value: WritableKeyPath<DeckChannelParams, Float> & Sendable,
+                             cut: WritableKeyPath<DeckChannelParams, Bool> & Sendable, color: Color) -> some View {
+        let name = ConsoleHints.toneName(tone)
+        let isCut = viewModel.deckState(deck).params[keyPath: cut]
+        return VStack(spacing: 6) {
+            HardwareKnob(
+                title: name,
+                value: binding(deck, value),
+                range: 0...2, defaultValue: 1, isBipolar: true,
+                accentColor: color, size: Self.knobSize,
+                isKilled: isCut,
+                valueFormatter: ConsoleWords.tone,
+                onLiveValueChange: { new, isFinal in
+                    viewModel.updateDeckParamsLive(deck, isFinal: isFinal) { $0[keyPath: value] = new }
+                }
+            )
+            .hint(ConsoleHints.tone(tone), tooltip: false)
+            Button { viewModel.updateDeckParams(deck) { $0[keyPath: cut].toggle() } } label: {
+                Text("Cut")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 42, height: 22)
+            }
+            .buttonStyle(KeyButtonStyle(color: KeyLook.red, isOn: isCut, radius: KeyLook.smallRadius))
+            .hint(ConsoleHints.cut(tone, isCut: isCut))
+            .accessibilityLabel("Cut the \(name.lowercased()), deck \(deck.rawValue)")
+            .accessibilityValue(isCut ? "on" : "off")
+        }
+    }
+
+    private func binding(_ deck: DeckID, _ value: WritableKeyPath<DeckChannelParams, Float> & Sendable) -> Binding<Float> {
+        Binding(get: { viewModel.deckState(deck).params[keyPath: value] },
+                set: { new in viewModel.updateDeckParams(deck) { $0[keyPath: value] = new } })
+    }
+
+    // MARK: - Crossfader and Mix now
+
+    private var crossfader: some View {
+        HStack(spacing: 8) {
+            letter(.a)
+            TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+                HardwareLinearFader(
+                    kind: .crossfader(NSColor(theme.deckA), NSColor(theme.deckB)),
+                    value: visual?.crossfader ?? viewModel.masterParams.crossfader,
+                    range: -1...1,
+                    defaultValue: 0,
+                    glideSeconds: visual == nil ? 0 : StudioViewModel.transitionVisualInterval
+                ) { position, isFinal in
+                    viewModel.updateMasterParamsLive(isFinal: isFinal) { $0.crossfader = position }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight)
+            .crossfaderCurveMenu(current: viewModel.userCrossfaderCurve) { viewModel.setUserCrossfaderCurve($0) }
+            letter(.b)
+        }
+        .hint(ConsoleHints.crossfader)
         .tutorialAnchor(.crossfader)
         .tutorialAnchor(.crossfaderCurve)
     }
+
+    private func letter(_ deck: DeckID) -> some View {
+        Text(deck.rawValue)
+            .font(.system(size: 13, weight: .heavy, design: .rounded))
+            .foregroundStyle(theme.accent(for: deck))
+            .frame(width: 12)
+    }
+
+    /// The deck a press blends into: the one that is not playing.
+    private var mixTarget: DeckID? {
+        guard viewModel.mixNowAvailable, viewModel.deckA.isPlaying != viewModel.deckB.isPlaying else { return nil }
+        return viewModel.deckA.isPlaying ? .b : .a
+    }
+
+    private var mixNowKey: some View {
+        TransitionVisualReader(model: viewModel.transitionVisual) { visual in
+            // The AI DJ's mix lights the key too.
+            let isMixing = viewModel.isAutoTransitioning || visual != nil
+            Button { viewModel.pressMixNow() } label: {
+                MixWaitReader(autopilot: viewModel.autopilot) { seconds in
+                    let words = ConsoleWords.mixKey(visual.map { .mixing(percent: Int(($0.progress * 100).rounded())) }
+                                                    ?? (isMixing ? .waiting(seconds: seconds) : .ready(into: mixTarget)))
+                    KeyLines(title: words.name, detail: words.detail)
+                }
+                .frame(width: 104, height: Self.rowHeight)
+            }
+            .buttonStyle(KeyButtonStyle(color: KeyLook.green, isOn: isMixing))
+            .disabled(!viewModel.mixNowAvailable && !isMixing)
+            .hint(ConsoleHints.mixNow(isReady: viewModel.mixNowAvailable, isAIDJOn: viewModel.isAIDJOn, isMixing: isMixing))
+        }
+        .tutorialAnchor(.mixNow)
+    }
 }
 
-@MainActor
-private struct MixerVUSpineHost: View {
-    let telemetry: TelemetryStore
-    var accentColor: Color
-    var height: CGFloat
+/// The whole seconds until a pressed mix starts. The mixing engine reports ten times a second; only a new number redraws
+/// the key.
+private struct MixWaitReader<Content: View>: View {
+    let autopilot: AutopilotController
+    @ViewBuilder let content: (Int?) -> Content
+    @State private var seconds: Int?
 
     var body: some View {
-        LevelMeter(
-            leftLevel: 0,
-            rightLevel: 0,
-            segmentCount: 24,
-            accentColor: accentColor,
-            isHorizontal: false,
-            telemetry: telemetry
-        )
-        .frame(width: 40, height: height)
+        content(seconds)
+            .onReceive(autopilot.$mixNowPhase.map(ConsoleWords.mixWait).removeDuplicates()) { seconds = $0 }
     }
 }

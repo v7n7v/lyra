@@ -32,23 +32,23 @@ public enum MIDIControlTarget: String, Codable, CaseIterable, Hashable, Sendable
     public var displayName: String {
         switch self {
         case .crossfader: return "Crossfader"
-        case .masterVolume: return "Master Volume"
-        case .cueVolume: return "Cue Volume"
-        case .cueMasterMix: return "Cue / Master Mix"
-        case .deckAFader: return "Deck A Fader"
-        case .deckBFader: return "Deck B Fader"
-        case .deckAEQLow: return "Deck A EQ Low"
-        case .deckAEQMid: return "Deck A EQ Mid"
-        case .deckAEQHigh: return "Deck A EQ High"
+        case .masterVolume: return "Volume"
+        case .cueVolume: return "Headphones Volume"
+        case .cueMasterMix: return "Headphones Mix"
+        case .deckAFader: return "Deck A Volume"
+        case .deckBFader: return "Deck B Volume"
+        case .deckAEQLow: return "Deck A Low"
+        case .deckAEQMid: return "Deck A Mid"
+        case .deckAEQHigh: return "Deck A High"
         case .deckAFilter: return "Deck A Filter"
-        case .deckAFXWet: return "Deck A FX Wet"
+        case .deckAFXWet: return "Deck A Effect"
         case .deckAPlay: return "Deck A Play"
         case .deckACue: return "Deck A Cue"
-        case .deckBEQLow: return "Deck B EQ Low"
-        case .deckBEQMid: return "Deck B EQ Mid"
-        case .deckBEQHigh: return "Deck B EQ High"
+        case .deckBEQLow: return "Deck B Low"
+        case .deckBEQMid: return "Deck B Mid"
+        case .deckBEQHigh: return "Deck B High"
         case .deckBFilter: return "Deck B Filter"
-        case .deckBFXWet: return "Deck B FX Wet"
+        case .deckBFXWet: return "Deck B Effect"
         case .deckBPlay: return "Deck B Play"
         case .deckBCue: return "Deck B Cue"
         }
@@ -320,26 +320,6 @@ public final class CoreMIDIController: ObservableObject {
         case 0x80: // Note off
             return MIDIMessage(channel: channel, isNote: true, number: data1, value: data2, isNoteOn: false)
         default:
-            return nil
-        }
-    }
-}
-
-extension MIDIControlTarget {
-    /// The console action a mapped control performs, for the Lite check (`isActionAllowed`). nil for controls
-    /// Lite shows or that are always allowed (crossfader, master volume, channel faders, play).
-    var consoleAction: ConsoleAction? {
-        switch self {
-        case .deckAEQLow, .deckAEQMid, .deckAEQHigh, .deckAFilter,
-             .deckBEQLow, .deckBEQMid, .deckBEQHigh, .deckBFilter:
-            return .eqFilter
-        case .deckAFXWet, .deckBFXWet:
-            return .effects
-        case .cueVolume, .cueMasterMix:
-            return .headphoneCue
-        case .deckACue, .deckBCue:
-            return .cueReturn
-        case .crossfader, .masterVolume, .deckAFader, .deckBFader, .deckAPlay, .deckBPlay:
             return nil
         }
     }

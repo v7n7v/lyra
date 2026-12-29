@@ -192,6 +192,43 @@ final class WaveformStreamLearningTests: XCTestCase {
         XCTAssertNil(WaveformStreamLearner().finish())
     }
 
+    /// A deck's clock runs on for a moment after a song has ended: what it hears then is no part of the song.
+    func testSoundJustPastTheEndDoesNotMakeTheSongLonger() {
+        let learner = WaveformStreamLearner()
+        learner.begin(trackID: "t", duration: 20, existing: nil)
+        learner.record(columns: (0..<150).map { _ in column(40) }, startingAt: 19.5)
+        for _ in 0..<5 { learner.record(columns: (0..<100).map { _ in column(9) }, startingAt: 21.3) }   // played to its end five times
+        XCTAssertEqual(learner.current?.columnCount, 3000)
+        XCTAssertEqual(learner.current?.duration, 20)
+        XCTAssertEqual(learner.current?.levels[0].column(at: 2999), column(40))
+        XCTAssertEqual(learner.finish()?.columnCount, 3000)
+    }
+
+    func testASongLongerThanAnnouncedGrowsAndLosesNothing() {
+        let learner = WaveformStreamLearner()
+        learner.begin(trackID: "t", duration: 5, existing: nil)
+        for batch in 0..<100 {
+            learner.record(columns: (0..<15).map { column(UInt8(20 + (batch * 15 + $0) % 200)) }, startingAt: Double(batch) / 10)
+        }
+        XCTAssertGreaterThanOrEqual(learner.current?.columnCount ?? 0, 1500)
+        XCTAssertEqual((0..<1500).first { learner.current?.levels[0].column(at: $0) != column(UInt8(20 + $0 % 200)) }, nil)
+    }
+
+    func testAnEmptyEndStoredEarlierIsCutOff() {
+        func stored(sound: Range<Int>, of count: Int) -> WaveformData {
+            WaveformData(duration: Double(count) / 150, columns: (0..<count).map { sound.contains($0) ? column(50) : .silent })
+        }
+        let learner = WaveformStreamLearner()
+        learner.begin(trackID: "t", duration: 20, existing: stored(sound: 0..<3010, of: 3525))
+        XCTAssertEqual(learner.current?.columnCount, 3000)
+        XCTAssertEqual(learner.current?.duration, 20)
+        XCTAssertEqual(learner.coverage, 1)
+        // A length that is far too short (an advert's) never cuts off what was heard.
+        learner.begin(trackID: "t", duration: 5, existing: stored(sound: 0..<3000, of: 3000))
+        XCTAssertEqual(learner.current?.columnCount, 3000)
+        XCTAssertEqual(learner.current?.duration, 20)
+    }
+
     func testMarkPersistedKeepsLearningGoing() {
         let learner = WaveformStreamLearner()
         learner.begin(trackID: "t", duration: 5, existing: nil)

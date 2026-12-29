@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import LyraCore
+import LyraDSP
 
 /// Plays the recorded Learn Lyra narration (Contents/Resources/Narration/<voice>/<id>.m4a, or the repo's
 /// Assets/Narration when running unbundled). One line at a time: a new line stops the previous one.
@@ -23,6 +24,9 @@ final class TutorialVoiceNarrator: NSObject, TutorialNarrating, AVAudioPlayerDel
               let player = try? AVAudioPlayer(contentsOf: url) else { return }
         player.delegate = self
         player.volume = 1.0
+        #if DEBUG || LYRA_DEV_HOOKS
+        if QASilence.isOn { player.volume = 0 }
+        #endif
         player.prepareToPlay()
         self.player = player
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

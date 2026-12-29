@@ -233,8 +233,10 @@ extension TutorialSession {
 
     // MARK: Tour
 
-    func startTourEngine(for console: InterfaceMode) {
-        let selected = lessons(for: console).filter { !$0.steps.isEmpty }
+    func startTourEngine(for console: InterfaceMode) { startTourEngine(of: lessons(for: console)) }
+
+    func startTourEngine(of lessons: [TutorialLesson]) {
+        let selected = lessons.filter { !$0.steps.isEmpty }
         guard !selected.isEmpty else { return }
         cancelWork()
         tourLessons = selected

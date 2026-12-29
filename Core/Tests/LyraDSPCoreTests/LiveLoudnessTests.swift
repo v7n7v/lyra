@@ -156,21 +156,25 @@ final class LiveLoudnessTests: XCTestCase {
         let meter = LiveLoudnessMeter()
         let loud = signal([(3, 0.3, 1000)])
         let silence = signal([(1, 0, 0)])
-        let phase = Atomic<Int>(0)   // 2 = reset() has returned and only silence is being fed
+        // Counts up. Odd: the loud signal is being fed. Even: reset() has returned and only silence is being fed.
+        let phase = Atomic<Int>(0)
         let flags = Flags()
         let done = expectation(description: "reader finished")
         DispatchQueue.global().async {
             while !flags.stop.load(ordering: .acquiring) {
-                let p = phase.load(ordering: .acquiring)
-                if p == 2, meter.snapshot != nil { flags.bad.add(1, ordering: .relaxed) }
+                let before = phase.load(ordering: .acquiring)
+                guard before > 0, before % 2 == 0, meter.snapshot != nil else { continue }
+                // This thread may be held up between the two reads for so long that the next loud part is on. What it
+                // read then is no old signal, so only a phase that is still the same counts.
+                if phase.load(ordering: .acquiring) == before { flags.bad.add(1, ordering: .relaxed) }
             }
             done.fulfill()
         }
-        for _ in 0..<20 {
-            phase.store(1, ordering: .releasing)
+        for round in 0..<20 {
+            phase.store(2 * round + 1, ordering: .releasing)
             feed(meter, loud)
             meter.reset()
-            phase.store(2, ordering: .releasing)
+            phase.store(2 * round + 2, ordering: .releasing)
             feed(meter, silence, block: 64)
         }
         flags.stop.store(true, ordering: .releasing)

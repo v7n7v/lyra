@@ -33,6 +33,15 @@ final class SongRowView: NSTableRowView {
         for sub in subviews where sub is SongKeycapHost { sub.removeFromSuperview() }
     }
 
+    /// The keys take the click even when the row's cells were added after them (each time the table loads its rows again),
+    /// and so lie above them.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let keys = subviews.first(where: { $0 is SongKeycapHost }), let hit = keys.hitTest(convert(point, from: superview)) {
+            return hit
+        }
+        return super.hitTest(point)
+    }
+
     override func drawBackground(in dirtyRect: NSRect) {}
 
     override func drawSelection(in dirtyRect: NSRect) {}
@@ -166,7 +175,7 @@ class SongCellView: NSView {
 
     private func drawSource(_ row: SongTableRow) {
         let area = NSRect(x: SongTableMetrics.inset, y: (bounds.height - 13) / 2, width: max(0, bounds.width - 12), height: 13)
-        NSString(string: row.sourceTag).draw(in: area, withAttributes: SongTableText.dimmed(SongTableText.source, by: dim))
+        NSString(string: ConsoleWords.origin(row.result.record.source)).draw(in: area, withAttributes: SongTableText.dimmed(SongTableText.source, by: dim))
     }
 
     // MARK: The key light
@@ -197,15 +206,16 @@ class SongCellView: NSView {
 
 // MARK: - Track cell
 
-/// Artwork, title, artist and (when the song is on a deck) the ON A / ON B tag. While the row's keycaps show, the
-/// tag gives way to them and the text stops before them.
+/// Artwork, title, artist, and the A and B keys: a picture of them, until the row has the real ones (`SongKeycapHost`).
+/// The text always stops before the keys, so it does not move when the pointer arrives.
 @MainActor
 final class SongTrackCellView: SongCellView {
     var artwork: SongArtwork?
     var keycapsShown = false { didSet { if keycapsShown != oldValue { needsDisplay = true } } }
 
     static let keycapReserve: CGFloat = SongKeycapHost.width + 14
-    static let tagReserve: CGFloat = 52
+    /// From the column's right edge to the keys.
+    static let keycapInset: CGFloat = 10
 
     init() { super.init(column: .track) }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -221,9 +231,8 @@ final class SongTrackCellView: SongCellView {
                          width: SongTableMetrics.artworkSize, height: SongTableMetrics.artworkSize)
         drawArtwork(in: art, record: record, alpha: dim)
 
-        let reserve = keycapsShown ? Self.keycapReserve : (row.loadedOn != nil ? Self.tagReserve : 0)
         let textX = art.maxX + 10
-        let width = max(0, bounds.width - textX - 10 - reserve)
+        let width = max(0, bounds.width - textX - Self.keycapReserve)
         let title = record.title.isEmpty ? "Unknown Track" : record.title
         NSString(string: title).draw(in: NSRect(x: textX, y: 6, width: width, height: 17),
                                      withAttributes: SongTableText.dimmed(SongTableText.title, by: dim))
@@ -233,13 +242,19 @@ final class SongTrackCellView: SongCellView {
                                           withAttributes: SongTableText.dimmed(SongTableText.artist, by: dim))
         }
 
-        if !keycapsShown, let deck = row.loadedOn {
-            drawTag(deck: deck)
+        if !keycapsShown, let keys = SongKeycapPicture.image(theme: context.theme, loadedOn: row.loadedOn,
+                                                             scale: window?.backingScaleFactor ?? 2) {
+            let place = NSRect(x: bounds.width - Self.keycapInset - SongKeycapHost.width,
+                               y: (bounds.height - SongKeycapHost.height) / 2,
+                               width: SongKeycapHost.width, height: SongKeycapHost.height)
+            keys.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
     }
 
     private func subtitle(_ row: SongTableRow, record: TrackRecord) -> String {
-        guard context.showsPlayedTime, let played = record.lastPlayedAt else { return record.artist }
+        guard context.showsPlayedTime, let played = record.lastPlayedAt else {
+            return row.isPlayed ? ConsoleWords.played(artist: record.artist) : record.artist
+        }
         let when = SongTableFormat.playedText(played, now: context.now)
         return record.artist.isEmpty ? when : "\(record.artist) · \(when)"
     }
@@ -280,25 +295,6 @@ final class SongTrackCellView: SongCellView {
         let tinted = note.tinted(NSColor(white: 1, alpha: dimmed ? 0.30 * SongTablePalette.playedAlpha : 0.30))
         noteImages[dimmed] = tinted
         return tinted
-    }
-
-    private func drawTag(deck: DeckID) {
-        let color = SongTablePalette.deckColor(deck, theme: context.theme)
-        let text = NSString(string: "ON \(deck.rawValue)")
-        let attributes: [NSAttributedString.Key: Any] = {
-            var a = SongTableText.tag
-            a[.foregroundColor] = color
-            return a
-        }()
-        let size = text.size(withAttributes: attributes)
-        let width = ceil(size.width) + 16, height: CGFloat = 17
-        let rect = NSRect(x: bounds.maxX - 10 - width, y: (bounds.height - height) / 2, width: width, height: height)
-        let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: height / 2, yRadius: height / 2)
-        color.withAlphaComponent(0.85).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-        text.draw(in: NSRect(x: rect.minX, y: rect.minY + (height - size.height) / 2, width: width, height: size.height),
-                  withAttributes: attributes)
     }
 }
 

@@ -10,18 +10,18 @@ import LyraCore
 // the written guide (docs/tutorial/README.md) and a video from them. No screen capture: the window renders
 // itself (cacheDisplay), like the LYRA_SNAPSHOT_DIR hook.
 //
-//   LYRA_TUTORIAL_SHOWCASE=lite|advanced|<lessonID>
-//        ~4 s after launch: show that console, then play the whole tour for it (lite | advanced: startTour),
-//        or one lesson step by step (a lesson ID: start, Show me, Next ... through every step).
-//        Needs LYRA_QA_INTERFACE_MODE=lite|advanced too: that is what keeps settings.json from being saved
-//        (and skips the first-launch choice). Without it the hook refuses to run.
+//   LYRA_TUTORIAL_SHOWCASE=tour|all|<lessonID>|<lessonID>,<lessonID>...
+//        ~4 s after launch: play the tour, every lesson one after another, some lessons one after another, or one lesson
+//        step by step (a lesson ID: start, Show me, Next ... through every step).
+//        Needs LYRA_QA_FRESH=0 too: that is what keeps settings.json from being saved (and skips the tour offer).
+//        Without it the hook refuses to run.
 //   LYRA_TUTORIAL_SNAPSHOT_DIR=<dir>
 //        writes <lessonID>--<stepID>.png of the main window when each step's demo has finished (or about
 //        2.5 s after a step without a demo opens).
 //   LYRA_TUTORIAL_QUIT_WHEN_DONE=1
 //        quit when the tour reaches "finished" (or the lesson's last step is done).
 //   LYRA_TUTORIAL_EXPORT_MARKDOWN=<path>
-//        write TutorialMarkdown.render(TutorialCatalog.lessons) to <path> and quit. No other hook is needed.
+//        write the guide (TutorialMarkdown.renderOneConsole) to <path> and quit. No other hook is needed.
 //   LYRA_TUTORIAL_TIMEOUT=<seconds>
 //        safety net for unattended runs (default 1800): quit if the tour has not finished by then.
 //
@@ -39,8 +39,8 @@ extension StudioViewModel {
         }
         guard let target = env["LYRA_TUTORIAL_SHOWCASE"], !target.isEmpty else { return }
         let quit = env["LYRA_TUTORIAL_QUIT_WHEN_DONE"] == "1"
-        guard env["LYRA_QA_INTERFACE_MODE"] != nil else {
-            TutorialShowcase.log("refusing to run: also set LYRA_QA_INTERFACE_MODE=lite|advanced so settings.json is not saved")
+        guard env["LYRA_QA_FRESH"] != nil else {
+            TutorialShowcase.log("refusing to run: also set LYRA_QA_FRESH=0 so settings.json is not saved")
             if quit { TutorialShowcase.terminate() }
             return
         }
@@ -67,7 +67,7 @@ enum TutorialShowcase {
     static func exportMarkdown(to path: String) {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1))
-            let text = TutorialMarkdown.render(TutorialCatalog.lessons)
+            let text = TutorialMarkdown.renderOneConsole(TutorialCatalog.oneConsole)
             let url = URL(fileURLWithPath: path)
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -98,6 +98,14 @@ enum TutorialShowcase {
         return "\(clean(lessonID))--\(clean(stepID))"
     }
 
+    /// Steps whose subject is gone again when their demo ends: their picture is taken while this caption shows.
+    static let pictureCaptions = [
+        "your-music--fit": "Green fits, amber is close, gray does not fit",
+        "adv-autopilot--setup": "Three questions; you can leave them as they are",
+        "adv-waveforms--mix-window": "The shaded window is where the mix will happen",
+        "adv-effects--xy-pad": "Left and right sweep the filter",
+    ]
+
     /// Longest a step's demo should take (glides and waits), used to size the fallback timers.
     static func demoSeconds(_ step: TutorialStep) -> Double {
         step.demo.reduce(0) { total, action in
@@ -121,6 +129,7 @@ enum TutorialShowcase {
         private let timeout: Double
 
         private var cancellable: AnyCancellable?
+        private var captionCancellable: AnyCancellable?
         private var historyCancellable: AnyCancellable?
         private var opened: Set<String> = []
         private var demoSeen: Set<String> = []
@@ -150,9 +159,13 @@ enum TutorialShowcase {
         func begin() {
             if let snapshotDir {
                 try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+                ConsoleQAHooks.keepMoving()
             }
             cancellable = session.$state.sink { [weak self] state in
                 MainActor.assumeIsolated { self?.handle(state) }
+            }
+            captionCancellable = session.$caption.sink { [weak self] caption in
+                MainActor.assumeIsolated { self?.captionChanged(to: caption) }
             }
             // Ctrl-C / SIGTERM / Quit all end in NSApp.terminate: put the owner's queue back first. The restore
             // flushes the queue itself, so it does not matter whether this runs before or after shutdown().
@@ -213,31 +226,25 @@ enum TutorialShowcase {
         }
 
         private func run() async {
+            // At the left edge of the screen, macOS keeps the panels that a demo opens inside the window's picture.
+            if let window = NSApp.windows.first(where: { $0.isVisible && $0.alphaValue > 0 }), let screen = window.screen {
+                window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX, y: window.frame.minY))
+            }
             await stageSamples()
             try? await Task.sleep(for: .seconds(1.5))      // loads and analysis settle before the first picture
             let lowered = target.lowercased()
-            if lowered == "lite" || lowered == "advanced" {
-                let mode: InterfaceMode = lowered == "lite" ? .lite : .advanced
-                showConsole(mode)
-                session.console = mode
-                tourLastLessonID = session.lessons(for: mode).last?.id
-                guard tourLastLessonID != nil else { TutorialShowcase.log("no lessons for \(lowered)"); finish(); return }
-                try? await Task.sleep(for: .seconds(1))      // the console swap settles
-                session.startTour(for: mode)
+            let listed = target.split(separator: ",").compactMap { id in session.lessons.first { $0.id == id } }
+            if lowered == "tour" || lowered == "all" || listed.count > 1 {
+                let lessons = lowered == "all" ? session.lessons : lowered == "tour" ? TutorialCatalog.oneConsoleTour : listed
+                tourLastLessonID = lessons.last?.id
+                session.startTour(of: lessons)
                 return
             }
             guard let lesson = session.lessons.first(where: { $0.id == target }) else {
-                TutorialShowcase.log("unknown lesson or console \"\(target)\"")
+                TutorialShowcase.log("unknown lesson \"\(target)\" (or \"tour\", \"all\")")
                 finish()
                 return
             }
-            switch lesson.console {
-            case .lite: showConsole(.lite)
-            case .advanced: showConsole(.advanced)
-            case .both: break
-            }
-            session.console = viewModel.settings.interfaceMode
-            try? await Task.sleep(for: .seconds(1))
             await drive(lesson)
         }
 
@@ -276,12 +283,6 @@ enum TutorialShowcase {
             return condition()
         }
 
-        private func showConsole(_ mode: InterfaceMode) {
-            // Direct assignment on purpose: it never saves settings.json (see LYRA_QA_INTERFACE_MODE).
-            viewModel.settings.interfaceMode = mode
-            viewModel.settings.interfaceModeChosen = true
-        }
-
         // MARK: Watching the session
 
         private func handle(_ state: TutorialState) {
@@ -314,9 +315,10 @@ enum TutorialShowcase {
                 if demoPlaying {
                     demoSeen.insert(key)
                 } else if demoSeen.contains(key) {
-                    // The demo just finished: give the card a moment to settle, then shoot if still here.
+                    // The demo just finished: give the card and the song list a moment to settle, then shoot if
+                    // still here.
                     Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(0.35))
+                        try? await Task.sleep(for: .seconds(0.9))
                         self?.captureIfStillAt(lessonID, index, key)
                     }
                 }
@@ -328,6 +330,16 @@ enum TutorialShowcase {
                     // A tour reports "finished" for its last lesson; a single lesson is driven by `drive`.
                     finishAfterLastPicture()
                 }
+            }
+        }
+
+        /// The one moment that shows some steps' subject (see `pictureCaptions`).
+        private func captionChanged(to caption: String?) {
+            guard let caption, let key = shown?.key, TutorialShowcase.pictureCaptions[key] == caption else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !self.isFinishing, self.shown?.key == key else { return }
+                self.writeSnapshot(key)
             }
         }
 
@@ -353,17 +365,44 @@ enum TutorialShowcase {
                 TutorialShowcase.log("no window to capture for \(key)")
                 return
             }
+            view.layoutSubtreeIfNeeded()   // a table that has just got new rows places them in its next layout
+            ConsoleQAHooks.catchUp(view)
             view.cacheDisplay(in: view.bounds, to: rep)
+            for popover in window.childWindows ?? [] where popover.isVisible && popover.alphaValue > 0 {
+                draw(popover, over: window, into: rep)
+            }
             guard let png = rep.representation(using: .png, properties: [:]) else { return }
             let url = snapshotDir.appendingPathComponent("\(key).png")
             do {
                 try png.write(to: url, options: .atomic)
                 written.insert(key)
-                TutorialShowcase.log("wrote \(url.lastPathComponent) (crate: \(viewModel.isLibraryExpanded ? "open" : "closed"), "
-                    + "\(viewModel.selectedLibraryTab), full: \(viewModel.showFullLibrarySheet), room: \(viewModel.crateHasRoom))")
+                TutorialShowcase.log("wrote \(url.lastPathComponent) (bigger list: \(viewModel.isListBig), "
+                    + "\(viewModel.crateShell.source.storageID))")
             } catch {
                 TutorialShowcase.log("could not write \(url.lastPathComponent): \(error.localizedDescription)")
             }
+        }
+
+        /// An open panel is a window of its own: it goes into the picture where it is on the screen. Its glass frame does not
+        /// render into a bitmap, so the panel gets a plain rounded one.
+        private func draw(_ popover: NSWindow, over window: NSWindow, into rep: NSBitmapImageRep) {
+            guard let view = popover.contentView, let own = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+                  let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            view.cacheDisplay(in: view.bounds, to: own)
+            let place = view.convert(view.bounds, to: nil)
+                .offsetBy(dx: popover.frame.minX - window.frame.minX, dy: popover.frame.minY - window.frame.minY)
+            let shape = NSBezierPath(roundedRect: place, xRadius: 16, yRadius: 16)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor(white: 0.12, alpha: 1).setFill()
+            shape.fill()
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            own.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor(white: 1, alpha: 0.18).setStroke()
+            shape.stroke()
+            NSGraphicsContext.restoreGraphicsState()
         }
 
         // MARK: Finishing

@@ -124,7 +124,7 @@ public enum AIDJSetupPanelModel {
         return "\(bars) bars"
     }
 
-    public static let blendCaption = "How long a blend lasts. The planner may shorten it when the songs have no room."
+    public static let blendCaption = "How long a blend lasts. It gets shorter when the songs have no room for it."
 
     public static let tempoModes: [AutopilotTempoMode] = [.holdNative, .sync, .syncThenGlide]
 

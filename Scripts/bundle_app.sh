@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Lyra.app (main app + two isolated YouTube deck helper apps).
+# Builds Lyra.app (main app + three helper apps: a web player per deck and the silent one that reads songs ahead).
 #
 #   ./Scripts/bundle_app.sh [release|debug]
 #
@@ -13,6 +13,8 @@
 #   LYRA_DEV_HOOKS  1 = compile the test hooks (LYRA_AUTOLOAD_A/B, LYRA_DEMO, …) into
 #                   an optimized build for local performance testing. Never set for releases.
 #                   (Scripts/tutorial_showcase.sh uses it for the LYRA_TUTORIAL_* hooks.)
+#   LYRA_DEV_APP    1 = build "Lyra Dev.app" instead: same code, but a library, settings, saved keys, YouTube
+#                   sign-in and macOS permissions of its own. For trying things out next to the real app.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,7 +38,13 @@ fi
 echo "▶ Building Lyra $VERSION ($CONFIG)..."
 swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
 BIN_DIR="$(swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
-APP_DIR="$ROOT_DIR/Lyra.app"
+APP_NAME="Lyra"
+ID_SUFFIX=""
+if [[ "${LYRA_DEV_APP:-0}" == "1" ]]; then
+    APP_NAME="Lyra Dev"
+    ID_SUFFIX=".dev"
+fi
+APP_DIR="$ROOT_DIR/$APP_NAME.app"
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Helpers"
@@ -94,6 +102,8 @@ else
     echo "⚠️  No narration in Assets/Narration: the tutorial will be silent (run Scripts/generate_narration.sh)."
 fi
 
+CAPTURE_REASON="Lyra captures the audio of its own streaming players: Deck A and Deck B to run them through the mixer, and a silent one that reads upcoming songs ahead to draw their waveforms. It never records other apps."
+
 # Bundle identifiers keep the app's original "com.glassdeck" prefix so existing
 # installs keep their macOS permissions and YouTube sign-in.
 cat > "$APP_DIR/Contents/Info.plist" << EOF
@@ -106,13 +116,13 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <key>CFBundleExecutable</key>
     <string>Lyra</string>
     <key>CFBundleIdentifier</key>
-    <string>com.glassdeck.studio</string>
+    <string>com.glassdeck.studio${ID_SUFFIX}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Lyra</string>
+    <string>${APP_NAME}</string>
     <key>CFBundleDisplayName</key>
-    <string>Lyra</string>
+    <string>${APP_NAME}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
@@ -128,7 +138,7 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Lyra captures the audio of its own Deck A and Deck B streaming players so it can run them through the mixer: EQ, filters, FX, crossfading and headphone cueing.</string>
+    <string>${CAPTURE_REASON}</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Lyra only uses audio capture to route its own Deck A and Deck B audio through the mixer. It never records your microphone.</string>
     <key>NSLocalNetworkUsageDescription</key>
@@ -159,13 +169,23 @@ else
     SIGN_LABEL="local developer identity"
 fi
 
-# Two isolated deck helper apps with distinct bundle IDs so each deck's WebKit
-# audio process can be tapped separately.
-for DECK in A B; do
-    LOWER="$(echo "$DECK" | tr '[:upper:]' '[:lower:]')"
-    HELPER_APP="$APP_DIR/Contents/Helpers/LyraAgent${DECK}.app"
+# Three isolated helper apps with bundle IDs of their own, so each one's WebKit audio process can be tapped separately:
+# a web player per deck, and the silent player that reads songs ahead. That one listens to its page itself, so it needs
+# the app's audio-capture entitlement; the decks are listened to by the app.
+for HELPER in A B Scan; do
+    LOWER="$(echo "$HELPER" | tr '[:upper:]' '[:lower:]')"
+    HELPER_APP="$APP_DIR/Contents/Helpers/LyraAgent${HELPER}.app"
+    HELPER_NAME="Lyra Deck ${HELPER}"
+    HELPER_KEYS=""
+    HELPER_SIGNING=()
+    if [[ "$HELPER" == "Scan" ]]; then
+        HELPER_NAME="Lyra Read-ahead"
+        HELPER_KEYS="<key>NSAudioCaptureUsageDescription</key>
+    <string>${CAPTURE_REASON}</string>"
+        HELPER_SIGNING=(--entitlements "$ROOT_DIR/Scripts/Lyra.entitlements")
+    fi
     mkdir -p "$HELPER_APP/Contents/MacOS"
-    cp "$BIN_DIR/LyraAgent" "$HELPER_APP/Contents/MacOS/LyraAgent${DECK}"
+    cp "$BIN_DIR/LyraAgent" "$HELPER_APP/Contents/MacOS/LyraAgent${HELPER}"
 
     cat > "$HELPER_APP/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -173,11 +193,11 @@ for DECK in A B; do
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>LyraAgent${DECK}</string>
+    <string>LyraAgent${HELPER}</string>
     <key>CFBundleIdentifier</key>
-    <string>com.glassdeck.agent.${LOWER}</string>
+    <string>com.glassdeck.agent.${LOWER}${ID_SUFFIX}</string>
     <key>CFBundleName</key>
-    <string>Lyra Deck ${DECK}</string>
+    <string>${HELPER_NAME}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -188,15 +208,16 @@ for DECK in A B; do
     <true/>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
+    ${HELPER_KEYS}
 </dict>
 </plist>
 EOF
-    codesign --force --options runtime --sign "$SIGN_IDENTITY" "$HELPER_APP" >/dev/null
+    codesign --force --options runtime ${HELPER_SIGNING[@]+"${HELPER_SIGNING[@]}"} --sign "$SIGN_IDENTITY" "$HELPER_APP" >/dev/null
 done
 
 codesign --force --options runtime \
     --entitlements "$ROOT_DIR/Scripts/Lyra.entitlements" \
     --sign "$SIGN_IDENTITY" "$APP_DIR" >/dev/null
 codesign --verify --deep --strict "$APP_DIR"
-echo "🔐 Signed Lyra.app (hardened runtime, $SIGN_LABEL)"
-echo "✅ Bundled Lyra.app at $APP_DIR"
+echo "🔐 Signed $APP_NAME.app (hardened runtime, $SIGN_LABEL)"
+echo "✅ Bundled $APP_NAME.app at $APP_DIR"

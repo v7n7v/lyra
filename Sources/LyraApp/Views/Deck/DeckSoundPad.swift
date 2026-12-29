@@ -3,59 +3,26 @@ import UniformTypeIdentifiers
 import LyraCore
 
 // Sound pads, the deck side. In a deck's "Sounds" pad mode its four hot-cue keys show the slot's sound instead of
-// the cue: the name on the legend, the category where the cue time was, and an LED in the category colour that
-// lights while the sound plays. A press fires it, the release lets go (holdable sounds stop on release), so the key
-// is a press / release gesture, not a click. LIGHT RULE: the only light is the key's LED lens and its lit legend.
+// the cue: its name, the category where the cue time was, and the whole key in the category's colour while the sound
+// plays. A press fires it, the release lets go (holdable sounds stop on release), so the key is a press / release gesture,
+// not a click.
 
 // MARK: - Category colours (the UI layer's; the model only knows the category)
 
 enum SoundCategoryStyle {
     static func color(for category: SoundCategory) -> Color {
         switch category {
-        case .horns: return StudioPalette.ledAmber
-        case .sirens: return StudioPalette.ledRed
-        case .risers: return StudioPalette.ledBlue
+        case .horns: return KeyLook.amber
+        case .sirens: return KeyLook.red
+        case .risers: return KeyLook.blue
         case .impacts: return Color(red: 0.62, green: 0.40, blue: 1.0)
-        case .rewinds: return StudioPalette.ledGreen
+        case .rewinds: return KeyLook.green
         case .lasers: return Color(red: 0.10, green: 0.90, blue: 0.95)
         case .whistles: return Color(red: 1.0, green: 0.88, blue: 0.20)
         case .percussion: return Color(red: 1.0, green: 0.38, blue: 0.08)
         case .voice: return Color(red: 1.0, green: 0.36, blue: 0.72)
         case .crowd: return Color(white: 0.96)
         }
-    }
-
-    /// The lens colour of an empty pad: a dark, neutral lens.
-    static let emptyLED = Color(white: 0.55)
-}
-
-// MARK: - The Cues | Sounds switch in the deck's header
-
-/// Two mini keycaps ("Cues", "Sounds"); the selected one lights its LED and legend. 26 pt tall, inside the 30 pt header.
-@MainActor
-struct DeckPadModeSwitch: View {
-    let deck: DeckID
-    let viewModel: StudioViewModel
-    /// Bumped by the deck after a change, so the switch redraws even where the model does not publish.
-    @Binding var refresh: Int
-
-    var body: some View {
-        let _ = refresh
-        HardwareSegmented(
-            selection: Binding(
-                get: { viewModel.padMode(deck) },
-                set: { newMode in
-                    viewModel.setPadMode(deck, newMode)
-                    refresh &+= 1
-                }),
-            options: [(value: PadMode.cues, label: "Cues"), (value: PadMode.sounds, label: "Sounds")],
-            ledColor: StudioPalette.ledBlue,
-            height: 24
-        )
-        .fixedSize(horizontal: true, vertical: false)
-        .help("What the four pads do: hot cues, or sounds (horns, sirens, risers…). In Sounds mode the keys \(deck == .a ? "Z X C V" : "M , . /") fire them.")
-        .accessibilityLabel("Pad mode")
-        .accessibilityValue(viewModel.padMode(deck) == .sounds ? "Sounds" : "Cues")
     }
 }
 
@@ -69,6 +36,7 @@ struct DeckSoundPad: View {
     let index: Int
     let sound: SoundItem?
     let viewModel: StudioViewModel
+    var height = KeyLook.drawerKeyHeight
     /// Opens the crate's Sounds pane (an empty pad was clicked).
     let onOpenSounds: () -> Void
 
@@ -85,22 +53,20 @@ struct DeckSoundPad: View {
 
     private var slot: Int { SoundPadSlotMap.slot(deck: deck, index: index) ?? 0 }
     private var slotLabel: String { SoundPadSlotMap.label(deck: deck, index: index) }
-    private var color: Color { sound.map { SoundCategoryStyle.color(for: $0.category) } ?? SoundCategoryStyle.emptyLED }
-    private var pose: KeycapPose { isDown ? .pressed : (isPlaying ? .latched : .rest) }
+    private var color: Color? { sound.map { SoundCategoryStyle.color(for: $0.category) } }
 
     var body: some View {
-        let keyHint = SoundPadKeyboardMap.keyLabel(deck: deck, index: index) ?? ""
         label
-            .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
-            .hardwareKeycap(led: color, pose: pose, metrics: .legacy(cornerRadius: 12))
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            .keyPlate(color: color, isOn: sound != nil && (isPlaying || isDown), isPressed: isDown)
             .overlay {
                 if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.7), lineWidth: 1.5)
                         .allowsHitTesting(false)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($isDown) { _, state, _ in state = true }
@@ -125,9 +91,8 @@ struct DeckSoundPad: View {
             .accessibilityHint(sound == nil ? "Opens the Sounds list" : "Press to play")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { if sound != nil { viewModel.firePad(deck, index: index); viewModel.releasePad(deck, index: index) } else { onOpenSounds() } }
-            .help(sound.map { "\($0.name) (\($0.category.displayName)). Press to play\($0.holdable ? ", hold to keep it going" : "")" + (keyHint.isEmpty ? "" : " · key \(keyHint)")
-                    + ". Right-click to change or clear." }
-                  ?? "Empty pad \(slotLabel). Click to pick a sound in the Sounds list, or drag one here.")
+            .hint(ConsoleHints.soundPad(sound?.name, isHeld: sound?.holdable ?? false,
+                                        key: SoundPadKeyboardMap.keyLabel(deck: deck, index: index) ?? ""))
     }
 
     private func padPressed() {
@@ -147,31 +112,12 @@ struct DeckSoundPad: View {
         viewModel.releasePad(deck, index: index)
     }
 
-    @ViewBuilder
     private var label: some View {
-        VStack(spacing: 2) {
-            if let sound {
-                Text(SoundPadText.legend(forName: sound.name))
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .ledLegend(color, isOn: isPlaying || isDown, offColor: Color.white.opacity(0.88))
-                Text(sound.category.displayName)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(Color.white.opacity(0.45))
-            } else {
-                Text(SoundPadText.emptyLegend)
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.34))
-                Text(slotLabel)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.30))
-            }
-        }
-        .padding(.horizontal, 6)
-        .offset(y: -3)
+        KeyLines(title: sound.map { SoundPadText.legend(forName: $0.name) } ?? "Empty",
+                 detail: sound?.category.displayName ?? "Add a sound")
+            .minimumScaleFactor(0.6)
+            .opacity(sound == nil ? 0.6 : 1)
+            .padding(.horizontal, 6)
     }
 
     /// ~15 times a second asks whether the sound is sounding, and writes `isPlaying` only when the answer changes.

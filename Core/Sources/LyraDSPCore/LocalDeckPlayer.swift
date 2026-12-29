@@ -184,7 +184,8 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         return makePrepared(url: url, buffer: pcm, sampleRate: targetSampleRate, tags: await tags)
     }
 
-    /// Installs a decoded track: stops playback, swaps the audio in (lock-free for the render thread) and rewinds.
+    /// Installs a decoded track: stops playback, swaps the audio in (lock-free for the render thread) and rewinds. It
+    /// starts at its own speed, whatever the song before it was matched to.
     /// The previous buffer is released later on a background queue, never on the render thread.
     public func install(_ prepared: PreparedLocalTrack) {
         precondition(prepared.sampleRate == targetSampleRate,
@@ -194,6 +195,7 @@ public final class LocalDeckPlayer: @unchecked Sendable {
         retire(currentBits.exchange(bits, ordering: .sequentiallyConsistent))
         durationValue.store(prepared.overview.duration, ordering: .relaxed)
         playheadFrames.store(0, ordering: .relaxed)
+        rateValue.store(1, ordering: .relaxed)
         markDiscontinuity()
         loadedFlag.store(true, ordering: .relaxed)
     }

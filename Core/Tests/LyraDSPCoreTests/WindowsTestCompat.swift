@@ -113,6 +113,7 @@ extension LearnedWaveformPublishCostTests { func test0WindowsDiscoveryAnchor() a
 extension LibraryImportAnalyzerTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension LiveKeyEnergyEngineWiringTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension LiveRememberingTests { func test0WindowsDiscoveryAnchor() async throws {} }
+extension ScanResultTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension WaveformStreamLearningTests { func test0WindowsDiscoveryAnchor() async throws {} }
 extension CaptureLatencyTests { func test0WindowsDiscoveryAnchor() async throws {} }
 #endif

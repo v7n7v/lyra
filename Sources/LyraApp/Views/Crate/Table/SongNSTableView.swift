@@ -13,6 +13,8 @@ final class SongNSTableView: NSTableView, CrateTableKeyOwner {
     var onConsoleKey: ((CrateTableConsoleKey) -> Void)?
     /// The row under the pointer, nil when it leaves the table.
     var onHover: ((Int?) -> Void)?
+    /// Where the pointer is in the table; nil when it left.
+    var onPointer: ((NSPoint?) -> Void)?
     /// A right-click landed on this row (the controller selects it when it is not selected).
     var onContextClick: ((Int) -> Void)?
 
@@ -63,19 +65,25 @@ final class SongNSTableView: NSTableView, CrateTableKeyOwner {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        let row = row(at: convert(event.locationInWindow, from: nil))
+        pointerMoved(event)
+    }
+
+    private func pointerMoved(_ event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point)
         onHover?(row >= 0 ? row : nil)
+        onPointer?(point)
     }
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        onHover?(row >= 0 ? row : nil)
+        pointerMoved(event)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         onHover?(nil)
+        onPointer?(nil)
     }
 
     // MARK: Context menu

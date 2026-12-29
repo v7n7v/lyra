@@ -256,6 +256,17 @@ public struct AppleMusicAdapter: ServiceAdapter {
         """
     }
 
+    /// Without a sign-in Apple Music plays the first 30 seconds of a song.
+    public var signedOutScript: String {
+        """
+        (() => {
+          \(Self.prelude)
+          const mk = getMK();
+          return mk && mk.isAuthorized === false ? 'preview' : '';
+        })()
+        """
+    }
+
     /// `{ ok, code, detail }` with stable codes: `ok`, `no-musickit`, `no-player-instance`, `no-player-api` (incomplete instance),
     /// `no-media` (no tracked audio element), `not-signed-in` (nothing loaded, MusicKit unauthorized),
     /// `no-metadata` (neither Media Session nor now-playing item has a title).

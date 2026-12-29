@@ -308,23 +308,27 @@ final class TutorialOverhaulLessonsTests: XCTestCase {
     func testEveryAnchorALessonUsesIsTaggedByAView() throws {
         let tagged = try taggedAnchorNames(in: swiftFiles(in: ["Sources/LyraApp"]))
         XCTAssertGreaterThan(tagged.count, 40, "the scan found the views' anchors")
-        for (lesson, step) in allSteps() {
-            for anchor in anchors(of: step) {
-                XCTAssertTrue(tagged.contains(caseName(anchor)), "\(lesson.id)/\(step.id): no view tags \(anchor)")
+        // The Mac teaches its one console; `TutorialCatalog.lessons` belongs to the Windows app.
+        for lesson in TutorialCatalog.oneConsole {
+            for step in lesson.steps {
+                for anchor in anchors(of: step) {
+                    XCTAssertTrue(tagged.contains(caseName(anchor)), "\(lesson.id)/\(step.id): no view tags \(anchor)")
+                }
             }
         }
     }
 
-    func testLiteLessonsOnlyPointAtAnchorsTheLiteConsoleTags() throws {
-        // What the Lite console draws: its own views, the header, and the crate pieces it shares with Advanced.
-        let names = try taggedAnchorNames(in: swiftFiles(in: [
-            "Sources/LyraApp/Views/Lite", "Sources/LyraApp/Views/Crate", "Sources/LyraApp/Views/Header",
-        ]) + [repoRoot.appendingPathComponent("Sources/LyraApp/Views/LiteConsoleView.swift")])
-        for (lesson, step) in allSteps() where lesson.console != .advanced {
-            for anchor in anchors(of: step) {
-                XCTAssertTrue(names.contains(caseName(anchor)), "\(lesson.id)/\(step.id): Lite shows no \(anchor)")
-            }
+    func testTheMacShowsTheOneConsolesLessonsAndItsShortTour() throws {
+        let app = swiftFiles(in: ["Sources/LyraApp"])
+        XCTAssertFalse(app.isEmpty)
+        var oldLists = 0
+        for url in app {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            if text.contains("TutorialCatalog.lessons") || text.contains("startTour(for:") { oldLists += 1 }
         }
+        XCTAssertEqual(oldLists, 0, "no view starts the old console's lessons or tour")
+        let model = try String(contentsOf: repoRoot.appendingPathComponent("Sources/LyraApp/State/StudioViewModel.swift"), encoding: .utf8)
+        XCTAssertTrue(model.contains("TutorialSession(lessons: TutorialCatalog.oneConsole)"))
     }
 
     func testStepsOpenOrCloseTheCrateForTheAnchorsTheyPointAt() {

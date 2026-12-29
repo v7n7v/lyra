@@ -107,9 +107,9 @@ public struct PrismXYPadView: View {
 
             LinearGradient(
                 colors: [
-                    StudioPalette.ledBlue.opacity(isPadActive ? 0.14 + clampedEnergy * 0.08 : 0.04),
+                    StudioPalette.blue.opacity(isPadActive ? 0.14 + clampedEnergy * 0.08 : 0.04),
                     Color.clear,
-                    StudioPalette.ledAmber.opacity(isPadActive ? 0.14 + clampedEnergy * 0.08 : 0.04)
+                    StudioPalette.amber.opacity(isPadActive ? 0.14 + clampedEnergy * 0.08 : 0.04)
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
@@ -117,7 +117,7 @@ public struct PrismXYPadView: View {
 
             LinearGradient(
                 colors: [
-                    StudioPalette.ledGreen.opacity(isPadActive ? 0.10 : 0.02),
+                    StudioPalette.green.opacity(isPadActive ? 0.10 : 0.02),
                     Color.clear
                 ],
                 startPoint: .top,
@@ -193,14 +193,14 @@ public struct PrismXYPadView: View {
                     fxEnabled = false
                 }
             }
-            .help("Drag: X = Filter (LPF/HPF), Y = FX Wet · Double-click resets")
+            .help("Drag sideways for the filter, up for more effect. Double-click puts it back.")
     }
 
     private var padHUD: some View {
         VStack {
             HStack(spacing: 6) {
                 Text(telemetryLabel)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.88))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -212,23 +212,13 @@ public struct PrismXYPadView: View {
                 Button {
                     isLockMode.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isLockMode ? "lock.fill" : "hand.tap.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text(isLockMode ? "LOCK" : "HOLD")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    KeyLine(title: isLockMode ? "Stays" : "Springs back", symbol: isLockMode ? "lock.fill" : "hand.tap.fill")
+                        .controlSize(.small)
+                        .padding(.horizontal, ControlSize.small.keyPadding)
+                        .frame(height: ControlSize.small.keyHeight)
                 }
-                .buttonStyle(Hardware3DButtonStyle())
-                .hardware3DKeycap(
-                    ledColor: isLockMode ? StudioPalette.ledAmber : StudioPalette.ledBlue,
-                    isActive: isLockMode,
-                    cornerRadius: 10
-                )
-                .help(isLockMode ? "LOCK Mode: holds FX position after release" : "HOLD Mode: snaps filter & FX off on release")
+                .buttonStyle(KeyButtonStyle(color: KeyLook.amber, isOn: isLockMode))
+                .help(isLockMode ? "It stays where you let go" : "It springs back when you let go")
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
@@ -236,13 +226,13 @@ public struct PrismXYPadView: View {
             Spacer()
 
             HStack {
-                Text("LPF")
+                Text("Cuts highs")
                     .foregroundStyle(Color.white.opacity(0.58))
                 Spacer()
-                Text("FX WET")
+                Text("Up: more effect")
                     .foregroundStyle(Color.white.opacity(0.46))
                 Spacer()
-                Text("HPF")
+                Text("Cuts bass")
                     .foregroundStyle(Color.white.opacity(0.58))
             }
             .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -253,17 +243,7 @@ public struct PrismXYPadView: View {
     }
 
     private var telemetryLabel: String {
-        let f = activeFilter
-        let filterText: String
-        if f < -0.03 {
-            filterText = String(format: "LPF %.0f%%", abs(f) * 100)
-        } else if f > 0.03 {
-            filterText = String(format: "HPF %.0f%%", f * 100)
-        } else {
-            filterText = "CENTER"
-        }
-        let wetText = String(format: "WET %.0f%%", activeWet * 100)
-        return fxEnabled || isDragging ? "\(filterText) · \(wetText)" : "\(filterText) · DRY"
+        ConsoleWords.xyPad(filter: activeFilter, wet: activeWet, isEffectOn: fxEnabled || isDragging)
     }
 
     // MARK: - Interaction
@@ -364,8 +344,8 @@ public struct PrismXYPadView: View {
             segment.addLine(to: p1)
 
             let segColor = curr.normalizedPoint.x < 0.48
-                ? StudioPalette.ledBlue
-                : (curr.normalizedPoint.x > 0.52 ? StudioPalette.ledAmber : StudioPalette.ledGreen)
+                ? StudioPalette.blue
+                : (curr.normalizedPoint.x > 0.52 ? StudioPalette.amber : StudioPalette.green)
             context.stroke(
                 segment,
                 with: .color(segColor.opacity(alpha * 0.45)),
@@ -391,8 +371,8 @@ public struct PrismXYPadView: View {
         let cx = cursor.x * width
         let cy = cursor.y * height
         let ledColor: Color = filterValue < -0.04
-            ? StudioPalette.ledBlue
-            : (filterValue > 0.04 ? StudioPalette.ledAmber : StudioPalette.ledGreen)
+            ? StudioPalette.blue
+            : (filterValue > 0.04 ? StudioPalette.amber : StudioPalette.green)
 
         // Subtle alignment hairlines
         let guideAlpha = active ? 0.34 : 0.12

@@ -3,9 +3,9 @@ import AppKit
 import LyraCore
 
 // Sound pads from the computer keyboard: Z X C V fire Deck A's pads 1-4 and M , . / fire Deck B's, a press fires and
-// the release lets go. Only while that deck is in Sounds mode and no text field or web page has the keyboard
-// (`ConsoleShortcutButtons.isTypingInTextInput`). SwiftUI keyboard shortcuts have no key-up, so this is a local
-// NSEvent monitor (the Advanced console installs it while it is on screen). Keys are matched by physical key code
+// the release lets go. Only while that deck's drawer is open with its pads on Sounds, and no text field or web page has the
+// keyboard (`ConsoleShortcutButtons.isTypingInTextInput`). SwiftUI keyboard shortcuts have no key-up, so this is a local
+// NSEvent monitor (the console installs it while it is on screen). Keys are matched by physical key code
 // (`SoundPadKeyboardMap`), never with Command, Control or Option, and a held key does not repeat the sound. Only the
 // console's own window takes them (not an agent window or any other Lyra window), and never while a lesson runs.
 
@@ -13,7 +13,7 @@ import LyraCore
 final class SoundPadKeyboard {
     private weak var viewModel: StudioViewModel?
     private var monitor: Any?
-    /// The window the Advanced console lives in, set by the host view when it joins or leaves a window.
+    /// The window the console lives in, set by the host view when it joins or leaves a window.
     weak var consoleWindow: NSWindow?
     private var resignObserver: NSObjectProtocol?
     /// The key codes pressed (and fired) by this monitor; their release is always delivered, even if the deck left
@@ -78,15 +78,14 @@ final class SoundPadKeyboard {
         }
     }
 
-    /// The pad's own conditions: the deck is in Sounds mode, the console's own window is the key window and shows no
-    /// choice or running lesson (a lesson owns the keyboard: `SoundPadKeyboardMap.tutorialBlocksPads`), and no text
+    /// The pad's own conditions: the deck's drawer is open and its pads are sounds (Lyra remembers that choice, so with the
+    /// drawer closed a letter key must not play a horn out of nowhere), the console's own window is the key window and shows no
+    /// running lesson (a lesson owns the keyboard: `SoundPadKeyboardMap.tutorialBlocksPads`), and no text
     /// field or web page has focus.
     private static func mayFire(viewModel: StudioViewModel, deck: DeckID, window: NSWindow?,
                                 consoleWindow: NSWindow?) -> Bool {
-        guard viewModel.padMode(deck) == .sounds,
-              !viewModel.needsInterfaceModeChoice,
+        guard viewModel.padMode(deck) == .sounds, viewModel.console.openDrawers.contains(deck),
               !SoundPadKeyboardMap.tutorialBlocksPads(viewModel.tutorial.state),
-              viewModel.settings.interfaceMode == .advanced,
               let window, let consoleWindow, window === consoleWindow,
               window.isKeyWindow, window === NSApp.keyWindow,
               window.attachedSheet == nil,
@@ -95,7 +94,7 @@ final class SoundPadKeyboard {
     }
 }
 
-/// Installs the monitor while the Advanced console is on screen.
+/// Installs the monitor while the console is on screen.
 struct SoundPadKeyboardHost: NSViewRepresentable {
     let viewModel: StudioViewModel
 

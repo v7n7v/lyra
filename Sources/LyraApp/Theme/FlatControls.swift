@@ -1,75 +1,20 @@
 import SwiftUI
 import LyraStyle
 
-// Quiet, flat controls for the Library / crate area. The deck and mixer keep their hardware keycaps (they are
-// the instrument); the crate is a browser, and its keycaps, pills and LED underlines read as clutter
-// (user feedback, 2026-11-27). Text and icons only, a soft fill for the selected item and on hover.
+// The small controls of the panels, menus and the song list, all drawn as keys (`ConsoleKey.swift`): buttons with a word,
+// tabs, menus, icon buttons, tags and the search field. `.controlSize` picks their height.
 
-/// Fill used by the flat controls: selected > pressed > hover > none.
-private func flatFill(isOn: Bool, pressed: Bool, hovering: Bool) -> Color {
-    if isOn { return Color.white.opacity(FlatControlStyle.selectedFill) }
-    if pressed { return Color.white.opacity(FlatControlStyle.pressedFill) }
-    if hovering { return Color.white.opacity(FlatControlStyle.hoverFill) }
-    return .clear
-}
-
-/// A flat text / icon button. `isOn` marks the selected tab; `prominent` tints the label (a call to action).
+/// A button with its own label. `prominent` marks the one thing to do here (filled blue); `isOn` a chosen one.
 struct FlatButtonStyle: ButtonStyle {
     var isOn = false
     var prominent = false
 
     func makeBody(configuration: Configuration) -> some View {
-        FlatButtonBody(configuration: configuration, isOn: isOn, prominent: prominent)
+        KeyButtonStyle(color: prominent ? KeyLook.blue : nil, isOn: isOn || prominent).makeBody(configuration: configuration)
     }
 }
 
-private struct FlatButtonBody: View {
-    let configuration: ButtonStyleConfiguration
-    let isOn: Bool
-    let prominent: Bool
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        configuration.label
-            .foregroundStyle(foreground)
-            .background(
-                RoundedRectangle(cornerRadius: FlatControlStyle.cornerRadius, style: .continuous)
-                    .fill(flatFill(isOn: isOn, pressed: configuration.isPressed, hovering: hovering && isEnabled))
-            )
-            .contentShape(Rectangle())
-            .onHover { hovering = $0 }
-    }
-
-    private var foreground: Color {
-        if !isEnabled { return Color.white.opacity(FlatControlStyle.disabledLabel) }
-        if prominent { return StudioPalette.ledBlue }
-        return isOn || hovering ? Color.white.opacity(FlatControlStyle.highlightedLabel) : Color.white.opacity(FlatControlStyle.normalLabel)
-    }
-}
-
-/// The same look for a `Menu` label (menus ignore button styles' pressed state).
-struct FlatChrome: ViewModifier {
-    var isOn = false
-    @State private var hovering = false
-
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(isOn || hovering ? Color.white.opacity(FlatControlStyle.highlightedLabel) : Color.white.opacity(FlatControlStyle.normalLabel))
-            .background(
-                RoundedRectangle(cornerRadius: FlatControlStyle.cornerRadius, style: .continuous)
-                    .fill(flatFill(isOn: isOn, pressed: false, hovering: hovering))
-            )
-            .contentShape(Rectangle())
-            .onHover { hovering = $0 }
-    }
-}
-
-extension View {
-    func flatChrome(isOn: Bool = false) -> some View { modifier(FlatChrome(isOn: isOn)) }
-}
-
-/// A tab or segment: a short title (and optional icon) in a flat button.
+/// A tab: a short title (and optional icon). The chosen one has a plate.
 struct FlatTab: View {
     let title: String
     var symbol: String? = nil
@@ -78,19 +23,13 @@ struct FlatTab: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: FlatControlStyle.tabSpacing) {
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: FlatControlStyle.tabSymbolSize, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: FlatControlStyle.tabFontSize, weight: isOn ? .semibold : .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.horizontal, FlatControlStyle.tabHorizontalPadding)
-            .frame(height: FlatControlStyle.controlHeight)
+            KeyLine(title: title, symbol: symbol)
+                .fixedSize()
+                .opacity(isOn ? 1 : 0.72)
+                .padding(.horizontal, FlatControlStyle.tabHorizontalPadding)
+                .frame(height: FlatControlStyle.controlHeight)
         }
-        .buttonStyle(FlatButtonStyle(isOn: isOn))
+        .buttonStyle(KeyButtonStyle(fill: .none, color: nil, isOn: isOn, radius: KeyLook.smallRadius))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
@@ -102,11 +41,12 @@ struct FlatTabGroup<Content: View>: View {
     var body: some View {
         HStack(spacing: FlatControlStyle.groupSpacing) { content }
             .padding(FlatControlStyle.groupPadding)
-            .background(RoundedRectangle(cornerRadius: FlatControlStyle.groupCornerRadius, style: .continuous).fill(Color.white.opacity(FlatControlStyle.groupTrackWhite)))
+            .background(RoundedRectangle(cornerRadius: KeyLook.smallRadius + FlatControlStyle.groupPadding, style: .continuous)
+                .fill(Color.white.opacity(0.05)))
     }
 }
 
-/// A square icon-only flat button.
+/// A square button with only an icon. It repeats on many rows and in corners, so it has no plate until the pointer is on it.
 struct FlatIconButton: View {
     let symbol: String
     let help: String
@@ -117,55 +57,75 @@ struct FlatIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: FlatControlStyle.iconSize, weight: .semibold))
+                .opacity(isOn ? 1 : 0.75)
                 .frame(width: FlatControlStyle.iconButtonWidth, height: FlatControlStyle.controlHeight)
         }
-        .buttonStyle(FlatButtonStyle(isOn: isOn))
+        .buttonStyle(KeyButtonStyle(fill: .none, color: nil, isOn: isOn, radius: KeyLook.smallRadius))
         .help(help)
         .accessibilityLabel(help)
     }
 }
 
-/// A flat button with a short title and optional icon (toolbar actions like "Add Files", "Clear").
-/// `isOn` marks a toggled-on state (soft fill, bright label); `tint` colours a small dot before the title.
+/// A button with a word on it and an optional icon ("Help", "Reset"). While `isOn` it looks chosen; `prominent` marks the
+/// one thing to do here (filled blue).
 struct FlatTextButton: View {
     let title: String
     var symbol: String? = nil
     var isOn = false
-    var tint: Color? = nil
+    var prominent = false
     var help: String? = nil
     let action: () -> Void
+    @Environment(\.controlSize) private var size
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: FlatControlStyle.tabSpacing) {
-                if let tint {
-                    Circle().fill(tint).frame(width: FlatControlStyle.tintDotSize, height: FlatControlStyle.tintDotSize)
-                }
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: FlatControlStyle.tabSymbolSize, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: FlatControlStyle.textButtonFontSize, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.horizontal, FlatControlStyle.textButtonHorizontalPadding)
-            .frame(height: FlatControlStyle.controlHeight)
+            KeyLine(title: title, symbol: symbol)
+                .fixedSize()
+                .padding(.horizontal, size.keyPadding)
+                .frame(height: size.keyHeight)
         }
-        .buttonStyle(FlatButtonStyle(isOn: isOn))
-        .help(help ?? title)
+        .buttonStyle(FlatButtonStyle(isOn: isOn, prominent: prominent))
+        .modifier(OptionalTooltip(text: help))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
-/// A small read-only label on a soft fill (BPM, key, "Auto").
+/// A tooltip only where there is one: a tooltip that repeats the title helps nobody, and it would hide the one that a
+/// `.hint` around the button gives it.
+private struct OptionalTooltip: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        if let text { content.help(text) } else { content }
+    }
+}
+
+/// The label of a `Menu`: a key with a word and a small arrow.
+struct FlatMenuLabel: View {
+    let title: String
+    var symbol: String? = nil
+    /// Something behind this menu is on: the key is green.
+    var isOn = false
+    @Environment(\.controlSize) private var size
+
+    var body: some View {
+        KeyLine(title: title, symbol: symbol, arrow: "chevron.down")
+            .fixedSize()
+            .padding(.horizontal, size.keyPadding)
+            .frame(height: size.keyHeight)
+            .contentShape(Rectangle())
+            .keyPlate(isOn: isOn)
+    }
+}
+
+/// A small label that only tells you something (a count, "yours"): a soft field, no plate.
 struct FlatTag: View {
     let text: String
     var tint: Color? = nil
 
     var body: some View {
         Text(text)
-            .font(.system(size: FlatControlStyle.tagFontSize, weight: .semibold, design: .monospaced))
+            .font(.system(size: FlatControlStyle.tagFontSize, weight: .semibold).monospacedDigit())
             .foregroundStyle(tint ?? Color.white.opacity(FlatControlStyle.tagLabelWhite))
             .padding(.horizontal, FlatControlStyle.tagHorizontalPadding)
             .frame(height: FlatControlStyle.tagHeight)
@@ -174,7 +134,19 @@ struct FlatTag: View {
     }
 }
 
-/// A plain search field on a soft fill, matching the crate's YouTube search.
+/// The field behind text you type: darker than the panel, where a key is lighter.
+struct FieldBackground: ViewModifier {
+    var isFocused = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: KeyLook.radius, style: .continuous)
+        content
+            .background(shape.fill(Color.black.opacity(0.34)))
+            .overlay(shape.strokeBorder(isFocused ? KeyLook.blue.opacity(0.8) : Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+/// A plain search field.
 struct FlatSearchField: View {
     let prompt: String
     @Binding var text: String
@@ -188,8 +160,8 @@ struct FlatSearchField: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: FlatControlStyle.searchFontSize))
         }
-        .padding(.horizontal, FlatControlStyle.textButtonHorizontalPadding)
-        .frame(height: FlatControlStyle.controlHeight)
-        .background(RoundedRectangle(cornerRadius: FlatControlStyle.cornerRadius, style: .continuous).fill(Color.white.opacity(FlatControlStyle.searchFillWhite)))
+        .padding(.horizontal, ControlSize.regular.keyPadding)
+        .frame(height: ControlSize.regular.keyHeight)
+        .modifier(FieldBackground())
     }
 }
