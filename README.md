@@ -84,14 +84,14 @@ To update, replace Lyra.app with the new one. If you use the AI DJ, macOS may th
 Each release ships with a `.sha256` file. To check your download:
 
 ```bash
-shasum -a 256 -c Lyra-1.2.1-macOS.zip.sha256
+shasum -a 256 -c Lyra-1.3.0-macOS.zip.sha256
 ```
 
 ### Windows (preview)
 
 Lyra also runs on **Windows 10 (version 2004 or newer) and Windows 11, 64-bit**, built from the same shared engine as the Mac app. It plays your own music files and YouTube Music; Apple Music and Spotify are Mac only for now. Its screen still has the earlier layout with a simple and an advanced console, so some names in this README differ there; its lessons are inside the app.
 
-1. Download `Lyra-<version>-windows-x64.zip` from the [latest release](https://github.com/v7n7v/lyra/releases/latest) and unzip the whole **Lyra** folder (don't run it from inside the zip).
+1. Download `Lyra-1.2.1-windows-x64.zip`, the newest version for Windows, from [its release](https://github.com/v7n7v/lyra/releases/tag/v1.2.1) and unzip the whole **Lyra** folder (don't run it from inside the zip).
 2. Double-click **Lyra.exe**. No installer and no administrator password are needed.
 3. The Windows build isn't signed with a paid certificate yet, so the first time Windows shows **"Windows protected your PC"**: click **More info → Run anyway**.
 
